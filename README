@@ -1,0 +1,4 @@
+xo is a minimal and extremely fast minecraft bedrock server software written from scratch in rust
+
+this project doesn't aim to provide `vanilla gameplay` features out of the box
+it provides a clean foundation that developers can extend to build minecraft bedrock custom servers
