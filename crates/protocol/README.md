@@ -17,3 +17,7 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
   - Reuses per-connection DEFLATE and Snappy encoder/decoder state and scratch buffers (shrinking buffers above 1 MiB after traffic spikes).
   - Enforces strict limits (`BatchLimits`) on compressed/uncompressed payload sizes, packet lengths, and packet counts per batch before allocating or delivering slices.
   - Validates the entire batch atomically before pushing zero-copy `Bytes` slices into the caller's output vector.
+- **RakNet packet encryption (`PacketCipher`)**:
+  - Derives 256-bit keys via P-384 ECDH and `SHA-256(salt || shared_secret)`.
+  - Encrypts and authenticates RakNet payloads after the `0xFE` byte with `AES-256-CTR` (`IV = key[0..12] || [0, 0, 0, 2]`) and a monotonic 8-byte `SHA-256` trailer verified in constant time.
+  - Rejects Bedrock encryption on `BatchMode::NetherNet`, where WebRTC DTLS already provides transport security.

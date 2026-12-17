@@ -39,4 +39,14 @@ pub enum ProtocolError {
     TooManyPackets { limit: usize },
     #[error("truncated packet: declared {declared} bytes, {remaining} remaining")]
     TruncatedPacket { declared: usize, remaining: usize },
+    #[error("invalid p-384 private key")]
+    InvalidPrivateKey,
+    #[error("invalid p-384 public key")]
+    InvalidPublicKey,
+    #[error("encrypted payload shorter than 8-byte checksum trailer")]
+    EncryptedPayloadTooShort,
+    #[error("encrypted packet checksum mismatch")]
+    InvalidPacketChecksum,
+    #[error("bedrock packet encryption is not supported on nethernet")]
+    EncryptionUnsupportedOnNetherNet,
 }

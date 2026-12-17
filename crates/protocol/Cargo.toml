@@ -7,8 +7,12 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+aes = "0.8"
 bytes = "1"
+ctr = "0.9"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+p384 = { version = "0.13", features = ["ecdh", "pkcs8"] }
+sha2 = "0.10"
 snap = "1"
 thiserror = "2"
 xo-binary = { path = "../binary" }

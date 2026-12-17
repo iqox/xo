@@ -2,6 +2,7 @@ use bytes::{BufMut, Bytes, BytesMut};
 use xo_binary::{Reader, Writer};
 
 use crate::compression::{CompressionAlgorithm, Compressor};
+use crate::crypto::{ENCRYPTION_KEY_LEN, ENCRYPTION_TRAILER_LEN, PacketCipher};
 use crate::error::ProtocolError;
 
 pub const RAKNET_BATCH_HEADER: u8 = 0xFE;
@@ -51,8 +52,10 @@ pub struct BatchCodec {
     stage: BatchStage,
     limits: BatchLimits,
     compressor: Compressor,
+    cipher: Option<PacketCipher>,
     raw_buf: BytesMut,
     work_buf: Vec<u8>,
+    decrypt_buf: Vec<u8>,
 }
 
 impl BatchCodec {
@@ -63,8 +66,10 @@ impl BatchCodec {
             stage: BatchStage::PreSettings,
             limits,
             compressor: Compressor::new(),
+            cipher: None,
             raw_buf: BytesMut::new(),
             work_buf: Vec::new(),
+            decrypt_buf: Vec::new(),
         }
     }
 
@@ -85,6 +90,22 @@ impl BatchCodec {
 
     pub fn set_stage(&mut self, stage: BatchStage) {
         self.stage = stage;
+    }
+
+    pub fn enable_encryption(
+        &mut self,
+        key: [u8; ENCRYPTION_KEY_LEN],
+    ) -> Result<(), ProtocolError> {
+        if self.mode == BatchMode::NetherNet {
+            return Err(ProtocolError::EncryptionUnsupportedOnNetherNet);
+        }
+        self.cipher = Some(PacketCipher::new(key));
+        Ok(())
+    }
+
+    #[must_use]
+    pub const fn is_encrypted(&self) -> bool {
+        self.cipher.is_some()
     }
 
     pub fn encode(&mut self, packets: &[&[u8]], out: &mut BytesMut) -> Result<(), ProtocolError> {
@@ -115,6 +136,8 @@ impl BatchCodec {
                 limit: self.limits.max_decompressed_bytes,
             });
         }
+
+        let body_start = out.len() + usize::from(self.mode == BatchMode::RakNet);
 
         if self.mode == BatchMode::RakNet {
             out.put_u8(RAKNET_BATCH_HEADER);
@@ -152,6 +175,12 @@ impl BatchCodec {
             }
         };
 
+        if result.is_ok()
+            && let Some(cipher) = &mut self.cipher
+        {
+            cipher.encrypt_suffix_in_place(out, body_start);
+        }
+
         self.trim_buffers();
         result
     }
@@ -166,50 +195,37 @@ impl BatchCodec {
             BatchMode::NetherNet => frame,
         };
 
-        let result = match self.stage {
-            BatchStage::PreSettings => self.decode_uncompressed(payload, out),
-            BatchStage::PostSettings {
-                algorithm: negotiated,
-                ..
-            } => {
-                let Some((&algo_byte, body)) = payload.split_first() else {
-                    return Err(ProtocolError::MissingCompressionAlgorithm);
-                };
-                let wire_algo = CompressionAlgorithm::from_wire_id(algo_byte)?;
-                if wire_algo == CompressionAlgorithm::None {
-                    self.decode_uncompressed(body, out)
-                } else if wire_algo != negotiated {
-                    Err(ProtocolError::UnexpectedCompressionAlgorithm {
-                        expected: negotiated,
-                        actual: wire_algo,
-                    })
-                } else {
-                    self.compressor.decompress(
-                        wire_algo,
-                        body,
-                        self.limits.max_decompressed_bytes,
-                        &mut self.work_buf,
-                    )?;
-                    let count = validate_batch(&self.work_buf, self.limits)?;
-                    let frozen = Bytes::copy_from_slice(&self.work_buf);
-                    split_validated_batch(frozen, count, out)
-                }
+        let plain = if let Some(cipher) = &mut self.cipher {
+            if payload.len() < ENCRYPTION_TRAILER_LEN {
+                return Err(ProtocolError::EncryptedPayloadTooShort);
             }
+            if payload.len() > self.limits.max_decompressed_bytes.saturating_add(64 * 1024) {
+                return Err(ProtocolError::DecompressedTooLarge {
+                    limit: self.limits.max_decompressed_bytes,
+                });
+            }
+            self.decrypt_buf.clear();
+            self.decrypt_buf.extend_from_slice(payload);
+            if let Err(err) = cipher.decrypt_in_place(&mut self.decrypt_buf) {
+                self.trim_buffers();
+                return Err(err);
+            }
+            self.decrypt_buf.as_slice()
+        } else {
+            payload
         };
+
+        let result = decode_stage(
+            self.stage,
+            self.limits,
+            &mut self.compressor,
+            &mut self.work_buf,
+            plain,
+            out,
+        );
 
         self.trim_buffers();
         result
-    }
-
-    fn decode_uncompressed(&self, raw: &[u8], out: &mut Vec<Bytes>) -> Result<(), ProtocolError> {
-        if raw.len() > self.limits.max_decompressed_bytes {
-            return Err(ProtocolError::DecompressedTooLarge {
-                limit: self.limits.max_decompressed_bytes,
-            });
-        }
-        let count = validate_batch(raw, self.limits)?;
-        let frozen = Bytes::copy_from_slice(raw);
-        split_validated_batch(frozen, count, out)
     }
 
     fn trim_buffers(&mut self) {
@@ -221,7 +237,61 @@ impl BatchCodec {
         if self.work_buf.capacity() > MAX_RETAINED_BUFFER_CAP {
             self.work_buf = Vec::new();
         }
+        self.decrypt_buf.clear();
+        if self.decrypt_buf.capacity() > MAX_RETAINED_BUFFER_CAP {
+            self.decrypt_buf = Vec::new();
+        }
     }
+}
+
+fn decode_stage(
+    stage: BatchStage,
+    limits: BatchLimits,
+    compressor: &mut Compressor,
+    work_buf: &mut Vec<u8>,
+    payload: &[u8],
+    out: &mut Vec<Bytes>,
+) -> Result<(), ProtocolError> {
+    match stage {
+        BatchStage::PreSettings => decode_uncompressed(payload, limits, out),
+        BatchStage::PostSettings {
+            algorithm: negotiated,
+            ..
+        } => {
+            let Some((&algo_byte, body)) = payload.split_first() else {
+                return Err(ProtocolError::MissingCompressionAlgorithm);
+            };
+            let wire_algo = CompressionAlgorithm::from_wire_id(algo_byte)?;
+            if wire_algo == CompressionAlgorithm::None {
+                decode_uncompressed(body, limits, out)
+            } else if wire_algo != negotiated {
+                Err(ProtocolError::UnexpectedCompressionAlgorithm {
+                    expected: negotiated,
+                    actual: wire_algo,
+                })
+            } else {
+                compressor.decompress(wire_algo, body, limits.max_decompressed_bytes, work_buf)?;
+                let count = validate_batch(work_buf, limits)?;
+                let frozen = Bytes::copy_from_slice(work_buf);
+                split_validated_batch(frozen, count, out)
+            }
+        }
+    }
+}
+
+fn decode_uncompressed(
+    raw: &[u8],
+    limits: BatchLimits,
+    out: &mut Vec<Bytes>,
+) -> Result<(), ProtocolError> {
+    if raw.len() > limits.max_decompressed_bytes {
+        return Err(ProtocolError::DecompressedTooLarge {
+            limit: limits.max_decompressed_bytes,
+        });
+    }
+    let count = validate_batch(raw, limits)?;
+    let frozen = Bytes::copy_from_slice(raw);
+    split_validated_batch(frozen, count, out)
 }
 
 fn validate_batch(data: &[u8], limits: BatchLimits) -> Result<usize, ProtocolError> {
