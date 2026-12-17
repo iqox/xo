@@ -4,8 +4,10 @@
 mod ack;
 mod address;
 mod connected;
+mod cookie;
 mod error;
 mod frame;
+mod listener;
 mod offline;
 mod reassembly;
 mod seq;
@@ -17,11 +19,17 @@ pub use connected::{
     ConnectedPacket, SYSTEM_ADDRESS_COUNT, decode_connected, default_system_addresses,
     encode_connected,
 };
+pub use cookie::{COOKIE_ROTATION_MS, CookieJar};
 pub use error::RakNetError;
 pub use frame::{
     DATAGRAM_DEFAULT_FLAGS, DATAGRAM_HEADER_LEN, DATAGRAM_VALID_FLAG, Datagram, Frame,
     MAX_FRAMES_PER_DATAGRAM, MAX_ORDER_CHANNELS, MAX_SPLIT_PARTS, Reliability, SPLIT_HEADER_LEN,
     SplitHeader, decode_datagram, encode_datagram, split_payload,
+};
+pub use listener::{
+    Connection, DEFAULT_ACCEPT_BACKLOG, DEFAULT_BLOCK_DURATION_MS, DEFAULT_HANDSHAKE_TIMEOUT_MS,
+    DEFAULT_MAX_CONNECTIONS, DEFAULT_SESSION_QUEUE, DEFAULT_TICK_MS, ListenerConfig,
+    MAX_BLOCKED_IPS, RakNetListener,
 };
 pub use offline::{
     MAX_MTU, MAX_PONG_DATA_LEN, MIN_MTU, OfflinePacket, RAKNET_MAGIC, RAKNET_PROTOCOL_VERSION,

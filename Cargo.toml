@@ -20,6 +20,7 @@ rust-version = "1.100"
 
 [dev-dependencies]
 bytes = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 xo-binary = { path = "crates/binary" }
 xo-nbt = { path = "crates/nbt" }
 xo-raknet = { path = "crates/raknet" }

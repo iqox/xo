@@ -30,6 +30,15 @@ On top of the frame codecs, `Session` implements a deterministic RakNet state ma
 - **Split reassembly (`Reassembler`):** reassembles fragmented frames across up to `16` concurrent splits (`512` parts max, `4 MiB` total in-flight limit) and expires incomplete splits after `10` seconds (`SPLIT_TIMEOUT_MS`).
 - **Loss recovery and congestion control:** bundles multiple small frames into single MTU-sized datagrams, emits delayed `NACK`s (`15 ms` threshold), adapts retransmission timeouts (`RTO`) with an O(1) EWMA RTT estimator, and throttles in-flight datagrams via an AIMD sliding congestion window (`16..=512`).
 
+## Asynchronous UDP Listener (`RakNetListener` and `Connection`)
+
+`RakNetListener` binds a single `tokio` UDP socket and drives all peer sessions from one task, returning accepted `Connection` handles over bounded queues:
+
+- **Stateless anti-spoofing cookies (`CookieJar`):** derives 32-bit handshake tokens from rotating per-process random salts (`120 s` interval) and the sender address, preventing session allocation on forged source IPs.
+- **Lock-free status updates:** `ServerAdvertisement` strings propagate via a `watch` channel so ping responses reflect live player counts or MOTD edits without locking the socket loop.
+- **Transient socket resilience and IP rate blocking:** filters non-fatal OS socket resets (such as Windows `WSAECONNRESET` after ICMP errors) and applies bounded temporary IP blocks when peers repeatedly send malformed packets.
+- **Clean backpressure and shutdown:** every `Connection` exchanges payloads through bounded `mpsc` channels, and closing the listener sends `DisconnectNotification` to active peers before stopping the driver task.
+
 ## Example
 
 ```rust
