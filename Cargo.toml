@@ -3,7 +3,7 @@ name = "xo"
 version = "0.0.1"
 authors = ["iqox"]
 license = "MIT"
-readme = "README"
+readme = "README.md"
 edition.workspace = true
 rust-version.workspace = true
 
