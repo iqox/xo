@@ -11,7 +11,7 @@ name = "xo"
 path = "crates/core/main.rs"
 
 [workspace]
-members = ["crates/protocol"]
+members = ["crates/binary"]
 
 [workspace.package]
 edition = "2024"
@@ -19,4 +19,4 @@ rust-version = "1.100"
 
 [dev-dependencies]
 bytes = "1"
-xo-protocol = { path = "crates/protocol" }
+xo-binary = { path = "crates/binary" }

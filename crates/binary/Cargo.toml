@@ -1,5 +1,5 @@
 [package]
-name = "xo-protocol"
+name = "xo-binary"
 version = "0.0.1"
 license = "MIT"
 edition.workspace = true

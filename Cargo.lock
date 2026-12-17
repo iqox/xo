@@ -68,11 +68,11 @@ name = "xo"
 version = "0.0.1"
 dependencies = [
  "bytes",
- "xo-protocol",
+ "xo-binary",
 ]
 
 [[package]]
-name = "xo-protocol"
+name = "xo-binary"
 version = "0.0.1"
 dependencies = [
  "bytes",

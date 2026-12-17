@@ -1,5 +1,5 @@
 use bytes::BytesMut;
-use xo_protocol::{DecodeError, EncodeError, Reader, Writer};
+use xo_binary::{DecodeError, EncodeError, Reader, Writer};
 
 #[test]
 fn roundtrip_fixed_primitives() {

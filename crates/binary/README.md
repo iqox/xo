@@ -1,6 +1,6 @@
-# xo-protocol
+# xo-binary
 
-Minecraft Bedrock clients and servers do not exchange plain text over the network; they exchange compact streams of bytes. `xo-protocol` turns those bytes into regular Rust values and back again.
+Minecraft Bedrock clients and servers do not exchange plain text over the network; they exchange compact streams of bytes. `xo-binary` provides the shared byte-level building blocks used across `xo` (`nbt`, `net`, `protocol`, and `world`) to read and write those streams safely.
 
 ## Binary I/O (`io`)
 
@@ -20,7 +20,7 @@ Every network packet is built from a few basic pieces: numbers, text, raw byte b
 
 ```rust
 use bytes::BytesMut;
-use xo_protocol::{Reader, Writer};
+use xo_binary::{Reader, Writer};
 
 let mut buffer = BytesMut::new();
 let mut writer = Writer::new(&mut buffer);
