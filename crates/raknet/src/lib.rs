@@ -7,7 +7,9 @@ mod connected;
 mod error;
 mod frame;
 mod offline;
+mod reassembly;
 mod seq;
+mod session;
 
 pub use ack::{AckKind, AckPacket, ID_ACK, ID_NACK, MAX_ACK_SEQUENCES, decode_ack, encode_ack};
 pub use address::{IPV4_WIRE_LEN, IPV6_WIRE_LEN, read_address, write_address};
@@ -25,4 +27,10 @@ pub use offline::{
     MAX_MTU, MAX_PONG_DATA_LEN, MIN_MTU, OfflinePacket, RAKNET_MAGIC, RAKNET_PROTOCOL_VERSION,
     ServerAdvertisement, UDP_HEADER_OVERHEAD, clamp_mtu, decode_offline, encode_offline,
 };
+pub use reassembly::{MAX_CONCURRENT_SPLITS, MAX_REASSEMBLED_BYTES, Reassembler, SPLIT_TIMEOUT_MS};
 pub use seq::{SEQ24_MASK, Seq24};
+pub use session::{
+    IDLE_TIMEOUT_MS, INITIAL_CWND, MAX_CWND, MAX_DATAGRAM_WINDOW, MAX_ORDER_WINDOW,
+    MAX_OUTBOUND_FRAMES, MAX_RELIABLE_WINDOW, MAX_RESEND_QUEUE, MAX_RTO_MS, MIN_CWND, MIN_RTO_MS,
+    NACK_DELAY_MS, Session, SessionEvent, SessionState,
+};

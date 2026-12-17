@@ -28,10 +28,16 @@ pub struct AckPacket {
 
 pub fn decode_ack(datagram: &[u8]) -> Result<AckPacket, RakNetError> {
     let mut reader = Reader::new(datagram);
-    let kind = match reader.read_u8()? {
-        ID_ACK => AckKind::Ack,
-        ID_NACK => AckKind::Nack,
-        flags => return Err(RakNetError::InvalidDatagramFlags(flags)),
+    let flags = reader.read_u8()?;
+    if (flags & 0x80) == 0 {
+        return Err(RakNetError::InvalidDatagramFlags(flags));
+    }
+    let kind = if (flags & 0x40) != 0 {
+        AckKind::Ack
+    } else if (flags & 0x20) != 0 {
+        AckKind::Nack
+    } else {
+        return Err(RakNetError::InvalidDatagramFlags(flags));
     };
     let record_count = usize::from(reader.read_u16_be()?);
     let mut sequences = Vec::with_capacity(record_count.min(MAX_ACK_SEQUENCES));

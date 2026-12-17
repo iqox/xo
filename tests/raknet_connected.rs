@@ -77,6 +77,19 @@ fn ack_compresses_ranges_deduplicates_and_roundtrips() {
         })
     );
 
+    let mut flagged_ack = ack_buf.to_vec();
+    flagged_ack[0] = 0xc4;
+    assert_eq!(decode_ack(&flagged_ack).unwrap().kind, AckKind::Ack);
+
+    let mut flagged_nack = nack_buf.to_vec();
+    flagged_nack[0] = 0xa4;
+    assert_eq!(decode_ack(&flagged_nack).unwrap().kind, AckKind::Nack);
+
+    assert_eq!(
+        decode_ack(&[0x40, 0x00, 0x00]),
+        Err(RakNetError::InvalidDatagramFlags(0x40))
+    );
+
     let many: Vec<Seq24> = (0..300_u32).map(|i| Seq24::new(i * 2)).collect();
     let mut small_buf = BytesMut::new();
     let fitted = encode_ack(

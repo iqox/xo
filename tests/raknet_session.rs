@@ -1,0 +1,585 @@
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+use bytes::{Bytes, BytesMut};
+use xo_binary::Writer;
+use xo_raknet::{
+    AckKind, ConnectedPacket, Datagram, Frame, IDLE_TIMEOUT_MS, INITIAL_CWND,
+    MAX_CONCURRENT_SPLITS, MAX_OUTBOUND_FRAMES, MAX_REASSEMBLED_BYTES, MAX_RTO_MS, MIN_CWND,
+    MIN_RTO_MS, NACK_DELAY_MS, RakNetError, Reassembler, Reliability, SPLIT_TIMEOUT_MS, Seq24,
+    Session, SessionEvent, SessionState, SplitHeader, decode_ack, decode_connected,
+    decode_datagram, default_system_addresses, encode_ack, encode_connected, encode_datagram,
+    split_payload,
+};
+
+fn test_peer() -> SocketAddr {
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 50000)
+}
+
+fn wrap_single_frame(
+    seq: u32,
+    reliable: u32,
+    order: u32,
+    channel: u8,
+    reliability: Reliability,
+    payload: Bytes,
+) -> Bytes {
+    let datagram = Datagram {
+        sequence: Seq24::new(seq),
+        frames: vec![Frame {
+            reliability,
+            reliable_index: reliability.is_reliable().then(|| Seq24::new(reliable)),
+            sequence_index: reliability.is_sequenced().then(|| Seq24::new(order)),
+            order_index: reliability.has_order().then(|| Seq24::new(order)),
+            order_channel: channel,
+            split: None,
+            payload,
+        }],
+    };
+    let mut buf = BytesMut::new();
+    encode_datagram(&datagram, &mut Writer::new(&mut buf)).unwrap();
+    buf.freeze()
+}
+
+fn encode_connected_bytes(pk: &ConnectedPacket) -> Bytes {
+    let mut buf = BytesMut::new();
+    encode_connected(pk, &mut Writer::new(&mut buf));
+    buf.freeze()
+}
+
+#[test]
+fn full_connected_handshake_and_ping_pong() {
+    let mut session = Session::new(test_peer(), 1400, 100);
+    assert_eq!(session.state(), SessionState::Connecting);
+
+    let req = encode_connected_bytes(&ConnectedPacket::ConnectionRequest {
+        client_guid: -42,
+        request_time: 100,
+        secure: false,
+    });
+    let events = session
+        .receive_datagram(
+            wrap_single_frame(0, 0, 0, 0, Reliability::ReliableOrdered, req),
+            100,
+        )
+        .unwrap();
+    assert!(events.is_empty());
+
+    let (out, tick_events) = session.tick(100);
+    assert!(tick_events.is_empty());
+    assert_eq!(out.len(), 2);
+    assert_eq!(decode_ack(&out[0]).unwrap().kind, AckKind::Ack);
+    let reply_dgram = decode_datagram(out[1].clone()).unwrap();
+    assert!(matches!(
+        decode_connected(&reply_dgram.frames[0].payload).unwrap(),
+        ConnectedPacket::ConnectionRequestAccepted { ping_time: 100, .. }
+    ));
+
+    let nic = encode_connected_bytes(&ConnectedPacket::NewIncomingConnection {
+        server_address: test_peer(),
+        system_addresses: default_system_addresses(),
+        ping_time: 100,
+        pong_time: 101,
+    });
+    let events = session
+        .receive_datagram(
+            wrap_single_frame(1, 1, 1, 0, Reliability::ReliableOrdered, nic),
+            105,
+        )
+        .unwrap();
+    assert_eq!(events, vec![SessionEvent::Connected]);
+    assert_eq!(session.state(), SessionState::Connected);
+
+    let ping = encode_connected_bytes(&ConnectedPacket::ConnectedPing { ping_time: 555 });
+    let events = session
+        .receive_datagram(
+            wrap_single_frame(2, 2, 0, 0, Reliability::Unreliable, ping),
+            110,
+        )
+        .unwrap();
+    assert!(events.is_empty());
+
+    let (out, _) = session.tick(110);
+    let pong_dgram = decode_datagram(out[1].clone()).unwrap();
+    assert_eq!(
+        decode_connected(&pong_dgram.frames[0].payload).unwrap(),
+        ConnectedPacket::ConnectedPong {
+            ping_time: 555,
+            pong_time: 110,
+        }
+    );
+
+    let bye = encode_connected_bytes(&ConnectedPacket::DisconnectNotification);
+    let events = session
+        .receive_datagram(
+            wrap_single_frame(3, 3, 2, 0, Reliability::ReliableOrdered, bye),
+            120,
+        )
+        .unwrap();
+    assert_eq!(events, vec![SessionEvent::Disconnected]);
+    assert_eq!(session.state(), SessionState::Disconnected);
+    assert_eq!(
+        session.send(Bytes::from_static(b"\xfe"), Reliability::ReliableOrdered, 0),
+        Err(RakNetError::SessionDisconnected)
+    );
+}
+
+#[test]
+fn ignores_application_payload_before_handshake_completes() {
+    let mut session = Session::new(test_peer(), 1400, 0);
+    let early = wrap_single_frame(
+        0,
+        0,
+        0,
+        0,
+        Reliability::ReliableOrdered,
+        Bytes::from_static(b"\xfe\x01\x02"),
+    );
+    let events = session.receive_datagram(early, 10).unwrap();
+    assert!(events.is_empty());
+    assert_eq!(session.state(), SessionState::Connecting);
+}
+
+#[test]
+fn ordered_and_sequenced_channels_deliver_independently() {
+    let mut session = Session::new(test_peer(), 1400, 0);
+    let req = encode_connected_bytes(&ConnectedPacket::ConnectionRequest {
+        client_guid: -1,
+        request_time: 1,
+        secure: false,
+    });
+    let nic = encode_connected_bytes(&ConnectedPacket::NewIncomingConnection {
+        server_address: test_peer(),
+        system_addresses: default_system_addresses(),
+        ping_time: 1,
+        pong_time: 2,
+    });
+    session
+        .receive_datagram(
+            wrap_single_frame(0, 0, 0, 0, Reliability::ReliableOrdered, req),
+            1,
+        )
+        .unwrap();
+    session
+        .receive_datagram(
+            wrap_single_frame(1, 1, 1, 0, Reliability::ReliableOrdered, nic),
+            2,
+        )
+        .unwrap();
+
+    let e_ch0_late = session
+        .receive_datagram(
+            wrap_single_frame(
+                2,
+                2,
+                3,
+                0,
+                Reliability::ReliableOrdered,
+                Bytes::from_static(b"\xfeB"),
+            ),
+            10,
+        )
+        .unwrap();
+    assert!(e_ch0_late.is_empty());
+
+    let e_ch1 = session
+        .receive_datagram(
+            wrap_single_frame(
+                3,
+                3,
+                0,
+                1,
+                Reliability::ReliableOrdered,
+                Bytes::from_static(b"\xfeCH1"),
+            ),
+            11,
+        )
+        .unwrap();
+    assert_eq!(
+        e_ch1,
+        vec![SessionEvent::Payload(Bytes::from_static(b"\xfeCH1"))]
+    );
+
+    let e_ch0_fill = session
+        .receive_datagram(
+            wrap_single_frame(
+                4,
+                4,
+                2,
+                0,
+                Reliability::ReliableOrdered,
+                Bytes::from_static(b"\xfeA"),
+            ),
+            12,
+        )
+        .unwrap();
+    assert_eq!(
+        e_ch0_fill,
+        vec![
+            SessionEvent::Payload(Bytes::from_static(b"\xfeA")),
+            SessionEvent::Payload(Bytes::from_static(b"\xfeB")),
+        ]
+    );
+
+    let s_new = session
+        .receive_datagram(
+            wrap_single_frame(
+                5,
+                5,
+                5,
+                2,
+                Reliability::ReliableSequenced,
+                Bytes::from_static(b"\xfeNEW"),
+            ),
+            13,
+        )
+        .unwrap();
+    assert_eq!(
+        s_new,
+        vec![SessionEvent::Payload(Bytes::from_static(b"\xfeNEW"))]
+    );
+    let s_old = session
+        .receive_datagram(
+            wrap_single_frame(
+                6,
+                6,
+                2,
+                2,
+                Reliability::ReliableSequenced,
+                Bytes::from_static(b"\xfeOLD"),
+            ),
+            14,
+        )
+        .unwrap();
+    assert!(s_old.is_empty());
+}
+
+#[test]
+fn split_reassembly_handles_out_of_order_duplicates_and_expiry() {
+    let mut reassembler = Reassembler::new();
+    let original = Bytes::from(vec![0x33; 2_500]);
+    let parts = split_payload(original.clone(), 1000).unwrap();
+    assert_eq!(parts.len(), 3);
+
+    assert_eq!(
+        reassembler
+            .push(
+                SplitHeader {
+                    count: 3,
+                    id: 7,
+                    index: 2,
+                },
+                parts[2].clone(),
+                100,
+            )
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        reassembler
+            .push(
+                SplitHeader {
+                    count: 3,
+                    id: 7,
+                    index: 2,
+                },
+                parts[2].clone(),
+                101,
+            )
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        reassembler.push(
+            SplitHeader {
+                count: 3,
+                id: 7,
+                index: 1,
+            },
+            parts[1].clone(),
+            102,
+        ),
+        Ok(None)
+    );
+    assert_eq!(
+        reassembler.push(
+            SplitHeader {
+                count: 3,
+                id: 7,
+                index: 0,
+            },
+            parts[0].clone(),
+            103,
+        ),
+        Ok(Some(original))
+    );
+    assert_eq!(reassembler.active_splits(), 0);
+    assert_eq!(reassembler.inflight_bytes(), 0);
+
+    reassembler
+        .push(
+            SplitHeader {
+                count: 2,
+                id: 9,
+                index: 0,
+            },
+            Bytes::from_static(b"abc"),
+            200,
+        )
+        .unwrap();
+    assert_eq!(
+        reassembler.push(
+            SplitHeader {
+                count: 3,
+                id: 9,
+                index: 1,
+            },
+            Bytes::from_static(b"def"),
+            201,
+        ),
+        Err(RakNetError::SplitCountMismatch {
+            expected: 2,
+            got: 3,
+        })
+    );
+
+    reassembler.prune_expired(200 + SPLIT_TIMEOUT_MS);
+    assert_eq!(reassembler.active_splits(), 0);
+    assert_eq!(reassembler.inflight_bytes(), 0);
+
+    for id in 0..MAX_CONCURRENT_SPLITS as u16 {
+        reassembler
+            .push(
+                SplitHeader {
+                    count: 2,
+                    id,
+                    index: 0,
+                },
+                Bytes::from_static(b"x"),
+                500,
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        reassembler.push(
+            SplitHeader {
+                count: 2,
+                id: 99,
+                index: 0,
+            },
+            Bytes::from_static(b"x"),
+            500,
+        ),
+        Err(RakNetError::WindowLimitExceeded {
+            max: MAX_CONCURRENT_SPLITS,
+        })
+    );
+
+    let mut byte_capped = Reassembler::new();
+    let big = Bytes::from(vec![1_u8; MAX_REASSEMBLED_BYTES / 4]);
+    for id in 0..4_u16 {
+        byte_capped
+            .push(
+                SplitHeader {
+                    count: 2,
+                    id,
+                    index: 0,
+                },
+                big.clone(),
+                0,
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        byte_capped.push(
+            SplitHeader {
+                count: 2,
+                id: 5,
+                index: 0,
+            },
+            Bytes::from_static(b"overflow"),
+            0,
+        ),
+        Err(RakNetError::SplitBufferLimitExceeded {
+            max: MAX_REASSEMBLED_BYTES,
+        })
+    );
+}
+
+#[test]
+fn ack_nack_retransmission_cwnd_and_idle_timeout() {
+    let mut session = Session::new(test_peer(), 1400, 1_000);
+    assert_eq!(session.cwnd(), INITIAL_CWND);
+
+    session
+        .send(
+            Bytes::from_static(b"\xfeONE"),
+            Reliability::ReliableOrdered,
+            0,
+        )
+        .unwrap();
+    session
+        .send(
+            Bytes::from_static(b"\xfeTWO"),
+            Reliability::ReliableOrdered,
+            0,
+        )
+        .unwrap();
+
+    let (out1, _) = session.tick(1_000);
+    assert_eq!(out1.len(), 1);
+    assert_eq!(session.inflight_datagrams(), 1);
+    let d1 = decode_datagram(out1[0].clone()).unwrap();
+    assert_eq!(d1.frames.len(), 2);
+
+    let mut ack_buf = BytesMut::new();
+    encode_ack(
+        AckKind::Ack,
+        &[d1.sequence],
+        1400,
+        &mut Writer::new(&mut ack_buf),
+    );
+    session.receive_datagram(ack_buf.freeze(), 1_080).unwrap();
+    assert_eq!(session.inflight_datagrams(), 0);
+    assert_eq!(session.rtt_ms(), 80);
+    let grown = session.cwnd();
+    assert_eq!(grown, INITIAL_CWND + 1);
+
+    session
+        .send(
+            Bytes::from_static(b"\xfeLOSS"),
+            Reliability::ReliableOrdered,
+            0,
+        )
+        .unwrap();
+    let (out2, _) = session.tick(1_100);
+    let d2 = decode_datagram(out2[0].clone()).unwrap();
+    let mut nack_buf = BytesMut::new();
+    encode_ack(
+        AckKind::Nack,
+        &[d2.sequence],
+        1400,
+        &mut Writer::new(&mut nack_buf),
+    );
+    session.receive_datagram(nack_buf.freeze(), 1_110).unwrap();
+    assert_eq!(session.cwnd(), grown / 2);
+
+    let (resends, _) = session.tick(1_110);
+    assert_eq!(resends.len(), 1);
+    let r1 = decode_datagram(resends[0].clone()).unwrap();
+    assert_eq!(r1.sequence, d2.sequence.next());
+    assert_eq!(r1.frames, d2.frames);
+
+    let (rto_resends, _) = session.tick(1_110 + MAX_RTO_MS.max(MIN_RTO_MS));
+    assert_eq!(rto_resends.len(), 1);
+    let r2 = decode_datagram(rto_resends[0].clone()).unwrap();
+    assert_eq!(r2.sequence, d2.sequence.wrapping_add(2));
+    assert_eq!(r2.frames, d2.frames);
+    assert_eq!(session.cwnd(), MIN_CWND);
+
+    let mut flagged_ack = BytesMut::new();
+    encode_ack(
+        AckKind::Ack,
+        &[r2.sequence],
+        1400,
+        &mut Writer::new(&mut flagged_ack),
+    );
+    flagged_ack[0] = 0xc4;
+    session
+        .receive_datagram(flagged_ack.freeze(), 1_200)
+        .unwrap();
+    assert_eq!(session.inflight_datagrams(), 0);
+
+    session
+        .receive_datagram(
+            wrap_single_frame(
+                1,
+                0,
+                0,
+                0,
+                Reliability::ReliableOrdered,
+                Bytes::from_static(b"\xfegap"),
+            ),
+            2_000,
+        )
+        .unwrap();
+    let (early_tick, _) = session.tick(2_000 + NACK_DELAY_MS - 1);
+    assert_eq!(decode_ack(&early_tick[0]).unwrap().kind, AckKind::Ack);
+    assert!(
+        early_tick
+            .iter()
+            .all(|p| decode_ack(p).map(|a| a.kind) != Ok(AckKind::Nack))
+    );
+
+    let (late_tick, _) = session.tick(2_000 + NACK_DELAY_MS);
+    let nack = decode_ack(&late_tick[0]).unwrap();
+    assert_eq!(nack.kind, AckKind::Nack);
+    assert_eq!(nack.sequences, vec![Seq24::new(0)]);
+
+    session
+        .receive_datagram(
+            wrap_single_frame(
+                3,
+                1,
+                1,
+                0,
+                Reliability::ReliableOrdered,
+                Bytes::from_static(b"\xfelater"),
+            ),
+            2_100,
+        )
+        .unwrap();
+    let (after_advance, _) = session.tick(2_100 + NACK_DELAY_MS);
+    let nack2 = decode_ack(&after_advance[1]).unwrap();
+    assert_eq!(nack2.kind, AckKind::Nack);
+    assert_eq!(nack2.sequences, vec![Seq24::new(2)]);
+
+    let (_, events) = session.tick(2_100 + IDLE_TIMEOUT_MS);
+    assert_eq!(events, vec![SessionEvent::Disconnected]);
+    assert_eq!(session.state(), SessionState::Disconnected);
+}
+
+#[test]
+fn rejects_corrupt_packet_without_extending_idle_and_bounds_outbound_queue() {
+    let mut session = Session::new(test_peer(), 1400, 0);
+    assert_eq!(
+        session.receive_datagram(Bytes::from_static(&[0x01, 0x02]), 5_000),
+        Err(RakNetError::InvalidDatagramFlags(0x01))
+    );
+
+    let (_, events) = session.tick(IDLE_TIMEOUT_MS);
+    assert_eq!(events, vec![SessionEvent::Disconnected]);
+    assert_eq!(
+        session.receive_datagram(
+            wrap_single_frame(
+                0,
+                0,
+                0,
+                0,
+                Reliability::ReliableOrdered,
+                Bytes::from_static(b"\xfeignored"),
+            ),
+            IDLE_TIMEOUT_MS + 10,
+        ),
+        Ok(Vec::new())
+    );
+
+    let mut full = Session::new(test_peer(), 1400, 0);
+    for _ in 0..MAX_OUTBOUND_FRAMES {
+        full.send(
+            Bytes::from_static(b"\xfepkt"),
+            Reliability::ReliableOrdered,
+            0,
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        full.send(
+            Bytes::from_static(b"\xfeoverflow"),
+            Reliability::ReliableOrdered,
+            0,
+        ),
+        Err(RakNetError::WindowLimitExceeded {
+            max: MAX_OUTBOUND_FRAMES,
+        })
+    );
+}

@@ -39,4 +39,12 @@ pub enum RakNetError {
     TooManyFrames { max: usize },
     #[error("unknown raknet connected packet id 0x{0:02x}")]
     UnknownConnectedPacket(u8),
+    #[error("split reassembly buffer limit exceeded (max {max})")]
+    SplitBufferLimitExceeded { max: usize },
+    #[error("split count mismatch: expected {expected}, got {got}")]
+    SplitCountMismatch { expected: u32, got: u32 },
+    #[error("reliability window limit exceeded (max {max})")]
+    WindowLimitExceeded { max: usize },
+    #[error("raknet session is disconnected")]
+    SessionDisconnected,
 }

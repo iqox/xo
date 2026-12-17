@@ -21,6 +21,15 @@ Once the offline handshake completes, traffic moves inside numbered datagrams:
 - **Datagrams, frames, and splitting (`Datagram`, `Frame`, `Reliability`, `split_payload`):** bundles one or more frames inside a single UDP datagram, validates exact bit lengths (positive multiples of `8`), enforces `order_channel < 32` and `<= 512` split fragments (`MAX_SPLIT_PARTS`), and slices payloads zero-copy with `bytes::Bytes`.
 - **Connected session packets (`ConnectedPacket`):** decodes and encodes `ConnectedPing`, `ConnectedPong`, `ConnectionRequest`, `ConnectionRequestAccepted`, `NewIncomingConnection` (handling both 10- and 20-address variants), and `DisconnectNotification`.
 
+## Reliable Session Engine (`Session` and `Reassembler`)
+
+On top of the frame codecs, `Session` implements a deterministic RakNet state machine driven by caller-supplied timestamps (`now_ms`):
+
+- **Session lifecycle (`SessionState`):** validates the full connected handshake (`Connecting -> Connected -> Disconnected`), dropping application payloads received before `NewIncomingConnection`.
+- **Independent ordered and sequenced channels:** maintains all 32 `OrderChannel` queues (`Seq24` modular ordering up to `512` queued items per channel, plus sequenced stale-packet dropping).
+- **Split reassembly (`Reassembler`):** reassembles fragmented frames across up to `16` concurrent splits (`512` parts max, `4 MiB` total in-flight limit) and expires incomplete splits after `10` seconds (`SPLIT_TIMEOUT_MS`).
+- **Loss recovery and congestion control:** bundles multiple small frames into single MTU-sized datagrams, emits delayed `NACK`s (`15 ms` threshold), adapts retransmission timeouts (`RTO`) with an O(1) EWMA RTT estimator, and throttles in-flight datagrams via an AIMD sliding congestion window (`16..=512`).
+
 ## Example
 
 ```rust

@@ -1,0 +1,811 @@
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::net::SocketAddr;
+
+use bytes::{Bytes, BytesMut};
+use xo_binary::Writer;
+
+use crate::ack::{AckKind, decode_ack, encode_ack};
+use crate::connected::{
+    ConnectedPacket, decode_connected, default_system_addresses, encode_connected,
+};
+use crate::error::RakNetError;
+use crate::frame::{
+    DATAGRAM_DEFAULT_FLAGS, DATAGRAM_HEADER_LEN, DATAGRAM_VALID_FLAG, Datagram, Frame,
+    MAX_FRAMES_PER_DATAGRAM, MAX_ORDER_CHANNELS, Reliability, SplitHeader, decode_datagram,
+    encode_datagram, split_payload,
+};
+use crate::offline::{UDP_HEADER_OVERHEAD, clamp_mtu};
+use crate::reassembly::Reassembler;
+use crate::seq::Seq24;
+
+pub const MAX_DATAGRAM_WINDOW: usize = 2_048;
+pub const MAX_RELIABLE_WINDOW: usize = 2_048;
+pub const MAX_ORDER_WINDOW: usize = 512;
+pub const MAX_RESEND_QUEUE: usize = 2_048;
+pub const MAX_OUTBOUND_FRAMES: usize = 4_096;
+pub const MIN_CWND: usize = 16;
+pub const INITIAL_CWND: usize = 32;
+pub const MAX_CWND: usize = 512;
+pub const MIN_RTO_MS: u64 = 100;
+pub const MAX_RTO_MS: u64 = 2_000;
+pub const NACK_DELAY_MS: u64 = 15;
+pub const IDLE_TIMEOUT_MS: u64 = 10_000;
+
+const SLOW_START_THRESHOLD: usize = 128;
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum SessionState {
+    Connecting,
+    Connected,
+    Disconnected,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub enum SessionEvent {
+    Connected,
+    Payload(Bytes),
+    Disconnected,
+}
+
+struct RttEstimator {
+    srtt_ms: u64,
+    rttvar_ms: u64,
+    initialized: bool,
+}
+
+impl RttEstimator {
+    const fn new() -> Self {
+        Self {
+            srtt_ms: 50,
+            rttvar_ms: 25,
+            initialized: false,
+        }
+    }
+
+    fn sample(&mut self, rtt_ms: u64) {
+        let measured = rtt_ms.max(1);
+        if !self.initialized {
+            self.srtt_ms = measured;
+            self.rttvar_ms = (measured / 2).max(10);
+            self.initialized = true;
+            return;
+        }
+        let delta = self.srtt_ms.abs_diff(measured);
+        self.rttvar_ms = (3 * self.rttvar_ms + delta) / 4;
+        self.srtt_ms = (7 * self.srtt_ms + measured) / 8;
+    }
+
+    const fn rto_ms(&self) -> u64 {
+        let raw = self.srtt_ms + 4 * self.rttvar_ms;
+        if raw < MIN_RTO_MS {
+            MIN_RTO_MS
+        } else if raw > MAX_RTO_MS {
+            MAX_RTO_MS
+        } else {
+            raw
+        }
+    }
+}
+
+struct CongestionWindow {
+    cwnd: usize,
+    ack_progress: usize,
+}
+
+impl CongestionWindow {
+    const fn new() -> Self {
+        Self {
+            cwnd: INITIAL_CWND,
+            ack_progress: 0,
+        }
+    }
+
+    const fn limit(&self) -> usize {
+        self.cwnd
+    }
+
+    fn on_ack(&mut self) {
+        if self.cwnd >= MAX_CWND {
+            return;
+        }
+        if self.cwnd < SLOW_START_THRESHOLD {
+            self.cwnd = (self.cwnd + 1).min(MAX_CWND);
+        } else {
+            self.ack_progress += 1;
+            if self.ack_progress >= self.cwnd {
+                self.ack_progress = 0;
+                self.cwnd = (self.cwnd + 1).min(MAX_CWND);
+            }
+        }
+    }
+
+    fn on_loss(&mut self) {
+        self.cwnd = (self.cwnd / 2).max(MIN_CWND);
+        self.ack_progress = 0;
+    }
+}
+
+struct DatagramWindow {
+    lowest: Seq24,
+    highest: Seq24,
+    received: BTreeMap<u32, Option<u64>>,
+}
+
+impl DatagramWindow {
+    const fn new() -> Self {
+        Self {
+            lowest: Seq24::new(0),
+            highest: Seq24::new(0),
+            received: BTreeMap::new(),
+        }
+    }
+
+    fn record(&mut self, seq: Seq24, now_ms: u64) -> Result<bool, RakNetError> {
+        let diff = seq.wrapping_sub(self.lowest);
+        if diff < 0 {
+            return Ok(false);
+        }
+        if diff as usize >= MAX_DATAGRAM_WINDOW {
+            return Err(RakNetError::WindowLimitExceeded {
+                max: MAX_DATAGRAM_WINDOW,
+            });
+        }
+        if self.received.contains_key(&seq.raw()) {
+            return Ok(false);
+        }
+        self.received.insert(seq.raw(), Some(now_ms));
+        if !seq.is_before(self.highest) {
+            self.highest = seq.next();
+        }
+        self.advance();
+        Ok(true)
+    }
+
+    fn advance(&mut self) {
+        while self.lowest != self.highest {
+            let key = self.lowest.raw();
+            if self.received.remove(&key).is_none() {
+                break;
+            }
+            self.lowest = self.lowest.next();
+        }
+    }
+
+    fn collect_missing(&mut self, now_ms: u64, out: &mut Vec<Seq24>) {
+        out.clear();
+        let span = self.highest.wrapping_sub(self.lowest);
+        if span <= 1 {
+            return;
+        }
+        let mut ready = false;
+        for offset in (0..span as u32).rev() {
+            let seq = self.lowest.wrapping_add(offset);
+            let key = seq.raw();
+            match self.received.get(&key) {
+                Some(Some(recv_ms)) => {
+                    if now_ms.saturating_sub(*recv_ms) >= NACK_DELAY_MS {
+                        ready = true;
+                    }
+                }
+                Some(None) => {}
+                None => {
+                    if ready {
+                        out.push(seq);
+                        self.received.insert(key, None);
+                    }
+                }
+            }
+        }
+        out.reverse();
+        self.advance();
+    }
+}
+
+struct ReliableWindow {
+    lowest: Seq24,
+    seen: BTreeSet<u32>,
+}
+
+impl ReliableWindow {
+    const fn new() -> Self {
+        Self {
+            lowest: Seq24::new(0),
+            seen: BTreeSet::new(),
+        }
+    }
+
+    fn accept(&mut self, index: Seq24) -> Result<bool, RakNetError> {
+        let diff = index.wrapping_sub(self.lowest);
+        if diff < 0 {
+            return Ok(false);
+        }
+        if diff as usize >= MAX_RELIABLE_WINDOW {
+            return Err(RakNetError::WindowLimitExceeded {
+                max: MAX_RELIABLE_WINDOW,
+            });
+        }
+        if !self.seen.insert(index.raw()) {
+            return Ok(false);
+        }
+        while self.seen.remove(&self.lowest.raw()) {
+            self.lowest = self.lowest.next();
+        }
+        Ok(true)
+    }
+}
+
+struct OrderChannel {
+    next_order: Seq24,
+    highest_seq: Seq24,
+    has_seq: bool,
+    pending: BTreeMap<u32, Bytes>,
+}
+
+impl OrderChannel {
+    const fn new() -> Self {
+        Self {
+            next_order: Seq24::new(0),
+            highest_seq: Seq24::new(0),
+            has_seq: false,
+            pending: BTreeMap::new(),
+        }
+    }
+
+    fn push_ordered(
+        &mut self,
+        order_index: Seq24,
+        payload: Bytes,
+        out: &mut Vec<Bytes>,
+    ) -> Result<(), RakNetError> {
+        let diff = order_index.wrapping_sub(self.next_order);
+        if diff < 0 {
+            return Ok(());
+        }
+        if diff as usize >= MAX_ORDER_WINDOW {
+            return Err(RakNetError::WindowLimitExceeded {
+                max: MAX_ORDER_WINDOW,
+            });
+        }
+        if diff == 0 {
+            out.push(payload);
+            self.next_order = self.next_order.next();
+            while let Some(queued) = self.pending.remove(&self.next_order.raw()) {
+                out.push(queued);
+                self.next_order = self.next_order.next();
+            }
+            return Ok(());
+        }
+        self.pending.insert(order_index.raw(), payload);
+        Ok(())
+    }
+
+    fn push_sequenced(&mut self, seq_index: Seq24, payload: Bytes, out: &mut Vec<Bytes>) {
+        if !self.has_seq || seq_index.is_after(self.highest_seq) {
+            self.highest_seq = seq_index;
+            self.has_seq = true;
+            out.push(payload);
+        }
+    }
+}
+
+struct SentDatagram {
+    wire: Bytes,
+    sent_at_ms: u64,
+    next_resend_ms: u64,
+    retries: u8,
+}
+
+pub struct Session {
+    peer: SocketAddr,
+    mtu: u16,
+    state: SessionState,
+    last_recv_ms: u64,
+    send_datagram_seq: Seq24,
+    send_reliable_idx: Seq24,
+    send_order_indices: [Seq24; MAX_ORDER_CHANNELS as usize],
+    send_seq_indices: [Seq24; MAX_ORDER_CHANNELS as usize],
+    next_split_id: u16,
+    datagram_window: DatagramWindow,
+    reliable_window: ReliableWindow,
+    order_channels: [OrderChannel; MAX_ORDER_CHANNELS as usize],
+    reassembler: Reassembler,
+    rtt: RttEstimator,
+    cwnd: CongestionWindow,
+    pending_acks: Vec<Seq24>,
+    pending_resends: VecDeque<SentDatagram>,
+    resend_queue: BTreeMap<u32, SentDatagram>,
+    outbound_frames: VecDeque<Frame>,
+}
+
+impl Session {
+    #[must_use]
+    pub fn new(peer: SocketAddr, mtu: u16, now_ms: u64) -> Self {
+        Self {
+            peer,
+            mtu: clamp_mtu(mtu),
+            state: SessionState::Connecting,
+            last_recv_ms: now_ms,
+            send_datagram_seq: Seq24::new(0),
+            send_reliable_idx: Seq24::new(0),
+            send_order_indices: [Seq24::new(0); MAX_ORDER_CHANNELS as usize],
+            send_seq_indices: [Seq24::new(0); MAX_ORDER_CHANNELS as usize],
+            next_split_id: 0,
+            datagram_window: DatagramWindow::new(),
+            reliable_window: ReliableWindow::new(),
+            order_channels: std::array::from_fn(|_| OrderChannel::new()),
+            reassembler: Reassembler::new(),
+            rtt: RttEstimator::new(),
+            cwnd: CongestionWindow::new(),
+            pending_acks: Vec::new(),
+            pending_resends: VecDeque::new(),
+            resend_queue: BTreeMap::new(),
+            outbound_frames: VecDeque::new(),
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn peer(&self) -> SocketAddr {
+        self.peer
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn mtu(&self) -> u16 {
+        self.mtu
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn state(&self) -> SessionState {
+        self.state
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn cwnd(&self) -> usize {
+        self.cwnd.limit()
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn rtt_ms(&self) -> u64 {
+        self.rtt.srtt_ms
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn inflight_datagrams(&self) -> usize {
+        self.resend_queue.len()
+    }
+
+    pub fn send(
+        &mut self,
+        payload: Bytes,
+        reliability: Reliability,
+        order_channel: u8,
+    ) -> Result<(), RakNetError> {
+        if self.state == SessionState::Disconnected {
+            return Err(RakNetError::SessionDisconnected);
+        }
+        self.queue_payload(payload, reliability, order_channel)
+    }
+
+    pub fn disconnect(&mut self) {
+        if self.state == SessionState::Disconnected {
+            return;
+        }
+        let mut buf = BytesMut::with_capacity(1);
+        encode_connected(
+            &ConnectedPacket::DisconnectNotification,
+            &mut Writer::new(&mut buf),
+        );
+        let _ = self.queue_payload(buf.freeze(), Reliability::Unreliable, 0);
+        self.state = SessionState::Disconnected;
+    }
+
+    pub fn receive_datagram(
+        &mut self,
+        raw: Bytes,
+        now_ms: u64,
+    ) -> Result<Vec<SessionEvent>, RakNetError> {
+        if self.state == SessionState::Disconnected {
+            return Ok(Vec::new());
+        }
+        let Some(&flags) = raw.first() else {
+            return Err(RakNetError::Decode(xo_binary::DecodeError::UnexpectedEof));
+        };
+        if (flags & DATAGRAM_VALID_FLAG) == 0 {
+            return Err(RakNetError::InvalidDatagramFlags(flags));
+        }
+
+        if (flags & 0x60) != 0 {
+            let ack = decode_ack(&raw)?;
+            self.last_recv_ms = now_ms;
+            self.handle_ack(ack, now_ms);
+            return Ok(Vec::new());
+        }
+
+        let datagram = decode_datagram(raw)?;
+        self.last_recv_ms = now_ms;
+        self.pending_acks.push(datagram.sequence);
+        if !self.datagram_window.record(datagram.sequence, now_ms)? {
+            return Ok(Vec::new());
+        }
+
+        let mut delivered = Vec::new();
+        for frame in datagram.frames {
+            if let Some(reliable_idx) = frame.reliable_index
+                && !self.reliable_window.accept(reliable_idx)?
+            {
+                continue;
+            }
+
+            let assembled = match frame.split {
+                Some(split) => match self.reassembler.push(split, frame.payload, now_ms)? {
+                    Some(full) => full,
+                    None => continue,
+                },
+                None => frame.payload,
+            };
+
+            if frame.reliability.is_sequenced() {
+                let Some(seq_idx) = frame.sequence_index else {
+                    continue;
+                };
+                self.order_channels[frame.order_channel as usize].push_sequenced(
+                    seq_idx,
+                    assembled,
+                    &mut delivered,
+                );
+            } else if frame.reliability.has_order() {
+                let Some(order_idx) = frame.order_index else {
+                    continue;
+                };
+                self.order_channels[frame.order_channel as usize].push_ordered(
+                    order_idx,
+                    assembled,
+                    &mut delivered,
+                )?;
+            } else {
+                delivered.push(assembled);
+            }
+        }
+
+        let mut events = Vec::new();
+        for payload in delivered {
+            self.handle_delivered_payload(payload, now_ms, &mut events)?;
+        }
+        Ok(events)
+    }
+
+    pub fn tick(&mut self, now_ms: u64) -> (Vec<Bytes>, Vec<SessionEvent>) {
+        self.reassembler.prune_expired(now_ms);
+        let mut outgoing = Vec::new();
+        let mut events = Vec::new();
+
+        if self.state != SessionState::Disconnected
+            && now_ms.saturating_sub(self.last_recv_ms) >= IDLE_TIMEOUT_MS
+        {
+            self.state = SessionState::Disconnected;
+            events.push(SessionEvent::Disconnected);
+        }
+
+        self.flush_ack_queue(&mut outgoing);
+        self.flush_nack_queue(now_ms, &mut outgoing);
+        self.flush_resends(now_ms, &mut outgoing);
+        self.flush_outbound_frames(now_ms, &mut outgoing);
+
+        (outgoing, events)
+    }
+
+    fn queue_payload(
+        &mut self,
+        payload: Bytes,
+        reliability: Reliability,
+        order_channel: u8,
+    ) -> Result<(), RakNetError> {
+        if payload.is_empty() {
+            return Err(RakNetError::InvalidFrameBitLength(0));
+        }
+        if order_channel >= MAX_ORDER_CHANNELS {
+            return Err(RakNetError::InvalidOrderChannel(order_channel));
+        }
+
+        let parts = split_payload(payload, self.mtu)?;
+        let split_count = parts.len();
+        if self.outbound_frames.len().saturating_add(split_count) > MAX_OUTBOUND_FRAMES {
+            return Err(RakNetError::WindowLimitExceeded {
+                max: MAX_OUTBOUND_FRAMES,
+            });
+        }
+        let effective_rel = if split_count > 1 && !reliability.is_reliable() {
+            Reliability::ReliableOrdered
+        } else {
+            reliability
+        };
+
+        let ch = order_channel as usize;
+        let sequence_index = if effective_rel.is_sequenced() {
+            let seq = self.send_seq_indices[ch];
+            self.send_seq_indices[ch] = seq.next();
+            Some(seq)
+        } else {
+            None
+        };
+        let order_index = if effective_rel.has_order() {
+            let ord = self.send_order_indices[ch];
+            self.send_order_indices[ch] = ord.next();
+            Some(ord)
+        } else {
+            None
+        };
+
+        let split_id = if split_count > 1 {
+            let id = self.next_split_id;
+            self.next_split_id = self.next_split_id.wrapping_add(1);
+            Some(id)
+        } else {
+            None
+        };
+
+        for (index, part) in parts.into_iter().enumerate() {
+            let reliable_index = if effective_rel.is_reliable() {
+                let rel = self.send_reliable_idx;
+                self.send_reliable_idx = rel.next();
+                Some(rel)
+            } else {
+                None
+            };
+            let split = split_id.map(|id| SplitHeader {
+                count: split_count as u32,
+                id,
+                index: index as u32,
+            });
+            self.outbound_frames.push_back(Frame {
+                reliability: effective_rel,
+                reliable_index,
+                sequence_index,
+                order_index,
+                order_channel,
+                split,
+                payload: part,
+            });
+        }
+        Ok(())
+    }
+
+    fn handle_ack(&mut self, ack: crate::ack::AckPacket, now_ms: u64) {
+        match ack.kind {
+            AckKind::Ack => {
+                for seq in ack.sequences {
+                    if let Some(record) = self.resend_queue.remove(&seq.raw()) {
+                        if record.retries == 0 {
+                            self.rtt.sample(now_ms.saturating_sub(record.sent_at_ms));
+                        }
+                        self.cwnd.on_ack();
+                    }
+                }
+            }
+            AckKind::Nack => {
+                let mut lost = false;
+                for seq in ack.sequences {
+                    if let Some(record) = self.resend_queue.remove(&seq.raw()) {
+                        lost = true;
+                        self.pending_resends.push_back(record);
+                    }
+                }
+                if lost {
+                    self.cwnd.on_loss();
+                }
+            }
+        }
+    }
+
+    fn handle_delivered_payload(
+        &mut self,
+        payload: Bytes,
+        now_ms: u64,
+        events: &mut Vec<SessionEvent>,
+    ) -> Result<(), RakNetError> {
+        let Some(&packet_id) = payload.first() else {
+            return Ok(());
+        };
+        if matches!(packet_id, 0x00 | 0x03 | 0x09 | 0x10 | 0x13 | 0x15) {
+            match decode_connected(&payload)? {
+                ConnectedPacket::ConnectedPing { ping_time } => {
+                    let pong = ConnectedPacket::ConnectedPong {
+                        ping_time,
+                        pong_time: now_ms as i64,
+                    };
+                    let mut buf = BytesMut::with_capacity(17);
+                    encode_connected(&pong, &mut Writer::new(&mut buf));
+                    self.queue_payload(buf.freeze(), Reliability::Unreliable, 0)?;
+                }
+                ConnectedPacket::ConnectionRequest { request_time, .. } => {
+                    if self.state == SessionState::Connecting {
+                        let accepted = ConnectedPacket::ConnectionRequestAccepted {
+                            client_address: self.peer,
+                            system_index: 0,
+                            system_addresses: default_system_addresses(),
+                            ping_time: request_time,
+                            pong_time: now_ms as i64,
+                        };
+                        let mut buf = BytesMut::with_capacity(180);
+                        encode_connected(&accepted, &mut Writer::new(&mut buf));
+                        self.queue_payload(buf.freeze(), Reliability::ReliableOrdered, 0)?;
+                    }
+                }
+                ConnectedPacket::NewIncomingConnection { .. } => {
+                    if self.state == SessionState::Connecting {
+                        self.state = SessionState::Connected;
+                        events.push(SessionEvent::Connected);
+                    }
+                }
+                ConnectedPacket::DisconnectNotification => {
+                    if self.state != SessionState::Disconnected {
+                        self.state = SessionState::Disconnected;
+                        events.push(SessionEvent::Disconnected);
+                    }
+                }
+                ConnectedPacket::ConnectedPong { .. }
+                | ConnectedPacket::ConnectionRequestAccepted { .. } => {}
+            }
+            return Ok(());
+        }
+
+        if self.state == SessionState::Connected {
+            events.push(SessionEvent::Payload(payload));
+        }
+        Ok(())
+    }
+
+    fn flush_ack_queue(&mut self, outgoing: &mut Vec<Bytes>) {
+        if self.pending_acks.is_empty() {
+            return;
+        }
+        let mut sorted = std::mem::take(&mut self.pending_acks);
+        sorted.sort_unstable_by_key(|s| s.raw());
+        sorted.dedup();
+        let mut offset = 0;
+        let mut buf = BytesMut::new();
+        while offset < sorted.len() {
+            buf.clear();
+            let count = encode_ack(
+                AckKind::Ack,
+                &sorted[offset..],
+                self.mtu,
+                &mut Writer::new(&mut buf),
+            );
+            if count == 0 {
+                break;
+            }
+            outgoing.push(buf.split().freeze());
+            offset += count;
+        }
+    }
+
+    fn flush_nack_queue(&mut self, now_ms: u64, outgoing: &mut Vec<Bytes>) {
+        let mut missing = Vec::new();
+        self.datagram_window.collect_missing(now_ms, &mut missing);
+        if missing.is_empty() {
+            return;
+        }
+        let mut offset = 0;
+        let mut buf = BytesMut::new();
+        while offset < missing.len() {
+            buf.clear();
+            let count = encode_ack(
+                AckKind::Nack,
+                &missing[offset..],
+                self.mtu,
+                &mut Writer::new(&mut buf),
+            );
+            if count == 0 {
+                break;
+            }
+            outgoing.push(buf.split().freeze());
+            offset += count;
+        }
+    }
+
+    fn flush_resends(&mut self, now_ms: u64, outgoing: &mut Vec<Bytes>) {
+        let mut timed_out = Vec::new();
+        for (&seq, record) in &self.resend_queue {
+            if now_ms >= record.next_resend_ms {
+                timed_out.push(seq);
+            }
+        }
+        if !timed_out.is_empty() {
+            self.cwnd.on_loss();
+            for seq in timed_out {
+                if let Some(record) = self.resend_queue.remove(&seq) {
+                    self.pending_resends.push_back(record);
+                }
+            }
+        }
+
+        let base_rto = self.rtt.rto_ms();
+        while let Some(mut record) = self.pending_resends.pop_front() {
+            let new_seq = self.send_datagram_seq;
+            self.send_datagram_seq = new_seq.next();
+            let new_wire = resequence_datagram(&record.wire, new_seq);
+            record.retries = record.retries.saturating_add(1);
+            let shift = u32::from(record.retries.min(4));
+            let delay = base_rto.saturating_mul(1_u64 << shift).min(MAX_RTO_MS);
+            record.next_resend_ms = now_ms.saturating_add(delay);
+            record.wire = new_wire.clone();
+            self.resend_queue.insert(new_seq.raw(), record);
+            outgoing.push(new_wire);
+        }
+    }
+
+    fn flush_outbound_frames(&mut self, now_ms: u64, outgoing: &mut Vec<Bytes>) {
+        let max_datagram_bytes = usize::from(self.mtu.saturating_sub(UDP_HEADER_OVERHEAD));
+        let max_inflight = self.cwnd.limit().min(MAX_RESEND_QUEUE);
+        let rto = self.rtt.rto_ms();
+        let mut buf = BytesMut::with_capacity(max_datagram_bytes);
+
+        while !self.outbound_frames.is_empty() && self.resend_queue.len() < max_inflight {
+            let mut frames = Vec::new();
+            let mut current_len = DATAGRAM_HEADER_LEN;
+            let mut has_reliable = false;
+
+            while let Some(next) = self.outbound_frames.front() {
+                let frame_len = next.wire_len();
+                if !frames.is_empty()
+                    && (current_len + frame_len > max_datagram_bytes
+                        || frames.len() >= MAX_FRAMES_PER_DATAGRAM)
+                {
+                    break;
+                }
+                if let Some(frame) = self.outbound_frames.pop_front() {
+                    if frame.reliability.is_reliable() {
+                        has_reliable = true;
+                    }
+                    current_len += frame_len;
+                    frames.push(frame);
+                }
+            }
+
+            let seq = self.send_datagram_seq;
+            self.send_datagram_seq = seq.next();
+            let datagram = Datagram {
+                sequence: seq,
+                frames,
+            };
+            buf.clear();
+            if encode_datagram(&datagram, &mut Writer::new(&mut buf)).is_err() {
+                continue;
+            }
+            let wire = buf.split().freeze();
+            if has_reliable {
+                self.resend_queue.insert(
+                    seq.raw(),
+                    SentDatagram {
+                        wire: wire.clone(),
+                        sent_at_ms: now_ms,
+                        next_resend_ms: now_ms.saturating_add(rto),
+                        retries: 0,
+                    },
+                );
+            }
+            outgoing.push(wire);
+        }
+    }
+}
+
+fn resequence_datagram(old_wire: &Bytes, new_seq: Seq24) -> Bytes {
+    let raw = new_seq.raw();
+    let mut next = BytesMut::with_capacity(old_wire.len());
+    next.extend_from_slice(&[
+        DATAGRAM_DEFAULT_FLAGS,
+        raw as u8,
+        (raw >> 8) as u8,
+        (raw >> 16) as u8,
+    ]);
+    if old_wire.len() > DATAGRAM_HEADER_LEN {
+        next.extend_from_slice(&old_wire[DATAGRAM_HEADER_LEN..]);
+    }
+    next.freeze()
+}
