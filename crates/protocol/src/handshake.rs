@@ -170,17 +170,36 @@ impl HandshakePacket {
         target_subclient: u8,
         out: &mut BytesMut,
     ) -> Result<(), ProtocolError> {
+        match self {
+            Self::Login(packet) => {
+                check_encode_len(packet.connection_request.len(), MAX_LOGIN_REQUEST_BYTES)?;
+            }
+            Self::ServerToClientHandshake(packet) => {
+                check_encode_len(packet.jwt.len(), MAX_HANDSHAKE_JWT_BYTES)?;
+            }
+            Self::Disconnect(packet) if !packet.hide_disconnection_screen => {
+                check_encode_len(packet.message.len(), MAX_DISCONNECT_MESSAGE_BYTES)?;
+                check_encode_len(packet.filtered_message.len(), MAX_DISCONNECT_MESSAGE_BYTES)?;
+            }
+            _ => {}
+        }
+
+        let start_len = out.len();
         let mut writer = Writer::new(out);
         let header = PacketHeader {
             packet_id: self.packet_id(),
             sender_subclient,
             target_subclient,
         };
-        header.encode(&mut writer)?;
+        if let Err(err) = header.encode(&mut writer) {
+            out.truncate(start_len);
+            return Err(err);
+        }
 
-        match self {
+        let result: Result<(), ProtocolError> = match self {
             Self::RequestNetworkSettings(packet) => {
                 writer.write_u32_be(packet.client_protocol as u32);
+                Ok(())
             }
             Self::NetworkSettings(packet) => {
                 writer.write_u16_le(packet.compression_threshold);
@@ -189,32 +208,40 @@ impl HandshakePacket {
                 writer.write_u8(packet.client_throttle_threshold);
                 writer.write_f32_le(packet.client_throttle_scalar);
                 writer.write_u8(packet.sctp_recovery_profile.to_wire());
+                Ok(())
             }
             Self::Login(packet) => {
-                check_encode_len(packet.connection_request.len(), MAX_LOGIN_REQUEST_BYTES)?;
                 writer.write_u32_be(packet.client_protocol as u32);
-                writer.write_byte_array(&packet.connection_request)?;
+                writer
+                    .write_byte_array(&packet.connection_request)
+                    .map_err(Into::into)
             }
             Self::ServerToClientHandshake(packet) => {
-                check_encode_len(packet.jwt.len(), MAX_HANDSHAKE_JWT_BYTES)?;
-                writer.write_byte_array(&packet.jwt)?;
+                writer.write_byte_array(&packet.jwt).map_err(Into::into)
             }
-            Self::ClientToServerHandshake => {}
+            Self::ClientToServerHandshake => Ok(()),
             Self::PlayStatus(packet) => {
                 writer.write_u32_be(packet.status.to_wire() as u32);
+                Ok(())
             }
             Self::Disconnect(packet) => {
                 writer.write_var_i32(packet.reason);
                 writer.write_var_u32(u32::from(packet.hide_disconnection_screen));
-                if !packet.hide_disconnection_screen {
-                    check_encode_len(packet.message.len(), MAX_DISCONNECT_MESSAGE_BYTES)?;
-                    check_encode_len(packet.filtered_message.len(), MAX_DISCONNECT_MESSAGE_BYTES)?;
-                    writer.write_str(&packet.message)?;
-                    writer.write_str(&packet.filtered_message)?;
+                if packet.hide_disconnection_screen {
+                    Ok(())
+                } else {
+                    writer
+                        .write_str(&packet.message)
+                        .and_then(|()| writer.write_str(&packet.filtered_message))
+                        .map_err(Into::into)
                 }
             }
+        };
+
+        if result.is_err() {
+            out.truncate(start_len);
         }
-        Ok(())
+        result
     }
 
     pub fn decode(bytes: &[u8]) -> Result<(PacketHeader, Self), ProtocolError> {

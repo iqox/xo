@@ -323,3 +323,55 @@ fn rejects_malformed_batch_atomically_without_mutating_output_vec() {
     );
     assert_eq!(out, vec![Bytes::from_static(b"existing")]);
 }
+
+#[test]
+fn threshold_zero_disables_compression_and_sends_0xff_raw() {
+    let mut codec = BatchCodec::new(BatchMode::RakNet, BatchLimits::default());
+    codec.set_stage(BatchStage::PostSettings {
+        algorithm: CompressionAlgorithm::Flate,
+        threshold: 0,
+        level: 6,
+    });
+
+    let large = vec![b'X'; 2048];
+    let mut wire = BytesMut::new();
+    codec.encode(&[&large], &mut wire).unwrap();
+    assert_eq!(wire[0], RAKNET_BATCH_HEADER);
+    assert_eq!(wire[1], CompressionAlgorithm::None.wire_id());
+
+    let mut out = Vec::new();
+    codec.decode(&wire, &mut out).unwrap();
+    assert_eq!(out, vec![Bytes::from(large)]);
+}
+
+#[test]
+fn encode_leaves_output_buffer_untouched_on_error() {
+    let limits = BatchLimits {
+        max_decompressed_bytes: 32,
+        max_batch_packets: 2,
+        max_packet_bytes: 16,
+    };
+    let mut codec = BatchCodec::new(BatchMode::RakNet, limits);
+    let mut out = BytesMut::from(&b"prefix"[..]);
+
+    assert_eq!(
+        codec.encode(&[&[]], &mut out),
+        Err(ProtocolError::EmptyPacket)
+    );
+    assert_eq!(out.as_ref(), b"prefix");
+
+    assert_eq!(
+        codec.encode(&[&[1; 17]], &mut out),
+        Err(ProtocolError::PacketTooLarge {
+            length: 17,
+            limit: 16,
+        })
+    );
+    assert_eq!(out.as_ref(), b"prefix");
+
+    assert_eq!(
+        codec.encode(&[&[1; 16], &[2; 16]], &mut out),
+        Err(ProtocolError::DecompressedTooLarge { limit: 32 })
+    );
+    assert_eq!(out.as_ref(), b"prefix");
+}

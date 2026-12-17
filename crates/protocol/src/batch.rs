@@ -1,7 +1,7 @@
 use bytes::{BufMut, Bytes, BytesMut};
 use xo_binary::{Reader, Writer};
 
-use crate::compression::{CompressionAlgorithm, Compressor};
+use crate::compression::{CompressionAlgorithm, Compressor, max_compressed_payload_len};
 use crate::crypto::{ENCRYPTION_KEY_LEN, ENCRYPTION_TRAILER_LEN, PacketCipher};
 use crate::error::ProtocolError;
 
@@ -109,6 +109,7 @@ impl BatchCodec {
     }
 
     pub fn encode(&mut self, packets: &[&[u8]], out: &mut BytesMut) -> Result<(), ProtocolError> {
+        let start_len = out.len();
         if packets.len() > self.limits.max_batch_packets {
             return Err(ProtocolError::TooManyPackets {
                 limit: self.limits.max_batch_packets,
@@ -119,15 +120,20 @@ impl BatchCodec {
         let mut writer = Writer::new(&mut self.raw_buf);
         for packet in packets {
             if packet.is_empty() {
+                self.trim_buffers();
                 return Err(ProtocolError::EmptyPacket);
             }
             if packet.len() > self.limits.max_packet_bytes {
+                self.trim_buffers();
                 return Err(ProtocolError::PacketTooLarge {
                     length: packet.len(),
                     limit: self.limits.max_packet_bytes,
                 });
             }
-            writer.write_byte_array(packet)?;
+            if let Err(err) = writer.write_byte_array(packet) {
+                self.trim_buffers();
+                return Err(err.into());
+            }
         }
 
         if self.raw_buf.len() > self.limits.max_decompressed_bytes {
@@ -137,7 +143,7 @@ impl BatchCodec {
             });
         }
 
-        let body_start = out.len() + usize::from(self.mode == BatchMode::RakNet);
+        let body_start = start_len + usize::from(self.mode == BatchMode::RakNet);
 
         if self.mode == BatchMode::RakNet {
             out.put_u8(RAKNET_BATCH_HEADER);
@@ -153,7 +159,10 @@ impl BatchCodec {
                 threshold,
                 level,
             } => {
-                if algorithm == CompressionAlgorithm::None || self.raw_buf.len() < threshold {
+                if algorithm == CompressionAlgorithm::None
+                    || threshold == 0
+                    || self.raw_buf.len() < threshold
+                {
                     out.put_u8(CompressionAlgorithm::None.wire_id());
                     out.extend_from_slice(&self.raw_buf);
                     Ok(())
@@ -175,10 +184,12 @@ impl BatchCodec {
             }
         };
 
-        if result.is_ok()
-            && let Some(cipher) = &mut self.cipher
-        {
-            cipher.encrypt_suffix_in_place(out, body_start);
+        if result.is_ok() {
+            if let Some(cipher) = &mut self.cipher {
+                cipher.encrypt_suffix_in_place(out, body_start);
+            }
+        } else {
+            out.truncate(start_len);
         }
 
         self.trim_buffers();
@@ -195,11 +206,13 @@ impl BatchCodec {
             BatchMode::NetherNet => frame,
         };
 
+        let max_cipher_len = max_compressed_payload_len(self.limits.max_decompressed_bytes)
+            .saturating_add(1 + ENCRYPTION_TRAILER_LEN);
         let plain = if let Some(cipher) = &mut self.cipher {
             if payload.len() < ENCRYPTION_TRAILER_LEN {
                 return Err(ProtocolError::EncryptedPayloadTooShort);
             }
-            if payload.len() > self.limits.max_decompressed_bytes.saturating_add(64 * 1024) {
+            if payload.len() > max_cipher_len {
                 return Err(ProtocolError::DecompressedTooLarge {
                     limit: self.limits.max_decompressed_bytes,
                 });
@@ -233,8 +246,10 @@ impl BatchCodec {
         if self.raw_buf.capacity() > MAX_RETAINED_BUFFER_CAP {
             self.raw_buf = BytesMut::new();
         }
+        let max_work_cap =
+            MAX_RETAINED_BUFFER_CAP.min(self.limits.max_decompressed_bytes.saturating_add(1));
         self.work_buf.clear();
-        if self.work_buf.capacity() > MAX_RETAINED_BUFFER_CAP {
+        if self.work_buf.capacity() > max_work_cap {
             self.work_buf = Vec::new();
         }
         self.decrypt_buf.clear();

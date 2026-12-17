@@ -331,3 +331,21 @@ fn end_to_end_handshake_packets_through_batch_codec_with_compression_and_encrypt
         })
     );
 }
+
+#[test]
+fn handshake_encode_leaves_output_buffer_untouched_on_error() {
+    let huge = HandshakePacket::ServerToClientHandshake(ServerToClientHandshake {
+        jwt: Bytes::from(vec![b'a'; MAX_HANDSHAKE_JWT_BYTES + 1]),
+    });
+    let mut out = BytesMut::from(&b"existing"[..]);
+    assert_eq!(
+        huge.encode(&mut out),
+        Err(ProtocolError::BinaryEncode(
+            EncodeError::LengthLimitExceeded {
+                max: MAX_HANDSHAKE_JWT_BYTES,
+                got: MAX_HANDSHAKE_JWT_BYTES + 1,
+            }
+        ))
+    );
+    assert_eq!(out.as_ref(), b"existing");
+}

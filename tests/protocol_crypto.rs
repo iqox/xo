@@ -145,3 +145,40 @@ fn batch_codec_rejects_encryption_on_nethernet() {
     );
     assert!(!codec.is_encrypted());
 }
+
+#[test]
+fn batch_codec_raknet_encrypted_snappy_incompressible_near_limit_roundtrips() {
+    let limits = BatchLimits {
+        max_decompressed_bytes: 512,
+        max_batch_packets: 4,
+        max_packet_bytes: 512,
+    };
+    let key = derive_key_from_secret(&[0x77; 48], b"snappy-salt-0001");
+    let mut server = BatchCodec::new(BatchMode::RakNet, limits);
+    let mut client = BatchCodec::new(BatchMode::RakNet, limits);
+
+    let stage = BatchStage::PostSettings {
+        algorithm: CompressionAlgorithm::Snappy,
+        threshold: 1,
+        level: 0,
+    };
+    server.set_stage(stage);
+    client.set_stage(stage);
+    server.enable_encryption(key).unwrap();
+    client.enable_encryption(key).unwrap();
+
+    let mut incompressible = vec![0_u8; 508];
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    for byte in &mut incompressible {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        *byte = (state >> 56) as u8;
+    }
+
+    let mut wire = BytesMut::new();
+    server.encode(&[&incompressible], &mut wire).unwrap();
+    assert!(wire.len() > limits.max_decompressed_bytes);
+
+    let mut out = Vec::new();
+    client.decode(&wire, &mut out).unwrap();
+    assert_eq!(out, vec![Bytes::from(incompressible)]);
+}

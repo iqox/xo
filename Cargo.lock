@@ -602,6 +602,7 @@ name = "xo-raknet"
 version = "0.0.1"
 dependencies = [
  "bytes",
+ "socket2",
  "thiserror",
  "tokio",
  "xo-binary",

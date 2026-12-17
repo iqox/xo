@@ -48,6 +48,10 @@ impl CompressionAlgorithm {
     }
 }
 
+pub(crate) fn max_compressed_payload_len(max_decompressed_bytes: usize) -> usize {
+    max_compress_len(max_decompressed_bytes)
+}
+
 pub(crate) struct Compressor {
     flate_compress: Option<(u32, Compress)>,
     flate_decompress: Option<Decompress>,
@@ -166,6 +170,9 @@ impl Compressor {
         };
 
         let cap_limit = max_bytes.saturating_add(1);
+        if out.capacity() > cap_limit {
+            *out = Vec::new();
+        }
         let initial_hint = compressed
             .len()
             .saturating_mul(2)
