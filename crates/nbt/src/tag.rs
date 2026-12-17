@@ -38,6 +38,7 @@ pub enum NbtTag {
 
 impl NbtTag {
     #[must_use]
+    #[inline]
     pub const fn tag_id(&self) -> u8 {
         match self {
             Self::Byte(_) => TAG_BYTE,
@@ -56,6 +57,7 @@ impl NbtTag {
     }
 
     #[must_use]
+    #[inline]
     pub const fn as_i8(&self) -> Option<i8> {
         match self {
             Self::Byte(v) => Some(*v),
@@ -64,6 +66,7 @@ impl NbtTag {
     }
 
     #[must_use]
+    #[inline]
     pub const fn as_i16(&self) -> Option<i16> {
         match self {
             Self::Short(v) => Some(*v),
@@ -72,6 +75,7 @@ impl NbtTag {
     }
 
     #[must_use]
+    #[inline]
     pub const fn as_i32(&self) -> Option<i32> {
         match self {
             Self::Int(v) => Some(*v),
@@ -80,6 +84,7 @@ impl NbtTag {
     }
 
     #[must_use]
+    #[inline]
     pub const fn as_i64(&self) -> Option<i64> {
         match self {
             Self::Long(v) => Some(*v),
@@ -88,6 +93,7 @@ impl NbtTag {
     }
 
     #[must_use]
+    #[inline]
     pub const fn as_f32(&self) -> Option<f32> {
         match self {
             Self::Float(v) => Some(*v),
@@ -96,6 +102,7 @@ impl NbtTag {
     }
 
     #[must_use]
+    #[inline]
     pub const fn as_f64(&self) -> Option<f64> {
         match self {
             Self::Double(v) => Some(*v),
@@ -104,6 +111,7 @@ impl NbtTag {
     }
 
     #[must_use]
+    #[inline]
     pub fn as_byte_array(&self) -> Option<&[u8]> {
         match self {
             Self::ByteArray(v) => Some(v),
@@ -112,6 +120,7 @@ impl NbtTag {
     }
 
     #[must_use]
+    #[inline]
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Self::String(v) => Some(v),
@@ -120,6 +129,7 @@ impl NbtTag {
     }
 
     #[must_use]
+    #[inline]
     pub fn as_list(&self) -> Option<&[NbtTag]> {
         match self {
             Self::List(v) => Some(v),
@@ -128,6 +138,7 @@ impl NbtTag {
     }
 
     #[must_use]
+    #[inline]
     pub fn as_compound(&self) -> Option<&BTreeMap<String, NbtTag>> {
         match self {
             Self::Compound(v) => Some(v),
@@ -136,6 +147,7 @@ impl NbtTag {
     }
 
     #[must_use]
+    #[inline]
     pub fn as_int_array(&self) -> Option<&[i32]> {
         match self {
             Self::IntArray(v) => Some(v),
@@ -144,6 +156,7 @@ impl NbtTag {
     }
 
     #[must_use]
+    #[inline]
     pub fn as_long_array(&self) -> Option<&[i64]> {
         match self {
             Self::LongArray(v) => Some(v),
@@ -152,6 +165,7 @@ impl NbtTag {
     }
 
     #[must_use]
+    #[inline]
     pub fn get(&self, key: &str) -> Option<&NbtTag> {
         self.as_compound()?.get(key)
     }

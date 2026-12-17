@@ -6,6 +6,7 @@ fn roundtrip_fixed_primitives() {
     let mut buf = BytesMut::new();
     let mut w = Writer::new(&mut buf);
     w.write_u8(0x7f);
+    w.write_i8(-42);
     w.write_bool(true);
     w.write_bool(false);
     w.write_u16_le(0x1234);
@@ -18,12 +19,15 @@ fn roundtrip_fixed_primitives() {
     w.write_u64_le(0x0102_0304_0506_0708);
     w.write_u64_be(0x1122_3344_5566_7788);
     w.write_i64_le(-1_234_567_890_123);
+    w.write_i64_be(-9_876_543_210_987);
     w.write_f32_le(3.25);
     w.write_f64_le(-42.5);
-    w.write_slice(&[0xaa, 0xbb]);
+    w.write_slice(&[0x00, 0x00, 0xaa, 0xbb]);
 
     let mut r = Reader::new(&buf);
+    assert_eq!(r.peek_u8().unwrap(), 0x7f);
     assert_eq!(r.read_u8().unwrap(), 0x7f);
+    assert_eq!(r.read_i8().unwrap(), -42);
     assert!(r.read_bool().unwrap());
     assert!(!r.read_bool().unwrap());
     assert_eq!(r.read_u16_le().unwrap(), 0x1234);
@@ -36,8 +40,10 @@ fn roundtrip_fixed_primitives() {
     assert_eq!(r.read_u64_le().unwrap(), 0x0102_0304_0506_0708);
     assert_eq!(r.read_u64_be().unwrap(), 0x1122_3344_5566_7788);
     assert_eq!(r.read_i64_le().unwrap(), -1_234_567_890_123);
+    assert_eq!(r.read_i64_be().unwrap(), -9_876_543_210_987);
     assert!((r.read_f32_le().unwrap() - 3.25).abs() < f32::EPSILON);
     assert!((r.read_f64_le().unwrap() + 42.5).abs() < f64::EPSILON);
+    r.skip(2).unwrap();
     assert_eq!(r.remaining(), 2);
     assert_eq!(r.read_remaining(), &[0xaa, 0xbb]);
     assert!(r.is_empty());
@@ -134,6 +140,17 @@ fn rejects_varint_and_varlong_exceeding_max_bytes() {
 
     let oversized_u64 = [0x80; 11];
     let mut r64 = Reader::new(&oversized_u64);
+    assert_eq!(r64.read_var_u64(), Err(DecodeError::VarIntTooLong));
+}
+
+#[test]
+fn rejects_varint_and_varlong_with_overflow_bits_in_final_byte() {
+    let overflow_u32 = [0x80, 0x80, 0x80, 0x80, 0x10];
+    let mut r32 = Reader::new(&overflow_u32);
+    assert_eq!(r32.read_var_u32(), Err(DecodeError::VarIntTooLong));
+
+    let overflow_u64 = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02];
+    let mut r64 = Reader::new(&overflow_u64);
     assert_eq!(r64.read_var_u64(), Err(DecodeError::VarIntTooLong));
 }
 

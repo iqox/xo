@@ -278,7 +278,7 @@ fn read_payload(
     budget: &mut DecodeBudget,
 ) -> Result<NbtTag, NbtError> {
     let tag = match tag_id {
-        TAG_BYTE => NbtTag::Byte(reader.read_u8()? as i8),
+        TAG_BYTE => NbtTag::Byte(reader.read_i8()?),
         TAG_SHORT => NbtTag::Short(reader.read_i16_le()?),
         TAG_INT => NbtTag::Int(read_int(reader, encoding)?),
         TAG_LONG => NbtTag::Long(read_long(reader, encoding)?),
@@ -294,7 +294,11 @@ fn read_payload(
         TAG_COMPOUND => return read_compound(reader, encoding, depth, budget),
         TAG_INT_ARRAY => {
             let len = read_length(reader, encoding, MAX_NBT_LIST_LEN)?;
-            budget.check_additional_bytes(reader, len)?;
+            let min_elem_bytes = match encoding {
+                NbtEncoding::LittleEndian => 4,
+                NbtEncoding::NetworkLittleEndian => 1,
+            };
+            budget.check_additional_bytes(reader, len.saturating_mul(min_elem_bytes))?;
             let mut items = Vec::with_capacity(len.min(reader.remaining()));
             for _ in 0..len {
                 items.push(read_int(reader, encoding)?);
@@ -303,7 +307,11 @@ fn read_payload(
         }
         TAG_LONG_ARRAY => {
             let len = read_length(reader, encoding, MAX_NBT_LIST_LEN)?;
-            budget.check_additional_bytes(reader, len)?;
+            let min_elem_bytes = match encoding {
+                NbtEncoding::LittleEndian => 8,
+                NbtEncoding::NetworkLittleEndian => 1,
+            };
+            budget.check_additional_bytes(reader, len.saturating_mul(min_elem_bytes))?;
             let mut items = Vec::with_capacity(len.min(reader.remaining()));
             for _ in 0..len {
                 items.push(read_long(reader, encoding)?);
@@ -376,7 +384,7 @@ fn write_payload(
     depth: usize,
 ) -> Result<(), NbtError> {
     match tag {
-        NbtTag::Byte(v) => writer.write_u8(*v as u8),
+        NbtTag::Byte(v) => writer.write_i8(*v),
         NbtTag::Short(v) => writer.write_i16_le(*v),
         NbtTag::Int(v) => write_int(writer, encoding, *v),
         NbtTag::Long(v) => write_long(writer, encoding, *v),
