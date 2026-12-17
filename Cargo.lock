@@ -69,6 +69,7 @@ version = "0.0.1"
 dependencies = [
  "bytes",
  "xo-binary",
+ "xo-nbt",
 ]
 
 [[package]]
@@ -77,4 +78,12 @@ version = "0.0.1"
 dependencies = [
  "bytes",
  "thiserror",
+]
+
+[[package]]
+name = "xo-nbt"
+version = "0.0.1"
+dependencies = [
+ "thiserror",
+ "xo-binary",
 ]
