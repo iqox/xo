@@ -23,6 +23,10 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - **Complete foundations, zero bloat:** Provide solid, production-grade networking and core building blocks without locking you into rigid frameworks.
 - **Built to last:** Every layer is designed with care from scratch so servers stay stable under real load.
 
+## Community
+
+Follow development, ask questions, share ideas, or help shape the project by joining our community on [Discord](https://discord.gg/Fqr6gmwGcE).
+
 ## License
 
 `xo` is licensed under the [MIT License](LICENSE).
