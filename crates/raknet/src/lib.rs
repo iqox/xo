@@ -1,13 +1,28 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod ack;
 mod address;
+mod connected;
 mod error;
+mod frame;
 mod offline;
+mod seq;
 
+pub use ack::{AckKind, AckPacket, ID_ACK, ID_NACK, MAX_ACK_SEQUENCES, decode_ack, encode_ack};
 pub use address::{IPV4_WIRE_LEN, IPV6_WIRE_LEN, read_address, write_address};
+pub use connected::{
+    ConnectedPacket, SYSTEM_ADDRESS_COUNT, decode_connected, default_system_addresses,
+    encode_connected,
+};
 pub use error::RakNetError;
+pub use frame::{
+    DATAGRAM_DEFAULT_FLAGS, DATAGRAM_HEADER_LEN, DATAGRAM_VALID_FLAG, Datagram, Frame,
+    MAX_FRAMES_PER_DATAGRAM, MAX_ORDER_CHANNELS, MAX_SPLIT_PARTS, Reliability, SPLIT_HEADER_LEN,
+    SplitHeader, decode_datagram, encode_datagram, split_payload,
+};
 pub use offline::{
     MAX_MTU, MAX_PONG_DATA_LEN, MIN_MTU, OfflinePacket, RAKNET_MAGIC, RAKNET_PROTOCOL_VERSION,
     ServerAdvertisement, UDP_HEADER_OVERHEAD, clamp_mtu, decode_offline, encode_offline,
 };
+pub use seq::{SEQ24_MASK, Seq24};
