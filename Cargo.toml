@@ -16,3 +16,7 @@ members = ["crates/protocol"]
 [workspace.package]
 edition = "2024"
 rust-version = "1.100"
+
+[dev-dependencies]
+bytes = "1"
+xo-protocol = { path = "crates/protocol" }
