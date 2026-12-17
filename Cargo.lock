@@ -70,6 +70,7 @@ dependencies = [
  "bytes",
  "xo-binary",
  "xo-nbt",
+ "xo-raknet",
 ]
 
 [[package]]
@@ -82,6 +83,14 @@ dependencies = [
 
 [[package]]
 name = "xo-nbt"
+version = "0.0.1"
+dependencies = [
+ "thiserror",
+ "xo-binary",
+]
+
+[[package]]
+name = "xo-raknet"
 version = "0.0.1"
 dependencies = [
  "thiserror",

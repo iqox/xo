@@ -12,7 +12,7 @@ name = "xo"
 path = "crates/core/main.rs"
 
 [workspace]
-members = ["crates/binary", "crates/nbt"]
+members = ["crates/binary", "crates/nbt", "crates/raknet"]
 
 [workspace.package]
 edition = "2024"
@@ -22,3 +22,4 @@ rust-version = "1.100"
 bytes = "1"
 xo-binary = { path = "crates/binary" }
 xo-nbt = { path = "crates/nbt" }
+xo-raknet = { path = "crates/raknet" }
