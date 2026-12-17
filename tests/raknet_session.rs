@@ -583,3 +583,60 @@ fn rejects_corrupt_packet_without_extending_idle_and_bounds_outbound_queue() {
         })
     );
 }
+
+#[test]
+fn resends_respect_reduced_cwnd_under_mass_loss() {
+    let mut session = Session::new(test_peer(), 400, 0);
+    for idx in 0..INITIAL_CWND {
+        let mut msg = vec![0xfe; 300];
+        msg[1] = idx as u8;
+        session
+            .send(Bytes::from(msg), Reliability::ReliableOrdered, 0)
+            .unwrap();
+    }
+
+    let (initial_out, _) = session.tick(10);
+    assert_eq!(initial_out.len(), INITIAL_CWND);
+
+    let lost_seqs: Vec<Seq24> = initial_out
+        .iter()
+        .map(|raw| decode_datagram(raw.clone()).unwrap().sequence)
+        .collect();
+
+    let mut offset = 0;
+    while offset < lost_seqs.len() {
+        let mut nack_buf = BytesMut::new();
+        let n = encode_ack(
+            AckKind::Nack,
+            &lost_seqs[offset..],
+            1400,
+            &mut Writer::new(&mut nack_buf),
+        );
+        assert!(n > 0);
+        session.receive_datagram(nack_buf.freeze(), 20).unwrap();
+        offset += n;
+    }
+
+    assert_eq!(session.cwnd(), MIN_CWND);
+    assert_eq!(session.inflight_datagrams(), 0);
+
+    let (first_resends, _) = session.tick(20);
+    assert_eq!(first_resends.len(), MIN_CWND);
+    assert_eq!(session.inflight_datagrams(), MIN_CWND);
+
+    let resent_seqs: Vec<Seq24> = first_resends
+        .iter()
+        .map(|raw| decode_datagram(raw.clone()).unwrap().sequence)
+        .collect();
+    let mut ack_buf = BytesMut::new();
+    encode_ack(
+        AckKind::Ack,
+        &resent_seqs,
+        1400,
+        &mut Writer::new(&mut ack_buf),
+    );
+    session.receive_datagram(ack_buf.freeze(), 40).unwrap();
+
+    let (remaining_resends, _) = session.tick(40);
+    assert_eq!(remaining_resends.len(), INITIAL_CWND - MIN_CWND);
+}

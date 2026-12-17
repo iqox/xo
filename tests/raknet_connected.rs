@@ -277,7 +277,11 @@ fn split_payload_respects_mtu_and_rejects_excessive_parts() {
     }
     assert_eq!(reassembled, payload.as_ref());
 
-    let giant = Bytes::from(vec![0x11; 300_000]);
+    let large_payload = Bytes::from(vec![0x22; 1_500_000]);
+    let large_parts = split_payload(large_payload.clone(), 1200).unwrap();
+    assert!(large_parts.len() > 512 && large_parts.len() <= MAX_SPLIT_PARTS as usize);
+
+    let giant = Bytes::from(vec![0x11; 1_500_000]);
     assert!(matches!(
         split_payload(giant, MIN_MTU),
         Err(RakNetError::InvalidSplitHeader { .. })

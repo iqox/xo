@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 bytes = "1"
+socket2 = "0.6"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 xo-binary = { path = "../binary" }

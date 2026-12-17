@@ -726,7 +726,10 @@ impl Session {
         }
 
         let base_rto = self.rtt.rto_ms();
-        while let Some(mut record) = self.pending_resends.pop_front() {
+        let max_inflight = self.cwnd.limit().min(MAX_RESEND_QUEUE);
+        while self.resend_queue.len() < max_inflight
+            && let Some(mut record) = self.pending_resends.pop_front()
+        {
             let new_seq = self.send_datagram_seq;
             self.send_datagram_seq = new_seq.next();
             let new_wire = resequence_datagram(&record.wire, new_seq);
@@ -746,7 +749,10 @@ impl Session {
         let rto = self.rtt.rto_ms();
         let mut buf = BytesMut::with_capacity(max_datagram_bytes);
 
-        while !self.outbound_frames.is_empty() && self.resend_queue.len() < max_inflight {
+        while self.pending_resends.is_empty()
+            && !self.outbound_frames.is_empty()
+            && self.resend_queue.len() < max_inflight
+        {
             let mut frames = Vec::new();
             let mut current_len = DATAGRAM_HEADER_LEN;
             let mut has_reliable = false;

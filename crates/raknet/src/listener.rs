@@ -4,6 +4,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
+use socket2::SockRef;
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -25,6 +26,7 @@ pub const DEFAULT_SESSION_QUEUE: usize = 256;
 pub const DEFAULT_TICK_MS: u64 = 10;
 pub const DEFAULT_HANDSHAKE_TIMEOUT_MS: u64 = 10_000;
 pub const DEFAULT_BLOCK_DURATION_MS: u64 = 10_000;
+pub const DEFAULT_SOCKET_BUFFER_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_BLOCKED_IPS: usize = 4_096;
 
 const MAX_UDP_PACKET_BYTES: usize = 2_048;
@@ -46,6 +48,7 @@ pub struct ListenerConfig {
     pub accept_backlog: usize,
     pub session_queue: usize,
     pub tick_interval_ms: u64,
+    pub socket_buffer_bytes: usize,
 }
 
 impl ListenerConfig {
@@ -63,6 +66,7 @@ impl ListenerConfig {
             accept_backlog: DEFAULT_ACCEPT_BACKLOG,
             session_queue: DEFAULT_SESSION_QUEUE,
             tick_interval_ms: DEFAULT_TICK_MS,
+            socket_buffer_bytes: DEFAULT_SOCKET_BUFFER_BYTES,
         }
     }
 }
@@ -171,6 +175,11 @@ pub struct RakNetListener {
 impl RakNetListener {
     pub async fn bind(addr: SocketAddr, config: ListenerConfig) -> Result<Self, std::io::Error> {
         let socket = UdpSocket::bind(addr).await?;
+        if config.socket_buffer_bytes > 0 {
+            let sock_ref = SockRef::from(&socket);
+            let _ = sock_ref.set_recv_buffer_size(config.socket_buffer_bytes);
+            let _ = sock_ref.set_send_buffer_size(config.socket_buffer_bytes);
+        }
         let local_addr = socket.local_addr()?;
         let accept_cap = config.accept_backlog.max(1);
         let cmd_cap = config.max_connections.max(1).saturating_mul(16).max(64);
@@ -295,6 +304,9 @@ struct Driver {
     block_list: BlockList,
     start: Instant,
     send_buf: BytesMut,
+    tick_peers: Vec<SocketAddr>,
+    tick_remove: Vec<SocketAddr>,
+    tick_outgoing: Vec<(SocketAddr, Bytes)>,
 }
 
 impl Driver {
@@ -319,6 +331,9 @@ impl Driver {
             block_list: BlockList::new(),
             start,
             send_buf: BytesMut::with_capacity(MAX_UDP_PACKET_BYTES),
+            tick_peers: Vec::new(),
+            tick_remove: Vec::new(),
+            tick_outgoing: Vec::new(),
         }
     }
 
@@ -676,37 +691,42 @@ impl Driver {
     }
 
     async fn tick_sessions(&mut self, now_ms: u64) {
+        if self.sessions.is_empty() {
+            return;
+        }
         let handshake_timeout = self.config.handshake_timeout_ms;
-        let peers: Vec<SocketAddr> = self.sessions.keys().copied().collect();
-        let mut to_remove = Vec::new();
-        let mut outgoing_batch = Vec::new();
+        self.tick_peers.clear();
+        self.tick_peers.extend(self.sessions.keys().copied());
+        self.tick_remove.clear();
+        self.tick_outgoing.clear();
 
-        for peer in peers {
+        for index in 0..self.tick_peers.len() {
+            let peer = self.tick_peers[index];
             let Some(entry) = self.sessions.get_mut(&peer) else {
                 continue;
             };
             if entry.session.state() == SessionState::Connecting
                 && now_ms.saturating_sub(entry.created_at_ms) >= handshake_timeout
             {
-                to_remove.push(peer);
+                self.tick_remove.push(peer);
                 continue;
             }
             let (outgoing, events) = entry.session.tick(now_ms);
             for datagram in outgoing {
-                outgoing_batch.push((peer, datagram));
+                self.tick_outgoing.push((peer, datagram));
             }
             if events
                 .iter()
                 .any(|event| matches!(event, SessionEvent::Disconnected))
             {
-                to_remove.push(peer);
+                self.tick_remove.push(peer);
             }
         }
 
-        for (peer, datagram) in outgoing_batch {
+        for (peer, datagram) in self.tick_outgoing.drain(..) {
             let _ = self.socket.send_to(&datagram, peer).await;
         }
-        for peer in to_remove {
+        for peer in self.tick_remove.drain(..) {
             self.sessions.remove(&peer);
         }
     }
