@@ -2,9 +2,9 @@
 
 Minecraft Bedrock clients and servers do not exchange plain text over the network; they exchange compact streams of bytes. `xo-binary` reads those streams into Rust values and writes them back safely.
 
-## Binary I/O (`io`)
+## Reader and Writer
 
-Every network packet is built from a few basic pieces: numbers, text, raw byte blocks, and player IDs. The `io` module provides two types to handle them safely:
+Every network packet is built from a few basic pieces: numbers, text, raw byte blocks, and player IDs. The crate provides two types to handle them safely:
 
 - **`Reader`** walks through incoming bytes from start to finish without copying them.
 - **`Writer`** appends values in order into a reusable `BytesMut` buffer so memory does not have to be allocated again for every packet.
