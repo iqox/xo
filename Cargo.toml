@@ -18,6 +18,10 @@ members = ["crates/binary", "crates/nbt", "crates/raknet"]
 edition = "2024"
 rust-version = "1.100"
 
+[dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+xo-raknet = { path = "crates/raknet" }
+
 [dev-dependencies]
 bytes = "1"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
