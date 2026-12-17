@@ -1,6 +1,6 @@
 # xo-binary
 
-Minecraft Bedrock clients and servers do not exchange plain text over the network; they exchange compact streams of bytes. `xo-binary` provides the shared byte-level building blocks used across `xo` (`nbt`, `net`, `protocol`, and `world`) to read and write those streams safely.
+Minecraft Bedrock clients and servers do not exchange plain text over the network; they exchange compact streams of bytes. `xo-binary` reads those streams into Rust values and writes them back safely.
 
 ## Binary I/O (`io`)
 
