@@ -5,6 +5,7 @@ mod batch;
 mod compression;
 mod crypto;
 mod error;
+mod handshake;
 mod header;
 
 pub use batch::{
@@ -18,4 +19,11 @@ pub use crypto::{
     derive_shared_key, derive_shared_key_from_scalar, public_key_spki_from_scalar,
 };
 pub use error::ProtocolError;
+pub use handshake::{
+    Disconnect, GAME_VERSION, HandshakePacket, ID_CLIENT_TO_SERVER_HANDSHAKE, ID_DISCONNECT,
+    ID_LOGIN, ID_NETWORK_SETTINGS, ID_PLAY_STATUS, ID_REQUEST_NETWORK_SETTINGS,
+    ID_SERVER_TO_CLIENT_HANDSHAKE, Login, MAX_DISCONNECT_MESSAGE_BYTES, MAX_HANDSHAKE_JWT_BYTES,
+    MAX_LOGIN_REQUEST_BYTES, NetworkSettings, PROTOCOL_VERSION, PlayStatus, PlayStatusKind,
+    RequestNetworkSettings, SctpRecoveryProfile, ServerToClientHandshake,
+};
 pub use header::{MAX_PACKET_ID, MAX_SUBCLIENT_ID, PacketHeader};

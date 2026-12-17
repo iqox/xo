@@ -49,4 +49,14 @@ pub enum ProtocolError {
     InvalidPacketChecksum,
     #[error("bedrock packet encryption is not supported on nethernet")]
     EncryptionUnsupportedOnNetherNet,
+    #[error("unknown network settings compression algorithm: {0:#x}")]
+    UnknownNetworkSettingsCompression(u16),
+    #[error("unknown packet id: {0}")]
+    UnknownPacketId(u16),
+    #[error("unknown sctp recovery profile: {0}")]
+    UnknownSctpRecoveryProfile(u8),
+    #[error("unknown play status: {0}")]
+    UnknownPlayStatus(i32),
+    #[error("packet has {remaining} trailing bytes")]
+    TrailingBytes { remaining: usize },
 }

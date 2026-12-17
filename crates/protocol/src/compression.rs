@@ -28,6 +28,24 @@ impl CompressionAlgorithm {
             _ => Err(ProtocolError::UnknownCompressionAlgorithm(id)),
         }
     }
+
+    #[must_use]
+    pub const fn network_settings_id(self) -> u16 {
+        match self {
+            Self::Flate => 0x0000,
+            Self::Snappy => 0x0001,
+            Self::None => 0xFFFF,
+        }
+    }
+
+    pub const fn from_network_settings_id(id: u16) -> Result<Self, ProtocolError> {
+        match id {
+            0x0000 => Ok(Self::Flate),
+            0x0001 => Ok(Self::Snappy),
+            0xFFFF => Ok(Self::None),
+            _ => Err(ProtocolError::UnknownNetworkSettingsCompression(id)),
+        }
+    }
 }
 
 pub(crate) struct Compressor {

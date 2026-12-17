@@ -21,3 +21,5 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
   - Derives 256-bit keys via P-384 ECDH and `SHA-256(salt || shared_secret)`.
   - Encrypts and authenticates RakNet payloads after the `0xFE` byte with `AES-256-CTR` (`IV = key[0..12] || [0, 0, 0, 2]`) and a monotonic 8-byte `SHA-256` trailer verified in constant time.
   - Rejects Bedrock encryption on `BatchMode::NetherNet`, where WebRTC DTLS already provides transport security.
+- **Handshake and login packets (`HandshakePacket`)**:
+  - Encodes and decodes the Bedrock `1.26.70` (protocol `2259`) handshake sequence (`RequestNetworkSettings`, `NetworkSettings`, `Login`, `ServerToClientHandshake`, `ClientToServerHandshake`, `PlayStatus`, and `Disconnect`) with bounded fields and exact trailing-byte checks.
