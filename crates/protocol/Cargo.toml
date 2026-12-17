@@ -1,0 +1,14 @@
+[package]
+name = "xo-protocol"
+version = "0.0.1"
+license = "MIT"
+readme = "README.md"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bytes = "1"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+snap = "1"
+thiserror = "2"
+xo-binary = { path = "../binary" }

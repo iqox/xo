@@ -1,0 +1,42 @@
+use thiserror::Error;
+
+use crate::compression::CompressionAlgorithm;
+
+#[derive(Debug, Error, Eq, PartialEq)]
+pub enum ProtocolError {
+    #[error(transparent)]
+    BinaryDecode(#[from] xo_binary::DecodeError),
+    #[error(transparent)]
+    BinaryEncode(#[from] xo_binary::EncodeError),
+    #[error("invalid packet header: {0:#x}")]
+    InvalidPacketHeader(u32),
+    #[error("packet id {0} exceeds 10-bit limit")]
+    InvalidPacketId(u16),
+    #[error("subclient id {0} exceeds 2-bit limit")]
+    InvalidSubclientId(u8),
+    #[error("invalid batch header: {0:?}")]
+    InvalidBatchHeader(Option<u8>),
+    #[error("missing compression algorithm byte")]
+    MissingCompressionAlgorithm,
+    #[error("unknown compression algorithm: {0:#x}")]
+    UnknownCompressionAlgorithm(u8),
+    #[error("unexpected compression algorithm: expected {expected:?}, got {actual:?}")]
+    UnexpectedCompressionAlgorithm {
+        expected: CompressionAlgorithm,
+        actual: CompressionAlgorithm,
+    },
+    #[error("decompressed batch exceeds limit of {limit} bytes")]
+    DecompressedTooLarge { limit: usize },
+    #[error("decompression failed")]
+    DecompressionFailed,
+    #[error("compression failed")]
+    CompressionFailed,
+    #[error("batch contains an empty packet")]
+    EmptyPacket,
+    #[error("packet length {length} exceeds limit of {limit} bytes")]
+    PacketTooLarge { length: usize, limit: usize },
+    #[error("batch packet count exceeds limit of {limit}")]
+    TooManyPackets { limit: usize },
+    #[error("truncated packet: declared {declared} bytes, {remaining} remaining")]
+    TruncatedPacket { declared: usize, remaining: usize },
+}

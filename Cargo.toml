@@ -12,7 +12,7 @@ name = "xo"
 path = "crates/core/main.rs"
 
 [workspace]
-members = ["crates/binary", "crates/nbt", "crates/raknet"]
+members = ["crates/binary", "crates/nbt", "crates/protocol", "crates/raknet"]
 
 [workspace.package]
 edition = "2024"
@@ -27,4 +27,5 @@ bytes = "1"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 xo-binary = { path = "crates/binary" }
 xo-nbt = { path = "crates/nbt" }
+xo-protocol = { path = "crates/protocol" }
 xo-raknet = { path = "crates/raknet" }

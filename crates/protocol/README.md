@@ -1,0 +1,19 @@
+# xo-protocol
+
+Minecraft: Bedrock Edition `1.26.70` (protocol `2259`) batch framing, packet header, and bounded compression.
+
+## What this crate does
+
+Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded packets are length-prefixed, bundled together into a single batch frame, and optionally compressed before hitting the transport layer. `xo-protocol` handles that wire boundary purely over byte slices and reusable buffers, without sockets or async tasks.
+
+- **Packet header (`PacketHeader`)**: Packs and unpacks the 14-bit Bedrock `VarInt` header carrying the 10-bit `packet_id`, 2-bit `sender_subclient`, and 2-bit `target_subclient`, rejecting out-of-range fields or extra high bits.
+- **Transport modes (`BatchMode`)**:
+  - `RakNet`: Expects and prepends the `0xFE` game batch header byte.
+  - `NetherNet`: Omits `0xFE` when framing over WebRTC data channels.
+- **Handshake stages (`BatchStage`)**:
+  - `PreSettings`: Raw length-prefixed batch before compression is negotiated.
+  - `PostSettings`: Prepends the 1-byte algorithm marker (`0x00` raw DEFLATE, `0x01` raw Snappy, or `0xFF` uncompressed for batches below `threshold`), enforcing that incoming compressed frames match the negotiated algorithm.
+- **Bounded compression (`BatchCodec`)**:
+  - Reuses per-connection DEFLATE and Snappy encoder/decoder state and scratch buffers (shrinking buffers above 1 MiB after traffic spikes).
+  - Enforces strict limits (`BatchLimits`) on compressed/uncompressed payload sizes, packet lengths, and packet counts per batch before allocating or delivering slices.
+  - Validates the entire batch atomically before pushing zero-copy `Bytes` slices into the caller's output vector.
