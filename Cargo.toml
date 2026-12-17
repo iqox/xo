@@ -1,0 +1,18 @@
+[package]
+name = "xo"
+version = "0.0.1"
+authors = ["iqox"]
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "xo"
+path = "crates/core/main.rs"
+
+[workspace]
+members = ["crates/protocol"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100"

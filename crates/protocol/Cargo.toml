@@ -1,0 +1,10 @@
+[package]
+name = "xo-protocol"
+version = "0.0.1"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bytes = "1"
+thiserror = "2"
