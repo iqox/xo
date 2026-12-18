@@ -1,0 +1,155 @@
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use str0m::channel::{ChannelConfig, Reliability};
+use str0m::net::{Protocol, Receive};
+use str0m::{Candidate, Event, Input, Output, RtcConfig};
+use xo_nethernet::{
+    Channel, CloseReason, HANDSHAKE_TIMEOUT, PeerEvent, PeerSession, Reassembler, RtcError,
+    encode_segments,
+};
+
+fn address(port: u16) -> SocketAddr {
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)
+}
+
+#[test]
+fn negotiates_and_exchanges_fragmented_messages() {
+    let client_address = address(41001);
+    let server_address = address(41002);
+    let start = Instant::now();
+
+    let mut client = RtcConfig::new().build(start);
+    client.add_local_candidate(Candidate::host(client_address, Protocol::Udp).unwrap());
+    let mut api = client.sdp_api();
+    let reliable = api.add_channel_with_config(ChannelConfig {
+        label: "ReliableDataChannel".into(),
+        ordered: true,
+        ..Default::default()
+    });
+    api.add_channel_with_config(ChannelConfig {
+        label: "UnreliableDataChannel".into(),
+        ordered: false,
+        reliability: Reliability::MaxRetransmits { retransmits: 0 },
+        ..Default::default()
+    });
+    let (offer, pending) = api.apply().unwrap();
+
+    let (mut server, answer) =
+        PeerSession::accept_offer(&offer.to_sdp_string(), &[server_address], start).unwrap();
+    client
+        .sdp_api()
+        .accept_answer(
+            pending,
+            str0m::change::SdpAnswer::from_sdp_string(&answer).unwrap(),
+        )
+        .unwrap();
+
+    let to_server = vec![0x42_u8; 24_000];
+    let to_client = vec![0x99_u8; 18_000];
+    let mut client_reassembler = Reassembler::new();
+    let mut client_received = Vec::new();
+    let mut server_received = Vec::new();
+    let mut opened = false;
+    let mut client_open = false;
+    let mut sent = false;
+    let mut now = start;
+
+    for _ in 0..200 {
+        client.handle_input(Input::Timeout(now)).unwrap();
+        while client.is_alive() {
+            match client.poll_output().unwrap() {
+                Output::Timeout(_) => break,
+                Output::Transmit(transmit) => server
+                    .receive(
+                        now,
+                        transmit.source,
+                        transmit.destination,
+                        &transmit.contents,
+                    )
+                    .unwrap(),
+                Output::Event(Event::ChannelOpen(id, _)) if id == reliable => client_open = true,
+                Output::Event(Event::ChannelData(data)) if data.id == reliable => {
+                    if let Some(message) = client_reassembler
+                        .push(Channel::Reliable, &data.data)
+                        .unwrap()
+                    {
+                        client_received.push(message);
+                    }
+                }
+                Output::Event(_) => {}
+            }
+        }
+
+        let mut events = Vec::new();
+        server.advance(now, &mut events);
+        for event in events {
+            match event {
+                PeerEvent::Transmit {
+                    source,
+                    destination,
+                    data,
+                } => {
+                    let receive = Receive::new(Protocol::Udp, source, destination, &data).unwrap();
+                    client.handle_input(Input::Receive(now, receive)).unwrap();
+                }
+                PeerEvent::Opened => opened = true,
+                PeerEvent::Message(message) => server_received.push(message),
+                PeerEvent::Closed(reason) => panic!("closed: {reason:?}"),
+                PeerEvent::Wake(_) => {}
+            }
+        }
+
+        if opened && client_open && !sent {
+            sent = true;
+            let mut frames = Vec::new();
+            encode_segments(&to_server, Channel::Reliable, &mut frames).unwrap();
+            let mut channel = client.channel(reliable).unwrap();
+            for frame in frames {
+                assert!(channel.write(true, &frame).unwrap());
+            }
+            server.send(&to_client).unwrap();
+        }
+        if !server_received.is_empty() && !client_received.is_empty() {
+            break;
+        }
+        now += Duration::from_millis(5);
+    }
+
+    assert!(opened);
+    assert_eq!(server_received, vec![Bytes::from(to_server)]);
+    assert_eq!(client_received, vec![Bytes::from(to_client)]);
+}
+
+#[test]
+fn rejects_bad_input_and_times_out_unopened_sessions() {
+    let now = Instant::now();
+    assert!(matches!(
+        PeerSession::accept_offer("not sdp", &[address(41003)], now),
+        Err(RtcError::InvalidOffer(_))
+    ));
+
+    let mut client = RtcConfig::new().build(now);
+    client.add_local_candidate(Candidate::host(address(41004), Protocol::Udp).unwrap());
+    let mut api = client.sdp_api();
+    api.add_channel_with_config(ChannelConfig {
+        label: "Other".into(),
+        ..Default::default()
+    });
+    let (offer, _) = api.apply().unwrap();
+    let (mut session, _) =
+        PeerSession::accept_offer(&offer.to_sdp_string(), &[address(41005)], now).unwrap();
+
+    assert_eq!(session.send(b"early"), Err(RtcError::NotOpen));
+    let mut events = Vec::new();
+    session.advance(now + HANDSHAKE_TIMEOUT, &mut events);
+    assert_eq!(
+        events.last(),
+        Some(&PeerEvent::Closed(CloseReason::HandshakeTimeout))
+    );
+
+    let mut later = Vec::new();
+    session.advance(now + HANDSHAKE_TIMEOUT * 2, &mut later);
+    assert!(later.is_empty());
+}

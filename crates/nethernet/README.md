@@ -25,3 +25,7 @@ Current Bedrock clients that join a server by address first look for a NetherNet
   - Each data channel message starts with one byte that counts the segments still to come, where `0` marks the last or only segment.
   - `Reassembler` joins segments into a message bounded to 4 MiB, checks the countdown, rejects fragments on the unreliable channel, and discards partial state on any error.
   - `encode_segments` splits a payload into segments of at most 10,000 bytes and appends to the output only when the whole payload is valid.
+- **WebRTC session (`PeerSession`)**:
+  - Wraps the Sans-I/O `str0m` stack. The caller supplies the clock and every datagram, and receives `PeerEvent` values to transmit, deliver, or schedule, so the type never touches a socket.
+  - Accepts an SDP offer and returns the answer, requires exactly one `ReliableDataChannel` and one `UnreliableDataChannel`, and reports `Opened` only when both exist.
+  - Reassembles reliable messages through the frame layer, buffers at most 64 messages that arrive before the channels open, queues at most 1,024 outbound frames, and closes the session on handshake or idle timeout, malformed frames, or an unexpected channel.
