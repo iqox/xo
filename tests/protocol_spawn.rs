@@ -272,3 +272,12 @@ fn ignores_gameplay_packets_that_arrive_during_spawn() {
     assert_eq!(spawn.handle(interact, &mut out), Ok(()));
     assert_eq!(ids(&out), [7]);
 }
+
+#[test]
+fn reports_the_negotiated_chunk_radius() {
+    let mut spawn = ready_for_radius(6);
+    assert_eq!(spawn.chunk_radius(), 0);
+    let mut out = Vec::new();
+    assert_eq!(spawn.handle(radius(12), &mut out), Ok(()));
+    assert_eq!(spawn.chunk_radius(), 6);
+}

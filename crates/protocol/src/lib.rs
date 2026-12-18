@@ -3,6 +3,7 @@
 
 mod auth;
 mod batch;
+mod budget;
 mod compression;
 mod crypto;
 mod error;
@@ -25,6 +26,10 @@ pub use batch::{
     BatchCodec, BatchLimits, BatchMode, BatchStage, DEFAULT_COMPRESSION_LEVEL,
     DEFAULT_COMPRESSION_THRESHOLD, DEFAULT_MAX_BATCH_PACKETS, DEFAULT_MAX_DECOMPRESSED_BYTES,
     DEFAULT_MAX_PACKET_BYTES, RAKNET_BATCH_HEADER,
+};
+pub use budget::{
+    BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, PACKET_BUDGET_CAPACITY,
+    PACKET_BUDGET_PER_SECOND, PacketBudget,
 };
 pub use compression::CompressionAlgorithm;
 pub use crypto::{
@@ -78,5 +83,5 @@ pub use login::{
 };
 pub use spawn::{
     DEFAULT_MAX_CHUNK_RADIUS, MAX_CHUNK_RADIUS, PLAYER_EYE_HEIGHT, SpawnAction, SpawnSequence,
-    SpawnSettings,
+    SpawnSettings, clamp_chunk_radius,
 };

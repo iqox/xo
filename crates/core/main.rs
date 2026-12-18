@@ -13,16 +13,18 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use bytes::{Bytes, BytesMut};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 use xo_auth::{OidcKeys, RefresherConfig, spawn_key_refresher};
 use xo_nethernet::{MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus, Signaling};
-use xo_player::PlaySession;
+use xo_player::{PlaySession, PlaySettings};
 use xo_protocol::{
-    BatchCodec, BatchLimits, BatchMode, CompressionAlgorithm, DEFAULT_COMPRESSION_THRESHOLD,
-    DEFAULT_MAX_CHUNK_RADIUS, GAME_VERSION, GameMode, GamePacket, HandshakePacket, ID_DISCONNECT,
-    LoginAction, LoginSequence, LoginSettings, LoginVerifier, NetworkSettings, PROTOCOL_VERSION,
-    SctpRecoveryProfile, SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings, StackOutcome,
-    VerifiedLogin, public_key_spki_from_scalar,
+    BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, BatchCodec, BatchLimits, BatchMode,
+    CompressionAlgorithm, DEFAULT_COMPRESSION_THRESHOLD, DEFAULT_MAX_CHUNK_RADIUS, Disconnect,
+    GAME_VERSION, GameMode, GamePacket, HandshakePacket, ID_DISCONNECT, LoginAction, LoginSequence,
+    LoginSettings, LoginVerifier, NetworkSettings, PACKET_BUDGET_CAPACITY,
+    PACKET_BUDGET_PER_SECOND, PROTOCOL_VERSION, PacketBudget, SctpRecoveryProfile, SpawnAction,
+    SpawnCatalog, SpawnSequence, SpawnSettings, StackOutcome, VerifiedLogin,
+    public_key_spki_from_scalar,
 };
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
 use xo_world::World;
@@ -37,6 +39,8 @@ const PLAYER_RUNTIME_ID: u64 = 1;
 const SPAWN_POSITION: [f32; 3] = [0.5, 64.0, 0.5];
 const AIR_BLOCK: &str = "minecraft:air";
 const FLOOR_BLOCK: &str = "minecraft:stone";
+const GAME_MODE: GameMode = GameMode::Creative;
+const DISCONNECT_REASON_BAD_PACKET: i32 = 90;
 const WORLD_NAME: &str = "xo";
 const REQUIRE_XBOX_AUTH: bool = true;
 const IDENTITY_KEY_PATH: &str = "nethernet_identity.key";
@@ -315,9 +319,9 @@ async fn serve_connection(
             let name = &login.identity.display_name;
             tracing::info!(%peer, %name, "player authenticated");
             match timeout(SPAWN_TIMEOUT, run_spawn(&mut wire, catalog.clone(), &world)).await {
-                Ok(Ok(())) => {
+                Ok(Ok(chunk_radius)) => {
                     tracing::info!(%peer, %name, "player spawned");
-                    play(&mut wire, &catalog, world).await;
+                    play(&mut wire, &catalog, world, chunk_radius).await;
                     tracing::info!(%peer, %name, "player left");
                 }
                 Ok(Err(err)) => tracing::warn!(%peer, %err, "spawn failed"),
@@ -378,10 +382,10 @@ async fn run_login(
     }
 }
 
-async fn run_spawn(wire: &mut Wire, catalog: SpawnCatalog, world: &World) -> Result<(), BoxError> {
+async fn run_spawn(wire: &mut Wire, catalog: SpawnCatalog, world: &World) -> Result<i32, BoxError> {
     let mut sequence = SpawnSequence::new(SpawnSettings {
         runtime_id: PLAYER_RUNTIME_ID,
-        game_mode: GameMode::Creative,
+        game_mode: GAME_MODE,
         position: SPAWN_POSITION,
         world_name: WORLD_NAME.to_owned(),
         max_chunk_radius: DEFAULT_MAX_CHUNK_RADIUS,
@@ -404,7 +408,7 @@ async fn run_spawn(wire: &mut Wire, catalog: SpawnCatalog, world: &World) -> Res
         }
         wire.send_game(&outbound).await?;
         if sequence.is_spawned() {
-            return Ok(());
+            return Ok(sequence.chunk_radius());
         }
 
         let Some(frame) = wire.link.recv().await else {
@@ -428,14 +432,23 @@ async fn run_spawn(wire: &mut Wire, catalog: SpawnCatalog, world: &World) -> Res
     }
 }
 
-async fn play(wire: &mut Wire, catalog: &SpawnCatalog, world: World) {
+async fn play(wire: &mut Wire, catalog: &SpawnCatalog, world: World, chunk_radius: i32) {
     let peer = wire.link.peer();
     let mut session = PlaySession::new(
-        PLAYER_RUNTIME_ID,
-        SPAWN_POSITION,
+        PlaySettings {
+            runtime_id: PLAYER_RUNTIME_ID,
+            game_mode: GAME_MODE,
+            position: SPAWN_POSITION,
+            chunk_radius,
+            max_chunk_radius: DEFAULT_MAX_CHUNK_RADIUS,
+        },
         Arc::clone(&catalog.creative),
         world,
     );
+    let started = Instant::now();
+    let now_millis = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let mut batches = PacketBudget::new(BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, 0);
+    let mut packets = PacketBudget::new(PACKET_BUDGET_CAPACITY, PACKET_BUDGET_PER_SECOND, 0);
     let mut outbound = Vec::new();
     session.start(&mut outbound);
     let mut payloads: Vec<Bytes> = Vec::new();
@@ -444,7 +457,7 @@ async fn play(wire: &mut Wire, catalog: &SpawnCatalog, world: World) {
             if let GamePacket::ItemStackResponse(responses) = packet {
                 for response in responses {
                     if response.outcome == StackOutcome::Rejected {
-                        tracing::warn!(%peer, request = response.request_id, "stack request rejected");
+                        tracing::debug!(%peer, request = response.request_id, "stack request rejected");
                     }
                 }
             }
@@ -457,9 +470,18 @@ async fn play(wire: &mut Wire, catalog: &SpawnCatalog, world: World) {
         let Some(frame) = wire.link.recv().await else {
             return;
         };
+        if !batches.admit(now_millis(), 1) {
+            kick(wire, "too many packet batches").await;
+            return;
+        }
         payloads.clear();
         if let Err(err) = wire.codec.decode(&frame, &mut payloads) {
             tracing::warn!(%peer, %err, "dropping undecodable batch");
+            return;
+        }
+        let count = u32::try_from(payloads.len()).unwrap_or(u32::MAX);
+        if !packets.admit(now_millis(), count) {
+            kick(wire, "too many packets").await;
             return;
         }
         for payload in &payloads {
@@ -479,8 +501,25 @@ async fn play(wire: &mut Wire, catalog: &SpawnCatalog, world: World) {
                     }
                     session.handle(packet, &mut outbound);
                 }
-                Err(err) => tracing::warn!(%peer, %err, "ignored malformed packet"),
+                Err(err) => {
+                    tracing::warn!(%peer, %err, "malformed packet");
+                    kick(wire, "malformed packet").await;
+                    return;
+                }
             }
         }
+    }
+}
+
+async fn kick(wire: &mut Wire, message: &str) {
+    tracing::warn!(peer = %wire.link.peer(), message, "kicking player");
+    let disconnect = HandshakePacket::Disconnect(Disconnect {
+        reason: DISCONNECT_REASON_BAD_PACKET,
+        hide_disconnection_screen: false,
+        message: message.to_owned(),
+        filtered_message: message.to_owned(),
+    });
+    if wire.send(&disconnect).await.is_ok() {
+        sleep(DISCONNECT_FLUSH_DELAY).await;
     }
 }

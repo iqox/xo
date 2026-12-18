@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use xo_protocol::{
     CONTAINER_COMBINED_HOTBAR_AND_INVENTORY, CONTAINER_CREATED_OUTPUT, CONTAINER_CURSOR,
-    CONTAINER_HOTBAR, CONTAINER_INVENTORY, ContainerSlots, CreativeContent, ItemInstance,
+    CONTAINER_HOTBAR, CONTAINER_INVENTORY, ContainerSlots, CreativeContent, GameMode, ItemInstance,
     ItemStack, SlotInfo, SlotRef, StackAction, StackOutcome, StackRequest, StackResponse,
 };
 
@@ -37,18 +37,21 @@ pub struct PlayerInventory {
     contents: Contents,
     held_slot: u8,
     creative: Arc<CreativeContent>,
+    game_mode: GameMode,
 }
 
 struct Transaction<'a> {
     contents: Contents,
     creative: &'a CreativeContent,
+    creative_mode: bool,
     request_id: i32,
     touched: Vec<SlotRef>,
+    changed: Vec<Location>,
 }
 
 impl PlayerInventory {
     #[must_use]
-    pub fn new(creative: Arc<CreativeContent>) -> Self {
+    pub fn new(creative: Arc<CreativeContent>, game_mode: GameMode) -> Self {
         Self {
             contents: Contents {
                 slots: std::array::from_fn(|_| None),
@@ -58,6 +61,7 @@ impl PlayerInventory {
             },
             held_slot: 0,
             creative,
+            game_mode,
         }
     }
 
@@ -117,8 +121,10 @@ impl PlayerInventory {
         let mut transaction = Transaction {
             contents: self.contents.clone(),
             creative: &self.creative,
+            creative_mode: self.game_mode == GameMode::Creative,
             request_id: request.id,
             touched: Vec::new(),
+            changed: Vec::new(),
         };
         let applied = request
             .actions
@@ -157,11 +163,24 @@ impl Transaction<'_> {
                 source,
                 destination,
             } => self.swap(source, destination),
-            StackAction::Drop { count, source }
-            | StackAction::Destroy { count, source }
-            | StackAction::Consume { count, source } => self.remove(count, source),
-            StackAction::CraftCreative { creative_id, .. } => self.craft_creative(creative_id),
+            StackAction::Drop { count, source } | StackAction::Consume { count, source } => {
+                self.remove(count, source)
+            }
+            StackAction::Destroy { count, source } => {
+                self.creative_mode.then_some(())?;
+                self.remove(count, source)
+            }
+            StackAction::CraftCreative { creative_id, .. } => {
+                self.creative_mode.then_some(())?;
+                self.craft_creative(creative_id)
+            }
+            StackAction::MineBlock {
+                hotbar_slot,
+                stack_id,
+                ..
+            } => self.mine_block(hotbar_slot, stack_id),
             StackAction::Create { .. } | StackAction::CraftResultsDeprecated => Some(()),
+            StackAction::Unsupported(_) => None,
         }
     }
 
@@ -176,6 +195,17 @@ impl Transaction<'_> {
         let id = self.next_id();
         self.contents.created = Some(Slot { item, id });
         Some(())
+    }
+
+    fn mine_block(&self, hotbar_slot: i32, stack_id: i32) -> Option<()> {
+        let index = u8::try_from(hotbar_slot)
+            .ok()
+            .filter(|slot| *slot < HOTBAR_SLOTS)?;
+        let expected = self
+            .get(Location::Slot(usize::from(index)))
+            .as_ref()
+            .map_or(0, |slot| slot.id);
+        (stack_id == expected).then_some(())
     }
 
     fn transfer(&mut self, count: u8, source: SlotRef, destination: SlotRef) -> Option<()> {
@@ -257,7 +287,9 @@ impl Transaction<'_> {
         let expected = self.get(location).as_ref().map_or(0, |slot| slot.id);
         let matches = location == Location::Created
             || reference.stack_id == expected
-            || (reference.stack_id < 0 && reference.stack_id == self.request_id);
+            || (reference.stack_id < 0
+                && reference.stack_id == self.request_id
+                && self.changed.contains(&location));
         matches.then_some(location)
     }
 
@@ -286,6 +318,9 @@ impl Transaction<'_> {
     fn touch(&mut self, reference: SlotRef, location: Location) {
         if location == Location::Created {
             return;
+        }
+        if !self.changed.contains(&location) {
+            self.changed.push(location);
         }
         self.touched.retain(|seen| {
             (seen.container, seen.dynamic_id, seen.slot)

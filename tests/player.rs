@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
-use xo_player::{INVENTORY_SLOTS, PlaySession, PlayerInventory};
+use xo_player::{CHUNKS_PER_INPUT, INVENTORY_SLOTS, PlaySession, PlaySettings, PlayerInventory};
 use xo_protocol::{
-    BlockAction, ContainerClose, ContainerSlots, CreativeContent, CreativeItem, GamePacket,
-    HeldItem, Interact, InventoryTransaction, ItemStack, MobEquipment, PlayerAuthInput, SlotInfo,
-    SlotRef, StackAction, StackOutcome, StackRequest, UPDATE_BLOCK_NETWORK, UseItem,
+    BlockAction, ContainerClose, ContainerSlots, CreativeContent, CreativeItem, GameMode,
+    GamePacket, HeldItem, Interact, InventoryTransaction, ItemStack, MobEquipment, PlayerAuthInput,
+    RequestChunkRadius, SlotInfo, SlotRef, StackAction, StackOutcome, StackRequest,
+    UPDATE_BLOCK_NETWORK, UseItem,
 };
 use xo_world::World;
 
@@ -36,6 +37,20 @@ fn creative() -> Arc<CreativeContent> {
 
 fn world() -> World {
     World::flat(AIR_HASH, STONE_HASH)
+}
+
+fn session_at(position: [f32; 3], game_mode: GameMode) -> PlaySession {
+    PlaySession::new(
+        PlaySettings {
+            runtime_id: 1,
+            game_mode,
+            position,
+            chunk_radius: 4,
+            max_chunk_radius: 8,
+        },
+        creative(),
+        world(),
+    )
 }
 
 fn slot(container: u8, slot: u8, stack_id: i32) -> SlotRef {
@@ -86,7 +101,7 @@ fn info(slot: u8, count: u8, stack_id: i32) -> SlotInfo {
 
 #[test]
 fn picks_a_full_stack_from_the_creative_inventory() {
-    let mut inventory = PlayerInventory::new(creative());
+    let mut inventory = PlayerInventory::new(creative(), GameMode::Creative);
     let containers = accepted(&mut inventory, &pick(-1, 1, slot(HOTBAR, 0, 0)));
     assert_eq!(
         containers,
@@ -106,7 +121,7 @@ fn picks_a_full_stack_from_the_creative_inventory() {
 
 #[test]
 fn splits_and_merges_stacks_through_the_cursor() {
-    let mut inventory = PlayerInventory::new(creative());
+    let mut inventory = PlayerInventory::new(creative(), GameMode::Creative);
     accepted(&mut inventory, &pick(-1, 1, slot(HOTBAR, 0, 0)));
 
     let split = request(
@@ -148,7 +163,7 @@ fn splits_and_merges_stacks_through_the_cursor() {
 
 #[test]
 fn rejected_requests_leave_the_inventory_untouched() {
-    let mut inventory = PlayerInventory::new(creative());
+    let mut inventory = PlayerInventory::new(creative(), GameMode::Creative);
     accepted(&mut inventory, &pick(-1, 1, slot(HOTBAR, 0, 0)));
     accepted(&mut inventory, &pick(-3, 2, slot(HOTBAR, 1, 0)));
     let before = inventory.instances();
@@ -208,7 +223,7 @@ fn rejected_requests_leave_the_inventory_untouched() {
 
 #[test]
 fn accepts_slots_referenced_by_the_request_id() {
-    let mut inventory = PlayerInventory::new(creative());
+    let mut inventory = PlayerInventory::new(creative(), GameMode::Creative);
     let mut chained = pick(-1, 1, slot(HOTBAR, 0, 0));
     chained.actions.push(StackAction::Take {
         count: 16,
@@ -222,7 +237,7 @@ fn accepts_slots_referenced_by_the_request_id() {
 
 #[test]
 fn swaps_and_destroys_stacks() {
-    let mut inventory = PlayerInventory::new(creative());
+    let mut inventory = PlayerInventory::new(creative(), GameMode::Creative);
     accepted(&mut inventory, &pick(-1, 1, slot(HOTBAR, 0, 0)));
     accepted(&mut inventory, &pick(-3, 2, slot(HOTBAR, 1, 0)));
     accepted(
@@ -254,7 +269,7 @@ fn swaps_and_destroys_stacks() {
 
 #[test]
 fn session_opens_and_closes_the_inventory() {
-    let mut session = PlaySession::new(1, [0.5, 65.62, -2.5], creative(), world());
+    let mut session = session_at([0.5, 65.62, -2.5], GameMode::Creative);
     let mut out = Vec::new();
 
     session.start(&mut out);
@@ -298,7 +313,7 @@ fn session_opens_and_closes_the_inventory() {
 
 #[test]
 fn session_tracks_the_held_slot_and_answers_stack_requests() {
-    let mut session = PlaySession::new(1, [0.0, 64.0, 0.0], creative(), world());
+    let mut session = session_at([0.0, 64.0, 0.0], GameMode::Creative);
     let mut out = Vec::new();
     let equip = |runtime_id: u64, hotbar_slot: u8| {
         GamePacket::MobEquipment(MobEquipment {
@@ -333,7 +348,7 @@ fn session_tracks_the_held_slot_and_answers_stack_requests() {
 }
 
 fn stone_session() -> PlaySession {
-    let mut session = PlaySession::new(1, [0.5, 64.0, 0.5], creative(), world());
+    let mut session = session_at([0.5, 64.0, 0.5], GameMode::Creative);
     let mut out = Vec::new();
     session.handle(
         GamePacket::ItemStackRequest(vec![pick(-1, 1, slot(HOTBAR, 0, 0))]),
@@ -422,7 +437,7 @@ fn reverts_placements_the_server_does_not_allow() {
         assert_eq!(session.world().block(target), before);
     }
 
-    let mut empty_hand = PlaySession::new(1, [0.5, 64.0, 0.5], creative(), world());
+    let mut empty_hand = session_at([0.5, 64.0, 0.5], GameMode::Creative);
     let mut out = Vec::new();
     empty_hand.handle(use_item(0, [2, 63, 2], 1, 0), &mut out);
     assert_eq!(updates(&out).len(), 2);
@@ -488,7 +503,7 @@ fn follows_the_player_position_from_auth_input() {
 
 #[test]
 fn answers_stack_requests_embedded_in_auth_input() {
-    let mut session = PlaySession::new(1, [0.5, 64.0, 0.5], creative(), world());
+    let mut session = session_at([0.5, 64.0, 0.5], GameMode::Creative);
     let mut out = Vec::new();
     session.handle(
         GamePacket::PlayerAuthInput(Box::new(PlayerAuthInput {
@@ -506,4 +521,201 @@ fn answers_stack_requests_embedded_in_auth_input() {
             && matches!(responses[0].outcome, StackOutcome::Accepted(_))
     ));
     assert_eq!(session.inventory().held().map(|item| item.count), Some(64));
+}
+
+#[test]
+fn unsupported_actions_are_rejected_but_still_answered() {
+    let mut session = session_at([0.5, 64.0, 0.5], GameMode::Creative);
+    let mut out = Vec::new();
+    let craft = request(-3, vec![StackAction::Unsupported(12)]);
+    session.handle(
+        GamePacket::ItemStackRequest(vec![craft, pick(-5, 1, slot(HOTBAR, 0, 0))]),
+        &mut out,
+    );
+    let [GamePacket::ItemStackResponse(responses)] = out.as_slice() else {
+        unreachable!("expected one response packet, got {out:?}");
+    };
+    let outcomes: Vec<(i32, bool)> = responses
+        .iter()
+        .map(|response| {
+            (
+                response.request_id,
+                matches!(response.outcome, StackOutcome::Accepted(_)),
+            )
+        })
+        .collect();
+    assert_eq!(outcomes, [(-3, false), (-5, true)]);
+}
+
+#[test]
+fn mine_block_checks_the_held_stack() {
+    let mut inventory = PlayerInventory::new(creative(), GameMode::Creative);
+    accepted(&mut inventory, &pick(-1, 1, slot(HOTBAR, 0, 0)));
+    let mine = |stack_id: i32, hotbar_slot: i32| {
+        request(
+            -3,
+            vec![StackAction::MineBlock {
+                hotbar_slot,
+                predicted_durability: 0,
+                stack_id,
+            }],
+        )
+    };
+    assert_eq!(accepted(&mut inventory, &mine(2, 0)), []);
+    assert_eq!(
+        inventory.handle(&mine(9, 0)).outcome,
+        StackOutcome::Rejected
+    );
+    assert_eq!(
+        inventory.handle(&mine(2, 9)).outcome,
+        StackOutcome::Rejected
+    );
+    assert_eq!(
+        inventory.handle(&mine(0, 1)).outcome,
+        StackOutcome::Accepted(Vec::new())
+    );
+}
+
+#[test]
+fn request_id_references_only_cover_slots_changed_by_that_request() {
+    let mut inventory = PlayerInventory::new(creative(), GameMode::Creative);
+    accepted(&mut inventory, &pick(-1, 1, slot(HOTBAR, 0, 0)));
+    let before = inventory.instances();
+    let forged = request(
+        -5,
+        vec![
+            StackAction::Take {
+                count: 1,
+                source: slot(HOTBAR, 0, 2),
+                destination: slot(CURSOR, 0, 0),
+            },
+            StackAction::Place {
+                count: 1,
+                source: slot(CURSOR, 0, -5),
+                destination: slot(HOTBAR, 1, -5),
+            },
+        ],
+    );
+    assert_eq!(inventory.handle(&forged).outcome, StackOutcome::Rejected);
+    assert_eq!(inventory.instances(), before);
+}
+
+#[test]
+fn survival_players_cannot_use_creative_actions_or_edit_blocks() {
+    let mut inventory = PlayerInventory::new(creative(), GameMode::Survival);
+    assert_eq!(
+        inventory.handle(&pick(-1, 1, slot(HOTBAR, 0, 0))).outcome,
+        StackOutcome::Rejected
+    );
+    let destroy = request(
+        -3,
+        vec![StackAction::Destroy {
+            count: 1,
+            source: slot(CURSOR, 0, 0),
+        }],
+    );
+    assert_eq!(inventory.handle(&destroy).outcome, StackOutcome::Rejected);
+
+    let mut session = session_at([0.5, 64.0, 0.5], GameMode::Survival);
+    let mut out = Vec::new();
+    let start = BlockAction {
+        action: 0,
+        position: [1, 63, 1],
+        face: 1,
+    };
+    session.handle(input([0.5, 65.62, 0.5], vec![start]), &mut out);
+    assert_eq!(updates(&out), [([1, 63, 1], STONE_HASH)]);
+    assert_eq!(session.world().block([1, 63, 1]), STONE_HASH);
+}
+
+fn chunk_packets(out: &[GamePacket]) -> Vec<[i32; 2]> {
+    out.iter()
+        .filter_map(|packet| match packet {
+            GamePacket::LevelChunk(chunk) => Some([chunk.x, chunk.z]),
+            _ => None,
+        })
+        .collect()
+}
+
+fn circle(center: [i32; 2], radius: i32) -> Vec<[i32; 2]> {
+    let mut chunks: Vec<[i32; 2]> = (-radius..=radius)
+        .flat_map(|dx| (-radius..=radius).map(move |dz| [center[0] + dx, center[1] + dz]))
+        .filter(|[x, z]| (x - center[0]).pow(2) + (z - center[1]).pow(2) <= radius * radius)
+        .collect();
+    chunks.sort_unstable();
+    chunks
+}
+
+#[test]
+fn streams_chunks_nearest_first_as_the_player_moves() {
+    let mut session = session_at([0.5, 64.0, 0.5], GameMode::Creative);
+    let mut out = Vec::new();
+    session.handle(input([0.5, 65.62, 0.5], Vec::new()), &mut out);
+    assert!(chunk_packets(&out).is_empty());
+    assert!(session.chunks().is_sent([4, 0]));
+
+    out.clear();
+    session.handle(input([160.5, 65.62, 0.5], Vec::new()), &mut out);
+    assert!(matches!(
+        out.first(),
+        Some(GamePacket::NetworkChunkPublisherUpdate(update))
+            if update.position == [160, 64, 0] && update.radius == 64
+    ));
+    let first = chunk_packets(&out);
+    assert_eq!(first.len(), CHUNKS_PER_INPUT);
+    assert_eq!(first[0], [10, 0]);
+    assert!(!session.chunks().is_sent([0, 0]));
+
+    let mut streamed = first;
+    for _ in 0..100 {
+        out.clear();
+        session.handle(input([160.5, 65.62, 0.5], Vec::new()), &mut out);
+        let batch = chunk_packets(&out);
+        assert!(batch.len() <= CHUNKS_PER_INPUT);
+        streamed.extend(batch);
+    }
+    let distances: Vec<i32> = streamed
+        .iter()
+        .map(|[x, z]| (x - 10).pow(2) + z * z)
+        .collect();
+    assert!(distances.windows(2).all(|pair| pair[0] <= pair[1]));
+    streamed.sort_unstable();
+    assert_eq!(streamed, circle([10, 0], 4));
+
+    out.clear();
+    session.handle(input([0.5, 65.62, 0.5], Vec::new()), &mut out);
+    assert_eq!(chunk_packets(&out).first(), Some(&[0, 0]));
+}
+
+#[test]
+fn changes_the_chunk_radius_after_spawn() {
+    let mut session = session_at([0.5, 64.0, 0.5], GameMode::Creative);
+    let mut out = Vec::new();
+    session.handle(
+        GamePacket::RequestChunkRadius(RequestChunkRadius {
+            radius: 20,
+            max_radius: 6,
+        }),
+        &mut out,
+    );
+    assert!(matches!(
+        out.as_slice(),
+        [
+            GamePacket::ChunkRadiusUpdated(updated),
+            GamePacket::NetworkChunkPublisherUpdate(publisher),
+        ] if updated.radius == 6 && publisher.radius == 96
+    ));
+    assert_eq!(
+        session.chunks().pending(),
+        circle([0, 0], 6).len() - circle([0, 0], 4).len()
+    );
+
+    let mut streamed = Vec::new();
+    for _ in 0..100 {
+        out.clear();
+        session.handle(input([0.5, 65.62, 0.5], Vec::new()), &mut out);
+        streamed.extend(chunk_packets(&out));
+    }
+    assert!(streamed.iter().all(|[x, z]| x * x + z * z > 16));
+    assert_eq!(session.chunks().pending(), 0);
 }

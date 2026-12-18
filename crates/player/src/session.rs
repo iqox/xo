@@ -2,12 +2,15 @@ use std::sync::Arc;
 
 use xo_protocol::{
     BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY, BLOCK_ACTION_START_BREAK,
-    CONTAINER_TYPE_INVENTORY, ContainerClose, ContainerOpen, CreativeContent, GamePacket,
-    INTERACT_OPEN_INVENTORY, InventoryContent, ItemInstance, PLAYER_EYE_HEIGHT, PlayerAuthInput,
+    CONTAINER_TYPE_INVENTORY, ChunkRadiusUpdated, ContainerClose, ContainerOpen, CreativeContent,
+    GameMode, GamePacket, INTERACT_OPEN_INVENTORY, InventoryContent, ItemInstance,
+    NetworkChunkPublisherUpdate, PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius,
     UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UpdateBlock, UseItem,
+    clamp_chunk_radius,
 };
 use xo_world::World;
 
+use crate::chunks::ChunkView;
 use crate::inventory::PlayerInventory;
 
 pub const WINDOW_INVENTORY: u32 = 0;
@@ -19,30 +22,47 @@ pub const MAX_REACH: f32 = 12.0;
 pub const PLAYER_HALF_WIDTH: f32 = 0.3;
 pub const PLAYER_HEIGHT: f32 = 1.8;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlaySettings {
+    pub runtime_id: u64,
+    pub game_mode: GameMode,
+    pub position: [f32; 3],
+    pub chunk_radius: i32,
+    pub max_chunk_radius: i32,
+}
+
 #[derive(Debug)]
 pub struct PlaySession {
     runtime_id: u64,
+    game_mode: GameMode,
     position: [f32; 3],
+    max_chunk_radius: i32,
     inventory: PlayerInventory,
     inventory_open: bool,
     world: World,
+    chunks: ChunkView,
 }
 
 impl PlaySession {
     #[must_use]
-    pub fn new(
-        runtime_id: u64,
-        position: [f32; 3],
-        creative: Arc<CreativeContent>,
-        world: World,
-    ) -> Self {
-        Self {
-            runtime_id,
-            position,
-            inventory: PlayerInventory::new(creative),
+    pub fn new(settings: PlaySettings, creative: Arc<CreativeContent>, world: World) -> Self {
+        let mut session = Self {
+            runtime_id: settings.runtime_id,
+            game_mode: settings.game_mode,
+            position: settings.position,
+            max_chunk_radius: settings.max_chunk_radius,
+            inventory: PlayerInventory::new(creative, settings.game_mode),
             inventory_open: false,
             world,
-        }
+            chunks: ChunkView::new([0, 0], settings.chunk_radius),
+        };
+        session.chunks = ChunkView::new(session.chunk_position(), settings.chunk_radius);
+        session
+    }
+
+    #[must_use]
+    pub fn chunks(&self) -> &ChunkView {
+        &self.chunks
     }
 
     #[must_use]
@@ -120,6 +140,7 @@ impl PlaySession {
                 out.push(GamePacket::ItemStackResponse(responses));
             }
             GamePacket::PlayerAuthInput(input) => self.on_input(*input, out),
+            GamePacket::RequestChunkRadius(request) => self.on_chunk_radius(request, out),
             GamePacket::InventoryTransaction(transaction) => {
                 if let Some(use_item) = transaction.use_item {
                     self.on_use_item(&use_item, out);
@@ -133,6 +154,9 @@ impl PlaySession {
         if input.position.iter().all(|axis| axis.is_finite()) {
             let [x, y, z] = input.position;
             self.position = [x, y - PLAYER_EYE_HEIGHT, z];
+        }
+        if self.chunks.move_to(self.chunk_position()) {
+            self.publish_chunks(out);
         }
         if let Some(request) = input.stack_request {
             let response = self.inventory.handle(&request);
@@ -153,6 +177,36 @@ impl PlaySession {
                 self.break_block(action.position, out);
             }
         }
+        for [x, z] in self.chunks.next_batch() {
+            out.push(GamePacket::LevelChunk(self.world.column(x, z)));
+        }
+    }
+
+    fn on_chunk_radius(&mut self, request: RequestChunkRadius, out: &mut Vec<GamePacket>) {
+        let radius = clamp_chunk_radius(request, self.max_chunk_radius);
+        self.chunks.set_radius(radius);
+        out.push(GamePacket::ChunkRadiusUpdated(ChunkRadiusUpdated {
+            radius,
+        }));
+        self.publish_chunks(out);
+    }
+
+    fn publish_chunks(&self, out: &mut Vec<GamePacket>) {
+        out.push(GamePacket::NetworkChunkPublisherUpdate(
+            NetworkChunkPublisherUpdate {
+                position: self.block_position(),
+                radius: self.chunks.radius().unsigned_abs() << 4,
+            },
+        ));
+    }
+
+    fn chunk_position(&self) -> [i32; 2] {
+        let [x, _, z] = self.block_position();
+        [x >> 4, z >> 4]
+    }
+
+    fn can_edit_blocks(&self) -> bool {
+        self.game_mode == GameMode::Creative
     }
 
     fn on_use_item(&mut self, use_item: &UseItem, out: &mut Vec<GamePacket>) {
@@ -177,7 +231,8 @@ impl PlaySession {
             .map(|held| held.block_runtime_id.cast_unsigned())
             .filter(|block| *block != 0);
         let placed = block.is_some_and(|block| {
-            self.world.block(use_item.position) != self.world.air()
+            self.can_edit_blocks()
+                && self.world.block(use_item.position) != self.world.air()
                 && self.world.block(target) == self.world.air()
                 && self.within_reach(target)
                 && !self.intersects_player(target)
@@ -194,7 +249,7 @@ impl PlaySession {
         if self.world.block(position) == air {
             return;
         }
-        if self.within_reach(position) {
+        if self.can_edit_blocks() && self.within_reach(position) {
             let _ = self.world.set(position, air);
         }
         self.send_block(position, out);

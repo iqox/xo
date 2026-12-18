@@ -27,10 +27,22 @@ const ACTION_DESTROY: u8 = 4;
 const ACTION_CONSUME: u8 = 5;
 const ACTION_CREATE: u8 = 6;
 const ACTION_TAKE_OUT_CONTAINER: u8 = 8;
+const ACTION_LAB_TABLE_COMBINE: u8 = 9;
+const ACTION_BEACON_PAYMENT: u8 = 10;
+const ACTION_MINE_BLOCK: u8 = 11;
+const ACTION_CRAFT_RECIPE: u8 = 12;
+const ACTION_CRAFT_RECIPE_AUTO: u8 = 13;
 const ACTION_CRAFT_CREATIVE: u8 = 14;
+const ACTION_CRAFT_RECIPE_OPTIONAL: u8 = 15;
+const ACTION_CRAFT_GRINDSTONE: u8 = 16;
+const ACTION_CRAFT_LOOM: u8 = 17;
+const ACTION_CRAFT_DISC_PRESS: u8 = 18;
+const ACTION_CRAFT_NON_IMPLEMENTED: u8 = 19;
 const ACTION_CRAFT_RESULTS_DEPRECATED: u8 = 20;
 const ITEM_DESCRIPTOR_INVALID: u32 = 0;
 const ITEM_DESCRIPTOR_DEFAULT: u32 = 1;
+const ITEM_DESCRIPTOR_MOLANG: u32 = 2;
+const ITEM_DESCRIPTOR_TAG: u32 = 3;
 const STATUS_OK: u8 = 0;
 const STATUS_ERROR: u8 = 1;
 
@@ -141,6 +153,12 @@ pub enum StackAction {
         crafts: u8,
     },
     CraftResultsDeprecated,
+    MineBlock {
+        hotbar_slot: i32,
+        predicted_durability: i32,
+        stack_id: i32,
+    },
+    Unsupported(u8),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -374,9 +392,72 @@ fn read_stack_action(reader: &mut Reader<'_>) -> Result<StackAction, ProtocolErr
             reader.read_u8()?;
             StackAction::CraftResultsDeprecated
         }
+        ACTION_MINE_BLOCK => StackAction::MineBlock {
+            hotbar_slot: reader.read_var_i32()?,
+            predicted_durability: reader.read_var_i32()?,
+            stack_id: reader.read_i32_le()?,
+        },
+        ACTION_LAB_TABLE_COMBINE | ACTION_CRAFT_NON_IMPLEMENTED => StackAction::Unsupported(id),
+        ACTION_BEACON_PAYMENT => {
+            reader.read_var_i32()?;
+            reader.read_var_i32()?;
+            StackAction::Unsupported(id)
+        }
+        ACTION_CRAFT_RECIPE => {
+            reader.read_var_u32()?;
+            reader.read_u8()?;
+            StackAction::Unsupported(id)
+        }
+        ACTION_CRAFT_RECIPE_AUTO => {
+            reader.read_var_u32()?;
+            reader.read_u8()?;
+            let count = read_bounded_len(reader, MAX_STACK_ACTIONS)?;
+            for _ in 0..count {
+                skip_item_descriptor_count(reader)?;
+            }
+            StackAction::Unsupported(id)
+        }
+        ACTION_CRAFT_RECIPE_OPTIONAL => {
+            reader.read_var_u32()?;
+            reader.read_i32_le()?;
+            StackAction::Unsupported(id)
+        }
+        ACTION_CRAFT_GRINDSTONE => {
+            reader.read_i32_le()?;
+            reader.read_u8()?;
+            reader.read_var_i32()?;
+            StackAction::Unsupported(id)
+        }
+        ACTION_CRAFT_LOOM | ACTION_CRAFT_DISC_PRESS => {
+            reader.read_str(MAX_ITEM_IDENTIFIER_BYTES)?;
+            reader.read_u8()?;
+            StackAction::Unsupported(id)
+        }
         _ => return Err(ProtocolError::UnsupportedStackAction(variant)),
     };
     Ok(action)
+}
+
+fn skip_item_descriptor_count(reader: &mut Reader<'_>) -> Result<(), ProtocolError> {
+    let variant = reader.read_var_u32()?;
+    reader.read_u8()?;
+    match variant {
+        ITEM_DESCRIPTOR_INVALID => {}
+        ITEM_DESCRIPTOR_DEFAULT => {
+            reader.read_str(MAX_ITEM_IDENTIFIER_BYTES)?;
+            reader.read_var_i32()?;
+        }
+        ITEM_DESCRIPTOR_MOLANG => {
+            reader.read_str(MAX_ITEM_IDENTIFIER_BYTES)?;
+            reader.read_i16_le()?;
+        }
+        ITEM_DESCRIPTOR_TAG => {
+            reader.read_str(MAX_ITEM_IDENTIFIER_BYTES)?;
+        }
+        other => return Err(ProtocolError::UnsupportedItemDescriptor(other)),
+    }
+    reader.read_u16_le()?;
+    Ok(())
 }
 
 fn skip_stack_request_item(reader: &mut Reader<'_>) -> Result<(), ProtocolError> {

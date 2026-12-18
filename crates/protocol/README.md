@@ -41,8 +41,11 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
 - **World interaction packets**:
   - Decodes `PlayerAuthInput` (position, tick, item interaction, embedded stack request, and block actions) and `InventoryTransaction` (every transaction type, exposing use-item data), with limits on input flags, legacy slots, transaction actions, and block actions.
   - Encodes `UpdateBlock` and `LevelChunk` columns with a caller-provided payload of at most 64 sub-chunks.
+- **Inbound limits (`PacketBudget`)**:
+  - A token bucket that takes the current time in milliseconds from the caller, refills continuously up to its capacity, never refills when the clock goes backwards, and never spends tokens on a rejected request.
+  - `BATCH_BUDGET_*` (200 batches, 40 per second) and `PACKET_BUDGET_*` (2,000 packets, 400 per second) are the recommended limits for a connected player.
 - **Inventory packets**:
-  - Decodes `Interact`, `ContainerClose`, `MobEquipment`, and `ItemStackRequest` (take, place, swap, drop, destroy, consume, create, creative and deprecated craft results) with explicit limits on requests, actions, filter strings, and item user data; any other stack action is rejected as unsupported.
+  - Decodes `Interact`, `ContainerClose`, `MobEquipment`, and `ItemStackRequest` with explicit limits on requests, actions, ingredients, filter strings, and item user data. Every action defined by protocol `2259` is decoded: take, place, swap, drop, destroy, consume, create, creative and deprecated craft results, and mine block are exposed in full, and the remaining actions (crafting recipes, beacon, grindstone, loom, disc press, lab table) are reported as `StackAction::Unsupported` so that the request can still be answered. Only an action identifier outside the protocol is a decode error.
   - Encodes `ContainerOpen`, `ContainerClose`, `InventoryContent`, and `ItemStackResponse` byte for byte as gophertunnel does.
 - **Spawn sequence (`SpawnSequence`)**:
   - A pure state machine that takes an authenticated player from resource pack negotiation to `SetLocalPlayerAsInitialised`.

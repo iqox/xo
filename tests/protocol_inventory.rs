@@ -245,10 +245,10 @@ fn decodes_every_supported_stack_action() {
 
 #[test]
 fn rejects_unsupported_and_oversized_stack_requests() {
-    assert_eq!(
+    assert!(matches!(
         GamePacket::decode(&hex("93010101010a0a00")),
-        Err(ProtocolError::UnsupportedStackAction(10))
-    );
+        Err(ProtocolError::BinaryDecode(_))
+    ));
     let mut oversized = hex("9301");
     oversized.push(u8::try_from(MAX_STACK_REQUESTS + 1).unwrap_or(0));
     assert_eq!(
@@ -269,4 +269,41 @@ fn client_inventory_packets_cannot_be_encoded() {
         Err(ProtocolError::UnencodablePacket(147))
     );
     assert!(out.is_empty());
+}
+
+#[test]
+fn decodes_every_remaining_stack_action_as_unsupported_or_mine_block() {
+    let bytes = hex(concat!(
+        "930101150a0709080a0203090b06f0012a0000000a0cac02020b0d070104000000000101146d",
+        "696e6563726166743a6f616b5f706c616e6b7306020002020e712e616e795f74616728277827",
+        "290a0001000303106d696e6563726166743a706c616e6b7304000d0f09000000000e100b0000",
+        "0001090f1103627269011012097265636f72642e313301111301046e616d6500000000",
+    ));
+    let expected = StackRequest {
+        id: -11,
+        actions: vec![
+            StackAction::Unsupported(9),
+            StackAction::Unsupported(10),
+            StackAction::MineBlock {
+                hotbar_slot: 3,
+                predicted_durability: 120,
+                stack_id: 42,
+            },
+            StackAction::Unsupported(12),
+            StackAction::Unsupported(13),
+            StackAction::Unsupported(15),
+            StackAction::Unsupported(16),
+            StackAction::Unsupported(17),
+            StackAction::Unsupported(18),
+            StackAction::Unsupported(19),
+        ],
+    };
+    assert_eq!(
+        GamePacket::decode(&bytes),
+        Ok(GamePacket::ItemStackRequest(vec![expected]))
+    );
+    assert_eq!(
+        GamePacket::decode(&hex("9301010101131300")),
+        Err(ProtocolError::UnsupportedStackAction(19))
+    );
 }

@@ -43,6 +43,7 @@ enum SpawnState {
 pub struct SpawnSequence {
     settings: SpawnSettings,
     state: SpawnState,
+    chunk_radius: i32,
 }
 
 impl SpawnSequence {
@@ -51,7 +52,13 @@ impl SpawnSequence {
         Self {
             settings,
             state: SpawnState::Idle,
+            chunk_radius: 0,
         }
+    }
+
+    #[must_use]
+    pub fn chunk_radius(&self) -> i32 {
+        self.chunk_radius
     }
 
     #[must_use]
@@ -145,12 +152,8 @@ impl SpawnSequence {
     }
 
     fn send_world(&mut self, request: RequestChunkRadius, out: &mut Vec<SpawnAction>) {
-        let limit = self
-            .settings
-            .max_chunk_radius
-            .min(i32::from(request.max_radius))
-            .clamp(1, MAX_CHUNK_RADIUS);
-        let radius = request.radius.clamp(1, limit);
+        let radius = clamp_chunk_radius(request, self.settings.max_chunk_radius);
+        self.chunk_radius = radius;
         let [x, y, z] = self.block_position();
         let center_x = x >> 4;
         let center_z = z >> 4;
@@ -235,4 +238,12 @@ impl SpawnSequence {
             server_authoritative_sound: false,
         }
     }
+}
+
+#[must_use]
+pub fn clamp_chunk_radius(request: RequestChunkRadius, server_max: i32) -> i32 {
+    let limit = server_max
+        .min(i32::from(request.max_radius))
+        .clamp(1, MAX_CHUNK_RADIUS);
+    request.radius.clamp(1, limit)
 }
