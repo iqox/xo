@@ -1,0 +1,23 @@
+# xo-nethernet
+
+NetherNet HTTP signaling for Minecraft: Bedrock Edition `1.26.70`.
+
+## What this crate does
+
+Current Bedrock clients that join a server by address first look for a NetherNet endpoint over HTTP and only fall back to RakNet when nothing answers. `xo-nethernet` provides that endpoint.
+
+- **Request parsing (`parse_request`)**:
+  - Parses the two routes the client uses, `GET /v1/join` (server status) and `POST /v1/join/{networkId}` (SDP offer), from a byte buffer without any I/O.
+  - Bounds the headers to 8 KiB and the body to 1 MiB before reading further, requires a `Content-Length` for offers, and rejects chunked transfer encoding, duplicate lengths, and non-numeric network ids.
+  - Recognizes a TLS handshake sent to the plain HTTP port so the caller can close it immediately and let the client retry over plain HTTP.
+- **Server status (`ServerStatus`)**: Serializes the JSON document the client shows in its server list: name, protocol, version, level, player counts, and game type.
+- **Listener (`bind`, `serve`)**:
+  - Serves one request per TCP connection, with a 10 second deadline and at most 256 concurrent connections.
+  - Reads the status from a `watch` channel, so the owner can update the player count without sharing locks.
+  - Answers offers with `501 Not Implemented`, because WebRTC negotiation is not part of this crate yet.
+- **SDP parsing (`parse_offer`)**:
+  - Extracts the DTLS fingerprints and the `a=identity` attribute from an SDP document, and returns the SDP without the identity line so a WebRTC stack accepts it.
+  - Bounds the line count, line length, number of fingerprints, and identity size before iterating, and rejects malformed or duplicate fingerprints.
+- **Identity assertions (`verify_client_assertion`, `ServerIdentity`)**:
+  - Verifies the player's offer: the game server token is validated through `xo-protocol` (signature, issuer, audience, and time window), then the detached ES384 signature over the canonical fingerprint JSON is checked with the token's `cpk` key.
+  - Signs the server's answer with a long-lived P-384 key: a self-signed token carrying the key as a JWK, plus a detached signature over the answer fingerprints, inserted as `a=identity` after the last fingerprint line.

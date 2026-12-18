@@ -12,19 +12,25 @@ name = "xo"
 path = "crates/core/main.rs"
 
 [workspace]
-members = ["crates/auth", "crates/binary", "crates/nbt", "crates/protocol", "crates/raknet"]
+members = ["crates/auth", "crates/binary", "crates/nbt", "crates/nethernet", "crates/protocol", "crates/raknet"]
 
 [workspace.package]
 edition = "2024"
 rust-version = "1.100"
 
 [dependencies]
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+bytes = "1"
+getrandom = { version = "0.3", features = ["std"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+xo-auth = { path = "crates/auth" }
+xo-nethernet = { path = "crates/nethernet" }
+xo-protocol = { path = "crates/protocol" }
 xo-raknet = { path = "crates/raknet" }
 
 [dev-dependencies]
 base64 = "0.22"
 p384 = "0.13"
+serde_json = "1"
 bytes = "1"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time", "io-util"] }
 xo-auth = { path = "crates/auth" }
