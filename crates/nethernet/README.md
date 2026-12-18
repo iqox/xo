@@ -21,3 +21,7 @@ Current Bedrock clients that join a server by address first look for a NetherNet
 - **Identity assertions (`verify_client_assertion`, `ServerIdentity`)**:
   - Verifies the player's offer: the game server token is validated through `xo-protocol` (signature, issuer, audience, and time window), then the detached ES384 signature over the canonical fingerprint JSON is checked with the token's `cpk` key.
   - Signs the server's answer with a long-lived P-384 key: a self-signed token carrying the key as a JWK, plus a detached signature over the answer fingerprints, inserted as `a=identity` after the last fingerprint line.
+- **Data channel framing (`Reassembler`, `encode_segments`)**:
+  - Each data channel message starts with one byte that counts the segments still to come, where `0` marks the last or only segment.
+  - `Reassembler` joins segments into a message bounded to 4 MiB, checks the countdown, rejects fragments on the unreliable channel, and discards partial state on any error.
+  - `encode_segments` splits a payload into segments of at most 10,000 bytes and appends to the output only when the whole payload is valid.
