@@ -11,4 +11,8 @@ Pure, deterministic player state for a spawned Minecraft: Bedrock Edition `1.26.
   - Reports every changed slot in an `ItemStackResponse`, or rejects the request so the client restores its own view.
 - **Play session (`PlaySession`)**:
   - Sends the empty inventory, offhand, and armour windows when play starts.
-  - Opens the player inventory on `Interact`, answers `ContainerClose`, follows the selected hotbar slot from `MobEquipment`, and answers every `ItemStackRequest`.
+  - Opens the player inventory on `Interact`, answers `ContainerClose`, follows the selected hotbar slot from `MobEquipment`, and answers every `ItemStackRequest`, including those embedded in `PlayerAuthInput`.
+- **Block interaction (`PlaySession` with an `xo-world` `World`)**:
+  - Follows the player position from `PlayerAuthInput`, ignoring non-finite values.
+  - Places the held block against the clicked face from an `InventoryTransaction` only when the held item matches the client, the clicked block is solid, the target is air, within 12 blocks, and clear of the player, and otherwise sends `UpdateBlock` packets that restore both blocks on the client.
+  - Breaks blocks instantly, as in creative mode, from block actions and break-block use items, and restores blocks that are out of reach.

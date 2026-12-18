@@ -2,11 +2,15 @@ use std::sync::Arc;
 
 use xo_player::{INVENTORY_SLOTS, PlaySession, PlayerInventory};
 use xo_protocol::{
-    ContainerClose, ContainerSlots, CreativeContent, CreativeItem, GamePacket, HeldItem, Interact,
-    ItemStack, MobEquipment, SlotInfo, SlotRef, StackAction, StackOutcome, StackRequest,
+    BlockAction, ContainerClose, ContainerSlots, CreativeContent, CreativeItem, GamePacket,
+    HeldItem, Interact, InventoryTransaction, ItemStack, MobEquipment, PlayerAuthInput, SlotInfo,
+    SlotRef, StackAction, StackOutcome, StackRequest, UPDATE_BLOCK_NETWORK, UseItem,
 };
+use xo_world::World;
 
 const STONE: i32 = -2_144_268_767;
+const STONE_HASH: u32 = 0x8031_0e21;
+const AIR_HASH: u32 = 0x1234_5678;
 const HOTBAR: u8 = 28;
 const CURSOR: u8 = 59;
 const CREATED: u8 = 60;
@@ -28,6 +32,10 @@ fn creative() -> Arc<CreativeContent> {
         items: vec![item(1, 1, STONE), item(2, 3, 77)],
         shield_runtime_id: 358,
     })
+}
+
+fn world() -> World {
+    World::flat(AIR_HASH, STONE_HASH)
 }
 
 fn slot(container: u8, slot: u8, stack_id: i32) -> SlotRef {
@@ -246,7 +254,7 @@ fn swaps_and_destroys_stacks() {
 
 #[test]
 fn session_opens_and_closes_the_inventory() {
-    let mut session = PlaySession::new(1, [0.5, 65.62, -2.5], creative());
+    let mut session = PlaySession::new(1, [0.5, 65.62, -2.5], creative(), world());
     let mut out = Vec::new();
 
     session.start(&mut out);
@@ -290,7 +298,7 @@ fn session_opens_and_closes_the_inventory() {
 
 #[test]
 fn session_tracks_the_held_slot_and_answers_stack_requests() {
-    let mut session = PlaySession::new(1, [0.0, 64.0, 0.0], creative());
+    let mut session = PlaySession::new(1, [0.0, 64.0, 0.0], creative(), world());
     let mut out = Vec::new();
     let equip = |runtime_id: u64, hotbar_slot: u8| {
         GamePacket::MobEquipment(MobEquipment {
@@ -314,6 +322,182 @@ fn session_tracks_the_held_slot_and_answers_stack_requests() {
 
     session.handle(
         GamePacket::ItemStackRequest(vec![pick(-1, 1, slot(HOTBAR, 4, 0))]),
+        &mut out,
+    );
+    assert!(matches!(
+        out.as_slice(),
+        [GamePacket::ItemStackResponse(responses)] if responses.len() == 1
+            && matches!(responses[0].outcome, StackOutcome::Accepted(_))
+    ));
+    assert_eq!(session.inventory().held().map(|item| item.count), Some(64));
+}
+
+fn stone_session() -> PlaySession {
+    let mut session = PlaySession::new(1, [0.5, 64.0, 0.5], creative(), world());
+    let mut out = Vec::new();
+    session.handle(
+        GamePacket::ItemStackRequest(vec![pick(-1, 1, slot(HOTBAR, 0, 0))]),
+        &mut out,
+    );
+    session
+}
+
+fn use_item(action: i32, position: [i32; 3], face: u8, network_id: i32) -> GamePacket {
+    GamePacket::InventoryTransaction(InventoryTransaction {
+        use_item: Some(UseItem {
+            action,
+            trigger: 1,
+            position,
+            face,
+            hotbar_slot: 0,
+            hand: 0,
+            held: HeldItem {
+                network_id,
+                count: 64,
+                metadata: 0,
+                block_runtime_id: STONE,
+                stack_id: 2,
+            },
+            player_position: [0.5, 65.62, 0.5],
+            clicked_position: [0.5, 1.0, 0.5],
+            block_runtime_id: STONE_HASH,
+            prediction: 1,
+        }),
+    })
+}
+
+fn input(position: [f32; 3], block_actions: Vec<BlockAction>) -> GamePacket {
+    GamePacket::PlayerAuthInput(Box::new(PlayerAuthInput {
+        position,
+        tick: 1,
+        use_item: None,
+        stack_request: None,
+        block_actions,
+    }))
+}
+
+fn updates(out: &[GamePacket]) -> Vec<([i32; 3], u32)> {
+    out.iter()
+        .filter_map(|packet| match packet {
+            GamePacket::UpdateBlock(update) => {
+                assert_eq!((update.flags, update.layer), (UPDATE_BLOCK_NETWORK, 0));
+                Some((update.position, update.block))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn places_the_held_block_against_a_clicked_face() {
+    let mut session = stone_session();
+    let mut out = Vec::new();
+    session.handle(use_item(0, [2, 63, -1], 1, 1), &mut out);
+    assert_eq!(updates(&out), [([2, 64, -1], STONE_HASH)]);
+    assert_eq!(session.world().block([2, 64, -1]), STONE_HASH);
+
+    out.clear();
+    session.handle(use_item(0, [2, 64, -1], 5, 1), &mut out);
+    assert_eq!(updates(&out), [([3, 64, -1], STONE_HASH)]);
+}
+
+#[test]
+fn reverts_placements_the_server_does_not_allow() {
+    let cases = [
+        (use_item(0, [0, 63, 0], 1, 1), [0, 64, 0], [0, 63, 0]),
+        (use_item(0, [5, 70, 5], 1, 1), [5, 71, 5], [5, 70, 5]),
+        (use_item(0, [20, 63, 0], 1, 1), [20, 64, 0], [20, 63, 0]),
+        (use_item(0, [2, 63, 2], 1, 3), [2, 64, 2], [2, 63, 2]),
+        (use_item(0, [2, 63, 2], 5, 1), [3, 63, 2], [2, 63, 2]),
+    ];
+    for (packet, target, clicked) in cases {
+        let mut session = stone_session();
+        let before = session.world().block(target);
+        let mut out = Vec::new();
+        session.handle(packet, &mut out);
+        assert_eq!(
+            updates(&out),
+            [(target, before), (clicked, session.world().block(clicked))]
+        );
+        assert_eq!(session.world().block(target), before);
+    }
+
+    let mut empty_hand = PlaySession::new(1, [0.5, 64.0, 0.5], creative(), world());
+    let mut out = Vec::new();
+    empty_hand.handle(use_item(0, [2, 63, 2], 1, 0), &mut out);
+    assert_eq!(updates(&out).len(), 2);
+    assert_eq!(empty_hand.world().block([2, 64, 2]), AIR_HASH);
+
+    let mut bad_face = stone_session();
+    out.clear();
+    bad_face.handle(use_item(0, [2, 63, 2], 6, 1), &mut out);
+    assert!(out.is_empty());
+}
+
+#[test]
+fn breaks_blocks_from_block_actions_and_use_item() {
+    let mut session = stone_session();
+    let mut out = Vec::new();
+    let start = BlockAction {
+        action: 0,
+        position: [1, 63, 1],
+        face: 1,
+    };
+    let predict = BlockAction {
+        action: 26,
+        ..start
+    };
+    session.handle(input([0.5, 65.62, 0.5], vec![start, predict]), &mut out);
+    assert_eq!(updates(&out), [([1, 63, 1], AIR_HASH)]);
+    assert_eq!(session.world().block([1, 63, 1]), AIR_HASH);
+
+    out.clear();
+    session.handle(use_item(2, [-3, 63, 2], 1, 1), &mut out);
+    assert_eq!(updates(&out), [([-3, 63, 2], AIR_HASH)]);
+
+    out.clear();
+    let far = BlockAction {
+        action: 0,
+        position: [30, 63, 0],
+        face: 1,
+    };
+    session.handle(input([0.5, 65.62, 0.5], vec![far]), &mut out);
+    assert_eq!(updates(&out), [([30, 63, 0], STONE_HASH)]);
+    assert_eq!(session.world().block([30, 63, 0]), STONE_HASH);
+}
+
+#[test]
+fn follows_the_player_position_from_auth_input() {
+    let mut session = stone_session();
+    let mut out = Vec::new();
+    session.handle(input([25.5, 65.62, 0.5], Vec::new()), &mut out);
+    let [x, y, z] = session.position();
+    assert!((x - 25.5).abs() < 1e-4 && (y - 64.0).abs() < 1e-4 && (z - 0.5).abs() < 1e-4);
+
+    session.handle(input([f32::NAN, 0.0, 0.0], Vec::new()), &mut out);
+    assert!((session.position()[0] - 25.5).abs() < 1e-4);
+
+    let far = BlockAction {
+        action: 0,
+        position: [30, 63, 0],
+        face: 1,
+    };
+    session.handle(input([25.5, 65.62, 0.5], vec![far]), &mut out);
+    assert_eq!(session.world().block([30, 63, 0]), AIR_HASH);
+}
+
+#[test]
+fn answers_stack_requests_embedded_in_auth_input() {
+    let mut session = PlaySession::new(1, [0.5, 64.0, 0.5], creative(), world());
+    let mut out = Vec::new();
+    session.handle(
+        GamePacket::PlayerAuthInput(Box::new(PlayerAuthInput {
+            position: [0.5, 65.62, 0.5],
+            tick: 1,
+            use_item: None,
+            stack_request: Some(pick(-1, 1, slot(HOTBAR, 0, 0))),
+            block_actions: Vec::new(),
+        })),
         &mut out,
     );
     assert!(matches!(

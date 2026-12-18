@@ -1,0 +1,248 @@
+use xo_binary::{Reader, Writer};
+
+use crate::error::ProtocolError;
+use crate::inventory::{
+    HeldItem, StackRequest, read_bounded_len, read_held_item, read_stack_request,
+};
+
+pub const MAX_INPUT_FLAGS: usize = 66;
+pub const MAX_TRANSACTION_ACTIONS: usize = 64;
+pub const MAX_LEGACY_SLOTS: usize = 64;
+pub const MAX_LEGACY_SLOT_BYTES: usize = 256;
+pub const MAX_BLOCK_ACTIONS: usize = 64;
+
+pub const USE_ITEM_CLICK_BLOCK: i32 = 0;
+pub const USE_ITEM_CLICK_AIR: i32 = 1;
+pub const USE_ITEM_BREAK_BLOCK: i32 = 2;
+
+pub const BLOCK_ACTION_START_BREAK: i32 = 0;
+pub const BLOCK_ACTION_ABORT_BREAK: i32 = 1;
+pub const BLOCK_ACTION_STOP_BREAK: i32 = 2;
+pub const BLOCK_ACTION_CRACK_BREAK: i32 = 18;
+pub const BLOCK_ACTION_PREDICT_DESTROY: i32 = 26;
+pub const BLOCK_ACTION_CONTINUE_DESTROY: i32 = 27;
+
+pub const UPDATE_BLOCK_NETWORK: u32 = 2;
+
+const TRANSACTION_NORMAL: u32 = 0;
+const TRANSACTION_MISMATCH: u32 = 1;
+const TRANSACTION_USE_ITEM: u32 = 2;
+const TRANSACTION_USE_ITEM_ON_ENTITY: u32 = 3;
+const TRANSACTION_RELEASE_ITEM: u32 = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UseItem {
+    pub action: i32,
+    pub trigger: u8,
+    pub position: [i32; 3],
+    pub face: u8,
+    pub hotbar_slot: i32,
+    pub hand: u8,
+    pub held: HeldItem,
+    pub player_position: [f32; 3],
+    pub clicked_position: [f32; 3],
+    pub block_runtime_id: u32,
+    pub prediction: u8,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BlockAction {
+    pub action: i32,
+    pub position: [i32; 3],
+    pub face: i32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayerAuthInput {
+    pub position: [f32; 3],
+    pub tick: u64,
+    pub use_item: Option<UseItem>,
+    pub stack_request: Option<StackRequest>,
+    pub block_actions: Vec<BlockAction>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InventoryTransaction {
+    pub use_item: Option<UseItem>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UpdateBlock {
+    pub position: [i32; 3],
+    pub block: u32,
+    pub flags: u32,
+    pub layer: u32,
+}
+
+pub(crate) fn read_player_auth_input(
+    reader: &mut Reader<'_>,
+) -> Result<PlayerAuthInput, ProtocolError> {
+    skip_f32s(reader, 2)?;
+    let position = read_vec3(reader)?;
+    skip_f32s(reader, 3)?;
+    let flags = read_bounded_len(reader, MAX_INPUT_FLAGS)?;
+    for _ in 0..flags {
+        reader.read_var_i32()?;
+    }
+    reader.read_var_u32()?;
+    reader.read_var_u32()?;
+    reader.read_var_i32()?;
+    skip_f32s(reader, 2)?;
+    let tick = reader.read_var_u64()?;
+    skip_f32s(reader, 3)?;
+    let use_item = if reader.read_bool()? {
+        reader.read_var_i32()?;
+        if reader.read_bool()? {
+            skip_legacy_slots(reader)?;
+        }
+        skip_transaction_actions(reader)?;
+        Some(read_use_item(reader)?)
+    } else {
+        None
+    };
+    let stack_request = if reader.read_bool()? {
+        Some(read_stack_request(reader)?)
+    } else {
+        None
+    };
+    let block_actions = if reader.read_bool()? {
+        let count = read_bounded_len(reader, MAX_BLOCK_ACTIONS)?;
+        let mut actions = Vec::with_capacity(count);
+        for _ in 0..count {
+            actions.push(BlockAction {
+                action: reader.read_var_i32()?,
+                position: read_block_pos(reader)?,
+                face: reader.read_var_i32()?,
+            });
+        }
+        actions
+    } else {
+        Vec::new()
+    };
+    if reader.read_bool()? {
+        skip_f32s(reader, 2)?;
+    }
+    if reader.read_bool()? {
+        reader.read_var_i64()?;
+    }
+    skip_f32s(reader, 7)?;
+    Ok(PlayerAuthInput {
+        position,
+        tick,
+        use_item,
+        stack_request,
+        block_actions,
+    })
+}
+
+pub(crate) fn read_inventory_transaction(
+    reader: &mut Reader<'_>,
+) -> Result<InventoryTransaction, ProtocolError> {
+    reader.read_var_i32()?;
+    if reader.read_bool()? {
+        skip_legacy_slots(reader)?;
+    }
+    let kind = reader.read_var_u32()?;
+    skip_transaction_actions(reader)?;
+    let use_item = match kind {
+        TRANSACTION_NORMAL | TRANSACTION_MISMATCH => None,
+        TRANSACTION_USE_ITEM => Some(read_use_item(reader)?),
+        TRANSACTION_USE_ITEM_ON_ENTITY => {
+            reader.read_var_u64()?;
+            reader.read_var_i32()?;
+            reader.read_var_i32()?;
+            reader.read_u8()?;
+            read_held_item(reader)?;
+            skip_f32s(reader, 6)?;
+            None
+        }
+        TRANSACTION_RELEASE_ITEM => {
+            reader.read_var_i32()?;
+            reader.read_var_i32()?;
+            read_held_item(reader)?;
+            skip_f32s(reader, 3)?;
+            reader.read_u8()?;
+            None
+        }
+        other => return Err(ProtocolError::UnknownTransactionType(other)),
+    };
+    Ok(InventoryTransaction { use_item })
+}
+
+pub(crate) fn write_update_block(writer: &mut Writer<'_>, update: &UpdateBlock) {
+    for axis in update.position {
+        writer.write_var_i32(axis);
+    }
+    writer.write_var_u32(update.block);
+    writer.write_var_u32(update.flags);
+    writer.write_var_u32(update.layer);
+}
+
+fn read_use_item(reader: &mut Reader<'_>) -> Result<UseItem, ProtocolError> {
+    Ok(UseItem {
+        action: reader.read_var_i32()?,
+        trigger: reader.read_u8()?,
+        position: read_block_pos(reader)?,
+        face: reader.read_u8()?,
+        hotbar_slot: reader.read_var_i32()?,
+        hand: reader.read_u8()?,
+        held: read_held_item(reader)?,
+        player_position: read_vec3(reader)?,
+        clicked_position: read_vec3(reader)?,
+        block_runtime_id: reader.read_var_u32()?,
+        prediction: {
+            let prediction = reader.read_u8()?;
+            reader.read_u8()?;
+            prediction
+        },
+    })
+}
+
+fn skip_legacy_slots(reader: &mut Reader<'_>) -> Result<(), ProtocolError> {
+    let count = read_bounded_len(reader, MAX_LEGACY_SLOTS)?;
+    for _ in 0..count {
+        reader.read_u8()?;
+        reader.read_byte_array(MAX_LEGACY_SLOT_BYTES)?;
+    }
+    Ok(())
+}
+
+fn skip_transaction_actions(reader: &mut Reader<'_>) -> Result<(), ProtocolError> {
+    let count = read_bounded_len(reader, MAX_TRANSACTION_ACTIONS)?;
+    for _ in 0..count {
+        reader.read_var_u32()?;
+        if reader.read_bool()? {
+            reader.read_u8()?;
+        }
+        if reader.read_bool()? {
+            reader.read_var_u32()?;
+        }
+        reader.read_var_u32()?;
+        read_held_item(reader)?;
+        read_held_item(reader)?;
+    }
+    Ok(())
+}
+
+fn read_block_pos(reader: &mut Reader<'_>) -> Result<[i32; 3], ProtocolError> {
+    Ok([
+        reader.read_var_i32()?,
+        reader.read_var_i32()?,
+        reader.read_var_i32()?,
+    ])
+}
+
+fn read_vec3(reader: &mut Reader<'_>) -> Result<[f32; 3], ProtocolError> {
+    Ok([
+        reader.read_f32_le()?,
+        reader.read_f32_le()?,
+        reader.read_f32_le()?,
+    ])
+}
+
+fn skip_f32s(reader: &mut Reader<'_>, count: usize) -> Result<(), ProtocolError> {
+    for _ in 0..count {
+        reader.read_f32_le()?;
+    }
+    Ok(())
+}

@@ -289,20 +289,24 @@ pub(crate) fn read_item_stack_request(
     let count = read_bounded_len(reader, MAX_STACK_REQUESTS)?;
     let mut requests = Vec::with_capacity(count);
     for _ in 0..count {
-        let id = reader.read_var_i32()?;
-        let action_count = read_bounded_len(reader, MAX_STACK_ACTIONS)?;
-        let mut actions = Vec::with_capacity(action_count);
-        for _ in 0..action_count {
-            actions.push(read_stack_action(reader)?);
-        }
-        let filter_count = read_bounded_len(reader, MAX_FILTER_STRINGS)?;
-        for _ in 0..filter_count {
-            reader.read_str(MAX_FILTER_STRING_BYTES)?;
-        }
-        reader.read_i32_le()?;
-        requests.push(StackRequest { id, actions });
+        requests.push(read_stack_request(reader)?);
     }
     Ok(requests)
+}
+
+pub(crate) fn read_stack_request(reader: &mut Reader<'_>) -> Result<StackRequest, ProtocolError> {
+    let id = reader.read_var_i32()?;
+    let action_count = read_bounded_len(reader, MAX_STACK_ACTIONS)?;
+    let mut actions = Vec::with_capacity(action_count);
+    for _ in 0..action_count {
+        actions.push(read_stack_action(reader)?);
+    }
+    let filter_count = read_bounded_len(reader, MAX_FILTER_STRINGS)?;
+    for _ in 0..filter_count {
+        reader.read_str(MAX_FILTER_STRING_BYTES)?;
+    }
+    reader.read_i32_le()?;
+    Ok(StackRequest { id, actions })
 }
 
 fn read_stack_action(reader: &mut Reader<'_>) -> Result<StackAction, ProtocolError> {
@@ -460,7 +464,10 @@ fn write_containers(
     Ok(())
 }
 
-fn read_bounded_len(reader: &mut Reader<'_>, limit: usize) -> Result<usize, ProtocolError> {
+pub(crate) fn read_bounded_len(
+    reader: &mut Reader<'_>,
+    limit: usize,
+) -> Result<usize, ProtocolError> {
     let len = reader.read_var_u32()? as usize;
     if len > limit {
         return Err(ProtocolError::CollectionLimitExceeded { len, limit });

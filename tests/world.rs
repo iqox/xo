@@ -1,0 +1,169 @@
+use xo_world::{MAX_EDITED_BLOCKS, MIN_Y, PLATFORM_Y, World, WorldError};
+
+const AIR: u32 = 0x1234_5678;
+const STONE: u32 = 0x8031_0e21;
+
+struct Cursor<'a> {
+    bytes: &'a [u8],
+    offset: usize,
+}
+
+impl Cursor<'_> {
+    fn byte(&mut self) -> u8 {
+        let value = self.bytes.get(self.offset).copied().unwrap_or(0);
+        self.offset += 1;
+        value
+    }
+
+    fn word(&mut self) -> u32 {
+        u32::from_le_bytes([self.byte(), self.byte(), self.byte(), self.byte()])
+    }
+
+    fn var_i32(&mut self) -> u32 {
+        let mut raw = 0_u32;
+        for shift in (0..35).step_by(7) {
+            let byte = self.byte();
+            raw |= u32::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                break;
+            }
+        }
+        (raw >> 1) ^ (raw & 1).wrapping_neg()
+    }
+}
+
+fn decode_column(bytes: &[u8], count: u32) -> (Vec<Vec<u32>>, usize) {
+    let mut cursor = Cursor { bytes, offset: 0 };
+    let mut sub_chunks = Vec::new();
+    for index in 0..count {
+        assert_eq!(cursor.byte(), 9);
+        assert_eq!(cursor.byte(), 1);
+        assert_eq!(i32::from(cursor.byte() as i8), (MIN_Y >> 4) + index as i32);
+        let header = cursor.byte();
+        assert_eq!(header & 1, 1);
+        let bits = u32::from(header >> 1);
+        if bits == 0 {
+            sub_chunks.push(vec![cursor.var_i32(); 4096]);
+            continue;
+        }
+        let per_word = 32 / bits;
+        let words: Vec<u32> = (0..4096_u32.div_ceil(per_word))
+            .map(|_| cursor.word())
+            .collect();
+        let palette: Vec<u32> = (0..cursor.var_i32()).map(|_| cursor.var_i32()).collect();
+        let mask = (1_u32 << bits) - 1;
+        sub_chunks.push(
+            (0..4096_u32)
+                .map(|slot| {
+                    let word = words[(slot / per_word) as usize];
+                    let index = (word >> ((slot % per_word) * bits)) & mask;
+                    palette[index as usize]
+                })
+                .collect(),
+        );
+    }
+    let mut biomes = vec![1_u8, 2];
+    biomes.extend([0xff; 23]);
+    biomes.push(0);
+    assert_eq!(&bytes[cursor.offset..], biomes.as_slice());
+    (sub_chunks, cursor.offset)
+}
+
+fn assert_column_matches(world: &World, x: i32, z: i32) -> u32 {
+    let chunk = world.column(x, z);
+    assert_eq!((chunk.x, chunk.z), (x, z));
+    let (sub_chunks, _) = decode_column(&chunk.payload, chunk.sub_chunk_count);
+    for (index, blocks) in sub_chunks.iter().enumerate() {
+        for (slot, block) in blocks.iter().enumerate() {
+            let slot = slot as i32;
+            let position = [
+                (x << 4) + (slot >> 8),
+                MIN_Y + 16 * index as i32 + (slot & 0xf),
+                (z << 4) + ((slot >> 4) & 0xf),
+            ];
+            assert_eq!(*block, world.block(position), "{position:?}");
+        }
+    }
+    let top = MIN_Y + 16 * chunk.sub_chunk_count as i32;
+    for y in top..top + 16 {
+        assert_eq!(world.block([x << 4, y, z << 4]), AIR);
+    }
+    chunk.sub_chunk_count
+}
+
+#[test]
+fn generates_a_stone_platform_around_the_origin() {
+    let world = World::flat(AIR, STONE);
+    for position in [[0, 63, 0], [16, 63, 31], [-16, 63, -16], [47, 63, 0]] {
+        let expected = if position[0] < 32 { STONE } else { AIR };
+        assert_eq!(world.block(position), expected, "{position:?}");
+    }
+    assert_eq!(world.block([-17, 63, 0]), AIR);
+    assert_eq!(world.block([0, 64, 0]), AIR);
+    assert_eq!(world.block([0, 62, 0]), AIR);
+    assert_eq!(PLATFORM_Y, 63);
+}
+
+#[test]
+fn encodes_columns_that_decode_back_to_the_world() {
+    let mut world = World::flat(AIR, STONE);
+    assert_eq!(assert_column_matches(&world, 0, 0), 8);
+    assert_eq!(assert_column_matches(&world, -1, 1), 8);
+    assert_eq!(assert_column_matches(&world, 5, 5), 0);
+
+    assert_eq!(world.set([5, 100, 5], 7), Ok(()));
+    assert_eq!(world.set([0, MIN_Y, 0], 8), Ok(()));
+    for (offset, block) in (0..300).zip(1_000_u32..) {
+        assert_eq!(world.set([offset % 16, 120, offset / 16], block), Ok(()));
+    }
+    for (offset, block) in (0..20).zip(5_000_u32..) {
+        assert_eq!(world.set([offset, -10, 3], block), Ok(()));
+    }
+    assert_eq!(assert_column_matches(&world, 0, 0), 12);
+    assert_eq!(assert_column_matches(&world, 1, 0), 8);
+}
+
+#[test]
+fn void_columns_only_carry_biomes() {
+    let chunk = World::flat(AIR, STONE).column(9, -9);
+    assert_eq!(chunk.sub_chunk_count, 0);
+    let mut expected = vec![1_u8, 2];
+    expected.extend([0xff; 23]);
+    expected.push(0);
+    assert_eq!(chunk.payload.as_ref(), expected.as_slice());
+}
+
+#[test]
+fn restoring_a_generated_block_forgets_the_edit() {
+    let mut world = World::flat(AIR, STONE);
+    assert_eq!(world.set([100, 70, 100], STONE), Ok(()));
+    assert_eq!(world.column(6, 6).sub_chunk_count, 9);
+    assert_eq!(world.set([100, 70, 100], AIR), Ok(()));
+    assert_eq!(world.column(6, 6).sub_chunk_count, 0);
+    assert_eq!(world.set([0, 63, 0], AIR), Ok(()));
+    assert_eq!(world.block([0, 63, 0]), AIR);
+    assert_eq!(world.set([0, 63, 0], STONE), Ok(()));
+    assert_eq!(world.block([0, 63, 0]), STONE);
+}
+
+#[test]
+fn rejects_blocks_outside_the_world_and_beyond_the_edit_budget() {
+    let mut world = World::flat(AIR, STONE);
+    assert_eq!(
+        world.set([0, 320, 0], STONE),
+        Err(WorldError::OutOfBounds([0, 320, 0]))
+    );
+    assert_eq!(
+        world.set([0, -65, 0], STONE),
+        Err(WorldError::OutOfBounds([0, -65, 0]))
+    );
+    let budget = i32::try_from(MAX_EDITED_BLOCKS).unwrap_or(i32::MAX);
+    for index in 0..budget {
+        assert_eq!(world.set([index % 256, 0, index / 256], STONE), Ok(()));
+    }
+    assert_eq!(world.set([0, 1, 0], STONE), Err(WorldError::TooManyEdits));
+    assert_eq!(world.block([0, 1, 0]), AIR);
+    assert_eq!(world.set([0, 0, 0], 9), Ok(()));
+    assert_eq!(world.set([0, 0, 0], AIR), Ok(()));
+    assert_eq!(world.set([0, 1, 0], STONE), Ok(()));
+}

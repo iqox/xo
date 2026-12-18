@@ -1,13 +1,17 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use bytes::BytesMut;
+use bytes::{Bytes, BytesMut};
 use xo_binary::{Reader, Writer};
 use xo_nbt::{NbtEncoding, NbtTag};
 
 use crate::error::ProtocolError;
 use crate::handshake::{ID_PLAY_STATUS, PlayStatus};
 use crate::header::PacketHeader;
+use crate::interaction::{
+    InventoryTransaction, PlayerAuthInput, UpdateBlock, read_inventory_transaction,
+    read_player_auth_input, write_update_block,
+};
 use crate::inventory::{
     ContainerClose, ContainerOpen, Interact, InventoryContent, MobEquipment, StackRequest,
     StackResponse, read_container_close, read_interact, read_item_stack_request,
@@ -23,6 +27,8 @@ pub const ID_RESOURCE_PACKS_INFO: u16 = 6;
 pub const ID_RESOURCE_PACK_STACK: u16 = 7;
 pub const ID_RESOURCE_PACK_CLIENT_RESPONSE: u16 = 8;
 pub const ID_START_GAME: u16 = 11;
+pub const ID_UPDATE_BLOCK: u16 = 21;
+pub const ID_INVENTORY_TRANSACTION: u16 = 30;
 pub const ID_MOB_EQUIPMENT: u16 = 31;
 pub const ID_INTERACT: u16 = 33;
 pub const ID_CONTAINER_OPEN: u16 = 46;
@@ -34,6 +40,7 @@ pub const ID_CHUNK_RADIUS_UPDATED: u16 = 70;
 pub const ID_SET_LOCAL_PLAYER_AS_INITIALISED: u16 = 113;
 pub const ID_NETWORK_CHUNK_PUBLISHER_UPDATE: u16 = 121;
 pub const ID_CREATIVE_CONTENT: u16 = 145;
+pub const ID_PLAYER_AUTH_INPUT: u16 = 144;
 pub const ID_ITEM_STACK_REQUEST: u16 = 147;
 pub const ID_ITEM_STACK_RESPONSE: u16 = 148;
 pub const ID_ITEM_REGISTRY: u16 = 162;
@@ -45,17 +52,9 @@ pub const MAX_PACKS_TO_DOWNLOAD: usize = 256;
 pub const MAX_PACK_ID_BYTES: usize = 256;
 pub const SUB_CHUNKS_PER_COLUMN: usize = 24;
 pub const PLAINS_BIOME: i32 = 1;
+pub const MAX_SUB_CHUNK_COUNT: u32 = 64;
 
 const JIGSAW_SECTIONS: [&str; 4] = ["jigsaws", "processors", "structure_sets", "template_pools"];
-const VOID_COLUMN_PAYLOAD: [u8; SUB_CHUNKS_PER_COLUMN + 2] = void_column_payload();
-
-const fn void_column_payload() -> [u8; SUB_CHUNKS_PER_COLUMN + 2] {
-    let mut payload = [0xff; SUB_CHUNKS_PER_COLUMN + 2];
-    payload[0] = 0x01;
-    payload[1] = (PLAINS_BIOME as u8) << 1;
-    payload[SUB_CHUNKS_PER_COLUMN + 1] = 0x00;
-    payload
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GameMode {
@@ -172,10 +171,12 @@ pub struct NetworkChunkPublisherUpdate {
     pub radius: u32,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LevelChunk {
     pub x: i32,
     pub z: i32,
+    pub sub_chunk_count: u32,
+    pub payload: Bytes,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -206,6 +207,9 @@ pub enum GamePacket {
     InventoryContent(Box<InventoryContent>),
     ItemStackRequest(Vec<StackRequest>),
     ItemStackResponse(Vec<StackResponse>),
+    PlayerAuthInput(Box<PlayerAuthInput>),
+    InventoryTransaction(InventoryTransaction),
+    UpdateBlock(UpdateBlock),
     Unhandled(u16),
 }
 
@@ -234,6 +238,9 @@ impl GamePacket {
             Self::InventoryContent(_) => ID_INVENTORY_CONTENT,
             Self::ItemStackRequest(_) => ID_ITEM_STACK_REQUEST,
             Self::ItemStackResponse(_) => ID_ITEM_STACK_RESPONSE,
+            Self::PlayerAuthInput(_) => ID_PLAYER_AUTH_INPUT,
+            Self::InventoryTransaction(_) => ID_INVENTORY_TRANSACTION,
+            Self::UpdateBlock(_) => ID_UPDATE_BLOCK,
             Self::Unhandled(id) => *id,
         }
     }
@@ -255,10 +262,11 @@ impl GamePacket {
                 writer.write_var_u32(update.radius);
                 writer.write_u32_le(0);
             }
-            Self::LevelChunk(chunk) => write_void_level_chunk(&mut writer, *chunk)?,
+            Self::LevelChunk(chunk) => write_level_chunk(&mut writer, chunk)?,
             Self::PlayStatus(status) => writer.write_u32_be(status.status.to_wire() as u32),
             Self::CreativeContent(creative) => write_creative_content(&mut writer, creative)?,
             Self::ContainerOpen(open) => write_container_open(&mut writer, open),
+            Self::UpdateBlock(update) => write_update_block(&mut writer, update),
             Self::ContainerClose(close) => write_container_close(&mut writer, close),
             Self::InventoryContent(content) => write_inventory_content(&mut writer, content)?,
             Self::ItemStackResponse(responses) => {
@@ -270,6 +278,8 @@ impl GamePacket {
             | Self::Interact(_)
             | Self::MobEquipment(_)
             | Self::ItemStackRequest(_)
+            | Self::PlayerAuthInput(_)
+            | Self::InventoryTransaction(_)
             | Self::Unhandled(_) => {
                 return Err(ProtocolError::UnencodablePacket(self.packet_id()));
             }
@@ -298,6 +308,12 @@ impl GamePacket {
             ID_MOB_EQUIPMENT => Self::MobEquipment(read_mob_equipment(&mut reader)?),
             ID_CONTAINER_CLOSE => Self::ContainerClose(read_container_close(&mut reader)?),
             ID_ITEM_STACK_REQUEST => Self::ItemStackRequest(read_item_stack_request(&mut reader)?),
+            ID_PLAYER_AUTH_INPUT => {
+                Self::PlayerAuthInput(Box::new(read_player_auth_input(&mut reader)?))
+            }
+            ID_INVENTORY_TRANSACTION => {
+                Self::InventoryTransaction(read_inventory_transaction(&mut reader)?)
+            }
             other => return Ok(Self::Unhandled(other)),
         };
         let remaining = reader.remaining();
@@ -455,15 +471,21 @@ fn write_block_pos(writer: &mut Writer<'_>, position: [i32; 3]) {
     }
 }
 
-fn write_void_level_chunk(writer: &mut Writer<'_>, chunk: LevelChunk) -> Result<(), ProtocolError> {
+fn write_level_chunk(writer: &mut Writer<'_>, chunk: &LevelChunk) -> Result<(), ProtocolError> {
+    if chunk.sub_chunk_count > MAX_SUB_CHUNK_COUNT {
+        return Err(ProtocolError::CollectionLimitExceeded {
+            len: chunk.sub_chunk_count as usize,
+            limit: MAX_SUB_CHUNK_COUNT as usize,
+        });
+    }
     writer.write_var_i32(chunk.x);
     writer.write_var_i32(chunk.z);
     writer.write_var_i32(0);
-    writer.write_var_u32(0);
+    writer.write_var_u32(chunk.sub_chunk_count);
     writer.write_bool(false);
     writer.write_bool(false);
     writer.write_var_u32(0);
-    writer.write_byte_array(&VOID_COLUMN_PAYLOAD)?;
+    writer.write_byte_array(&chunk.payload)?;
     writer.write_bool(false);
     Ok(())
 }

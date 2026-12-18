@@ -12,7 +12,7 @@ name = "xo"
 path = "crates/core/main.rs"
 
 [workspace]
-members = ["crates/auth", "crates/binary", "crates/nbt", "crates/nethernet", "crates/player", "crates/protocol", "crates/raknet", "crates/vanilla"]
+members = ["crates/auth", "crates/binary", "crates/nbt", "crates/nethernet", "crates/player", "crates/protocol", "crates/raknet", "crates/vanilla", "crates/world"]
 
 [workspace.package]
 edition = "2024"
@@ -30,6 +30,7 @@ xo-player = { path = "crates/player" }
 xo-protocol = { path = "crates/protocol" }
 xo-raknet = { path = "crates/raknet" }
 xo-vanilla = { path = "crates/vanilla" }
+xo-world = { path = "crates/world" }
 
 [dev-dependencies]
 base64 = "0.22"
@@ -46,3 +47,4 @@ xo-player = { path = "crates/player" }
 xo-protocol = { path = "crates/protocol" }
 xo-raknet = { path = "crates/raknet" }
 xo-vanilla = { path = "crates/vanilla" }
+xo-world = { path = "crates/world" }

@@ -37,12 +37,14 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
 - **Game packets (`GamePacket`)**:
   - Encodes the server side of the spawn sequence (`ResourcePacksInfo`, `ResourcePackStack`, `JigsawStructureData`, `VoxelShapes`, `StartGame`, `ItemRegistry`, `ChunkRadiusUpdated`, `NetworkChunkPublisherUpdate`, `LevelChunk`, `PlayStatus`, and `CreativeContent`) byte for byte as gophertunnel does for protocol `2259`.
   - `ItemRegistry`, `CreativeContent`, and `VoxelShapes` carry immutable `Arc` data from a `SpawnCatalog`, with item stacks and their user data (NBT, placement and break lists, shield blocking tick) laid out as gophertunnel writes them.
-  - `LevelChunk` describes an empty column: no sub-chunks, a uniform plains biome, and no border blocks.
-  - Decodes the client packets the spawn depends on (`ResourcePackClientResponse`, `RequestChunkRadius`, `SetLocalPlayerAsInitialised`) with bounded strings and lists; any other packet is reported as `Unhandled` without reading its body.
+  - Decodes the client packets the spawn depends on (`ResourcePackClientResponse`, `RequestChunkRadius`, `SetLocalPlayerAsInitialised`) with bounded strings and lists; other gameplay packets are decoded as described below, and any remaining packet is reported as `Unhandled` without reading its body.
+- **World interaction packets**:
+  - Decodes `PlayerAuthInput` (position, tick, item interaction, embedded stack request, and block actions) and `InventoryTransaction` (every transaction type, exposing use-item data), with limits on input flags, legacy slots, transaction actions, and block actions.
+  - Encodes `UpdateBlock` and `LevelChunk` columns with a caller-provided payload of at most 64 sub-chunks.
 - **Inventory packets**:
   - Decodes `Interact`, `ContainerClose`, `MobEquipment`, and `ItemStackRequest` (take, place, swap, drop, destroy, consume, create, creative and deprecated craft results) with explicit limits on requests, actions, filter strings, and item user data; any other stack action is rejected as unsupported.
   - Encodes `ContainerOpen`, `ContainerClose`, `InventoryContent`, and `ItemStackResponse` byte for byte as gophertunnel does.
 - **Spawn sequence (`SpawnSequence`)**:
   - A pure state machine that takes an authenticated player from resource pack negotiation to `SetLocalPlayerAsInitialised`.
   - Offers no resource packs, so a client that refuses them or asks to download any is rejected, as are pack responses out of order.
-  - Clamps the requested chunk radius to both the server and client maximums, sends the columns inside that circle nearest first, and rejects packets out of order or a runtime ID other than the one announced in `StartGame`.
+  - Clamps the requested chunk radius to both the server and client maximums, asks the caller for the columns inside that circle nearest first (`SpawnAction::SendChunk`), ignores gameplay packets that arrive early, and rejects spawn packets out of order or a runtime ID other than the one announced in `StartGame`.

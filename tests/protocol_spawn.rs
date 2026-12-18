@@ -35,6 +35,7 @@ fn ids(actions: &[SpawnAction]) -> Vec<u16> {
         .iter()
         .filter_map(|action| match action {
             SpawnAction::Send(packet) => Some(packet.packet_id()),
+            SpawnAction::SendChunk { .. } => Some(58),
             SpawnAction::Spawned => None,
         })
         .collect()
@@ -203,9 +204,7 @@ fn sends_the_nearest_chunks_first() {
     let distances: Vec<i32> = out
         .iter()
         .filter_map(|action| match action {
-            SpawnAction::Send(GamePacket::LevelChunk(chunk)) => {
-                Some(chunk.x * chunk.x + chunk.z * chunk.z)
-            }
+            SpawnAction::SendChunk { x, z } => Some(x * x + z * z),
             _ => None,
         })
         .collect();

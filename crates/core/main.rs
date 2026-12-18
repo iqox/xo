@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::io;
 use std::net::SocketAddr;
@@ -24,6 +25,7 @@ use xo_protocol::{
     VerifiedLogin, public_key_spki_from_scalar,
 };
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
+use xo_world::World;
 
 const SERVER_PORT: u16 = 19132;
 const SERVER_GUID: i64 = 0x424242424242;
@@ -33,6 +35,8 @@ const DISCONNECT_FLUSH_DELAY: Duration = Duration::from_millis(250);
 const PACKETS_PER_BATCH: usize = 256;
 const PLAYER_RUNTIME_ID: u64 = 1;
 const SPAWN_POSITION: [f32; 3] = [0.5, 64.0, 0.5];
+const AIR_BLOCK: &str = "minecraft:air";
+const FLOOR_BLOCK: &str = "minecraft:stone";
 const WORLD_NAME: &str = "xo";
 const REQUIRE_XBOX_AUTH: bool = true;
 const IDENTITY_KEY_PATH: &str = "nethernet_identity.key";
@@ -148,6 +152,11 @@ async fn main() -> Result<(), io::Error> {
         shapes = catalog.voxel_shapes.shapes.len(),
         "vanilla catalog loaded"
     );
+    let no_states = BTreeMap::new();
+    let air = xo_vanilla::network_block_hash(AIR_BLOCK, &no_states).map_err(io::Error::other)?;
+    let floor =
+        xo_vanilla::network_block_hash(FLOOR_BLOCK, &no_states).map_err(io::Error::other)?;
+    let world = World::flat(air, floor);
 
     let config = ListenerConfig::new(advertisement);
     let bind_addr = SocketAddr::from(([0, 0, 0, 0], SERVER_PORT));
@@ -192,11 +201,11 @@ async fn main() -> Result<(), io::Error> {
                     break;
                 };
                 let salt = random_salt()?;
-                sessions.spawn(serve_connection(Link::RakNet(conn), keys.clone(), server_scalar, salt, catalog.clone()));
+                sessions.spawn(serve_connection(Link::RakNet(conn), keys.clone(), server_scalar, salt, catalog.clone(), world.clone()));
             }
             Some(conn) = nethernet_rx.recv() => {
                 let salt = random_salt()?;
-                sessions.spawn(serve_connection(Link::NetherNet(conn), keys.clone(), server_scalar, salt, catalog.clone()));
+                sessions.spawn(serve_connection(Link::NetherNet(conn), keys.clone(), server_scalar, salt, catalog.clone(), world.clone()));
             }
             Some(_) = sessions.join_next(), if !sessions.is_empty() => {}
             signal = &mut shutdown => {
@@ -278,6 +287,7 @@ async fn serve_connection(
     server_scalar: [u8; 48],
     salt: [u8; 16],
     catalog: SpawnCatalog,
+    world: World,
 ) {
     let peer = link.peer();
     let mode = match &link {
@@ -304,10 +314,10 @@ async fn serve_connection(
         Ok(Ok(Some(login))) => {
             let name = &login.identity.display_name;
             tracing::info!(%peer, %name, "player authenticated");
-            match timeout(SPAWN_TIMEOUT, run_spawn(&mut wire, catalog.clone())).await {
+            match timeout(SPAWN_TIMEOUT, run_spawn(&mut wire, catalog.clone(), &world)).await {
                 Ok(Ok(())) => {
                     tracing::info!(%peer, %name, "player spawned");
-                    play(&mut wire, &catalog).await;
+                    play(&mut wire, &catalog, world).await;
                     tracing::info!(%peer, %name, "player left");
                 }
                 Ok(Err(err)) => tracing::warn!(%peer, %err, "spawn failed"),
@@ -368,7 +378,7 @@ async fn run_login(
     }
 }
 
-async fn run_spawn(wire: &mut Wire, catalog: SpawnCatalog) -> Result<(), BoxError> {
+async fn run_spawn(wire: &mut Wire, catalog: SpawnCatalog, world: &World) -> Result<(), BoxError> {
     let mut sequence = SpawnSequence::new(SpawnSettings {
         runtime_id: PLAYER_RUNTIME_ID,
         game_mode: GameMode::Creative,
@@ -386,6 +396,9 @@ async fn run_spawn(wire: &mut Wire, catalog: SpawnCatalog) -> Result<(), BoxErro
         for action in actions.drain(..) {
             match action {
                 SpawnAction::Send(packet) => outbound.push(packet),
+                SpawnAction::SendChunk { x, z } => {
+                    outbound.push(GamePacket::LevelChunk(world.column(x, z)));
+                }
                 SpawnAction::Spawned => {}
             }
         }
@@ -400,7 +413,13 @@ async fn run_spawn(wire: &mut Wire, catalog: SpawnCatalog) -> Result<(), BoxErro
         payloads.clear();
         wire.codec.decode(&frame, &mut payloads)?;
         for payload in &payloads {
-            let packet = GamePacket::decode(payload)?;
+            let packet = match GamePacket::decode(payload) {
+                Ok(packet) => packet,
+                Err(err) => {
+                    tracing::warn!(peer = %wire.link.peer(), %err, "ignored malformed packet during spawn");
+                    continue;
+                }
+            };
             if let GamePacket::Unhandled(id) = packet {
                 tracing::debug!(peer = %wire.link.peer(), id, "ignored packet during spawn");
             }
@@ -409,12 +428,13 @@ async fn run_spawn(wire: &mut Wire, catalog: SpawnCatalog) -> Result<(), BoxErro
     }
 }
 
-async fn play(wire: &mut Wire, catalog: &SpawnCatalog) {
+async fn play(wire: &mut Wire, catalog: &SpawnCatalog, world: World) {
     let peer = wire.link.peer();
     let mut session = PlaySession::new(
         PLAYER_RUNTIME_ID,
         SPAWN_POSITION,
         Arc::clone(&catalog.creative),
+        world,
     );
     let mut outbound = Vec::new();
     session.start(&mut outbound);

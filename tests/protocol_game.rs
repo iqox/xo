@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use bytes::BytesMut;
+use bytes::{Bytes, BytesMut};
 use xo_protocol::{
     ChunkRadiusUpdated, GameMode, GamePacket, ID_START_GAME, LevelChunk,
     NetworkChunkPublisherUpdate, PackResponse, PlayStatus, PlayStatusKind, ProtocolError,
@@ -94,7 +94,12 @@ fn server_packets_match_gophertunnel_bytes() {
             START_GAME,
         ),
         (
-            GamePacket::LevelChunk(LevelChunk { x: 3, z: -2 }),
+            GamePacket::LevelChunk(LevelChunk {
+                x: 3,
+                z: -2,
+                sub_chunk_count: 0,
+                payload: Bytes::from([[0x01, 0x02].as_slice(), &[0xff; 23], &[0x00]].concat()),
+            }),
             "3a060300000000001a0102ffffffffffffffffffffffffffffffffffffffffffffff0000",
         ),
         (

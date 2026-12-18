@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use crate::error::ProtocolError;
 use crate::game::{
-    ChunkRadiusUpdated, GameMode, GamePacket, LevelChunk, NetworkChunkPublisherUpdate,
-    PackResponse, RequestChunkRadius, ResourcePackStack, ResourcePacksInfo, StartGame,
+    ChunkRadiusUpdated, GameMode, GamePacket, NetworkChunkPublisherUpdate, PackResponse,
+    RequestChunkRadius, ResourcePackStack, ResourcePacksInfo, StartGame,
 };
 use crate::handshake::{GAME_VERSION, PlayStatus, PlayStatusKind};
 use crate::item::SpawnCatalog;
@@ -25,6 +25,7 @@ pub struct SpawnSettings {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SpawnAction {
     Send(GamePacket),
+    SendChunk { x: i32, z: i32 },
     Spawned,
 }
 
@@ -167,11 +168,9 @@ impl SpawnSequence {
             .filter(|(dx, dz)| dx * dx + dz * dz <= radius * radius)
             .collect();
         offsets.sort_by_key(|(dx, dz)| (dx * dx + dz * dz, *dx, *dz));
-        out.extend(offsets.into_iter().map(|(dx, dz)| {
-            SpawnAction::Send(GamePacket::LevelChunk(LevelChunk {
-                x: center_x + dx,
-                z: center_z + dz,
-            }))
+        out.extend(offsets.into_iter().map(|(dx, dz)| SpawnAction::SendChunk {
+            x: center_x + dx,
+            z: center_z + dz,
         }));
         out.push(SpawnAction::Send(GamePacket::PlayStatus(PlayStatus {
             status: PlayStatusKind::PlayerSpawn,

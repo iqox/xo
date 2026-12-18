@@ -2557,6 +2557,7 @@ dependencies = [
  "xo-protocol",
  "xo-raknet",
  "xo-vanilla",
+ "xo-world",
 ]
 
 [[package]]
@@ -2611,6 +2612,7 @@ name = "xo-player"
 version = "0.0.1"
 dependencies = [
  "xo-protocol",
+ "xo-world",
 ]
 
 [[package]]
@@ -2652,6 +2654,16 @@ dependencies = [
  "thiserror",
  "xo-binary",
  "xo-nbt",
+ "xo-protocol",
+]
+
+[[package]]
+name = "xo-world"
+version = "0.0.1"
+dependencies = [
+ "bytes",
+ "thiserror",
+ "xo-binary",
  "xo-protocol",
 ]
 
