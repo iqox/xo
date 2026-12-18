@@ -22,6 +22,8 @@ rust-version = "1.100"
 bytes = "1"
 getrandom = { version = "0.3", features = ["std"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 xo-auth = { path = "crates/auth" }
 xo-nethernet = { path = "crates/nethernet" }
 xo-protocol = { path = "crates/protocol" }

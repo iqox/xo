@@ -47,6 +47,12 @@ impl Wire {
 
 #[tokio::main]
 async fn main() -> Result<(), io::Error> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
     let advertisement = ServerAdvertisement {
         motd: "xo".to_owned(),
         protocol: PROTOCOL_VERSION.unsigned_abs(),
@@ -69,7 +75,7 @@ async fn main() -> Result<(), io::Error> {
     let bind_addr = SocketAddr::from(([0, 0, 0, 0], SERVER_PORT));
     let mut listener = RakNetListener::bind(bind_addr, config).await?;
 
-    println!("xo listening on {}", listener.local_addr());
+    tracing::info!(addr = %listener.local_addr(), "raknet listening");
 
     let (_status_publisher, status) = watch::channel(ServerStatus {
         name: "xo".to_owned(),
@@ -81,7 +87,7 @@ async fn main() -> Result<(), io::Error> {
         game_type: 0,
     });
     let signaling = xo_nethernet::bind(bind_addr).await?;
-    println!("xo signaling on {}", signaling.local_addr()?);
+    tracing::info!(addr = %signaling.local_addr()?, "nethernet signaling listening");
     let signaling_task = tokio::spawn(xo_nethernet::serve(signaling, status));
 
     let mut sessions = JoinSet::new();
@@ -100,7 +106,7 @@ async fn main() -> Result<(), io::Error> {
             Some(_) = sessions.join_next(), if !sessions.is_empty() => {}
             signal = &mut shutdown => {
                 signal?;
-                println!("shutdown signal received");
+                tracing::info!("shutdown signal received");
                 break;
             }
         }
@@ -110,7 +116,7 @@ async fn main() -> Result<(), io::Error> {
     sessions.shutdown().await;
     refresher.abort();
     listener.close().await;
-    println!("listener closed");
+    tracing::info!("listener closed");
     Ok(())
 }
 
@@ -153,7 +159,7 @@ async fn serve_connection(
     salt: [u8; 16],
 ) {
     let peer = connection.peer();
-    println!("connection from {peer} (mtu={})", connection.mtu());
+    tracing::info!(%peer, mtu = connection.mtu(), "connection accepted");
     let mut wire = Wire {
         connection,
         codec: BatchCodec::new(BatchMode::RakNet, BatchLimits::default()),
@@ -167,7 +173,7 @@ async fn serve_connection(
     match login {
         Ok(Ok(Some(login))) => {
             let name = &login.identity.display_name;
-            println!("{peer} authenticated as {name}");
+            tracing::info!(%peer, %name, "player authenticated");
             let farewell = HandshakePacket::Disconnect(Disconnect {
                 reason: DISCONNECT_REASON_NO_REASON,
                 hide_disconnection_screen: false,
@@ -175,13 +181,13 @@ async fn serve_connection(
                 filtered_message: format!("xo: authenticated as {name}"),
             });
             if let Err(err) = wire.send(&farewell).await {
-                println!("{peer} farewell failed: {err}");
+                tracing::warn!(%peer, %err, "farewell failed");
             }
             sleep(DISCONNECT_FLUSH_DELAY).await;
         }
         Ok(Ok(None)) => sleep(DISCONNECT_FLUSH_DELAY).await,
-        Ok(Err(err)) => println!("{peer} login failed: {err}"),
-        Err(_) => println!("{peer} login timed out"),
+        Ok(Err(err)) => tracing::warn!(%peer, %err, "login failed"),
+        Err(_) => tracing::warn!(%peer, "login timed out"),
     }
     wire.connection.close().await;
 }
@@ -215,7 +221,7 @@ async fn run_login(
                     LoginAction::EnableEncryption(key) => wire.codec.enable_encryption(key)?,
                     LoginAction::Authenticated(login) => return Ok(Some(login)),
                     LoginAction::Reject(rejection) => {
-                        println!("{} login rejected: {rejection:?}", wire.connection.peer());
+                        tracing::warn!(peer = %wire.connection.peer(), ?rejection, "login rejected");
                         return Ok(None);
                     }
                 }
