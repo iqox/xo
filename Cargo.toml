@@ -23,6 +23,8 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
 xo-raknet = { path = "crates/raknet" }
 
 [dev-dependencies]
+base64 = "0.22"
+p384 = "0.13"
 bytes = "1"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 xo-binary = { path = "crates/binary" }

@@ -1,13 +1,19 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod auth;
 mod batch;
 mod compression;
 mod crypto;
 mod error;
 mod handshake;
 mod header;
+mod jwt;
 
+pub use auth::{
+    AuthError, CLOCK_SKEW_SECS, LoginVerifier, MAX_CHAIN_JSON_BYTES, MOJANG_ROOT_PUBLIC_KEY,
+    OIDC_AUDIENCE, OidcTokenVerifier, PlayerIdentity, VerifiedLogin, server_handshake_jwt,
+};
 pub use batch::{
     BatchCodec, BatchLimits, BatchMode, BatchStage, DEFAULT_COMPRESSION_LEVEL,
     DEFAULT_COMPRESSION_THRESHOLD, DEFAULT_MAX_BATCH_PACKETS, DEFAULT_MAX_DECOMPRESSED_BYTES,

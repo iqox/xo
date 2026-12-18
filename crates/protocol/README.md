@@ -1,6 +1,6 @@
 # xo-protocol
 
-Minecraft: Bedrock Edition `1.26.70` (protocol `2259`) batch framing, packet header, and bounded compression.
+Minecraft: Bedrock Edition `1.26.70` (protocol `2259`) batch framing, packet header, bounded compression, encryption, handshake packets, and login authentication.
 
 ## What this crate does
 
@@ -23,3 +23,8 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
   - Rejects Bedrock encryption on `BatchMode::NetherNet`, where WebRTC DTLS already provides transport security.
 - **Handshake and login packets (`HandshakePacket`)**:
   - Encodes and decodes the Bedrock `1.26.70` (protocol `2259`) handshake sequence (`RequestNetworkSettings`, `NetworkSettings`, `Login`, `ServerToClientHandshake`, `ClientToServerHandshake`, `PlayStatus`, and `Disconnect`) with bounded fields and exact trailing-byte checks.
+- **Login authentication (`LoginVerifier`)**:
+  - Splits `Login.connection_request` into its JSON and client data sections with explicit length limits, rejecting guest logins and trailing bytes.
+  - Verifies OpenID tokens (RS256 through the `OidcTokenVerifier` trait, or self-signed ES384) and legacy certificate chains of one or three links, the latter rooted in the official Mojang key.
+  - Checks `nbf` and `exp` against a caller-supplied clock, validates gamertag, XUID and UUID, and verifies the client data signature with the player's P-384 key.
+- **Server handshake (`server_handshake_jwt`)**: Signs the ES384 token that carries the encryption salt.
