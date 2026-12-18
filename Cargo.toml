@@ -12,7 +12,7 @@ name = "xo"
 path = "crates/core/main.rs"
 
 [workspace]
-members = ["crates/binary", "crates/nbt", "crates/protocol", "crates/raknet"]
+members = ["crates/auth", "crates/binary", "crates/nbt", "crates/protocol", "crates/raknet"]
 
 [workspace.package]
 edition = "2024"
@@ -26,7 +26,8 @@ xo-raknet = { path = "crates/raknet" }
 base64 = "0.22"
 p384 = "0.13"
 bytes = "1"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time", "io-util"] }
+xo-auth = { path = "crates/auth" }
 xo-binary = { path = "crates/binary" }
 xo-nbt = { path = "crates/nbt" }
 xo-protocol = { path = "crates/protocol" }
