@@ -5,6 +5,10 @@ use bytes::{Bytes, BytesMut};
 use xo_binary::{Reader, Writer};
 use xo_nbt::{NbtEncoding, NbtTag};
 
+use crate::actor::{
+    SetActorData, UpdateAbilities, UpdateAttributes, write_set_actor_data, write_update_abilities,
+    write_update_attributes,
+};
 use crate::error::ProtocolError;
 use crate::handshake::{ID_PLAY_STATUS, PlayStatus};
 use crate::header::PacketHeader;
@@ -28,6 +32,9 @@ pub const ID_RESOURCE_PACK_STACK: u16 = 7;
 pub const ID_RESOURCE_PACK_CLIENT_RESPONSE: u16 = 8;
 pub const ID_START_GAME: u16 = 11;
 pub const ID_MOVE_PLAYER: u16 = 19;
+pub const ID_UPDATE_ATTRIBUTES: u16 = 29;
+pub const ID_SET_ACTOR_DATA: u16 = 39;
+pub const ID_UPDATE_ABILITIES: u16 = 187;
 pub const ID_UPDATE_BLOCK: u16 = 21;
 pub const ID_INVENTORY_TRANSACTION: u16 = 30;
 pub const ID_MOB_EQUIPMENT: u16 = 31;
@@ -212,6 +219,9 @@ pub enum GamePacket {
     InventoryTransaction(InventoryTransaction),
     UpdateBlock(UpdateBlock),
     MovePlayer(MovePlayer),
+    SetActorData(SetActorData),
+    UpdateAbilities(UpdateAbilities),
+    UpdateAttributes(UpdateAttributes),
     Unhandled(u16),
 }
 
@@ -244,6 +254,9 @@ impl GamePacket {
             Self::InventoryTransaction(_) => ID_INVENTORY_TRANSACTION,
             Self::UpdateBlock(_) => ID_UPDATE_BLOCK,
             Self::MovePlayer(_) => ID_MOVE_PLAYER,
+            Self::SetActorData(_) => ID_SET_ACTOR_DATA,
+            Self::UpdateAbilities(_) => ID_UPDATE_ABILITIES,
+            Self::UpdateAttributes(_) => ID_UPDATE_ATTRIBUTES,
             Self::Unhandled(id) => *id,
         }
     }
@@ -271,6 +284,9 @@ impl GamePacket {
             Self::ContainerOpen(open) => write_container_open(&mut writer, open),
             Self::UpdateBlock(update) => write_update_block(&mut writer, update),
             Self::MovePlayer(movement) => write_move_player(&mut writer, movement),
+            Self::SetActorData(data) => write_set_actor_data(&mut writer, data)?,
+            Self::UpdateAbilities(update) => write_update_abilities(&mut writer, update)?,
+            Self::UpdateAttributes(update) => write_update_attributes(&mut writer, update)?,
             Self::ContainerClose(close) => write_container_close(&mut writer, close),
             Self::InventoryContent(content) => write_inventory_content(&mut writer, content)?,
             Self::ItemStackResponse(responses) => {

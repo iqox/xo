@@ -12,6 +12,6 @@ pub use placement::{
     REPLACEABLE_BLOCKS, completed_slab, is_replaceable, merged_slab, oriented_block,
 };
 pub use session::{
-    ARMOUR_SLOTS, MAX_MOVE_DISTANCE, OFFHAND_SLOTS, PlaySession, PlaySettings, RESYNC_DISTANCE,
-    WINDOW_ARMOUR, WINDOW_INVENTORY, WINDOW_OFFHAND,
+    ARMOUR_SLOTS, MAX_AIR_SUPPLY, MAX_MOVE_DISTANCE, OFFHAND_SLOTS, PlaySession, PlaySettings,
+    RESYNC_DISTANCE, WINDOW_ARMOUR, WINDOW_INVENTORY, WINDOW_OFFHAND,
 };

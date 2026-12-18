@@ -6,6 +6,8 @@ use crate::inventory::{
 };
 
 pub const MAX_INPUT_FLAGS: usize = 66;
+pub const INPUT_START_FLYING: u32 = 42;
+pub const INPUT_STOP_FLYING: u32 = 43;
 pub const MAX_TRANSACTION_ACTIONS: usize = 64;
 pub const MAX_LEGACY_SLOTS: usize = 64;
 pub const MAX_LEGACY_SLOT_BYTES: usize = 256;
@@ -57,6 +59,7 @@ pub struct BlockAction {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayerAuthInput {
+    pub flags: u128,
     pub pitch: f32,
     pub yaw: f32,
     pub head_yaw: f32,
@@ -65,6 +68,15 @@ pub struct PlayerAuthInput {
     pub use_item: Option<UseItem>,
     pub stack_request: Option<StackRequest>,
     pub block_actions: Vec<BlockAction>,
+}
+
+impl PlayerAuthInput {
+    #[must_use]
+    pub fn has_flag(&self, flag: u32) -> bool {
+        1_u128
+            .checked_shl(flag)
+            .is_some_and(|bit| self.flags & bit != 0)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -100,9 +112,18 @@ pub(crate) fn read_player_auth_input(
     let position = read_vec3(reader)?;
     skip_f32s(reader, 2)?;
     let head_yaw = reader.read_f32_le()?;
-    let flags = read_bounded_len(reader, MAX_INPUT_FLAGS)?;
-    for _ in 0..flags {
-        reader.read_var_i32()?;
+    let count = read_bounded_len(reader, MAX_INPUT_FLAGS)?;
+    let mut flags = 0_u128;
+    for _ in 0..count {
+        let id = reader.read_var_i32()?;
+        let bit = u32::try_from(id)
+            .ok()
+            .and_then(|id| 1_u128.checked_shl(id))
+            .ok_or(ProtocolError::InvalidInputFlag(id))?;
+        if flags & bit != 0 {
+            return Err(ProtocolError::InvalidInputFlag(id));
+        }
+        flags |= bit;
     }
     reader.read_var_u32()?;
     reader.read_var_u32()?;
@@ -147,6 +168,7 @@ pub(crate) fn read_player_auth_input(
     }
     skip_f32s(reader, 7)?;
     Ok(PlayerAuthInput {
+        flags,
         pitch,
         yaw,
         head_yaw,

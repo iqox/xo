@@ -40,7 +40,10 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
   - `ItemRegistry`, `CreativeContent`, and `VoxelShapes` carry immutable `Arc` data from a `SpawnCatalog`, with item stacks and their user data (NBT, placement and break lists, shield blocking tick) laid out as gophertunnel writes them.
   - Decodes the client packets the spawn depends on (`ResourcePackClientResponse`, `RequestChunkRadius`, `SetLocalPlayerAsInitialised`) with bounded strings and lists; other gameplay packets are decoded as described below, and any remaining packet is reported as `Unhandled` without reading its body.
 - **World interaction packets**:
-  - Decodes `PlayerAuthInput` (rotation, position, tick, item interaction, embedded stack request, and block actions) and `InventoryTransaction` (every transaction type, exposing use-item data), with limits on input flags, legacy slots, transaction actions, and block actions.
+  - Decodes `PlayerAuthInput` (input flags as a bit set that rejects repeated or out-of-range flags, rotation, position, tick, item interaction, embedded stack request, and block actions) and `InventoryTransaction` (every transaction type, exposing use-item data), with limits on input flags, legacy slots, transaction actions, and block actions.
+- **Player state packets**:
+  - Encodes `SetActorData` with an `ActorMetadata` map (byte, short, int, float, string, and long values written in key order, with `set_flag` filling the two flag words) and no entity properties.
+  - Encodes `UpdateAbilities` (unique ID, permission levels, and ability layers) and `UpdateAttributes` (attributes without modifiers) byte for byte as gophertunnel does.
   - Encodes `MovePlayer` (normal or reset mode, without teleport data) byte for byte as gophertunnel does.
   - Encodes `UpdateBlock` and `LevelChunk` columns with a caller-provided payload of at most 64 sub-chunks.
 - **Inbound limits (`PacketBudget`)**:

@@ -11,6 +11,8 @@ Pure, deterministic player state for a spawned Minecraft: Bedrock Edition `1.26.
   - Accepts `MineBlock` when the hotbar slot holds the stack the client names, and rejects every action it does not implement, so the client always receives a response.
   - Reports every changed slot in an `ItemStackResponse`, or rejects the request so the client restores its own view.
 - **Play session (`PlaySession`, configured by `PlaySettings`)**:
+  - Sends the player state when play starts, as Dragonfly, PocketMine-MP, Nukkit, and MiNET do: `SetActorData` with gravity, climbing, and breathing enabled, the player size, and full air (`MAX_AIR_SUPPLY`); `UpdateAbilities` with the base layer for the game mode (flight, instant building, and invulnerability only in creative mode) and the vanilla fly and walk speeds; and `UpdateAttributes` with the vanilla movement speed. Without these the client floats after flight and moves at the wrong speed.
+  - Follows the `StartFlying` and `StopFlying` input flags, and answers an attempt to fly where flight is not allowed with `UpdateAbilities`, so the client stops flying.
   - Sends the empty inventory, offhand, and armour windows when play starts.
   - Opens the player inventory on `Interact`, answers `ContainerClose`, follows the selected hotbar slot from `MobEquipment`, and answers every `ItemStackRequest`, including those embedded in `PlayerAuthInput`.
 - **Block interaction (`PlaySession` with an `xo-world` `World`)**:

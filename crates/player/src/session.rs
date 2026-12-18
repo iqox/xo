@@ -1,12 +1,21 @@
 use std::sync::Arc;
 
 use xo_protocol::{
-    BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY, BLOCK_ACTION_START_BREAK,
-    BlockPalette, CONTAINER_TYPE_INVENTORY, ChunkRadiusUpdated, ContainerClose, ContainerOpen,
-    GameMode, GamePacket, INTERACT_OPEN_INVENTORY, InventoryContent, ItemInstance, MOVE_MODE_RESET,
-    MovePlayer, NetworkChunkPublisherUpdate, PLAYER_EYE_HEIGHT, PlayerAuthInput,
-    RequestChunkRadius, SPAWN_CHUNK_RADIUS, SpawnCatalog, UPDATE_BLOCK_NETWORK,
-    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UpdateBlock, UseItem, clamp_chunk_radius,
+    ABILITY_ALL, ABILITY_ATTACK_MOBS, ABILITY_ATTACK_PLAYERS, ABILITY_BUILD,
+    ABILITY_DOORS_AND_SWITCHES, ABILITY_FLYING, ABILITY_INSTANT_BUILD, ABILITY_INVULNERABLE,
+    ABILITY_LAYER_BASE, ABILITY_MAY_FLY, ABILITY_MINE, ABILITY_OPEN_CONTAINERS,
+    ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_GRAVITY, ATTRIBUTE_MOVEMENT,
+    AbilityLayer, ActorMetadata, Attribute, BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED,
+    BASE_WALK_SPEED, BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY,
+    BLOCK_ACTION_START_BREAK, BlockPalette, COMMAND_PERMISSION_ANY, CONTAINER_TYPE_INVENTORY,
+    ChunkRadiusUpdated, ContainerClose, ContainerOpen, GameMode, GamePacket, INPUT_START_FLYING,
+    INPUT_STOP_FLYING, INTERACT_OPEN_INVENTORY, InventoryContent, ItemInstance,
+    METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
+    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MovePlayer,
+    NetworkChunkPublisherUpdate, PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput,
+    RequestChunkRadius, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, UPDATE_BLOCK_NETWORK,
+    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UpdateAbilities, UpdateAttributes, UpdateBlock,
+    UseItem, clamp_chunk_radius,
 };
 use xo_world::World;
 
@@ -24,6 +33,7 @@ pub const PLAYER_HALF_WIDTH: f32 = 0.3;
 pub const PLAYER_HEIGHT: f32 = 1.8;
 pub const MAX_MOVE_DISTANCE: f32 = 15.0;
 pub const RESYNC_DISTANCE: f32 = 1.0;
+pub const MAX_AIR_SUPPLY: i16 = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlaySettings {
@@ -41,6 +51,7 @@ pub struct PlaySession {
     position: [f32; 3],
     rotation: [f32; 3],
     resync: Option<[f32; 3]>,
+    flying: bool,
     max_chunk_radius: i32,
     blocks: Arc<BlockPalette>,
     inventory: PlayerInventory,
@@ -58,6 +69,7 @@ impl PlaySession {
             position: settings.position,
             rotation: [0.0; 3],
             resync: None,
+            flying: false,
             max_chunk_radius: settings.max_chunk_radius,
             blocks: Arc::clone(&catalog.blocks),
             inventory: PlayerInventory::new(catalog, settings.game_mode),
@@ -103,7 +115,27 @@ impl PlaySession {
         self.inventory_open
     }
 
+    #[must_use]
+    pub fn is_flying(&self) -> bool {
+        self.flying
+    }
+
     pub fn start(&self, out: &mut Vec<GamePacket>) {
+        out.push(GamePacket::SetActorData(self.actor_data()));
+        out.push(GamePacket::UpdateAbilities(self.abilities()));
+        out.push(GamePacket::UpdateAttributes(UpdateAttributes {
+            runtime_id: self.runtime_id,
+            attributes: vec![Attribute {
+                name: ATTRIBUTE_MOVEMENT.to_owned(),
+                min: 0.0,
+                max: f32::MAX,
+                value: BASE_WALK_SPEED,
+                default_min: 0.0,
+                default_max: f32::MAX,
+                default: BASE_WALK_SPEED,
+            }],
+            tick: 0,
+        }));
         let shield_runtime_id = self.inventory.shield_runtime_id();
         out.push(GamePacket::InventoryContent(Box::new(InventoryContent {
             window: WINDOW_INVENTORY,
@@ -168,7 +200,87 @@ impl PlaySession {
         }
     }
 
+    fn actor_data(&self) -> SetActorData {
+        let mut metadata = ActorMetadata::default();
+        metadata
+            .0
+            .insert(METADATA_FLAGS_TWO, MetadataValue::Long(0));
+        for flag in [
+            ACTOR_FLAG_HAS_GRAVITY,
+            ACTOR_FLAG_CLIMB,
+            ACTOR_FLAG_BREATHING,
+        ] {
+            metadata.set_flag(flag);
+        }
+        metadata.0.extend([
+            (METADATA_AIR_SUPPLY, MetadataValue::Short(MAX_AIR_SUPPLY)),
+            (METADATA_PLAYER_FLAGS, MetadataValue::Byte(0)),
+            (
+                METADATA_MAX_AIR_SUPPLY,
+                MetadataValue::Short(MAX_AIR_SUPPLY),
+            ),
+            (
+                METADATA_WIDTH,
+                MetadataValue::Float(PLAYER_HALF_WIDTH * 2.0),
+            ),
+            (METADATA_HEIGHT, MetadataValue::Float(PLAYER_HEIGHT)),
+        ]);
+        SetActorData {
+            runtime_id: self.runtime_id,
+            metadata,
+            tick: 0,
+        }
+    }
+
+    fn may_fly(&self) -> bool {
+        self.game_mode == GameMode::Creative
+    }
+
+    fn abilities(&self) -> UpdateAbilities {
+        let mut values = ABILITY_DOORS_AND_SWITCHES
+            | ABILITY_OPEN_CONTAINERS
+            | ABILITY_ATTACK_PLAYERS
+            | ABILITY_ATTACK_MOBS;
+        if self.can_edit_blocks() {
+            values |= ABILITY_BUILD | ABILITY_MINE;
+        }
+        if self.may_fly() {
+            values |= ABILITY_MAY_FLY | ABILITY_INSTANT_BUILD | ABILITY_INVULNERABLE;
+            if self.flying {
+                values |= ABILITY_FLYING;
+            }
+        }
+        UpdateAbilities {
+            unique_id: i64::try_from(self.runtime_id).unwrap_or(i64::MAX),
+            player_permissions: PERMISSION_MEMBER,
+            command_permissions: COMMAND_PERMISSION_ANY,
+            layers: vec![AbilityLayer {
+                kind: ABILITY_LAYER_BASE,
+                abilities: ABILITY_ALL,
+                values,
+                fly_speed: BASE_FLY_SPEED,
+                vertical_fly_speed: BASE_VERTICAL_FLY_SPEED,
+                walk_speed: BASE_WALK_SPEED,
+            }],
+        }
+    }
+
+    fn on_flight(&mut self, input: &PlayerAuthInput, out: &mut Vec<GamePacket>) {
+        if input.has_flag(INPUT_START_FLYING) {
+            if self.may_fly() {
+                self.flying = true;
+            } else {
+                self.flying = false;
+                out.push(GamePacket::UpdateAbilities(self.abilities()));
+            }
+        }
+        if input.has_flag(INPUT_STOP_FLYING) {
+            self.flying = false;
+        }
+    }
+
     fn on_input(&mut self, input: PlayerAuthInput, out: &mut Vec<GamePacket>) {
+        self.on_flight(&input, out);
         let rotation = [input.pitch, input.yaw, input.head_yaw];
         if rotation.iter().all(|angle| angle.is_finite()) {
             self.rotation = rotation;

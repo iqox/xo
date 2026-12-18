@@ -113,6 +113,7 @@ fn decodes_player_auth_input_from_gophertunnel_bytes() {
         "0000000000803f000000000000803f",
     ));
     let expected = PlayerAuthInput {
+        flags: (1 << 34) | (1 << 35) | (1 << 36),
         pitch: 10.0,
         yaw: 20.0,
         head_yaw: 20.0,
@@ -153,6 +154,7 @@ fn decodes_player_auth_input_from_gophertunnel_bytes() {
     assert_eq!(
         GamePacket::decode(&plain),
         Ok(GamePacket::PlayerAuthInput(Box::new(PlayerAuthInput {
+            flags: 0,
             pitch: 0.0,
             yaw: 0.0,
             head_yaw: 0.0,

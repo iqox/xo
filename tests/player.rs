@@ -6,10 +6,13 @@ use xo_player::{
     PlayerInventory,
 };
 use xo_protocol::{
-    BlockAction, BlockPalette, ContainerClose, ContainerSlots, CreativeContent, CreativeItem,
-    GameMode, GamePacket, HeldItem, Interact, InventoryTransaction, ItemStack, ItemStackSizes,
-    MOVE_MODE_RESET, MobEquipment, PlayerAuthInput, RequestChunkRadius, SlotInfo, SlotRef,
-    SpawnCatalog, StackAction, StackOutcome, StackRequest, UPDATE_BLOCK_NETWORK, UseItem,
+    ABILITY_BUILD, ABILITY_FLYING, ABILITY_INVULNERABLE, ABILITY_MAY_FLY, ACTOR_FLAG_BREATHING,
+    ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_GRAVITY, BlockAction, BlockPalette, ContainerClose,
+    ContainerSlots, CreativeContent, CreativeItem, GameMode, GamePacket, HeldItem,
+    INPUT_START_FLYING, INPUT_STOP_FLYING, Interact, InventoryTransaction, ItemStack,
+    ItemStackSizes, METADATA_FLAGS, MOVE_MODE_RESET, MetadataValue, MobEquipment, PlayerAuthInput,
+    RequestChunkRadius, SlotInfo, SlotRef, SpawnCatalog, StackAction, StackOutcome, StackRequest,
+    UPDATE_BLOCK_NETWORK, UseItem,
 };
 use xo_world::World;
 
@@ -415,6 +418,7 @@ fn use_item(action: i32, position: [i32; 3], face: u8, network_id: i32) -> GameP
 
 fn input(position: [f32; 3], block_actions: Vec<BlockAction>) -> GamePacket {
     GamePacket::PlayerAuthInput(Box::new(PlayerAuthInput {
+        flags: 0,
         pitch: 0.0,
         yaw: 0.0,
         head_yaw: 0.0,
@@ -549,6 +553,7 @@ fn answers_stack_requests_embedded_in_auth_input() {
     let mut out = Vec::new();
     session.handle(
         GamePacket::PlayerAuthInput(Box::new(PlayerAuthInput {
+            flags: 0,
             pitch: 0.0,
             yaw: 0.0,
             head_yaw: 0.0,
@@ -889,4 +894,81 @@ fn reverts_moves_longer_than_the_safety_limit() {
     assert!(!session.is_resyncing());
     assert!((session.position()[0] - 1.0).abs() < 1e-4);
     assert!((MAX_MOVE_DISTANCE - 15.0).abs() < f32::EPSILON);
+}
+
+fn flight(flags: u128) -> GamePacket {
+    GamePacket::PlayerAuthInput(Box::new(PlayerAuthInput {
+        flags,
+        pitch: 0.0,
+        yaw: 0.0,
+        head_yaw: 0.0,
+        position: [0.5, 65.62, 0.5],
+        tick: 1,
+        use_item: None,
+        stack_request: None,
+        block_actions: Vec::new(),
+    }))
+}
+
+fn abilities(out: &[GamePacket]) -> Vec<u32> {
+    out.iter()
+        .filter_map(|packet| match packet {
+            GamePacket::UpdateAbilities(update) => update.layers.first().map(|layer| layer.values),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn starts_with_gravity_abilities_and_movement_speed() {
+    let mut out = Vec::new();
+    session_at([0.5, 64.0, 0.5], GameMode::Creative).start(&mut out);
+    let Some(GamePacket::SetActorData(data)) = out.first() else {
+        unreachable!("expected actor data first, got {out:?}");
+    };
+    assert_eq!(data.runtime_id, 1);
+    assert_eq!(
+        data.metadata.0.get(&METADATA_FLAGS),
+        Some(&MetadataValue::Long(
+            (1 << ACTOR_FLAG_HAS_GRAVITY) | (1 << ACTOR_FLAG_CLIMB) | (1 << ACTOR_FLAG_BREATHING)
+        ))
+    );
+    let creative = abilities(&out);
+    assert_eq!(creative.len(), 1);
+    assert_ne!(creative[0] & ABILITY_MAY_FLY, 0);
+    assert_eq!(creative[0] & ABILITY_FLYING, 0);
+    assert!(out.iter().any(|packet| matches!(
+        packet,
+        GamePacket::UpdateAttributes(update)
+            if update.attributes.len() == 1
+                && update.attributes[0].name == "minecraft:movement"
+                && (update.attributes[0].value - 0.1).abs() < f32::EPSILON
+    )));
+
+    out.clear();
+    session_at([0.5, 64.0, 0.5], GameMode::Survival).start(&mut out);
+    let survival = abilities(&out);
+    assert_eq!(
+        survival[0] & (ABILITY_MAY_FLY | ABILITY_BUILD | ABILITY_INVULNERABLE),
+        0
+    );
+}
+
+#[test]
+fn tracks_flight_and_corrects_flight_that_is_not_allowed() {
+    let mut creative = session_at([0.5, 64.0, 0.5], GameMode::Creative);
+    let mut out = Vec::new();
+    creative.handle(flight(1 << INPUT_START_FLYING), &mut out);
+    assert!(creative.is_flying());
+    assert!(abilities(&out).is_empty());
+    creative.handle(flight(1 << INPUT_STOP_FLYING), &mut out);
+    assert!(!creative.is_flying());
+
+    let mut survival = session_at([0.5, 64.0, 0.5], GameMode::Survival);
+    out.clear();
+    survival.handle(flight(1 << INPUT_START_FLYING), &mut out);
+    assert!(!survival.is_flying());
+    let corrected = abilities(&out);
+    assert_eq!(corrected.len(), 1);
+    assert_eq!(corrected[0] & (ABILITY_MAY_FLY | ABILITY_FLYING), 0);
 }
