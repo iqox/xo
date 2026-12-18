@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use xo_player::{CHUNKS_PER_INPUT, INVENTORY_SLOTS, PlaySession, PlaySettings, PlayerInventory};
+use xo_player::{
+    CHUNKS_PER_INPUT, ChunkView, INVENTORY_SLOTS, PlaySession, PlaySettings, PlayerInventory,
+};
 use xo_protocol::{
     BlockAction, ContainerClose, ContainerSlots, CreativeContent, CreativeItem, GameMode,
     GamePacket, HeldItem, Interact, InventoryTransaction, ItemStack, MobEquipment, PlayerAuthInput,
@@ -36,7 +38,7 @@ fn creative() -> Arc<CreativeContent> {
 }
 
 fn world() -> World {
-    World::flat(AIR_HASH, STONE_HASH)
+    World::flat(AIR_HASH, [STONE_HASH, STONE_HASH])
 }
 
 fn session_at(position: [f32; 3], game_mode: GameMode) -> PlaySession {
@@ -718,4 +720,21 @@ fn changes_the_chunk_radius_after_spawn() {
     }
     assert!(streamed.iter().all(|[x, z]| x * x + z * z > 16));
     assert_eq!(session.chunks().pending(), 0);
+}
+
+#[test]
+fn chunk_views_at_the_coordinate_limit_do_not_overflow() {
+    let mut view = ChunkView::new([i32::MAX, i32::MIN], 2);
+    assert!(view.is_sent([i32::MAX, i32::MIN]));
+    assert!(view.is_sent([i32::MAX - 2, i32::MIN]));
+    assert!(view.move_to([i32::MAX - 1, i32::MIN + 1]));
+    let mut sent = Vec::new();
+    while view.pending() > 0 {
+        sent.extend(view.next_batch());
+    }
+    assert!(!sent.is_empty());
+    assert!(
+        sent.iter()
+            .all(|[x, z]| *x >= i32::MAX - 3 && *z <= i32::MIN + 3)
+    );
 }

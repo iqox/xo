@@ -4,6 +4,4 @@
 mod sub_chunk;
 mod world;
 
-pub use world::{
-    MAX_EDITED_BLOCKS, MAX_Y, MIN_Y, PLATFORM_CHUNK_RADIUS, PLATFORM_Y, World, WorldError,
-};
+pub use world::{FLOOR_Y, MAX_EDITED_BLOCKS, MAX_Y, MIN_Y, World, WorldError};

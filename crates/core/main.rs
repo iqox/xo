@@ -1,7 +1,6 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::collections::BTreeMap;
 use std::error::Error;
 use std::io;
 use std::net::SocketAddr;
@@ -38,7 +37,7 @@ const PACKETS_PER_BATCH: usize = 256;
 const PLAYER_RUNTIME_ID: u64 = 1;
 const SPAWN_POSITION: [f32; 3] = [0.5, 64.0, 0.5];
 const AIR_BLOCK: &str = "minecraft:air";
-const FLOOR_BLOCK: &str = "minecraft:stone";
+const FLOOR_BLOCKS: [&str; 2] = ["minecraft:stone", "minecraft:grass_block"];
 const GAME_MODE: GameMode = GameMode::Creative;
 const DISCONNECT_REASON_BAD_PACKET: i32 = 90;
 const WORLD_NAME: &str = "xo";
@@ -156,11 +155,19 @@ async fn main() -> Result<(), io::Error> {
         shapes = catalog.voxel_shapes.shapes.len(),
         "vanilla catalog loaded"
     );
-    let no_states = BTreeMap::new();
-    let air = xo_vanilla::network_block_hash(AIR_BLOCK, &no_states).map_err(io::Error::other)?;
-    let floor =
-        xo_vanilla::network_block_hash(FLOOR_BLOCK, &no_states).map_err(io::Error::other)?;
-    let world = World::flat(air, floor);
+    let block_states =
+        xo_vanilla::default_block_states(xo_vanilla::BLOCK_STATES_NBT).map_err(io::Error::other)?;
+    let block_hash = |name: &str| {
+        let states = block_states
+            .get(name)
+            .ok_or_else(|| io::Error::other(format!("unknown block {name}")))?;
+        xo_vanilla::network_block_hash(name, states).map_err(io::Error::other)
+    };
+    let air = block_hash(AIR_BLOCK)?;
+    let world = World::flat(
+        air,
+        [block_hash(FLOOR_BLOCKS[0])?, block_hash(FLOOR_BLOCKS[1])?],
+    );
 
     let config = ListenerConfig::new(advertisement);
     let bind_addr = SocketAddr::from(([0, 0, 0, 0], SERVER_PORT));

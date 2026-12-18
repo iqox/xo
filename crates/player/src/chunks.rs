@@ -76,7 +76,11 @@ impl ChunkView {
 
 fn circle(center: [i32; 2], radius: i32) -> impl Iterator<Item = [i32; 2]> {
     (-radius..=radius)
-        .flat_map(move |dx| (-radius..=radius).map(move |dz| [center[0] + dx, center[1] + dz]))
+        .flat_map(move |dx| {
+            (-radius..=radius).filter_map(move |dz| {
+                Some([center[0].checked_add(dx)?, center[1].checked_add(dz)?])
+            })
+        })
         .filter(move |chunk| within(center, radius, *chunk))
 }
 

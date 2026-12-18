@@ -1,7 +1,12 @@
-use xo_world::{MAX_EDITED_BLOCKS, MIN_Y, PLATFORM_Y, World, WorldError};
+use xo_world::{FLOOR_Y, MAX_EDITED_BLOCKS, MIN_Y, World, WorldError};
 
 const AIR: u32 = 0x1234_5678;
 const STONE: u32 = 0x8031_0e21;
+const GRASS: u32 = 0x0abc_def0;
+
+fn world() -> World {
+    World::flat(AIR, [STONE, GRASS])
+}
 
 struct Cursor<'a> {
     bytes: &'a [u8],
@@ -92,24 +97,33 @@ fn assert_column_matches(world: &World, x: i32, z: i32) -> u32 {
 }
 
 #[test]
-fn generates_a_stone_platform_around_the_origin() {
-    let world = World::flat(AIR, STONE);
-    for position in [[0, 63, 0], [16, 63, 31], [-16, 63, -16], [47, 63, 0]] {
-        let expected = if position[0] < 32 { STONE } else { AIR };
+fn generates_an_endless_checkerboard_floor() {
+    let world = world();
+    for (position, expected) in [
+        ([0, 63, 0], STONE),
+        ([15, 63, 15], STONE),
+        ([16, 63, 0], GRASS),
+        ([-1, 63, 0], GRASS),
+        ([-16, 63, -16], STONE),
+        ([160_000, 63, -320_016], GRASS),
+        ([-2_147_483_648, 63, 2_147_483_647], GRASS),
+    ] {
         assert_eq!(world.block(position), expected, "{position:?}");
     }
-    assert_eq!(world.block([-17, 63, 0]), AIR);
+    assert_eq!(world.floor(3, 5), STONE);
+    assert_eq!(world.floor(-3, 4), GRASS);
     assert_eq!(world.block([0, 64, 0]), AIR);
     assert_eq!(world.block([0, 62, 0]), AIR);
-    assert_eq!(PLATFORM_Y, 63);
+    assert_eq!(FLOOR_Y, 63);
 }
 
 #[test]
 fn encodes_columns_that_decode_back_to_the_world() {
-    let mut world = World::flat(AIR, STONE);
+    let mut world = world();
     assert_eq!(assert_column_matches(&world, 0, 0), 8);
     assert_eq!(assert_column_matches(&world, -1, 1), 8);
-    assert_eq!(assert_column_matches(&world, 5, 5), 0);
+    assert_eq!(assert_column_matches(&world, 5, 5), 8);
+    assert_eq!(assert_column_matches(&world, -40, 77), 8);
 
     assert_eq!(world.set([5, 100, 5], 7), Ok(()));
     assert_eq!(world.set([0, MIN_Y, 0], 8), Ok(()));
@@ -124,8 +138,14 @@ fn encodes_columns_that_decode_back_to_the_world() {
 }
 
 #[test]
-fn void_columns_only_carry_biomes() {
-    let chunk = World::flat(AIR, STONE).column(9, -9);
+fn removing_the_floor_leaves_only_biomes() {
+    let mut world = world();
+    for x in 144..160 {
+        for z in -144..-128 {
+            assert_eq!(world.set([x, FLOOR_Y, z], AIR), Ok(()));
+        }
+    }
+    let chunk = world.column(9, -9);
     assert_eq!(chunk.sub_chunk_count, 0);
     let mut expected = vec![1_u8, 2];
     expected.extend([0xff; 23]);
@@ -135,11 +155,11 @@ fn void_columns_only_carry_biomes() {
 
 #[test]
 fn restoring_a_generated_block_forgets_the_edit() {
-    let mut world = World::flat(AIR, STONE);
-    assert_eq!(world.set([100, 70, 100], STONE), Ok(()));
-    assert_eq!(world.column(6, 6).sub_chunk_count, 9);
-    assert_eq!(world.set([100, 70, 100], AIR), Ok(()));
-    assert_eq!(world.column(6, 6).sub_chunk_count, 0);
+    let mut world = world();
+    assert_eq!(world.set([100, 80, 100], STONE), Ok(()));
+    assert_eq!(world.column(6, 6).sub_chunk_count, 10);
+    assert_eq!(world.set([100, 80, 100], AIR), Ok(()));
+    assert_eq!(world.column(6, 6).sub_chunk_count, 8);
     assert_eq!(world.set([0, 63, 0], AIR), Ok(()));
     assert_eq!(world.block([0, 63, 0]), AIR);
     assert_eq!(world.set([0, 63, 0], STONE), Ok(()));
@@ -148,7 +168,7 @@ fn restoring_a_generated_block_forgets_the_edit() {
 
 #[test]
 fn rejects_blocks_outside_the_world_and_beyond_the_edit_budget() {
-    let mut world = World::flat(AIR, STONE);
+    let mut world = world();
     assert_eq!(
         world.set([0, 320, 0], STONE),
         Err(WorldError::OutOfBounds([0, 320, 0]))
@@ -166,4 +186,13 @@ fn rejects_blocks_outside_the_world_and_beyond_the_edit_budget() {
     assert_eq!(world.set([0, 0, 0], 9), Ok(()));
     assert_eq!(world.set([0, 0, 0], AIR), Ok(()));
     assert_eq!(world.set([0, 1, 0], STONE), Ok(()));
+}
+
+#[test]
+fn columns_beyond_the_coordinate_range_are_empty() {
+    let world = world();
+    for [x, z] in [[i32::MAX, 0], [0, i32::MIN], [134_217_728, 134_217_728]] {
+        assert_eq!(world.column(x, z).sub_chunk_count, 0);
+    }
+    assert_eq!(world.column(134_217_727, -134_217_728).sub_chunk_count, 8);
 }

@@ -8,8 +8,7 @@ use crate::sub_chunk::{BLOCKS_PER_SUB_CHUNK, write_sub_chunk};
 
 pub const MIN_Y: i32 = -64;
 pub const MAX_Y: i32 = 319;
-pub const PLATFORM_Y: i32 = 63;
-pub const PLATFORM_CHUNK_RADIUS: i32 = 1;
+pub const FLOOR_Y: i32 = 63;
 pub const MAX_EDITED_BLOCKS: usize = 65_536;
 
 const REPEAT_PREVIOUS_BIOMES: u8 = 0xff;
@@ -26,14 +25,14 @@ pub enum WorldError {
 #[derive(Clone, Debug)]
 pub struct World {
     air: u32,
-    floor: u32,
+    floor: [u32; 2],
     edits: BTreeMap<[i32; 2], BTreeMap<[i32; 3], u32>>,
     edited: usize,
 }
 
 impl World {
     #[must_use]
-    pub fn flat(air: u32, floor: u32) -> Self {
+    pub fn flat(air: u32, floor: [u32; 2]) -> Self {
         Self {
             air,
             floor,
@@ -118,11 +117,18 @@ impl World {
         }
     }
 
+    #[must_use]
+    pub fn floor(&self, chunk_x: i32, chunk_z: i32) -> u32 {
+        let parity = usize::from((chunk_x ^ chunk_z) & 1 != 0);
+        self.floor[parity]
+    }
+
     fn generated(&self, [x, y, z]: [i32; 3]) -> u32 {
-        let on_platform = y == PLATFORM_Y
-            && (-PLATFORM_CHUNK_RADIUS..=PLATFORM_CHUNK_RADIUS).contains(&(x >> 4))
-            && (-PLATFORM_CHUNK_RADIUS..=PLATFORM_CHUNK_RADIUS).contains(&(z >> 4));
-        if on_platform { self.floor } else { self.air }
+        if y == FLOOR_Y {
+            self.floor(x >> 4, z >> 4)
+        } else {
+            self.air
+        }
     }
 
     fn sub_chunk_blocks(&self, chunk_x: i32, chunk_z: i32, index: usize) -> Option<Vec<u32>> {
@@ -132,10 +138,8 @@ impl World {
                 .keys()
                 .any(|position| (base_y..base_y + 16).contains(&position[1]))
         });
-        let platform = (base_y..base_y + 16).contains(&PLATFORM_Y)
-            && (-PLATFORM_CHUNK_RADIUS..=PLATFORM_CHUNK_RADIUS).contains(&chunk_x)
-            && (-PLATFORM_CHUNK_RADIUS..=PLATFORM_CHUNK_RADIUS).contains(&chunk_z);
-        if !edited && !platform {
+        let floor = (base_y..base_y + 16).contains(&FLOOR_Y);
+        if !edited && !floor {
             return None;
         }
         let mut blocks = vec![self.air; BLOCKS_PER_SUB_CHUNK];
@@ -143,9 +147,9 @@ impl World {
         for (slot, block) in blocks.iter_mut().enumerate() {
             let local = i32::try_from(slot).ok()?;
             let position = [
-                (chunk_x << 4) + (local >> 8),
+                chunk_x.checked_mul(16)?.checked_add(local >> 8)?,
                 base_y + (local & 0xf),
-                (chunk_z << 4) + ((local >> 4) & 0xf),
+                chunk_z.checked_mul(16)?.checked_add((local >> 4) & 0xf)?,
             ];
             *block = self.block(position);
             any_solid |= *block != self.air;
