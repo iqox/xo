@@ -1,7 +1,7 @@
 use bytes::{BufMut, Bytes, BytesMut};
 use thiserror::Error;
 
-pub const MAX_SEGMENTS: usize = 255;
+pub const MAX_SEGMENTS: usize = 256;
 pub const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_SEGMENT_PAYLOAD: usize = 10_000;
 

@@ -5,8 +5,9 @@ use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tokio::time::timeout;
 use xo_nethernet::{
-    HttpError, MAX_BODY_BYTES, MAX_HEADER_BYTES, Parsed, ServerStatus, SignalingRequest,
-    TLS_HANDSHAKE_RECORD, bind, encode_response, parse_request, serve,
+    HttpError, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_SIGNALING_CONNECTIONS_PER_IP, Parsed,
+    ServerStatus, SignalingRequest, TLS_HANDSHAKE_RECORD, bind, encode_response, parse_request,
+    serve,
 };
 
 fn status(players: u32) -> ServerStatus {
@@ -170,6 +171,30 @@ async fn listener_answers_status_offers_and_garbage() {
 
     let reply = exchange(addr, &[TLS_HANDSHAKE_RECORD, 3, 1, 0, 5, 1]).await;
     assert!(reply.is_empty());
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn listener_limits_connections_per_address() {
+    let listener = bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (_sender, receiver) = watch::channel(status(0));
+    let server = tokio::spawn(serve(listener, receiver));
+
+    let mut held = Vec::new();
+    for _ in 0..MAX_SIGNALING_CONNECTIONS_PER_IP {
+        held.push(TcpStream::connect(addr).await.unwrap());
+    }
+    let mut refused = TcpStream::connect(addr).await.unwrap();
+    let mut byte = [0_u8; 1];
+    let closed = timeout(Duration::from_secs(5), refused.read(&mut byte))
+        .await
+        .unwrap();
+    assert!(matches!(closed, Ok(0) | Err(_)));
+
+    let still_open = timeout(Duration::from_millis(200), held[0].read(&mut byte)).await;
+    assert!(still_open.is_err());
 
     server.abort();
 }

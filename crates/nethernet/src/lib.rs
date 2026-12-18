@@ -8,7 +8,9 @@ mod identity;
 mod rtc;
 mod sdp;
 
-pub use edge::{MAX_SIGNALING_CONNECTIONS, SIGNALING_TIMEOUT, bind, serve};
+pub use edge::{
+    MAX_SIGNALING_CONNECTIONS, MAX_SIGNALING_CONNECTIONS_PER_IP, SIGNALING_TIMEOUT, bind, serve,
+};
 pub use frame::{
     Channel, FrameError, MAX_MESSAGE_BYTES, MAX_SEGMENT_PAYLOAD, MAX_SEGMENTS, Reassembler,
     encode_segments,

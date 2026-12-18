@@ -1,5 +1,6 @@
 use xo_nethernet::{
-    Channel, FrameError, MAX_MESSAGE_BYTES, MAX_SEGMENT_PAYLOAD, Reassembler, encode_segments,
+    Channel, FrameError, MAX_MESSAGE_BYTES, MAX_SEGMENT_PAYLOAD, MAX_SEGMENTS, Reassembler,
+    encode_segments,
 };
 
 #[test]
@@ -95,6 +96,35 @@ fn bounds_message_size_and_leaves_output_untouched_on_error() {
             &mut out
         ),
         Err(FrameError::UnreliableFragment)
+    );
+    assert!(out.is_empty());
+}
+
+#[test]
+fn encodes_the_full_countdown_range() {
+    let payload: Vec<u8> = (0..MAX_SEGMENTS * MAX_SEGMENT_PAYLOAD)
+        .map(|n| (n % 251) as u8)
+        .collect();
+    let mut segments = Vec::new();
+    encode_segments(&payload, Channel::Reliable, &mut segments).unwrap();
+    assert_eq!(segments.len(), MAX_SEGMENTS);
+    assert_eq!(segments[0][0], 255);
+
+    let mut reassembler = Reassembler::new();
+    let mut message = None;
+    for segment in &segments {
+        message = reassembler.push(Channel::Reliable, segment).unwrap();
+    }
+    assert_eq!(message.as_deref(), Some(&payload[..]));
+
+    let mut out = Vec::new();
+    assert_eq!(
+        encode_segments(
+            &vec![0; MAX_SEGMENTS * MAX_SEGMENT_PAYLOAD + 1],
+            Channel::Reliable,
+            &mut out
+        ),
+        Err(FrameError::TooManySegments)
     );
     assert!(out.is_empty());
 }
