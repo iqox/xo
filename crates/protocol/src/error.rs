@@ -81,4 +81,12 @@ pub enum ProtocolError {
     UnexpectedPackResponse(crate::game::PackResponse),
     #[error("collection of {0} entries does not fit a u32 length")]
     CollectionTooLarge(usize),
+    #[error("item network id {0} does not fit an item instance")]
+    ItemIdOutOfRange(i32),
+    #[error("unsupported stack request action variant {0}")]
+    UnsupportedStackAction(u32),
+    #[error("unsupported item descriptor {0}")]
+    UnsupportedItemDescriptor(u32),
+    #[error("collection of {len} entries exceeds limit of {limit}")]
+    CollectionLimitExceeded { len: usize, limit: usize },
 }

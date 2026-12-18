@@ -1,0 +1,10 @@
+[package]
+name = "xo-player"
+version = "0.0.1"
+license = "MIT"
+readme = "README.md"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+xo-protocol = { path = "../protocol" }

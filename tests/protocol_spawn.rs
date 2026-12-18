@@ -253,3 +253,23 @@ fn requires_the_pack_stack_before_completion() {
         ))
     );
 }
+
+#[test]
+fn ignores_gameplay_packets_that_arrive_during_spawn() {
+    let mut spawn = SpawnSequence::new(settings(8));
+    let mut out = Vec::new();
+    spawn.start(&mut out);
+    out.clear();
+    let interact = GamePacket::Interact(xo_protocol::Interact {
+        action: 4,
+        target_runtime_id: 0,
+        position: None,
+    });
+    assert_eq!(spawn.handle(interact.clone(), &mut out), Ok(()));
+    assert_eq!(
+        spawn.handle(pack(PackResponse::HaveAllPacks), &mut out),
+        Ok(())
+    );
+    assert_eq!(spawn.handle(interact, &mut out), Ok(()));
+    assert_eq!(ids(&out), [7]);
+}

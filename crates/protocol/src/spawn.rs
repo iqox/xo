@@ -74,7 +74,6 @@ impl SpawnSequence {
         out: &mut Vec<SpawnAction>,
     ) -> Result<(), ProtocolError> {
         match (self.state, packet) {
-            (_, GamePacket::Unhandled(_)) => Ok(()),
             (
                 SpawnState::AwaitPacks | SpawnState::AwaitStack,
                 GamePacket::ResourcePackClientResponse(response),
@@ -99,7 +98,13 @@ impl SpawnSequence {
                 Ok(())
             }
             (SpawnState::Spawned, _) => Ok(()),
-            (_, other) => Err(ProtocolError::UnexpectedSpawnPacket(other.packet_id())),
+            (
+                _,
+                other @ (GamePacket::ResourcePackClientResponse(_)
+                | GamePacket::RequestChunkRadius(_)
+                | GamePacket::SetLocalPlayerAsInitialised(_)),
+            ) => Err(ProtocolError::UnexpectedSpawnPacket(other.packet_id())),
+            _ => Ok(()),
         }
     }
 

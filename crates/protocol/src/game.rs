@@ -8,6 +8,12 @@ use xo_nbt::{NbtEncoding, NbtTag};
 use crate::error::ProtocolError;
 use crate::handshake::{ID_PLAY_STATUS, PlayStatus};
 use crate::header::PacketHeader;
+use crate::inventory::{
+    ContainerClose, ContainerOpen, Interact, InventoryContent, MobEquipment, StackRequest,
+    StackResponse, read_container_close, read_interact, read_item_stack_request,
+    read_mob_equipment, write_container_close, write_container_open, write_inventory_content,
+    write_item_stack_response,
+};
 use crate::item::{
     CreativeContent, ItemEntry, VoxelShapes, write_creative_content, write_item_registry,
     write_voxel_shapes,
@@ -17,12 +23,19 @@ pub const ID_RESOURCE_PACKS_INFO: u16 = 6;
 pub const ID_RESOURCE_PACK_STACK: u16 = 7;
 pub const ID_RESOURCE_PACK_CLIENT_RESPONSE: u16 = 8;
 pub const ID_START_GAME: u16 = 11;
+pub const ID_MOB_EQUIPMENT: u16 = 31;
+pub const ID_INTERACT: u16 = 33;
+pub const ID_CONTAINER_OPEN: u16 = 46;
+pub const ID_CONTAINER_CLOSE: u16 = 47;
+pub const ID_INVENTORY_CONTENT: u16 = 49;
 pub const ID_LEVEL_CHUNK: u16 = 58;
 pub const ID_REQUEST_CHUNK_RADIUS: u16 = 69;
 pub const ID_CHUNK_RADIUS_UPDATED: u16 = 70;
 pub const ID_SET_LOCAL_PLAYER_AS_INITIALISED: u16 = 113;
 pub const ID_NETWORK_CHUNK_PUBLISHER_UPDATE: u16 = 121;
 pub const ID_CREATIVE_CONTENT: u16 = 145;
+pub const ID_ITEM_STACK_REQUEST: u16 = 147;
+pub const ID_ITEM_STACK_RESPONSE: u16 = 148;
 pub const ID_ITEM_REGISTRY: u16 = 162;
 pub const ID_JIGSAW_STRUCTURE_DATA: u16 = 313;
 pub const ID_VOXEL_SHAPES: u16 = 337;
@@ -186,6 +199,13 @@ pub enum GamePacket {
     PlayStatus(PlayStatus),
     CreativeContent(Arc<CreativeContent>),
     SetLocalPlayerAsInitialised(SetLocalPlayerAsInitialised),
+    Interact(Interact),
+    MobEquipment(MobEquipment),
+    ContainerOpen(ContainerOpen),
+    ContainerClose(ContainerClose),
+    InventoryContent(Box<InventoryContent>),
+    ItemStackRequest(Vec<StackRequest>),
+    ItemStackResponse(Vec<StackResponse>),
     Unhandled(u16),
 }
 
@@ -207,6 +227,13 @@ impl GamePacket {
             Self::PlayStatus(_) => ID_PLAY_STATUS,
             Self::CreativeContent(_) => ID_CREATIVE_CONTENT,
             Self::SetLocalPlayerAsInitialised(_) => ID_SET_LOCAL_PLAYER_AS_INITIALISED,
+            Self::Interact(_) => ID_INTERACT,
+            Self::MobEquipment(_) => ID_MOB_EQUIPMENT,
+            Self::ContainerOpen(_) => ID_CONTAINER_OPEN,
+            Self::ContainerClose(_) => ID_CONTAINER_CLOSE,
+            Self::InventoryContent(_) => ID_INVENTORY_CONTENT,
+            Self::ItemStackRequest(_) => ID_ITEM_STACK_REQUEST,
+            Self::ItemStackResponse(_) => ID_ITEM_STACK_RESPONSE,
             Self::Unhandled(id) => *id,
         }
     }
@@ -231,9 +258,18 @@ impl GamePacket {
             Self::LevelChunk(chunk) => write_void_level_chunk(&mut writer, *chunk)?,
             Self::PlayStatus(status) => writer.write_u32_be(status.status.to_wire() as u32),
             Self::CreativeContent(creative) => write_creative_content(&mut writer, creative)?,
+            Self::ContainerOpen(open) => write_container_open(&mut writer, open),
+            Self::ContainerClose(close) => write_container_close(&mut writer, close),
+            Self::InventoryContent(content) => write_inventory_content(&mut writer, content)?,
+            Self::ItemStackResponse(responses) => {
+                write_item_stack_response(&mut writer, responses)?;
+            }
             Self::ResourcePackClientResponse(_)
             | Self::RequestChunkRadius(_)
             | Self::SetLocalPlayerAsInitialised(_)
+            | Self::Interact(_)
+            | Self::MobEquipment(_)
+            | Self::ItemStackRequest(_)
             | Self::Unhandled(_) => {
                 return Err(ProtocolError::UnencodablePacket(self.packet_id()));
             }
@@ -258,6 +294,10 @@ impl GamePacket {
                     runtime_id: reader.read_var_u64()?,
                 })
             }
+            ID_INTERACT => Self::Interact(read_interact(&mut reader)?),
+            ID_MOB_EQUIPMENT => Self::MobEquipment(read_mob_equipment(&mut reader)?),
+            ID_CONTAINER_CLOSE => Self::ContainerClose(read_container_close(&mut reader)?),
+            ID_ITEM_STACK_REQUEST => Self::ItemStackRequest(read_item_stack_request(&mut reader)?),
             other => return Ok(Self::Unhandled(other)),
         };
         let remaining = reader.remaining();

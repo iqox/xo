@@ -169,6 +169,14 @@ pub(crate) fn write_item_stack(
     writer.write_u16_le(stack.count);
     writer.write_var_u32(stack.metadata);
     writer.write_var_i32(stack.block_runtime_id);
+    write_item_stack_body(writer, stack, shield_runtime_id)
+}
+
+pub(crate) fn write_item_stack_body(
+    writer: &mut Writer<'_>,
+    stack: &ItemStack,
+    shield_runtime_id: i32,
+) -> Result<(), ProtocolError> {
     if stack.network_id == 0 {
         writer.write_var_u32(0);
         return Ok(());
@@ -196,7 +204,7 @@ fn is_empty_compound(tag: &NbtTag) -> bool {
     tag.as_compound().is_some_and(BTreeMap::is_empty)
 }
 
-fn write_len(writer: &mut Writer<'_>, len: usize) -> Result<(), ProtocolError> {
+pub(crate) fn write_len(writer: &mut Writer<'_>, len: usize) -> Result<(), ProtocolError> {
     let len = u32::try_from(len).map_err(|_| ProtocolError::CollectionTooLarge(len))?;
     writer.write_var_u32(len);
     Ok(())

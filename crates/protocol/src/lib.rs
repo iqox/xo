@@ -9,6 +9,7 @@ mod error;
 mod game;
 mod handshake;
 mod header;
+mod inventory;
 mod item;
 mod jwt;
 mod login;
@@ -31,11 +32,13 @@ pub use crypto::{
 };
 pub use error::ProtocolError;
 pub use game::{
-    ChunkRadiusUpdated, GameMode, GamePacket, ID_CHUNK_RADIUS_UPDATED, ID_CREATIVE_CONTENT,
-    ID_ITEM_REGISTRY, ID_JIGSAW_STRUCTURE_DATA, ID_LEVEL_CHUNK, ID_NETWORK_CHUNK_PUBLISHER_UPDATE,
-    ID_REQUEST_CHUNK_RADIUS, ID_RESOURCE_PACK_CLIENT_RESPONSE, ID_RESOURCE_PACK_STACK,
-    ID_RESOURCE_PACKS_INFO, ID_SET_LOCAL_PLAYER_AS_INITIALISED, ID_START_GAME, ID_VOXEL_SHAPES,
-    LevelChunk, MAX_PACK_ID_BYTES, MAX_PACK_RESPONSE_NAME_BYTES, MAX_PACKS_TO_DOWNLOAD,
+    ChunkRadiusUpdated, GameMode, GamePacket, ID_CHUNK_RADIUS_UPDATED, ID_CONTAINER_CLOSE,
+    ID_CONTAINER_OPEN, ID_CREATIVE_CONTENT, ID_INTERACT, ID_INVENTORY_CONTENT, ID_ITEM_REGISTRY,
+    ID_ITEM_STACK_REQUEST, ID_ITEM_STACK_RESPONSE, ID_JIGSAW_STRUCTURE_DATA, ID_LEVEL_CHUNK,
+    ID_MOB_EQUIPMENT, ID_NETWORK_CHUNK_PUBLISHER_UPDATE, ID_REQUEST_CHUNK_RADIUS,
+    ID_RESOURCE_PACK_CLIENT_RESPONSE, ID_RESOURCE_PACK_STACK, ID_RESOURCE_PACKS_INFO,
+    ID_SET_LOCAL_PLAYER_AS_INITIALISED, ID_START_GAME, ID_VOXEL_SHAPES, LevelChunk,
+    MAX_PACK_ID_BYTES, MAX_PACK_RESPONSE_NAME_BYTES, MAX_PACKS_TO_DOWNLOAD,
     NetworkChunkPublisherUpdate, PLAINS_BIOME, PackResponse, RequestChunkRadius,
     ResourcePackClientResponse, ResourcePackStack, ResourcePacksInfo, SUB_CHUNKS_PER_COLUMN,
     SetLocalPlayerAsInitialised, StartGame,
@@ -48,6 +51,14 @@ pub use handshake::{
     RequestNetworkSettings, SctpRecoveryProfile, ServerToClientHandshake,
 };
 pub use header::{MAX_PACKET_ID, MAX_SUBCLIENT_ID, PacketHeader};
+pub use inventory::{
+    CONTAINER_COMBINED_HOTBAR_AND_INVENTORY, CONTAINER_CREATED_OUTPUT, CONTAINER_CURSOR,
+    CONTAINER_HOTBAR, CONTAINER_INVENTORY, CONTAINER_TYPE_INVENTORY, ContainerClose, ContainerOpen,
+    ContainerSlots, HeldItem, INTERACT_OPEN_INVENTORY, Interact, InventoryContent, ItemInstance,
+    MAX_FILTER_STRING_BYTES, MAX_FILTER_STRINGS, MAX_ITEM_IDENTIFIER_BYTES,
+    MAX_ITEM_USER_DATA_BYTES, MAX_STACK_ACTIONS, MAX_STACK_REQUESTS, MobEquipment, SlotInfo,
+    SlotRef, StackAction, StackOutcome, StackRequest, StackResponse,
+};
 pub use item::{
     CreativeContent, CreativeGroup, CreativeItem, ItemEntry, ItemStack, SpawnCatalog, VoxelCells,
     VoxelShape, VoxelShapes,

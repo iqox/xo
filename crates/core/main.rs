@@ -15,12 +15,13 @@ use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 use xo_auth::{OidcKeys, RefresherConfig, spawn_key_refresher};
 use xo_nethernet::{MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus, Signaling};
+use xo_player::PlaySession;
 use xo_protocol::{
     BatchCodec, BatchLimits, BatchMode, CompressionAlgorithm, DEFAULT_COMPRESSION_THRESHOLD,
     DEFAULT_MAX_CHUNK_RADIUS, GAME_VERSION, GameMode, GamePacket, HandshakePacket, ID_DISCONNECT,
     LoginAction, LoginSequence, LoginSettings, LoginVerifier, NetworkSettings, PROTOCOL_VERSION,
-    SctpRecoveryProfile, SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings, VerifiedLogin,
-    public_key_spki_from_scalar,
+    SctpRecoveryProfile, SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings, StackOutcome,
+    VerifiedLogin, public_key_spki_from_scalar,
 };
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
 
@@ -303,10 +304,10 @@ async fn serve_connection(
         Ok(Ok(Some(login))) => {
             let name = &login.identity.display_name;
             tracing::info!(%peer, %name, "player authenticated");
-            match timeout(SPAWN_TIMEOUT, run_spawn(&mut wire, catalog)).await {
+            match timeout(SPAWN_TIMEOUT, run_spawn(&mut wire, catalog.clone())).await {
                 Ok(Ok(())) => {
                     tracing::info!(%peer, %name, "player spawned");
-                    idle(&mut wire).await;
+                    play(&mut wire, &catalog).await;
                     tracing::info!(%peer, %name, "player left");
                 }
                 Ok(Err(err)) => tracing::warn!(%peer, %err, "spawn failed"),
@@ -408,24 +409,57 @@ async fn run_spawn(wire: &mut Wire, catalog: SpawnCatalog) -> Result<(), BoxErro
     }
 }
 
-async fn idle(wire: &mut Wire) {
+async fn play(wire: &mut Wire, catalog: &SpawnCatalog) {
     let peer = wire.link.peer();
+    let mut session = PlaySession::new(
+        PLAYER_RUNTIME_ID,
+        SPAWN_POSITION,
+        Arc::clone(&catalog.creative),
+    );
+    let mut outbound = Vec::new();
+    session.start(&mut outbound);
     let mut payloads: Vec<Bytes> = Vec::new();
-    while let Some(frame) = wire.link.recv().await {
+    loop {
+        for packet in &outbound {
+            if let GamePacket::ItemStackResponse(responses) = packet {
+                for response in responses {
+                    if response.outcome == StackOutcome::Rejected {
+                        tracing::warn!(%peer, request = response.request_id, "stack request rejected");
+                    }
+                }
+            }
+        }
+        if let Err(err) = wire.send_game(&outbound).await {
+            tracing::warn!(%peer, %err, "send failed");
+            return;
+        }
+        outbound.clear();
+        let Some(frame) = wire.link.recv().await else {
+            return;
+        };
         payloads.clear();
         if let Err(err) = wire.codec.decode(&frame, &mut payloads) {
             tracing::warn!(%peer, %err, "dropping undecodable batch");
             return;
         }
         for payload in &payloads {
-            if let Ok(GamePacket::Unhandled(ID_DISCONNECT)) = GamePacket::decode(payload) {
-                match HandshakePacket::decode(payload) {
-                    Ok((_, HandshakePacket::Disconnect(disconnect))) => {
-                        tracing::info!(%peer, reason = disconnect.reason, message = %disconnect.message, "client disconnected");
+            match GamePacket::decode(payload) {
+                Ok(GamePacket::Unhandled(ID_DISCONNECT)) => {
+                    match HandshakePacket::decode(payload) {
+                        Ok((_, HandshakePacket::Disconnect(disconnect))) => {
+                            tracing::info!(%peer, reason = disconnect.reason, message = %disconnect.message, "client disconnected");
+                        }
+                        Ok(_) | Err(_) => tracing::info!(%peer, "client disconnected"),
                     }
-                    Ok(_) | Err(_) => tracing::info!(%peer, "client disconnected"),
+                    return;
                 }
-                return;
+                Ok(packet) => {
+                    if !matches!(packet, GamePacket::Unhandled(_)) {
+                        tracing::debug!(%peer, id = packet.packet_id(), "game packet");
+                    }
+                    session.handle(packet, &mut outbound);
+                }
+                Err(err) => tracing::warn!(%peer, %err, "ignored malformed packet"),
             }
         }
     }

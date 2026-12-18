@@ -2553,6 +2553,7 @@ dependencies = [
  "xo-binary",
  "xo-nbt",
  "xo-nethernet",
+ "xo-player",
  "xo-protocol",
  "xo-raknet",
  "xo-vanilla",
@@ -2602,6 +2603,13 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "xo-protocol",
+]
+
+[[package]]
+name = "xo-player"
+version = "0.0.1"
+dependencies = [
  "xo-protocol",
 ]
 

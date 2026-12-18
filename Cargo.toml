@@ -12,7 +12,7 @@ name = "xo"
 path = "crates/core/main.rs"
 
 [workspace]
-members = ["crates/auth", "crates/binary", "crates/nbt", "crates/nethernet", "crates/protocol", "crates/raknet", "crates/vanilla"]
+members = ["crates/auth", "crates/binary", "crates/nbt", "crates/nethernet", "crates/player", "crates/protocol", "crates/raknet", "crates/vanilla"]
 
 [workspace.package]
 edition = "2024"
@@ -26,6 +26,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 xo-auth = { path = "crates/auth" }
 xo-nethernet = { path = "crates/nethernet" }
+xo-player = { path = "crates/player" }
 xo-protocol = { path = "crates/protocol" }
 xo-raknet = { path = "crates/raknet" }
 xo-vanilla = { path = "crates/vanilla" }
@@ -41,6 +42,7 @@ tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync",
 xo-auth = { path = "crates/auth" }
 xo-binary = { path = "crates/binary" }
 xo-nbt = { path = "crates/nbt" }
+xo-player = { path = "crates/player" }
 xo-protocol = { path = "crates/protocol" }
 xo-raknet = { path = "crates/raknet" }
 xo-vanilla = { path = "crates/vanilla" }

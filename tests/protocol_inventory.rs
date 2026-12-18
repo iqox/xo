@@ -1,0 +1,272 @@
+use bytes::BytesMut;
+use xo_protocol::{
+    ContainerClose, ContainerOpen, ContainerSlots, GamePacket, HeldItem, Interact,
+    InventoryContent, ItemInstance, ItemStack, MAX_STACK_REQUESTS, MobEquipment, ProtocolError,
+    SlotInfo, SlotRef, StackAction, StackOutcome, StackRequest, StackResponse,
+};
+
+const STONE: i32 = -2_144_268_767;
+
+fn hex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .filter_map(|i| text.get(i..i + 2))
+        .filter_map(|pair| u8::from_str_radix(pair, 16).ok())
+        .collect()
+}
+
+fn encode(packet: &GamePacket) -> Vec<u8> {
+    let mut out = BytesMut::new();
+    assert_eq!(packet.encode(&mut out), Ok(()));
+    out.to_vec()
+}
+
+fn slot(container: u8, slot: u8, stack_id: i32) -> SlotRef {
+    SlotRef {
+        container,
+        dynamic_id: None,
+        slot,
+        stack_id,
+    }
+}
+
+fn stack(network_id: i32, count: u16, block_runtime_id: i32) -> ItemStack {
+    ItemStack {
+        network_id,
+        count,
+        metadata: 0,
+        block_runtime_id,
+        nbt: None,
+    }
+}
+
+#[test]
+fn server_inventory_packets_match_gophertunnel_bytes() {
+    let cases = [
+        (
+            GamePacket::ContainerOpen(ContainerOpen {
+                window: 0,
+                container_type: 0xff,
+                position: [0, 64, -3],
+                entity_unique_id: -1,
+            }),
+            "2e00ff0080010501",
+        ),
+        (
+            GamePacket::ContainerClose(ContainerClose {
+                window: 0,
+                container_type: 0xff,
+                server_side: false,
+            }),
+            "2f00ff00",
+        ),
+        (
+            GamePacket::InventoryContent(Box::new(InventoryContent {
+                window: 0,
+                items: vec![
+                    ItemInstance {
+                        stack: stack(1, 64, STONE),
+                        stack_id: 7,
+                    },
+                    ItemInstance::empty(),
+                    ItemInstance {
+                        stack: stack(358, 1, 0),
+                        stack_id: 8,
+                    },
+                ],
+                shield_runtime_id: 358,
+            })),
+            concat!(
+                "3100030100400000010ea19cc481080a0000000000000000000000000000000000006601",
+                "0100000110001200000000000000000000000000000000000000000000000000000000",
+            ),
+        ),
+        (
+            GamePacket::ItemStackResponse(vec![
+                StackResponse {
+                    request_id: -3,
+                    outcome: StackOutcome::Accepted(vec![
+                        ContainerSlots {
+                            container: 28,
+                            dynamic_id: None,
+                            slots: vec![
+                                SlotInfo {
+                                    slot: 2,
+                                    count: 64,
+                                    stack_id: 5,
+                                },
+                                SlotInfo {
+                                    slot: 3,
+                                    count: 0,
+                                    stack_id: 0,
+                                },
+                            ],
+                        },
+                        ContainerSlots {
+                            container: 59,
+                            dynamic_id: Some(9),
+                            slots: vec![SlotInfo {
+                                slot: 0,
+                                count: 0,
+                                stack_id: 0,
+                            }],
+                        },
+                    ]),
+                },
+                StackResponse {
+                    request_id: -5,
+                    outcome: StackOutcome::Rejected,
+                },
+                StackResponse {
+                    request_id: -7,
+                    outcome: StackOutcome::Accepted(Vec::new()),
+                },
+            ]),
+            "940103000501021c0002020240010a000000030300000000003b01090000000100000000000000010900000d00",
+        ),
+    ];
+    for (packet, expected) in cases {
+        assert_eq!(encode(&packet), hex(expected), "{packet:?}");
+    }
+}
+
+#[test]
+fn decodes_client_inventory_packets_from_gophertunnel_bytes() {
+    let cases = [
+        (
+            "21060100",
+            GamePacket::Interact(Interact {
+                action: 6,
+                target_runtime_id: 1,
+                position: None,
+            }),
+        ),
+        (
+            "210409010000c03f00000040000040c0",
+            GamePacket::Interact(Interact {
+                action: 4,
+                target_runtime_id: 9,
+                position: Some([1.5, 2.0, -3.0]),
+            }),
+        ),
+        (
+            "2f00ff00",
+            GamePacket::ContainerClose(ContainerClose {
+                window: 0,
+                container_type: 0xff,
+                server_side: false,
+            }),
+        ),
+        (
+            "1f0101004000000108a19cc481080a00000000000000000000030300",
+            GamePacket::MobEquipment(MobEquipment {
+                runtime_id: 1,
+                item: HeldItem {
+                    network_id: 1,
+                    count: 64,
+                    metadata: 0,
+                    block_runtime_id: STONE,
+                    stack_id: 4,
+                },
+                inventory_slot: 3,
+                hotbar_slot: 3,
+                window: 0,
+            }),
+        ),
+    ];
+    for (bytes, expected) in cases {
+        assert_eq!(GamePacket::decode(&hex(bytes)), Ok(expected));
+    }
+}
+
+#[test]
+fn decodes_every_supported_stack_action() {
+    let bytes = hex(concat!(
+        "93010201030c0e0c0112140101010f6d696e6563726166743a73746f6e65004000000a",
+        "00000000000000000000010000403c0032ffffffff1c0002000000000101780200000005",
+        "060101203b0000050000000c00140000000002021c0000050000001d0009000000000303",
+        "021c000106000000010404013b010400000000070000000505031d000a08000000060603",
+        "0000000000",
+    ));
+    let expected = vec![
+        StackRequest {
+            id: -1,
+            actions: vec![
+                StackAction::CraftCreative {
+                    creative_id: 12,
+                    crafts: 1,
+                },
+                StackAction::CraftResultsDeprecated,
+                StackAction::Take {
+                    count: 64,
+                    source: slot(60, 50, -1),
+                    destination: slot(28, 2, 0),
+                },
+            ],
+        },
+        StackRequest {
+            id: -3,
+            actions: vec![
+                StackAction::Place {
+                    count: 32,
+                    source: slot(59, 0, 5),
+                    destination: slot(12, 20, 0),
+                },
+                StackAction::Swap {
+                    source: slot(28, 0, 5),
+                    destination: slot(29, 9, 0),
+                },
+                StackAction::Drop {
+                    count: 2,
+                    source: slot(28, 1, 6),
+                },
+                StackAction::Destroy {
+                    count: 1,
+                    source: SlotRef {
+                        container: 59,
+                        dynamic_id: Some(4),
+                        slot: 0,
+                        stack_id: 7,
+                    },
+                },
+                StackAction::Consume {
+                    count: 3,
+                    source: slot(29, 10, 8),
+                },
+                StackAction::Create { results_slot: 3 },
+            ],
+        },
+    ];
+    assert_eq!(
+        GamePacket::decode(&bytes),
+        Ok(GamePacket::ItemStackRequest(expected))
+    );
+}
+
+#[test]
+fn rejects_unsupported_and_oversized_stack_requests() {
+    assert_eq!(
+        GamePacket::decode(&hex("93010101010a0a00")),
+        Err(ProtocolError::UnsupportedStackAction(10))
+    );
+    let mut oversized = hex("9301");
+    oversized.push(u8::try_from(MAX_STACK_REQUESTS + 1).unwrap_or(0));
+    assert_eq!(
+        GamePacket::decode(&oversized),
+        Err(ProtocolError::CollectionLimitExceeded {
+            len: MAX_STACK_REQUESTS + 1,
+            limit: MAX_STACK_REQUESTS,
+        })
+    );
+}
+
+#[test]
+fn client_inventory_packets_cannot_be_encoded() {
+    let mut out = BytesMut::new();
+    let packet = GamePacket::ItemStackRequest(Vec::new());
+    assert_eq!(
+        packet.encode(&mut out),
+        Err(ProtocolError::UnencodablePacket(147))
+    );
+    assert!(out.is_empty());
+}

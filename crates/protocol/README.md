@@ -39,6 +39,9 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
   - `ItemRegistry`, `CreativeContent`, and `VoxelShapes` carry immutable `Arc` data from a `SpawnCatalog`, with item stacks and their user data (NBT, placement and break lists, shield blocking tick) laid out as gophertunnel writes them.
   - `LevelChunk` describes an empty column: no sub-chunks, a uniform plains biome, and no border blocks.
   - Decodes the client packets the spawn depends on (`ResourcePackClientResponse`, `RequestChunkRadius`, `SetLocalPlayerAsInitialised`) with bounded strings and lists; any other packet is reported as `Unhandled` without reading its body.
+- **Inventory packets**:
+  - Decodes `Interact`, `ContainerClose`, `MobEquipment`, and `ItemStackRequest` (take, place, swap, drop, destroy, consume, create, creative and deprecated craft results) with explicit limits on requests, actions, filter strings, and item user data; any other stack action is rejected as unsupported.
+  - Encodes `ContainerOpen`, `ContainerClose`, `InventoryContent`, and `ItemStackResponse` byte for byte as gophertunnel does.
 - **Spawn sequence (`SpawnSequence`)**:
   - A pure state machine that takes an authenticated player from resource pack negotiation to `SetLocalPlayerAsInitialised`.
   - Offers no resource packs, so a client that refuses them or asks to download any is rejected, as are pack responses out of order.
