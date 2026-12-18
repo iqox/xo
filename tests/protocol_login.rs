@@ -1,0 +1,297 @@
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use bytes::Bytes;
+use p384::ecdsa::signature::Signer;
+use p384::ecdsa::{Signature, SigningKey};
+use xo_protocol::{
+    AuthError, BatchStage, CompressionAlgorithm, DISCONNECT_REASON_NOT_AUTHENTICATED,
+    HandshakePacket, Login, LoginAction, LoginRejection, LoginSequence, LoginSettings,
+    LoginVerifier, NetworkSettings, OIDC_AUDIENCE, OidcTokenVerifier, PROTOCOL_VERSION,
+    PlayStatusKind, ProtocolError, RequestNetworkSettings, SctpRecoveryProfile,
+    derive_shared_key_from_scalar, public_key_spki_from_scalar,
+};
+
+const NOW: i64 = 1_800_000_000;
+const ISSUER: &str = "test-issuer";
+const SALT: [u8; 16] = [9; 16];
+
+struct FakeOidc;
+
+impl OidcTokenVerifier for FakeOidc {
+    fn issuer(&self) -> &str {
+        ISSUER
+    }
+
+    fn verify_rs256(&self, _key_id: &str, _signing_input: &[u8], signature: &[u8]) -> bool {
+        signature == b"good"
+    }
+}
+
+fn scalar(seed: u8) -> [u8; 48] {
+    let mut scalar = [0_u8; 48];
+    scalar[47] = seed;
+    scalar
+}
+
+fn public_b64(scalar: &[u8; 48]) -> String {
+    STANDARD.encode(public_key_spki_from_scalar(scalar).unwrap())
+}
+
+fn settings(require_xbox_auth: bool) -> LoginSettings {
+    LoginSettings {
+        network_settings: NetworkSettings {
+            compression_threshold: 256,
+            compression_algorithm: CompressionAlgorithm::Flate,
+            client_throttle: false,
+            client_throttle_threshold: 0,
+            client_throttle_scalar: 0.0,
+            sctp_recovery_profile: SctpRecoveryProfile::Fast,
+        },
+        require_xbox_auth,
+    }
+}
+
+fn sequence(require_xbox_auth: bool) -> LoginSequence {
+    LoginSequence::new(settings(require_xbox_auth), scalar(5), SALT)
+}
+
+fn claims(client: &[u8; 48], extra: &str) -> String {
+    format!(
+        r#"{{"exp":{},"iss":"{ISSUER}","aud":"{OIDC_AUDIENCE}","cpk":"{}","xname":"Steve"{extra}}}"#,
+        NOW + 600,
+        public_b64(client)
+    )
+}
+
+fn es384(client: &[u8; 48], claims: &str) -> String {
+    let header = format!(r#"{{"alg":"ES384","x5u":"{}"}}"#, public_b64(client));
+    let mut token = format!(
+        "{}.{}",
+        URL_SAFE_NO_PAD.encode(header),
+        URL_SAFE_NO_PAD.encode(claims)
+    );
+    let key = SigningKey::from_slice(client).unwrap();
+    let signature: Signature = key.sign(token.as_bytes());
+    token.push('.');
+    token.push_str(&URL_SAFE_NO_PAD.encode(signature.to_bytes()));
+    token
+}
+
+fn rs256(claims: &str) -> String {
+    format!(
+        "{}.{}.{}",
+        URL_SAFE_NO_PAD.encode(r#"{"alg":"RS256","kid":"k"}"#),
+        URL_SAFE_NO_PAD.encode(claims),
+        URL_SAFE_NO_PAD.encode("good")
+    )
+}
+
+fn login_packet(
+    client: &[u8; 48],
+    authentication_type: u8,
+    token: &str,
+    protocol: i32,
+) -> HandshakePacket {
+    let chain = format!(r#"{{"AuthenticationType":{authentication_type},"Token":"{token}"}}"#);
+    let client_data = es384(client, r#"{"DeviceOS":7}"#);
+    let mut request = Vec::new();
+    for section in [chain.as_str(), client_data.as_str()] {
+        request.extend_from_slice(&i32::try_from(section.len()).unwrap().to_le_bytes());
+        request.extend_from_slice(section.as_bytes());
+    }
+    HandshakePacket::Login(Login {
+        client_protocol: protocol,
+        connection_request: Bytes::from(request),
+    })
+}
+
+fn xbox_login(client: &[u8; 48]) -> HandshakePacket {
+    let token = rs256(&claims(client, r#","xid":"2535400000000000""#));
+    login_packet(client, 0, &token, PROTOCOL_VERSION)
+}
+
+fn offline_login(client: &[u8; 48]) -> HandshakePacket {
+    let token = es384(
+        client,
+        &claims(
+            client,
+            r#","leguuid":"01234567-89ab-cdef-0123-456789abcdef""#,
+        ),
+    );
+    login_packet(client, 2, &token, PROTOCOL_VERSION)
+}
+
+fn request_settings(protocol: i32) -> HandshakePacket {
+    HandshakePacket::RequestNetworkSettings(RequestNetworkSettings {
+        client_protocol: protocol,
+    })
+}
+
+fn step(
+    sequence: &mut LoginSequence,
+    packet: HandshakePacket,
+) -> Result<Vec<LoginAction>, ProtocolError> {
+    let verifier = LoginVerifier::new(FakeOidc).unwrap();
+    let mut out = Vec::new();
+    sequence.handle(&verifier, packet, NOW, &mut out)?;
+    Ok(out)
+}
+
+#[test]
+fn full_login_orders_compression_encryption_and_success() {
+    let client = scalar(3);
+    let mut login = sequence(true);
+
+    let actions = step(&mut login, request_settings(PROTOCOL_VERSION)).unwrap();
+    assert!(matches!(
+        actions.as_slice(),
+        [
+            LoginAction::Send(HandshakePacket::NetworkSettings(_)),
+            LoginAction::EnableCompression(BatchStage::PostSettings {
+                algorithm: CompressionAlgorithm::Flate,
+                threshold: 256,
+                ..
+            }),
+        ]
+    ));
+
+    let actions = step(&mut login, xbox_login(&client)).unwrap();
+    let [
+        LoginAction::Send(HandshakePacket::ServerToClientHandshake(handshake)),
+        LoginAction::EnableEncryption(key),
+    ] = actions.as_slice()
+    else {
+        panic!("unexpected actions: {actions:?}");
+    };
+    let server_public = public_key_spki_from_scalar(&scalar(5)).unwrap();
+    assert_eq!(
+        *key,
+        derive_shared_key_from_scalar(&client, &server_public, &SALT).unwrap()
+    );
+    assert_eq!(
+        handshake.jwt.iter().filter(|byte| **byte == b'.').count(),
+        2
+    );
+    assert!(!login.is_complete());
+
+    let actions = step(&mut login, HandshakePacket::ClientToServerHandshake).unwrap();
+    let [
+        LoginAction::Send(HandshakePacket::PlayStatus(status)),
+        LoginAction::Authenticated(verified),
+    ] = actions.as_slice()
+    else {
+        panic!("unexpected actions: {actions:?}");
+    };
+    assert_eq!(status.status, PlayStatusKind::LoginSuccess);
+    assert_eq!(verified.identity.display_name, "Steve");
+    assert!(verified.xbox_authenticated);
+    assert!(login.is_complete());
+}
+
+#[test]
+fn incompatible_protocols_get_a_play_status_and_are_rejected() {
+    for (protocol, expected) in [
+        (PROTOCOL_VERSION - 1, PlayStatusKind::LoginFailedClient),
+        (PROTOCOL_VERSION + 1, PlayStatusKind::LoginFailedServer),
+    ] {
+        let actions = step(&mut sequence(true), request_settings(protocol)).unwrap();
+        let [
+            LoginAction::Send(HandshakePacket::PlayStatus(status)),
+            LoginAction::Reject(LoginRejection::IncompatibleProtocol(rejected)),
+        ] = actions.as_slice()
+        else {
+            panic!("unexpected actions: {actions:?}");
+        };
+        assert_eq!((status.status, *rejected), (expected, protocol));
+    }
+
+    let mut login = sequence(true);
+    step(&mut login, request_settings(PROTOCOL_VERSION)).unwrap();
+    let stale = login_packet(&scalar(3), 0, "x", PROTOCOL_VERSION - 1);
+    let actions = step(&mut login, stale).unwrap();
+    assert!(matches!(
+        actions.as_slice(),
+        [
+            LoginAction::Send(HandshakePacket::PlayStatus(_)),
+            LoginAction::Reject(LoginRejection::IncompatibleProtocol(_))
+        ]
+    ));
+}
+
+#[test]
+fn unauthenticated_players_follow_the_xbox_requirement() {
+    let client = scalar(3);
+    for (require, accepted) in [(true, false), (false, true)] {
+        let mut login = sequence(require);
+        step(&mut login, request_settings(PROTOCOL_VERSION)).unwrap();
+        let actions = step(&mut login, offline_login(&client)).unwrap();
+        if accepted {
+            assert!(matches!(
+                actions.as_slice(),
+                [
+                    LoginAction::Send(HandshakePacket::ServerToClientHandshake(_)),
+                    LoginAction::EnableEncryption(_)
+                ]
+            ));
+        } else {
+            let [
+                LoginAction::Send(HandshakePacket::Disconnect(disconnect)),
+                LoginAction::Reject(LoginRejection::Unauthenticated),
+            ] = actions.as_slice()
+            else {
+                panic!("unexpected actions: {actions:?}");
+            };
+            assert_eq!(disconnect.reason, DISCONNECT_REASON_NOT_AUTHENTICATED);
+        }
+    }
+}
+
+#[test]
+fn invalid_credentials_disconnect_without_leaking_the_cause() {
+    let client = scalar(3);
+    let mut login = sequence(true);
+    step(&mut login, request_settings(PROTOCOL_VERSION)).unwrap();
+
+    let expired = rs256(&claims(&client, r#","xid":"2535400000000000""#).replace(
+        &format!("\"exp\":{}", NOW + 600),
+        &format!("\"exp\":{}", NOW - 600),
+    ));
+    let actions = step(
+        &mut login,
+        login_packet(&client, 0, &expired, PROTOCOL_VERSION),
+    )
+    .unwrap();
+    let [
+        LoginAction::Send(HandshakePacket::Disconnect(disconnect)),
+        LoginAction::Reject(LoginRejection::Auth(AuthError::Expired)),
+    ] = actions.as_slice()
+    else {
+        panic!("unexpected actions: {actions:?}");
+    };
+    assert_eq!(disconnect.message, "Authentication failed");
+}
+
+#[test]
+fn packets_out_of_order_or_after_completion_are_errors() {
+    assert_eq!(
+        step(&mut sequence(true), xbox_login(&scalar(3))).unwrap_err(),
+        ProtocolError::UnexpectedLoginPacket(1)
+    );
+    assert_eq!(
+        step(
+            &mut sequence(true),
+            HandshakePacket::ClientToServerHandshake
+        )
+        .unwrap_err(),
+        ProtocolError::UnexpectedLoginPacket(4)
+    );
+
+    let mut login = sequence(false);
+    step(&mut login, request_settings(PROTOCOL_VERSION)).unwrap();
+    step(&mut login, offline_login(&scalar(3))).unwrap();
+    step(&mut login, HandshakePacket::ClientToServerHandshake).unwrap();
+    assert_eq!(
+        step(&mut login, request_settings(PROTOCOL_VERSION)).unwrap_err(),
+        ProtocolError::UnexpectedLoginPacket(193)
+    );
+}

@@ -1,0 +1,179 @@
+use crate::auth::{
+    AuthError, LoginVerifier, OidcTokenVerifier, VerifiedLogin, server_handshake_jwt,
+};
+use crate::batch::{BatchStage, DEFAULT_COMPRESSION_LEVEL};
+use crate::crypto::{ENCRYPTION_KEY_LEN, derive_shared_key_from_scalar};
+use crate::error::ProtocolError;
+use crate::handshake::{
+    Disconnect, HandshakePacket, Login, NetworkSettings, PROTOCOL_VERSION, PlayStatus,
+    PlayStatusKind, ServerToClientHandshake,
+};
+
+pub const DISCONNECT_REASON_NO_REASON: i32 = 40;
+pub const DISCONNECT_REASON_NOT_AUTHENTICATED: i32 = 46;
+
+const MESSAGE_AUTHENTICATION_FAILED: &str = "Authentication failed";
+const MESSAGE_XBOX_REQUIRED: &str = "You must be logged in with Xbox Live to join";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LoginSettings {
+    pub network_settings: NetworkSettings,
+    pub require_xbox_auth: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LoginRejection {
+    IncompatibleProtocol(i32),
+    Unauthenticated,
+    Auth(AuthError),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LoginAction {
+    Send(HandshakePacket),
+    EnableCompression(BatchStage),
+    EnableEncryption([u8; ENCRYPTION_KEY_LEN]),
+    Authenticated(VerifiedLogin),
+    Reject(LoginRejection),
+}
+
+enum Stage {
+    AwaitSettings,
+    AwaitLogin,
+    AwaitClientHandshake(Box<VerifiedLogin>),
+    Complete,
+    Closed,
+}
+
+pub struct LoginSequence {
+    stage: Stage,
+    settings: LoginSettings,
+    server_scalar: [u8; 48],
+    salt: [u8; 16],
+}
+
+impl LoginSequence {
+    #[must_use]
+    pub const fn new(settings: LoginSettings, server_scalar: [u8; 48], salt: [u8; 16]) -> Self {
+        Self {
+            stage: Stage::AwaitSettings,
+            settings,
+            server_scalar,
+            salt,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_complete(&self) -> bool {
+        matches!(self.stage, Stage::Complete)
+    }
+
+    pub fn handle<V: OidcTokenVerifier>(
+        &mut self,
+        verifier: &LoginVerifier<V>,
+        packet: HandshakePacket,
+        now_unix_secs: i64,
+        out: &mut Vec<LoginAction>,
+    ) -> Result<(), ProtocolError> {
+        match (std::mem::replace(&mut self.stage, Stage::Closed), packet) {
+            (Stage::AwaitSettings, HandshakePacket::RequestNetworkSettings(request)) => {
+                self.on_request_network_settings(request.client_protocol, out);
+                Ok(())
+            }
+            (Stage::AwaitLogin, HandshakePacket::Login(login)) => {
+                self.on_login(verifier, &login, now_unix_secs, out)
+            }
+            (Stage::AwaitClientHandshake(login), HandshakePacket::ClientToServerHandshake) => {
+                out.push(LoginAction::Send(HandshakePacket::PlayStatus(PlayStatus {
+                    status: PlayStatusKind::LoginSuccess,
+                })));
+                out.push(LoginAction::Authenticated(*login));
+                self.stage = Stage::Complete;
+                Ok(())
+            }
+            (_, other) => Err(ProtocolError::UnexpectedLoginPacket(other.packet_id())),
+        }
+    }
+
+    fn on_request_network_settings(&mut self, client_protocol: i32, out: &mut Vec<LoginAction>) {
+        if client_protocol != PROTOCOL_VERSION {
+            reject_protocol(client_protocol, out);
+            return;
+        }
+        let settings = self.settings.network_settings;
+        out.push(LoginAction::Send(HandshakePacket::NetworkSettings(
+            settings,
+        )));
+        out.push(LoginAction::EnableCompression(BatchStage::PostSettings {
+            algorithm: settings.compression_algorithm,
+            threshold: usize::from(settings.compression_threshold),
+            level: DEFAULT_COMPRESSION_LEVEL,
+        }));
+        self.stage = Stage::AwaitLogin;
+    }
+
+    fn on_login<V: OidcTokenVerifier>(
+        &mut self,
+        verifier: &LoginVerifier<V>,
+        login: &Login,
+        now_unix_secs: i64,
+        out: &mut Vec<LoginAction>,
+    ) -> Result<(), ProtocolError> {
+        if login.client_protocol != PROTOCOL_VERSION {
+            reject_protocol(login.client_protocol, out);
+            return Ok(());
+        }
+        let verified = match verifier.verify(&login.connection_request, now_unix_secs) {
+            Ok(verified) => verified,
+            Err(err) => {
+                reject_with_disconnect(
+                    MESSAGE_AUTHENTICATION_FAILED,
+                    LoginRejection::Auth(err),
+                    out,
+                );
+                return Ok(());
+            }
+        };
+        if self.settings.require_xbox_auth && !verified.xbox_authenticated {
+            reject_with_disconnect(MESSAGE_XBOX_REQUIRED, LoginRejection::Unauthenticated, out);
+            return Ok(());
+        }
+
+        let key = derive_shared_key_from_scalar(
+            &self.server_scalar,
+            &verified.client_public_key,
+            &self.salt,
+        )?;
+        let jwt = server_handshake_jwt(&self.server_scalar, &self.salt)?;
+        out.push(LoginAction::Send(HandshakePacket::ServerToClientHandshake(
+            ServerToClientHandshake { jwt },
+        )));
+        out.push(LoginAction::EnableEncryption(key));
+        self.stage = Stage::AwaitClientHandshake(Box::new(verified));
+        Ok(())
+    }
+}
+
+fn reject_protocol(client_protocol: i32, out: &mut Vec<LoginAction>) {
+    let status = if client_protocol > PROTOCOL_VERSION {
+        PlayStatusKind::LoginFailedServer
+    } else {
+        PlayStatusKind::LoginFailedClient
+    };
+    out.push(LoginAction::Send(HandshakePacket::PlayStatus(PlayStatus {
+        status,
+    })));
+    out.push(LoginAction::Reject(LoginRejection::IncompatibleProtocol(
+        client_protocol,
+    )));
+}
+
+fn reject_with_disconnect(message: &str, rejection: LoginRejection, out: &mut Vec<LoginAction>) {
+    out.push(LoginAction::Send(HandshakePacket::Disconnect(Disconnect {
+        reason: DISCONNECT_REASON_NOT_AUTHENTICATED,
+        hide_disconnection_screen: false,
+        message: message.to_owned(),
+        filtered_message: message.to_owned(),
+    })));
+    out.push(LoginAction::Reject(rejection));
+}

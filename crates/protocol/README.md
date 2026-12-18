@@ -28,3 +28,7 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
   - Verifies OpenID tokens (RS256 through the `OidcTokenVerifier` trait, or self-signed ES384) and legacy certificate chains of one or three links, the latter rooted in the official Mojang key.
   - Checks `nbf` and `exp` against a caller-supplied clock, validates gamertag, XUID and UUID, and verifies the client data signature with the player's P-384 key.
 - **Server handshake (`server_handshake_jwt`)**: Signs the ES384 token that carries the encryption salt.
+- **Login sequence (`LoginSequence`)**:
+  - A pure state machine that drives the server side of the login: `RequestNetworkSettings`, `NetworkSettings`, `Login`, `ServerToClientHandshake`, `ClientToServerHandshake`, and `PlayStatus`.
+  - Returns ordered `LoginAction` values (send a packet, enable compression, enable encryption, authenticated, reject) so the caller can apply them to its `BatchCodec` in the exact order the protocol requires.
+  - Rejects incompatible protocol versions, unauthenticated players when Xbox Live is required, and any packet received out of order.

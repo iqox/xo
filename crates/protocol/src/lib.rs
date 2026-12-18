@@ -9,10 +9,12 @@ mod error;
 mod handshake;
 mod header;
 mod jwt;
+mod login;
 
 pub use auth::{
     AuthError, CLOCK_SKEW_SECS, LoginVerifier, MAX_CHAIN_JSON_BYTES, MOJANG_ROOT_PUBLIC_KEY,
-    OIDC_AUDIENCE, OidcTokenVerifier, PlayerIdentity, VerifiedLogin, server_handshake_jwt,
+    OIDC_AUDIENCE, OidcTokenVerifier, PlayerIdentity, VerifiedLogin, VerifiedToken,
+    server_handshake_jwt,
 };
 pub use batch::{
     BatchCodec, BatchLimits, BatchMode, BatchStage, DEFAULT_COMPRESSION_LEVEL,
@@ -33,3 +35,7 @@ pub use handshake::{
     RequestNetworkSettings, SctpRecoveryProfile, ServerToClientHandshake,
 };
 pub use header::{MAX_PACKET_ID, MAX_SUBCLIENT_ID, PacketHeader};
+pub use login::{
+    DISCONNECT_REASON_NO_REASON, DISCONNECT_REASON_NOT_AUTHENTICATED, LoginAction, LoginRejection,
+    LoginSequence, LoginSettings,
+};

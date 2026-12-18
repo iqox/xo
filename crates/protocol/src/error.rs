@@ -59,6 +59,8 @@ pub enum ProtocolError {
     UnknownPlayStatus(i32),
     #[error("packet has {remaining} trailing bytes")]
     TrailingBytes { remaining: usize },
+    #[error("unexpected packet {0} during login")]
+    UnexpectedLoginPacket(u16),
     #[error(transparent)]
     Auth(#[from] crate::auth::AuthError),
 }

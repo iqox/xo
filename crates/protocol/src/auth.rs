@@ -143,6 +143,12 @@ struct ExtraData {
     display_name: String,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VerifiedToken {
+    pub identity: PlayerIdentity,
+    pub client_public_key: Vec<u8>,
+}
+
 struct Authenticated {
     identity: PlayerIdentity,
     xbox_authenticated: bool,
@@ -212,6 +218,18 @@ impl<V: OidcTokenVerifier> LoginVerifier<V> {
             xbox_authenticated: authenticated.xbox_authenticated,
             client_public_key: authenticated.client_public_key,
             client_data: client_data.into_payload(),
+        })
+    }
+
+    pub fn verify_game_server_token(
+        &self,
+        token: &str,
+        now_unix_secs: i64,
+    ) -> Result<VerifiedToken, AuthError> {
+        let authenticated = self.verify_full_token(token, now_unix_secs)?;
+        Ok(VerifiedToken {
+            identity: authenticated.identity,
+            client_public_key: authenticated.client_public_key,
         })
     }
 
