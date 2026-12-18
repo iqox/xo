@@ -1,0 +1,203 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use bytes::BytesMut;
+use xo_binary::Writer;
+use xo_nbt::{NbtEncoding, NbtTag};
+
+use crate::error::ProtocolError;
+
+const USER_DATA_NBT_MARKER: i16 = -1;
+const USER_DATA_NBT_VERSION: u8 = 1;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ItemEntry {
+    pub name: String,
+    pub runtime_id: i16,
+    pub component_based: bool,
+    pub version: i32,
+    pub data: NbtTag,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ItemStack {
+    pub network_id: i32,
+    pub count: u16,
+    pub metadata: u32,
+    pub block_runtime_id: i32,
+    pub nbt: Option<NbtTag>,
+}
+
+impl ItemStack {
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            network_id: 0,
+            count: 0,
+            metadata: 0,
+            block_runtime_id: 0,
+            nbt: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CreativeGroup {
+    pub category: u8,
+    pub name: String,
+    pub icon: ItemStack,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CreativeItem {
+    pub network_id: u32,
+    pub item: ItemStack,
+    pub group_index: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CreativeContent {
+    pub groups: Vec<CreativeGroup>,
+    pub items: Vec<CreativeItem>,
+    pub shield_runtime_id: i32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoxelCells {
+    pub size: [u8; 3],
+    pub storage: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoxelShape {
+    pub cells: VoxelCells,
+    pub x: Vec<f32>,
+    pub y: Vec<f32>,
+    pub z: Vec<f32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VoxelShapes {
+    pub shapes: Vec<VoxelShape>,
+    pub names: Vec<(String, u16)>,
+    pub custom_shape_count: u16,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpawnCatalog {
+    pub items: Arc<[ItemEntry]>,
+    pub creative: Arc<CreativeContent>,
+    pub voxel_shapes: Arc<VoxelShapes>,
+}
+
+impl Default for SpawnCatalog {
+    fn default() -> Self {
+        Self {
+            items: Arc::from(Vec::new()),
+            creative: Arc::default(),
+            voxel_shapes: Arc::default(),
+        }
+    }
+}
+
+pub(crate) fn write_item_registry(
+    writer: &mut Writer<'_>,
+    items: &[ItemEntry],
+) -> Result<(), ProtocolError> {
+    write_len(writer, items.len())?;
+    for item in items {
+        writer.write_str(&item.name)?;
+        writer.write_i16_le(item.runtime_id);
+        writer.write_bool(item.component_based);
+        writer.write_var_i32(item.version);
+        xo_nbt::encode(writer, NbtEncoding::NetworkLittleEndian, "", &item.data)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn write_creative_content(
+    writer: &mut Writer<'_>,
+    creative: &CreativeContent,
+) -> Result<(), ProtocolError> {
+    write_len(writer, creative.groups.len())?;
+    for group in &creative.groups {
+        writer.write_u8(group.category);
+        writer.write_str(&group.name)?;
+        write_item_stack(writer, &group.icon, creative.shield_runtime_id)?;
+    }
+    write_len(writer, creative.items.len())?;
+    for item in &creative.items {
+        writer.write_var_u32(item.network_id);
+        write_item_stack(writer, &item.item, creative.shield_runtime_id)?;
+        writer.write_var_u32(item.group_index);
+    }
+    Ok(())
+}
+
+pub(crate) fn write_voxel_shapes(
+    writer: &mut Writer<'_>,
+    shapes: &VoxelShapes,
+) -> Result<(), ProtocolError> {
+    write_len(writer, shapes.shapes.len())?;
+    for shape in &shapes.shapes {
+        for size in shape.cells.size {
+            writer.write_u8(size);
+        }
+        writer.write_byte_array(&shape.cells.storage)?;
+        for axis in [&shape.x, &shape.y, &shape.z] {
+            write_len(writer, axis.len())?;
+            for coordinate in axis.iter() {
+                writer.write_f32_le(*coordinate);
+            }
+        }
+    }
+    write_len(writer, shapes.names.len())?;
+    for (name, id) in &shapes.names {
+        writer.write_str(name)?;
+        writer.write_u16_le(*id);
+    }
+    writer.write_u16_le(shapes.custom_shape_count);
+    Ok(())
+}
+
+pub(crate) fn write_item_stack(
+    writer: &mut Writer<'_>,
+    stack: &ItemStack,
+    shield_runtime_id: i32,
+) -> Result<(), ProtocolError> {
+    writer.write_var_i32(stack.network_id);
+    writer.write_u16_le(stack.count);
+    writer.write_var_u32(stack.metadata);
+    writer.write_var_i32(stack.block_runtime_id);
+    if stack.network_id == 0 {
+        writer.write_var_u32(0);
+        return Ok(());
+    }
+    let mut user_data = BytesMut::new();
+    let mut data = Writer::new(&mut user_data);
+    match stack.nbt.as_ref().filter(|nbt| !is_empty_compound(nbt)) {
+        Some(nbt) => {
+            data.write_i16_le(USER_DATA_NBT_MARKER);
+            data.write_u8(USER_DATA_NBT_VERSION);
+            xo_nbt::encode(&mut data, NbtEncoding::LittleEndian, "", nbt)?;
+        }
+        None => data.write_i16_le(0),
+    }
+    data.write_u32_le(0);
+    data.write_u32_le(0);
+    if stack.network_id == shield_runtime_id {
+        data.write_i64_le(0);
+    }
+    writer.write_byte_array(&user_data)?;
+    Ok(())
+}
+
+fn is_empty_compound(tag: &NbtTag) -> bool {
+    tag.as_compound().is_some_and(BTreeMap::is_empty)
+}
+
+fn write_len(writer: &mut Writer<'_>, len: usize) -> Result<(), ProtocolError> {
+    let len = u32::try_from(len).map_err(|_| ProtocolError::CollectionTooLarge(len))?;
+    writer.write_var_u32(len);
+    Ok(())
+}

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use bytes::BytesMut;
 use xo_protocol::{
     ChunkRadiusUpdated, GameMode, GamePacket, ID_START_GAME, LevelChunk,
@@ -106,9 +108,9 @@ fn server_packets_match_gophertunnel_bytes() {
             }),
             "7900800100800100000000",
         ),
-        (GamePacket::VoxelShapes, "d10200000000"),
-        (GamePacket::ItemRegistry, "a20100"),
-        (GamePacket::CreativeContent, "91010000"),
+        (GamePacket::VoxelShapes(Arc::default()), "d10200000000"),
+        (GamePacket::ItemRegistry(Arc::from(Vec::new())), "a20100"),
+        (GamePacket::CreativeContent(Arc::default()), "91010000"),
         (
             GamePacket::PlayStatus(PlayStatus {
                 status: PlayStatusKind::PlayerSpawn,

@@ -1,0 +1,25 @@
+# xo-vanilla
+
+Vanilla Minecraft: Bedrock Edition `1.26.70` (protocol `2259`) data for the spawn sequence, decoded from the canonical NBT tables shipped by Dragonfly.
+
+## What this crate does
+
+- **Embedded sources**: Includes the original Dragonfly NBT files unchanged, so no derived format or generator can drift from them.
+- **Item registry (`item_entries`)**: Decodes every vanilla item with its runtime ID, component flag, version, and component data, sorted by name.
+- **Creative inventory (`creative_content`)**: Decodes the creative groups and items, resolves each item to its runtime ID, and fails with `UnknownItem` when an entry is missing from the registry instead of dropping it.
+- **Block network IDs (`network_block_hash`)**: Computes the 32-bit FNV-1a hash of the little-endian NBT `{name, states}` with sorted keys, which the client accepts when `StartGame` enables block network ID hashes. Block items without explicit properties use the first state of that block in `block_states.nbt` (`default_block_states`).
+- **Voxel shapes (`voxel_shapes`)**: Decodes the collision shapes and their name map.
+- **Catalog (`load`)**: Builds an immutable `SpawnCatalog` once at startup that connections share through `Arc` without locks.
+
+Every source is decoded with the depth, tag, and byte budgets of `xo-nbt`, and mistyped or out-of-range fields are reported as `VanillaError`.
+
+## Sources
+
+Copied from Dragonfly (`https://github.com/df-mc/dragonfly`) at commit `c57ad881c65cfb68e23b572e58c9f72b4a8db106`, which targets gophertunnel `v1.64.0`. Dragonfly is distributed under the MIT License, included as `data/LICENSE-dragonfly`.
+
+| File | Origin | SHA-256 |
+|---|---|---|
+| `data/vanilla_items.nbt` | `server/world/vanilla_items.nbt` | `266ebcc21dc1a211e60ebff442edd76d194fa9ac51a4fce3ad937959d01905d0` |
+| `data/creative_items.nbt` | `server/item/creative/creative_items.nbt` | `3b237f08287e8c0a15cc3ba6e3ae929f118463ab16bbe404594942ae96196e5b` |
+| `data/voxel_shapes.nbt` | `server/world/voxel_shapes.nbt` | `481f8e36f0eed573e929333fc8a209ae5235493cab9fdee1d9dca6ceb51d0afb` |
+| `data/block_states.nbt` | `server/world/block_states.nbt` | `51dd86845922794a3973aeed9b84a88be596b048255757dd9f880112aac9c9d6` |

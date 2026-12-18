@@ -19,7 +19,7 @@ use xo_protocol::{
     BatchCodec, BatchLimits, BatchMode, CompressionAlgorithm, DEFAULT_COMPRESSION_THRESHOLD,
     DEFAULT_MAX_CHUNK_RADIUS, GAME_VERSION, GameMode, GamePacket, HandshakePacket, ID_DISCONNECT,
     LoginAction, LoginSequence, LoginSettings, LoginVerifier, NetworkSettings, PROTOCOL_VERSION,
-    SctpRecoveryProfile, SpawnAction, SpawnSequence, SpawnSettings, VerifiedLogin,
+    SctpRecoveryProfile, SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings, VerifiedLogin,
     public_key_spki_from_scalar,
 };
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
@@ -140,6 +140,13 @@ async fn main() -> Result<(), io::Error> {
         .await
         .map_err(io::Error::other)?;
     let server_scalar = random_server_scalar()?;
+    let catalog = xo_vanilla::load().map_err(io::Error::other)?;
+    tracing::info!(
+        items = catalog.items.len(),
+        creative = catalog.creative.items.len(),
+        shapes = catalog.voxel_shapes.shapes.len(),
+        "vanilla catalog loaded"
+    );
 
     let config = ListenerConfig::new(advertisement);
     let bind_addr = SocketAddr::from(([0, 0, 0, 0], SERVER_PORT));
@@ -184,11 +191,11 @@ async fn main() -> Result<(), io::Error> {
                     break;
                 };
                 let salt = random_salt()?;
-                sessions.spawn(serve_connection(Link::RakNet(conn), keys.clone(), server_scalar, salt));
+                sessions.spawn(serve_connection(Link::RakNet(conn), keys.clone(), server_scalar, salt, catalog.clone()));
             }
             Some(conn) = nethernet_rx.recv() => {
                 let salt = random_salt()?;
-                sessions.spawn(serve_connection(Link::NetherNet(conn), keys.clone(), server_scalar, salt));
+                sessions.spawn(serve_connection(Link::NetherNet(conn), keys.clone(), server_scalar, salt, catalog.clone()));
             }
             Some(_) = sessions.join_next(), if !sessions.is_empty() => {}
             signal = &mut shutdown => {
@@ -264,7 +271,13 @@ fn login_settings(encryption: bool) -> LoginSettings {
     }
 }
 
-async fn serve_connection(link: Link, keys: OidcKeys, server_scalar: [u8; 48], salt: [u8; 16]) {
+async fn serve_connection(
+    link: Link,
+    keys: OidcKeys,
+    server_scalar: [u8; 48],
+    salt: [u8; 16],
+    catalog: SpawnCatalog,
+) {
     let peer = link.peer();
     let mode = match &link {
         Link::RakNet(connection) => {
@@ -290,7 +303,7 @@ async fn serve_connection(link: Link, keys: OidcKeys, server_scalar: [u8; 48], s
         Ok(Ok(Some(login))) => {
             let name = &login.identity.display_name;
             tracing::info!(%peer, %name, "player authenticated");
-            match timeout(SPAWN_TIMEOUT, run_spawn(&mut wire)).await {
+            match timeout(SPAWN_TIMEOUT, run_spawn(&mut wire, catalog)).await {
                 Ok(Ok(())) => {
                     tracing::info!(%peer, %name, "player spawned");
                     idle(&mut wire).await;
@@ -354,13 +367,14 @@ async fn run_login(
     }
 }
 
-async fn run_spawn(wire: &mut Wire) -> Result<(), BoxError> {
+async fn run_spawn(wire: &mut Wire, catalog: SpawnCatalog) -> Result<(), BoxError> {
     let mut sequence = SpawnSequence::new(SpawnSettings {
         runtime_id: PLAYER_RUNTIME_ID,
         game_mode: GameMode::Creative,
         position: SPAWN_POSITION,
         world_name: WORLD_NAME.to_owned(),
         max_chunk_radius: DEFAULT_MAX_CHUNK_RADIUS,
+        catalog,
     });
     let mut actions = Vec::new();
     sequence.start(&mut actions);

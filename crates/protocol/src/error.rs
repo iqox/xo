@@ -79,4 +79,6 @@ pub enum ProtocolError {
     RejectedPackResponse(crate::game::PackResponse),
     #[error("resource pack response {0:?} arrived out of order")]
     UnexpectedPackResponse(crate::game::PackResponse),
+    #[error("collection of {0} entries does not fit a u32 length")]
+    CollectionTooLarge(usize),
 }

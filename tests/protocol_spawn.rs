@@ -1,7 +1,7 @@
 use xo_protocol::{
     GameMode, GamePacket, PLAYER_EYE_HEIGHT, PackResponse, PlayStatus, PlayStatusKind,
     ProtocolError, RequestChunkRadius, ResourcePackClientResponse, SetLocalPlayerAsInitialised,
-    SpawnAction, SpawnSequence, SpawnSettings,
+    SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings,
 };
 
 fn settings(max_chunk_radius: i32) -> SpawnSettings {
@@ -11,6 +11,7 @@ fn settings(max_chunk_radius: i32) -> SpawnSettings {
         position: [0.5, 64.0, 0.5],
         world_name: "xo".to_owned(),
         max_chunk_radius,
+        catalog: SpawnCatalog::default(),
     }
 }
 
@@ -86,6 +87,7 @@ fn walks_the_full_spawn_sequence_in_order() {
     assert_eq!(start.world_spawn, [0, 64, 0]);
     assert_eq!(start.world_name, "xo");
     assert_eq!(start.game_version, "1.26.70");
+    assert!(start.block_network_ids_are_hashes);
 
     out.clear();
     assert_eq!(spawn.handle(radius(2), &mut out), Ok(()));

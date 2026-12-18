@@ -9,6 +9,7 @@ mod error;
 mod game;
 mod handshake;
 mod header;
+mod item;
 mod jwt;
 mod login;
 mod spawn;
@@ -47,6 +48,10 @@ pub use handshake::{
     RequestNetworkSettings, SctpRecoveryProfile, ServerToClientHandshake,
 };
 pub use header::{MAX_PACKET_ID, MAX_SUBCLIENT_ID, PacketHeader};
+pub use item::{
+    CreativeContent, CreativeGroup, CreativeItem, ItemEntry, ItemStack, SpawnCatalog, VoxelCells,
+    VoxelShape, VoxelShapes,
+};
 pub use login::{
     DISCONNECT_REASON_NO_REASON, DISCONNECT_REASON_NOT_AUTHENTICATED, LoginAction, LoginRejection,
     LoginSequence, LoginSettings,

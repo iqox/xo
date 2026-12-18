@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use bytes::BytesMut;
 use xo_binary::{Reader, Writer};
@@ -7,6 +8,10 @@ use xo_nbt::{NbtEncoding, NbtTag};
 use crate::error::ProtocolError;
 use crate::handshake::{ID_PLAY_STATUS, PlayStatus};
 use crate::header::PacketHeader;
+use crate::item::{
+    CreativeContent, ItemEntry, VoxelShapes, write_creative_content, write_item_registry,
+    write_voxel_shapes,
+};
 
 pub const ID_RESOURCE_PACKS_INFO: u16 = 6;
 pub const ID_RESOURCE_PACK_STACK: u16 = 7;
@@ -171,15 +176,15 @@ pub enum GamePacket {
     ResourcePackStack(ResourcePackStack),
     ResourcePackClientResponse(ResourcePackClientResponse),
     JigsawStructureData,
-    VoxelShapes,
+    VoxelShapes(Arc<VoxelShapes>),
     StartGame(Box<StartGame>),
-    ItemRegistry,
+    ItemRegistry(Arc<[ItemEntry]>),
     RequestChunkRadius(RequestChunkRadius),
     ChunkRadiusUpdated(ChunkRadiusUpdated),
     NetworkChunkPublisherUpdate(NetworkChunkPublisherUpdate),
     LevelChunk(LevelChunk),
     PlayStatus(PlayStatus),
-    CreativeContent,
+    CreativeContent(Arc<CreativeContent>),
     SetLocalPlayerAsInitialised(SetLocalPlayerAsInitialised),
     Unhandled(u16),
 }
@@ -192,15 +197,15 @@ impl GamePacket {
             Self::ResourcePackStack(_) => ID_RESOURCE_PACK_STACK,
             Self::ResourcePackClientResponse(_) => ID_RESOURCE_PACK_CLIENT_RESPONSE,
             Self::JigsawStructureData => ID_JIGSAW_STRUCTURE_DATA,
-            Self::VoxelShapes => ID_VOXEL_SHAPES,
+            Self::VoxelShapes(_) => ID_VOXEL_SHAPES,
             Self::StartGame(_) => ID_START_GAME,
-            Self::ItemRegistry => ID_ITEM_REGISTRY,
+            Self::ItemRegistry(_) => ID_ITEM_REGISTRY,
             Self::RequestChunkRadius(_) => ID_REQUEST_CHUNK_RADIUS,
             Self::ChunkRadiusUpdated(_) => ID_CHUNK_RADIUS_UPDATED,
             Self::NetworkChunkPublisherUpdate(_) => ID_NETWORK_CHUNK_PUBLISHER_UPDATE,
             Self::LevelChunk(_) => ID_LEVEL_CHUNK,
             Self::PlayStatus(_) => ID_PLAY_STATUS,
-            Self::CreativeContent => ID_CREATIVE_CONTENT,
+            Self::CreativeContent(_) => ID_CREATIVE_CONTENT,
             Self::SetLocalPlayerAsInitialised(_) => ID_SET_LOCAL_PLAYER_AS_INITIALISED,
             Self::Unhandled(id) => *id,
         }
@@ -214,13 +219,9 @@ impl GamePacket {
             Self::ResourcePacksInfo(_) => write_resource_packs_info(&mut writer)?,
             Self::ResourcePackStack(stack) => write_resource_pack_stack(&mut writer, stack)?,
             Self::JigsawStructureData => write_jigsaw_structure_data(&mut writer)?,
-            Self::VoxelShapes => {
-                writer.write_var_u32(0);
-                writer.write_var_u32(0);
-                writer.write_u16_le(0);
-            }
+            Self::VoxelShapes(shapes) => write_voxel_shapes(&mut writer, shapes)?,
             Self::StartGame(start) => write_start_game(&mut writer, start)?,
-            Self::ItemRegistry => writer.write_var_u32(0),
+            Self::ItemRegistry(items) => write_item_registry(&mut writer, items)?,
             Self::ChunkRadiusUpdated(update) => writer.write_var_i32(update.radius),
             Self::NetworkChunkPublisherUpdate(update) => {
                 write_block_pos(&mut writer, update.position);
@@ -229,10 +230,7 @@ impl GamePacket {
             }
             Self::LevelChunk(chunk) => write_void_level_chunk(&mut writer, *chunk)?,
             Self::PlayStatus(status) => writer.write_u32_be(status.status.to_wire() as u32),
-            Self::CreativeContent => {
-                writer.write_var_u32(0);
-                writer.write_var_u32(0);
-            }
+            Self::CreativeContent(creative) => write_creative_content(&mut writer, creative)?,
             Self::ResourcePackClientResponse(_)
             | Self::RequestChunkRadius(_)
             | Self::SetLocalPlayerAsInitialised(_)

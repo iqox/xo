@@ -1,9 +1,12 @@
+use std::sync::Arc;
+
 use crate::error::ProtocolError;
 use crate::game::{
     ChunkRadiusUpdated, GameMode, GamePacket, LevelChunk, NetworkChunkPublisherUpdate,
     PackResponse, RequestChunkRadius, ResourcePackStack, ResourcePacksInfo, StartGame,
 };
 use crate::handshake::{GAME_VERSION, PlayStatus, PlayStatusKind};
+use crate::item::SpawnCatalog;
 
 pub const DEFAULT_MAX_CHUNK_RADIUS: i32 = 8;
 pub const MAX_CHUNK_RADIUS: i32 = 32;
@@ -16,6 +19,7 @@ pub struct SpawnSettings {
     pub position: [f32; 3],
     pub world_name: String,
     pub max_chunk_radius: i32,
+    pub catalog: SpawnCatalog,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -121,9 +125,9 @@ impl SpawnSequence {
                 out.extend(
                     [
                         GamePacket::JigsawStructureData,
-                        GamePacket::VoxelShapes,
+                        GamePacket::VoxelShapes(Arc::clone(&self.settings.catalog.voxel_shapes)),
                         GamePacket::StartGame(Box::new(self.start_game())),
-                        GamePacket::ItemRegistry,
+                        GamePacket::ItemRegistry(Arc::clone(&self.settings.catalog.items)),
                     ]
                     .map(SpawnAction::Send),
                 );
@@ -167,7 +171,9 @@ impl SpawnSequence {
         out.push(SpawnAction::Send(GamePacket::PlayStatus(PlayStatus {
             status: PlayStatusKind::PlayerSpawn,
         })));
-        out.push(SpawnAction::Send(GamePacket::CreativeContent));
+        out.push(SpawnAction::Send(GamePacket::CreativeContent(Arc::clone(
+            &self.settings.catalog.creative,
+        ))));
         self.state = SpawnState::AwaitInitialised;
     }
 
@@ -221,7 +227,7 @@ impl SpawnSequence {
             server_authoritative_inventory: true,
             game_version: GAME_VERSION.to_owned(),
             client_side_generation: false,
-            block_network_ids_are_hashes: false,
+            block_network_ids_are_hashes: true,
             server_authoritative_sound: false,
         }
     }

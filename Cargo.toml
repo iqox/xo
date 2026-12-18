@@ -12,7 +12,7 @@ name = "xo"
 path = "crates/core/main.rs"
 
 [workspace]
-members = ["crates/auth", "crates/binary", "crates/nbt", "crates/nethernet", "crates/protocol", "crates/raknet"]
+members = ["crates/auth", "crates/binary", "crates/nbt", "crates/nethernet", "crates/protocol", "crates/raknet", "crates/vanilla"]
 
 [workspace.package]
 edition = "2024"
@@ -28,11 +28,13 @@ xo-auth = { path = "crates/auth" }
 xo-nethernet = { path = "crates/nethernet" }
 xo-protocol = { path = "crates/protocol" }
 xo-raknet = { path = "crates/raknet" }
+xo-vanilla = { path = "crates/vanilla" }
 
 [dev-dependencies]
 base64 = "0.22"
 p384 = "0.13"
 serde_json = "1"
+sha2 = "0.10"
 str0m = { version = "0.24", default-features = false, features = ["rust-crypto"] }
 bytes = "1"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time", "io-util"] }
@@ -41,3 +43,4 @@ xo-binary = { path = "crates/binary" }
 xo-nbt = { path = "crates/nbt" }
 xo-protocol = { path = "crates/protocol" }
 xo-raknet = { path = "crates/raknet" }
+xo-vanilla = { path = "crates/vanilla" }

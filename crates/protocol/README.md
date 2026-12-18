@@ -36,6 +36,7 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
   - Rejects incompatible protocol versions, unauthenticated players when Xbox Live is required, and any packet received out of order.
 - **Game packets (`GamePacket`)**:
   - Encodes the server side of the spawn sequence (`ResourcePacksInfo`, `ResourcePackStack`, `JigsawStructureData`, `VoxelShapes`, `StartGame`, `ItemRegistry`, `ChunkRadiusUpdated`, `NetworkChunkPublisherUpdate`, `LevelChunk`, `PlayStatus`, and `CreativeContent`) byte for byte as gophertunnel does for protocol `2259`.
+  - `ItemRegistry`, `CreativeContent`, and `VoxelShapes` carry immutable `Arc` data from a `SpawnCatalog`, with item stacks and their user data (NBT, placement and break lists, shield blocking tick) laid out as gophertunnel writes them.
   - `LevelChunk` describes an empty column: no sub-chunks, a uniform plains biome, and no border blocks.
   - Decodes the client packets the spawn depends on (`ResourcePackClientResponse`, `RequestChunkRadius`, `SetLocalPlayerAsInitialised`) with bounded strings and lists; any other packet is reported as `Unhandled` without reading its body.
 - **Spawn sequence (`SpawnSequence`)**:

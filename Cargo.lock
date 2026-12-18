@@ -2544,6 +2544,7 @@ dependencies = [
  "getrandom 0.3.4",
  "p384",
  "serde_json",
+ "sha2",
  "str0m",
  "tokio",
  "tracing",
@@ -2554,6 +2555,7 @@ dependencies = [
  "xo-nethernet",
  "xo-protocol",
  "xo-raknet",
+ "xo-vanilla",
 ]
 
 [[package]]
@@ -2632,6 +2634,17 @@ dependencies = [
  "thiserror",
  "tokio",
  "xo-binary",
+]
+
+[[package]]
+name = "xo-vanilla"
+version = "0.0.1"
+dependencies = [
+ "bytes",
+ "thiserror",
+ "xo-binary",
+ "xo-nbt",
+ "xo-protocol",
 ]
 
 [[package]]
