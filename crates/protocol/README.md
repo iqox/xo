@@ -31,4 +31,6 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
 - **Login sequence (`LoginSequence`)**:
   - A pure state machine that drives the server side of the login: `RequestNetworkSettings`, `NetworkSettings`, `Login`, `ServerToClientHandshake`, `ClientToServerHandshake`, and `PlayStatus`.
   - Returns ordered `LoginAction` values (send a packet, enable compression, enable encryption, authenticated, reject) so the caller can apply them to its `BatchCodec` in the exact order the protocol requires.
+  - With `encryption` disabled, as on NetherNet where DTLS already protects the transport, it answers a valid `Login` with `PlayStatus` directly and skips the encryption handshake.
+  - `with_transport_key` binds the login to the key the transport already verified, so a `Login` signed by any other key is rejected.
   - Rejects incompatible protocol versions, unauthenticated players when Xbox Live is required, and any packet received out of order.

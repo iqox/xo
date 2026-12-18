@@ -15,7 +15,6 @@ use crate::sdp::{ParsedOffer, SdpError, canonical_fingerprints, parse_offer};
 
 const PROVIDER_PROTOCOL: &str = "default";
 const IDENTITY_ATTRIBUTE: &str = "a=identity:";
-const FINGERPRINT_ATTRIBUTE: &str = "a=fingerprint:";
 const MEDIA_LINE_PREFIX: &str = "m=";
 const JWS_ALGORITHM: &str = "ES384";
 const SERVER_TOKEN_LIFETIME_SECS: i64 = 300;
@@ -196,8 +195,10 @@ impl ServerIdentity {
         })
         .map_err(|_| IdentityError::SigningFailed)?;
 
-        insert_identity(&answer.sanitized_sdp, &STANDARD.encode(envelope))
-            .ok_or(IdentityError::NoFingerprints)
+        Ok(insert_identity(
+            &answer.sanitized_sdp,
+            &STANDARD.encode(envelope),
+        ))
     }
 
     fn sign_compact(&self, header: &str, claims: &str) -> Result<String, IdentityError> {
@@ -222,32 +223,28 @@ fn detach(compact: &str) -> Option<String> {
     Some(format!("{header}..{signature}"))
 }
 
-fn insert_identity(sdp: &str, encoded: &str) -> Option<String> {
-    let lines: Vec<&str> = sdp.split_inclusive('\n').collect();
-    let first_media = lines
-        .iter()
-        .position(|line| line.starts_with(MEDIA_LINE_PREFIX))
-        .unwrap_or(lines.len());
-    let anchor = lines[..first_media]
-        .iter()
-        .rposition(|line| line.starts_with(FINGERPRINT_ATTRIBUTE))?;
-    let ending = if lines[anchor].ends_with("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-
+fn insert_identity(sdp: &str, encoded: &str) -> String {
+    let ending = if sdp.contains("\r\n") { "\r\n" } else { "\n" };
     let mut out = String::with_capacity(sdp.len() + encoded.len() + 16);
-    for (index, line) in lines.iter().enumerate() {
+    let mut inserted = false;
+    for line in sdp.split_inclusive('\n') {
+        if !inserted && line.starts_with(MEDIA_LINE_PREFIX) {
+            push_identity(&mut out, encoded, ending);
+            inserted = true;
+        }
         out.push_str(line);
-        if index == anchor {
-            if !line.ends_with('\n') {
-                out.push_str(ending);
-            }
-            out.push_str(IDENTITY_ATTRIBUTE);
-            out.push_str(encoded);
+    }
+    if !inserted {
+        if !out.is_empty() && !out.ends_with('\n') {
             out.push_str(ending);
         }
+        push_identity(&mut out, encoded, ending);
     }
-    Some(out)
+    out
+}
+
+fn push_identity(out: &mut String, encoded: &str, ending: &str) {
+    out.push_str(IDENTITY_ATTRIBUTE);
+    out.push_str(encoded);
+    out.push_str(ending);
 }

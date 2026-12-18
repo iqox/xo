@@ -2599,6 +2599,7 @@ dependencies = [
  "str0m",
  "thiserror",
  "tokio",
+ "tracing",
  "xo-protocol",
 ]
 

@@ -6,8 +6,9 @@ use p384::ecdsa::{Signature, SigningKey, VerifyingKey};
 use p384::pkcs8::DecodePublicKey;
 use serde_json::Value;
 use xo_nethernet::{
-    Fingerprint, IdentityError, MAX_FINGERPRINTS, MAX_SDP_LINE_BYTES, MAX_SDP_LINES, SdpError,
-    ServerIdentity, canonical_fingerprints, parse_offer, verify_client_assertion,
+    Fingerprint, IdentityError, MAX_FINGERPRINTS, MAX_HOST_ADDRESSES, MAX_SDP_LINE_BYTES,
+    MAX_SDP_LINES, SdpError, ServerIdentity, canonical_fingerprints, parse_offer,
+    verify_client_assertion,
 };
 use xo_protocol::{
     AuthError, LoginVerifier, OIDC_AUDIENCE, OidcTokenVerifier, public_key_spki_from_scalar,
@@ -221,16 +222,11 @@ fn signed_answer_carries_a_verifiable_server_assertion() {
     let signed = server.sign_answer(&answer, NOW).unwrap();
 
     let lines: Vec<&str> = signed.split("\r\n").collect();
-    let fingerprint_index = lines
-        .iter()
-        .position(|line| line.starts_with("a=fingerprint:"))
-        .unwrap();
     let media_index = lines
         .iter()
         .position(|line| line.starts_with("m="))
         .unwrap();
-    assert!(lines[fingerprint_index + 1].starts_with("a=identity:"));
-    assert!(fingerprint_index + 1 < media_index);
+    assert!(lines[media_index - 1].starts_with("a=identity:"));
 
     let parsed = parse_offer(signed.as_bytes()).unwrap();
     assert_eq!(parsed.sanitized_sdp, answer);
@@ -290,5 +286,34 @@ fn server_identity_rejects_bad_keys_and_unsignable_answers() {
             .sign_answer("v=0\r\nm=application 9\r\n", NOW)
             .unwrap_err(),
         IdentityError::NoFingerprints
+    );
+}
+
+#[test]
+fn collects_bounded_host_candidate_addresses() {
+    let mut sdp = String::from("v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n");
+    sdp.push_str("a=candidate:1 1 udp 2122129151 192.168.1.68 51412 typ host generation 0\r\n");
+    sdp.push_str("a=candidate:2 1 UDP 2122262783 2806:101e::1 51413 typ host\r\n");
+    sdp.push_str(
+        "a=candidate:3 1 udp 1686052607 203.0.113.9 51412 typ srflx raddr 0.0.0.0 rport 0\r\n",
+    );
+    sdp.push_str("a=candidate:4 1 udp 2122129151 abc.local 51415 typ host\r\n");
+    sdp.push_str("a=candidate:5 1 tcp 1518149375 10.0.0.2 9 typ host tcptype active\r\n");
+    sdp.push_str("a=candidate:6 1 udp 2122129151 192.168.1.68 51416 typ host\r\n");
+    let offer = parse_offer(sdp.as_bytes()).unwrap();
+    assert_eq!(
+        offer.host_addresses,
+        vec![
+            "192.168.1.68".parse::<std::net::IpAddr>().unwrap(),
+            "2806:101e::1".parse().unwrap()
+        ]
+    );
+
+    let many: String = (0..=MAX_HOST_ADDRESSES)
+        .map(|index| format!("a=candidate:{index} 1 udp 1 10.0.0.{index} 9 typ host\r\n"))
+        .collect();
+    assert_eq!(
+        parse_offer(many.as_bytes()).unwrap().host_addresses.len(),
+        MAX_HOST_ADDRESSES
     );
 }

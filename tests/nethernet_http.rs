@@ -1,14 +1,45 @@
 use std::time::Duration;
 
+use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::watch;
+
+use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 use xo_nethernet::{
-    HttpError, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_SIGNALING_CONNECTIONS_PER_IP, Parsed,
-    ServerStatus, SignalingRequest, TLS_HANDSHAKE_RECORD, bind, encode_response, parse_request,
-    serve,
+    HttpError, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_SIGNALING_CONNECTIONS_PER_IP,
+    NetherNetConnection, Parsed, ServerIdentity, ServerStatus, Signaling, SignalingRequest,
+    TLS_HANDSHAKE_RECORD, bind, encode_response, parse_request, serve,
 };
+use xo_protocol::{LoginVerifier, OidcTokenVerifier};
+
+struct FakeOidc;
+
+impl OidcTokenVerifier for FakeOidc {
+    fn issuer(&self) -> &str {
+        "test-issuer"
+    }
+
+    fn verify_rs256(&self, _key_id: &str, _signing_input: &[u8], _signature: &[u8]) -> bool {
+        false
+    }
+}
+
+fn signaling(
+    status: watch::Receiver<ServerStatus>,
+) -> (Signaling<FakeOidc>, mpsc::Receiver<NetherNetConnection>) {
+    let mut scalar = [0_u8; 48];
+    scalar[47] = 3;
+    let (accept, accepted) = mpsc::channel(4);
+    let signaling = Signaling {
+        status,
+        verifier: Arc::new(LoginVerifier::new(FakeOidc).unwrap()),
+        identity: Arc::new(ServerIdentity::new(&scalar, "self").unwrap()),
+        require_identity: true,
+        accept,
+    };
+    (signaling, accepted)
+}
 
 fn status(players: u32) -> ServerStatus {
     ServerStatus {
@@ -153,7 +184,8 @@ async fn listener_answers_status_offers_and_garbage() {
     let listener = bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
     let addr = listener.local_addr().unwrap();
     let (publisher, receiver) = watch::channel(status(0));
-    let server = tokio::spawn(serve(listener, receiver));
+    let (signaling, _accepted) = signaling(receiver);
+    let server = tokio::spawn(serve(listener, signaling));
 
     let reply = exchange(addr, b"GET /v1/join HTTP/1.1\r\nHost: xo\r\n\r\n").await;
     assert!(reply.starts_with("HTTP/1.1 200 OK\r\n"));
@@ -164,7 +196,10 @@ async fn listener_answers_status_offers_and_garbage() {
     assert!(reply.contains(r#""players":7"#));
 
     let reply = exchange(addr, &offer("42", b"v=0")).await;
-    assert!(reply.starts_with("HTTP/1.1 501 Not Implemented\r\n"));
+    assert!(reply.starts_with("HTTP/1.1 403 Forbidden\r\n"));
+
+    let reply = exchange(addr, &offer("42", &[0xff, 0xfe])).await;
+    assert!(reply.starts_with("HTTP/1.1 400 Bad Request\r\n"));
 
     let reply = exchange(addr, b"nonsense\r\n\r\n").await;
     assert!(reply.starts_with("HTTP/1.1 400 Bad Request\r\n"));
@@ -180,7 +215,8 @@ async fn listener_limits_connections_per_address() {
     let listener = bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
     let addr = listener.local_addr().unwrap();
     let (_sender, receiver) = watch::channel(status(0));
-    let server = tokio::spawn(serve(listener, receiver));
+    let (signaling, _accepted) = signaling(receiver);
+    let server = tokio::spawn(serve(listener, signaling));
 
     let mut held = Vec::new();
     for _ in 0..MAX_SIGNALING_CONNECTIONS_PER_IP {

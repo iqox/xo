@@ -11,12 +11,13 @@ Current Bedrock clients that join a server by address first look for a NetherNet
   - Bounds the headers to 8 KiB and the body to 1 MiB before reading further, requires a `Content-Length` for offers, and rejects chunked transfer encoding, duplicate lengths, and non-numeric network ids.
   - Recognizes a TLS handshake sent to the plain HTTP port so the caller can close it immediately and let the client retry over plain HTTP.
 - **Server status (`ServerStatus`)**: Serializes the JSON document the client shows in its server list: name, protocol, version, level, player counts, and game type.
-- **Listener (`bind`, `serve`)**:
+- **Listener (`bind`, `serve`, `Signaling`)**:
   - Serves one request per TCP connection, with a 10 second deadline, at most 256 concurrent connections, and at most 8 per IP address.
   - Reads the status from a `watch` channel, so the owner can update the player count without sharing locks.
-  - Answers offers with `501 Not Implemented`, because WebRTC negotiation is not part of this crate yet.
+  - Answers an offer by parsing it, verifying its `a=identity` assertion, binding a UDP socket on the local address the client reached (or, for a client on the same machine that reached loopback, on its first IPv4 host candidate, since loopback never pairs with LAN candidates), and replying with the signed SDP answer.
+  - Rejects an invalid SDP with `400`, a missing or invalid identity with `403` when identity is required, and replies `503` when 256 peers are already active.
 - **SDP parsing (`parse_offer`)**:
-  - Extracts the DTLS fingerprints and the `a=identity` attribute from an SDP document, and returns the SDP without the identity line so a WebRTC stack accepts it.
+  - Extracts the DTLS fingerprints, the `a=identity` attribute, and up to 8 UDP host candidate addresses from an SDP document, and returns the SDP without the identity line so a WebRTC stack accepts it.
   - Bounds the line count, line length, number of fingerprints, and identity size before iterating, and rejects malformed or duplicate fingerprints.
 - **Identity assertions (`verify_client_assertion`, `ServerIdentity`)**:
   - Verifies the player's offer: the game server token is validated through `xo-protocol` (signature, issuer, audience, and time window), then the detached ES384 signature over the canonical fingerprint JSON is checked with the token's `cpk` key.
@@ -29,3 +30,7 @@ Current Bedrock clients that join a server by address first look for a NetherNet
   - Wraps the Sans-I/O `str0m` stack. The caller supplies the clock and every datagram, and receives `PeerEvent` values to transmit, deliver, or schedule, so the type never touches a socket.
   - Accepts an SDP offer and returns the answer, requires exactly one `ReliableDataChannel` and one `UnreliableDataChannel`, and reports `Opened` only when both exist.
   - Reassembles reliable messages through the frame layer, buffers at most 64 messages that arrive before the channels open, queues at most 1,024 outbound frames, and closes the session on handshake or idle timeout, malformed frames, or an unexpected channel.
+- **Peers (`NetherNetConnection`)**:
+  - Each accepted offer runs one task that owns its UDP socket and `PeerSession`, and waits on datagrams, outbound messages, and the session's next timer.
+  - Hands a `NetherNetConnection` to the owner through a bounded channel once both data channels open. It carries the verified client identity and exchanges whole messages through bounded queues of 256 messages.
+  - Closes the peer when a queue overflows, the owner drops the connection, or the session closes.

@@ -48,6 +48,7 @@ fn settings(require_xbox_auth: bool) -> LoginSettings {
             sctp_recovery_profile: SctpRecoveryProfile::Fast,
         },
         require_xbox_auth,
+        encryption: true,
     }
 }
 
@@ -294,4 +295,53 @@ fn packets_out_of_order_or_after_completion_are_errors() {
         step(&mut login, request_settings(PROTOCOL_VERSION)).unwrap_err(),
         ProtocolError::UnexpectedLoginPacket(193)
     );
+}
+
+fn nethernet_sequence() -> LoginSequence {
+    let mut settings = settings(true);
+    settings.encryption = false;
+    LoginSequence::new(settings, scalar(5), SALT)
+}
+
+fn assert_success(actions: &[LoginAction]) {
+    assert_eq!(actions.len(), 2);
+    assert!(matches!(
+        &actions[0],
+        LoginAction::Send(HandshakePacket::PlayStatus(status))
+            if status.status == PlayStatusKind::LoginSuccess
+    ));
+    assert!(matches!(&actions[1], LoginAction::Authenticated(login) if login.xbox_authenticated));
+}
+
+#[test]
+fn unencrypted_login_succeeds_without_a_server_handshake() {
+    let client = scalar(7);
+    let mut sequence = nethernet_sequence();
+    step(&mut sequence, request_settings(PROTOCOL_VERSION)).unwrap();
+    assert_success(&step(&mut sequence, xbox_login(&client)).unwrap());
+    assert!(sequence.is_complete());
+
+    let mut bound =
+        nethernet_sequence().with_transport_key(public_key_spki_from_scalar(&client).unwrap());
+    step(&mut bound, request_settings(PROTOCOL_VERSION)).unwrap();
+    assert_success(&step(&mut bound, xbox_login(&client)).unwrap());
+}
+
+#[test]
+fn a_login_key_other_than_the_transport_key_is_rejected() {
+    let client = scalar(7);
+    let mut sequence =
+        nethernet_sequence().with_transport_key(public_key_spki_from_scalar(&scalar(8)).unwrap());
+    step(&mut sequence, request_settings(PROTOCOL_VERSION)).unwrap();
+    let actions = step(&mut sequence, xbox_login(&client)).unwrap();
+    assert!(matches!(
+        &actions[0],
+        LoginAction::Send(HandshakePacket::Disconnect(disconnect))
+            if disconnect.reason == DISCONNECT_REASON_NOT_AUTHENTICATED
+    ));
+    assert_eq!(
+        actions[1],
+        LoginAction::Reject(LoginRejection::TransportKeyMismatch)
+    );
+    assert!(!sequence.is_complete());
 }

@@ -1,3 +1,5 @@
+use std::net::IpAddr;
+
 use serde::Serialize;
 use thiserror::Error;
 
@@ -5,9 +7,11 @@ pub const MAX_SDP_LINES: usize = 4096;
 pub const MAX_SDP_LINE_BYTES: usize = 4096;
 pub const MAX_FINGERPRINTS: usize = 8;
 pub const MAX_IDENTITY_BYTES: usize = 16 * 1024;
+pub const MAX_HOST_ADDRESSES: usize = 8;
 
 const FINGERPRINT_PREFIX: &str = "a=fingerprint:";
 const IDENTITY_PREFIX: &str = "a=identity:";
+const CANDIDATE_PREFIX: &str = "a=candidate:";
 const MAX_ALGORITHM_BYTES: usize = 16;
 const MAX_DIGEST_BYTES: usize = 200;
 
@@ -40,6 +44,7 @@ pub struct ParsedOffer {
     pub fingerprints: Vec<Fingerprint>,
     pub identity: Option<String>,
     pub sanitized_sdp: String,
+    pub host_addresses: Vec<IpAddr>,
 }
 
 #[derive(Serialize)]
@@ -59,6 +64,7 @@ pub fn parse_offer(sdp: &[u8]) -> Result<ParsedOffer, SdpError> {
     let text = std::str::from_utf8(sdp).map_err(|_| SdpError::NotUtf8)?;
     let mut fingerprints: Vec<Fingerprint> = Vec::new();
     let mut identity: Option<String> = None;
+    let mut host_addresses: Vec<IpAddr> = Vec::new();
     let mut sanitized_sdp = String::with_capacity(text.len());
 
     for (index, raw_line) in text.split_inclusive('\n').enumerate() {
@@ -91,6 +97,13 @@ pub fn parse_offer(sdp: &[u8]) -> Result<ParsedOffer, SdpError> {
             }
             fingerprints.push(fingerprint);
         }
+        if let Some(value) = line.strip_prefix(CANDIDATE_PREFIX)
+            && host_addresses.len() < MAX_HOST_ADDRESSES
+            && let Some(address) = host_address(value)
+            && !host_addresses.contains(&address)
+        {
+            host_addresses.push(address);
+        }
         sanitized_sdp.push_str(raw_line);
     }
 
@@ -98,7 +111,19 @@ pub fn parse_offer(sdp: &[u8]) -> Result<ParsedOffer, SdpError> {
         fingerprints,
         identity,
         sanitized_sdp,
+        host_addresses,
     })
+}
+
+fn host_address(candidate: &str) -> Option<IpAddr> {
+    let mut fields = candidate.split_ascii_whitespace().skip(2);
+    let transport = fields.next()?;
+    let address = fields.nth(1)?;
+    let kind = (fields.nth(1)?, fields.next()?);
+    if !transport.eq_ignore_ascii_case("udp") || kind != ("typ", "host") {
+        return None;
+    }
+    address.parse().ok()
 }
 
 fn parse_fingerprint(value: &str) -> Result<Fingerprint, SdpError> {

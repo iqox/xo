@@ -1,0 +1,164 @@
+use std::net::SocketAddr;
+use std::time::Instant;
+
+use bytes::Bytes;
+use thiserror::Error;
+use tokio::net::UdpSocket;
+use tokio::sync::{OwnedSemaphorePermit, mpsc};
+use tokio::time::sleep_until;
+
+use crate::identity::ClientIdentity;
+use crate::rtc::{PeerEvent, PeerSession};
+
+pub const MAX_PEERS: usize = 256;
+pub const PEER_QUEUE: usize = 256;
+
+const MAX_DATAGRAM_BYTES: usize = 2048;
+
+#[derive(Debug, Error, Clone, Copy, Eq, PartialEq)]
+#[error("nethernet peer is closed")]
+pub struct PeerClosed;
+
+pub struct NetherNetConnection {
+    peer: SocketAddr,
+    identity: Option<ClientIdentity>,
+    inbound: mpsc::Receiver<Bytes>,
+    outbound: mpsc::Sender<Bytes>,
+}
+
+impl NetherNetConnection {
+    #[must_use]
+    pub const fn peer(&self) -> SocketAddr {
+        self.peer
+    }
+
+    #[must_use]
+    pub const fn identity(&self) -> Option<&ClientIdentity> {
+        self.identity.as_ref()
+    }
+
+    pub async fn recv(&mut self) -> Option<Bytes> {
+        self.inbound.recv().await
+    }
+
+    pub async fn send(&self, payload: Bytes) -> Result<(), PeerClosed> {
+        self.outbound.send(payload).await.map_err(|_| PeerClosed)
+    }
+}
+
+pub(crate) struct PeerLink {
+    pub socket: UdpSocket,
+    pub local: SocketAddr,
+    pub session: PeerSession,
+    pub peer: SocketAddr,
+    pub identity: Option<ClientIdentity>,
+    pub accept: mpsc::Sender<NetherNetConnection>,
+    pub permit: OwnedSemaphorePermit,
+}
+
+struct Channels {
+    inbound: mpsc::Sender<Bytes>,
+    outbound: mpsc::Receiver<Bytes>,
+}
+
+pub(crate) async fn drive(link: PeerLink) {
+    let PeerLink {
+        socket,
+        local,
+        mut session,
+        peer,
+        mut identity,
+        accept,
+        permit: _permit,
+    } = link;
+    let mut events = Vec::new();
+    let mut buf = vec![0_u8; MAX_DATAGRAM_BYTES];
+    let mut channels: Option<Channels> = None;
+    let mut wake = Instant::now();
+    let mut datagrams: u64 = 0;
+
+    loop {
+        session.advance(Instant::now(), &mut events);
+        for event in events.drain(..) {
+            match event {
+                PeerEvent::Transmit {
+                    destination, data, ..
+                } => {
+                    let _ = socket.send_to(&data, destination).await;
+                }
+                PeerEvent::Opened => {
+                    let (inbound_tx, inbound_rx) = mpsc::channel(PEER_QUEUE);
+                    let (outbound_tx, outbound_rx) = mpsc::channel(PEER_QUEUE);
+                    let connection = NetherNetConnection {
+                        peer,
+                        identity: identity.take(),
+                        inbound: inbound_rx,
+                        outbound: outbound_tx,
+                    };
+                    tracing::info!(%peer, "nethernet data channels open");
+                    if accept.try_send(connection).is_err() {
+                        return;
+                    }
+                    channels = Some(Channels {
+                        inbound: inbound_tx,
+                        outbound: outbound_rx,
+                    });
+                }
+                PeerEvent::Message(message) => {
+                    let Some(open) = &channels else {
+                        return;
+                    };
+                    if open.inbound.try_send(message).is_err() {
+                        return;
+                    }
+                }
+                PeerEvent::Closed(reason) => {
+                    tracing::info!(%peer, ?reason, datagrams, "nethernet peer closed");
+                    return;
+                }
+                PeerEvent::Wake(at) => wake = at,
+            }
+        }
+
+        tokio::select! {
+            received = socket.recv_from(&mut buf) => {
+                if let Ok((len, source)) = received {
+                    datagrams += 1;
+                    if let Err(err) = session.receive(Instant::now(), source, local, &buf[..len]) {
+                        tracing::debug!(%peer, %source, %err, "nethernet datagram rejected");
+                    }
+                }
+            }
+            outgoing = next_outbound(&mut channels) => {
+                let Some(payload) = outgoing else {
+                    flush(&mut session, &socket, &mut events).await;
+                    return;
+                };
+                if session.send(&payload).is_err() {
+                    return;
+                }
+            }
+            () = sleep_until(tokio::time::Instant::from_std(wake)) => {}
+        }
+    }
+}
+
+async fn next_outbound(channels: &mut Option<Channels>) -> Option<Bytes> {
+    match channels {
+        Some(open) => open.outbound.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn flush(session: &mut PeerSession, socket: &UdpSocket, events: &mut Vec<PeerEvent>) {
+    events.clear();
+    session.advance(Instant::now(), events);
+    for event in events.drain(..) {
+        if let PeerEvent::Transmit {
+            destination, data, ..
+        } = event
+        {
+            let _ = socket.send_to(&data, destination).await;
+        }
+    }
+}

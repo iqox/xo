@@ -1,15 +1,22 @@
 use std::collections::HashMap;
+use std::fmt::Display;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
+use xo_protocol::{LoginVerifier, OidcTokenVerifier};
 
 use crate::http::{Parsed, ServerStatus, SignalingRequest, encode_response, parse_request};
+use crate::identity::{ServerIdentity, verify_client_assertion};
+use crate::peer::{MAX_PEERS, NetherNetConnection, PeerLink, drive};
+use crate::rtc::PeerSession;
+use crate::sdp::parse_offer;
 
 pub const MAX_SIGNALING_CONNECTIONS: usize = 256;
 pub const MAX_SIGNALING_CONNECTIONS_PER_IP: usize = 8;
@@ -18,13 +25,34 @@ pub const SIGNALING_TIMEOUT: Duration = Duration::from_secs(10);
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(50);
 const READ_CHUNK_BYTES: usize = 4096;
 const CONTENT_JSON: &str = "application/json";
+const CONTENT_SDP: &str = "application/sdp";
 const CONTENT_TEXT: &str = "text/plain";
+
+pub struct Signaling<V> {
+    pub status: watch::Receiver<ServerStatus>,
+    pub verifier: Arc<LoginVerifier<V>>,
+    pub identity: Arc<ServerIdentity>,
+    pub require_identity: bool,
+    pub accept: mpsc::Sender<NetherNetConnection>,
+}
+
+struct Shared<V> {
+    signaling: Signaling<V>,
+    peers: Arc<Semaphore>,
+}
 
 pub async fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
     TcpListener::bind(addr).await
 }
 
-pub async fn serve(listener: TcpListener, status: watch::Receiver<ServerStatus>) {
+pub async fn serve<V>(listener: TcpListener, signaling: Signaling<V>)
+where
+    V: OidcTokenVerifier + Send + Sync + 'static,
+{
+    let shared = Arc::new(Shared {
+        signaling,
+        peers: Arc::new(Semaphore::new(MAX_PEERS)),
+    });
     let mut connections = JoinSet::new();
     let mut per_ip: HashMap<IpAddr, usize> = HashMap::new();
     loop {
@@ -40,7 +68,7 @@ pub async fn serve(listener: TcpListener, status: watch::Receiver<ServerStatus>)
                     && held < MAX_SIGNALING_CONNECTIONS_PER_IP
                 {
                     per_ip.insert(ip, held + 1);
-                    connections.spawn(answer(stream, ip, status.clone()));
+                    connections.spawn(answer(stream, peer, Arc::clone(&shared)));
                 }
             }
             Some(finished) = connections.join_next(), if !connections.is_empty() => {
@@ -61,16 +89,18 @@ fn release(per_ip: &mut HashMap<IpAddr, usize>, ip: IpAddr) {
     }
 }
 
-async fn answer(
-    mut stream: TcpStream,
-    ip: IpAddr,
-    status: watch::Receiver<ServerStatus>,
-) -> IpAddr {
-    let _ = timeout(SIGNALING_TIMEOUT, exchange(&mut stream, &status)).await;
-    ip
+async fn answer<V>(mut stream: TcpStream, peer: SocketAddr, shared: Arc<Shared<V>>) -> IpAddr
+where
+    V: OidcTokenVerifier + Send + Sync + 'static,
+{
+    let _ = timeout(SIGNALING_TIMEOUT, exchange(&mut stream, peer, &shared)).await;
+    peer.ip()
 }
 
-async fn exchange(stream: &mut TcpStream, status: &watch::Receiver<ServerStatus>) {
+async fn exchange<V>(stream: &mut TcpStream, peer: SocketAddr, shared: &Shared<V>)
+where
+    V: OidcTokenVerifier + Send + Sync + 'static,
+{
     let mut buf = Vec::new();
     let mut chunk = [0_u8; READ_CHUNK_BYTES];
     loop {
@@ -87,21 +117,101 @@ async fn exchange(stream: &mut TcpStream, status: &watch::Receiver<ServerStatus>
                 request: SignalingRequest::Ping,
                 ..
             }) => {
-                let body = status.borrow().to_json();
+                let body = shared.signaling.status.borrow().to_json();
                 encode_response(200, CONTENT_JSON, &body)
             }
             Ok(Parsed::Request {
-                request: SignalingRequest::Offer { .. },
+                request: SignalingRequest::Offer { sdp, .. },
                 ..
-            }) => encode_response(
-                501,
-                CONTENT_TEXT,
-                b"nethernet negotiation is not implemented",
-            ),
+            }) => {
+                let local_ip = match stream.local_addr() {
+                    Ok(local) => local.ip(),
+                    Err(_) => return,
+                };
+                match negotiate(&sdp, local_ip, peer, shared).await {
+                    Ok(answer) => encode_response(200, CONTENT_SDP, answer.as_bytes()),
+                    Err(status) => encode_response(status, CONTENT_TEXT, b""),
+                }
+            }
             Err(err) => encode_response(err.status(), CONTENT_TEXT, b""),
         };
         let _ = stream.write_all(&response).await;
         let _ = stream.shutdown().await;
         return;
     }
+}
+
+async fn negotiate<V>(
+    sdp: &[u8],
+    local_ip: IpAddr,
+    peer: SocketAddr,
+    shared: &Shared<V>,
+) -> Result<String, u16>
+where
+    V: OidcTokenVerifier + Send + Sync + 'static,
+{
+    let signaling = &shared.signaling;
+    tracing::info!(%peer, bytes = sdp.len(), "nethernet offer received");
+    let offer = parse_offer(sdp).map_err(|err| refuse(peer, 400, "invalid offer", err))?;
+    let now = unix_now();
+    let identity = match verify_client_assertion(&offer, &signaling.verifier, now) {
+        Ok(identity) => Some(identity),
+        Err(_) if offer.identity.is_none() && !signaling.require_identity => None,
+        Err(err) => return Err(refuse(peer, 403, "identity rejected", err)),
+    };
+    let permit = Arc::clone(&shared.peers)
+        .try_acquire_owned()
+        .map_err(|err| refuse(peer, 503, "peer limit reached", err))?;
+    let socket = UdpSocket::bind(SocketAddr::new(
+        candidate_ip(local_ip, &offer.host_addresses),
+        0,
+    ))
+    .await
+    .map_err(|err| refuse(peer, 500, "udp bind failed", err))?;
+    let local = socket
+        .local_addr()
+        .map_err(|err| refuse(peer, 500, "udp bind failed", err))?;
+    let (session, answer) =
+        PeerSession::accept_offer(&offer.sanitized_sdp, &[local], Instant::now())
+            .map_err(|err| refuse(peer, 400, "webrtc rejected the offer", err))?;
+    let signed = signaling
+        .identity
+        .sign_answer(&answer, now)
+        .map_err(|err| refuse(peer, 500, "answer signing failed", err))?;
+    tracing::info!(%peer, %local, "nethernet offer answered");
+    tracing::debug!(offer = %offer.sanitized_sdp, answer = %signed, "nethernet negotiation");
+    tokio::spawn(drive(PeerLink {
+        socket,
+        local,
+        session,
+        peer,
+        identity,
+        accept: signaling.accept.clone(),
+        permit,
+    }));
+    Ok(signed)
+}
+
+fn candidate_ip(local_ip: IpAddr, client_hosts: &[IpAddr]) -> IpAddr {
+    if !local_ip.is_loopback() {
+        return local_ip;
+    }
+    client_hosts
+        .iter()
+        .copied()
+        .find(|host| host.is_ipv4() && !host.is_loopback())
+        .unwrap_or(local_ip)
+}
+
+fn refuse(peer: SocketAddr, status: u16, reason: &str, err: impl Display) -> u16 {
+    tracing::warn!(%peer, status, reason, %err, "nethernet offer refused");
+    status
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| i64::try_from(elapsed.as_secs()).ok())
+        .unwrap_or(0)
 }

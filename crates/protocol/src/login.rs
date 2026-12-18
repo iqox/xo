@@ -19,6 +19,7 @@ const MESSAGE_XBOX_REQUIRED: &str = "You must be logged in with Xbox Live to joi
 pub struct LoginSettings {
     pub network_settings: NetworkSettings,
     pub require_xbox_auth: bool,
+    pub encryption: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -26,6 +27,7 @@ pub enum LoginRejection {
     IncompatibleProtocol(i32),
     Unauthenticated,
     Auth(AuthError),
+    TransportKeyMismatch,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +52,7 @@ pub struct LoginSequence {
     settings: LoginSettings,
     server_scalar: [u8; 48],
     salt: [u8; 16],
+    transport_key: Option<Vec<u8>>,
 }
 
 impl LoginSequence {
@@ -60,7 +63,14 @@ impl LoginSequence {
             settings,
             server_scalar,
             salt,
+            transport_key: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_transport_key(mut self, client_public_key: Vec<u8>) -> Self {
+        self.transport_key = Some(client_public_key);
+        self
     }
 
     #[must_use]
@@ -84,10 +94,7 @@ impl LoginSequence {
                 self.on_login(verifier, &login, now_unix_secs, out)
             }
             (Stage::AwaitClientHandshake(login), HandshakePacket::ClientToServerHandshake) => {
-                out.push(LoginAction::Send(HandshakePacket::PlayStatus(PlayStatus {
-                    status: PlayStatusKind::LoginSuccess,
-                })));
-                out.push(LoginAction::Authenticated(*login));
+                complete(*login, out);
                 self.stage = Stage::Complete;
                 Ok(())
             }
@@ -138,6 +145,23 @@ impl LoginSequence {
             reject_with_disconnect(MESSAGE_XBOX_REQUIRED, LoginRejection::Unauthenticated, out);
             return Ok(());
         }
+        if self
+            .transport_key
+            .as_ref()
+            .is_some_and(|key| *key != verified.client_public_key)
+        {
+            reject_with_disconnect(
+                MESSAGE_AUTHENTICATION_FAILED,
+                LoginRejection::TransportKeyMismatch,
+                out,
+            );
+            return Ok(());
+        }
+        if !self.settings.encryption {
+            complete(verified, out);
+            self.stage = Stage::Complete;
+            return Ok(());
+        }
 
         let key = derive_shared_key_from_scalar(
             &self.server_scalar,
@@ -152,6 +176,13 @@ impl LoginSequence {
         self.stage = Stage::AwaitClientHandshake(Box::new(verified));
         Ok(())
     }
+}
+
+fn complete(login: VerifiedLogin, out: &mut Vec<LoginAction>) {
+    out.push(LoginAction::Send(HandshakePacket::PlayStatus(PlayStatus {
+        status: PlayStatusKind::LoginSuccess,
+    })));
+    out.push(LoginAction::Authenticated(login));
 }
 
 fn reject_protocol(client_protocol: i32, out: &mut Vec<LoginAction>) {
