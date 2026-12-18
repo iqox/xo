@@ -34,6 +34,8 @@ pub const PLAYER_HEIGHT: f32 = 1.8;
 pub const MAX_MOVE_DISTANCE: f32 = 15.0;
 pub const RESYNC_DISTANCE: f32 = 1.0;
 pub const MAX_AIR_SUPPLY: i16 = 300;
+pub const MAX_CLICK_DRIFT: f32 = 1.0;
+const BODY_MARGIN: f32 = 1e-4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlaySettings {
@@ -446,7 +448,7 @@ impl PlaySession {
         }
         if is_replaceable(&self.blocks, existing)
             && self.within_reach(target)
-            && !self.intersects_player(target)
+            && !self.obstructs_player(target, use_item.player_position)
         {
             self.set_block(world, target, placed);
         }
@@ -489,16 +491,15 @@ impl PlaySession {
         distance <= MAX_REACH * MAX_REACH
     }
 
-    #[allow(clippy::cast_precision_loss)]
-    fn intersects_player(&self, [bx, by, bz]: [i32; 3]) -> bool {
-        let [x, y, z] = self.position;
-        let overlaps = |low: f32, high: f32, block: i32| {
-            let block = block as f32;
-            low < block + 1.0 && high > block
-        };
-        overlaps(x - PLAYER_HALF_WIDTH, x + PLAYER_HALF_WIDTH, bx)
-            && overlaps(y, y + PLAYER_HEIGHT, by)
-            && overlaps(z - PLAYER_HALF_WIDTH, z + PLAYER_HALF_WIDTH, bz)
+    fn obstructs_player(&self, block: [i32; 3], click_eye: [f32; 3]) -> bool {
+        if !body_intersects(self.position, block) {
+            return false;
+        }
+        let [x, y, z] = click_eye;
+        let click = [x, y - PLAYER_EYE_HEIGHT, z];
+        let trusted = click.iter().all(|axis| axis.is_finite())
+            && distance_squared(click, self.position) <= MAX_CLICK_DRIFT * MAX_CLICK_DRIFT;
+        !trusted || body_intersects(click, block)
     }
 
     #[allow(clippy::cast_possible_truncation)]
@@ -537,6 +538,17 @@ fn neighbour([x, y, z]: [i32; 3], face: u8) -> Option<[i32; 3]> {
         y.checked_add(offset[1])?,
         z.checked_add(offset[2])?,
     ])
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn body_intersects([x, y, z]: [f32; 3], [bx, by, bz]: [i32; 3]) -> bool {
+    let overlaps = |low: f32, high: f32, block: i32| {
+        let block = block as f32;
+        low + BODY_MARGIN < block + 1.0 && high - BODY_MARGIN > block
+    };
+    overlaps(x - PLAYER_HALF_WIDTH, x + PLAYER_HALF_WIDTH, bx)
+        && overlaps(y, y + PLAYER_HEIGHT, by)
+        && overlaps(z - PLAYER_HALF_WIDTH, z + PLAYER_HALF_WIDTH, bz)
 }
 
 fn distance_squared(left: [f32; 3], right: [f32; 3]) -> f32 {

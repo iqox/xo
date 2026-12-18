@@ -1003,3 +1003,44 @@ fn tracks_flight_and_corrects_flight_that_is_not_allowed() {
     assert_eq!(corrected.len(), 1);
     assert_eq!(corrected[0] & (ABILITY_MAY_FLY | ABILITY_FLYING), 0);
 }
+
+fn click_from(player_eye: [f32; 3]) -> GamePacket {
+    let mut packet = use_item(0, [1, 63, 0], 1, 1);
+    if let GamePacket::InventoryTransaction(transaction) = &mut packet
+        && let Some(use_item) = &mut transaction.use_item
+    {
+        use_item.player_position = player_eye;
+    }
+    packet
+}
+
+fn placed_against_body(server_feet: [f32; 3], player_eye: [f32; 3]) -> bool {
+    let mut session = session_at(server_feet, GameMode::Creative);
+    let mut out = Vec::new();
+    session.handle(
+        GamePacket::ItemStackRequest(vec![pick(-1, 1, slot(HOTBAR, 0, 0))]),
+        &mut out,
+    );
+    session.handle(click_from(player_eye), &mut out);
+    session.world().block([1, 64, 0]) == STONE_HASH
+}
+
+#[test]
+fn accepts_blocks_the_client_placed_clear_of_its_own_position() {
+    assert!(placed_against_body([1.1, 64.0, 0.5], [0.5, 65.62, 0.5]));
+    assert!(placed_against_body([0.7, 64.0, 0.5], [0.7, 65.62, 0.5]));
+}
+
+#[test]
+fn rejects_blocks_inside_the_player_by_both_positions() {
+    assert!(!placed_against_body([1.1, 64.0, 0.5], [1.2, 65.62, 0.5]));
+    assert!(!placed_against_body([1.1, 64.0, 0.5], [-0.5, 65.62, 0.5]));
+    assert!(!placed_against_body(
+        [1.1, 64.0, 0.5],
+        [f32::NAN, 65.62, 0.5]
+    ));
+    assert!(!placed_against_body(
+        [1.1, 64.0, 0.5],
+        [f32::INFINITY, 65.62, 0.5]
+    ));
+}
