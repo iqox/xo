@@ -45,6 +45,12 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
   - Encodes `SetActorData` with an `ActorMetadata` map (byte, short, int, float, string, and long values written in key order, with `set_flag` filling the two flag words) and no entity properties.
   - Encodes `UpdateAbilities` (unique ID, permission levels, and ability layers) and `UpdateAttributes` (attributes without modifiers) byte for byte as gophertunnel does.
   - Encodes `MovePlayer` (normal or reset mode, without teleport data) byte for byte as gophertunnel does.
+- **Other players**:
+  - Encodes `PlayerList` additions (UUID, unique ID, name, XUID, PlayFab ID, skin, and a white colour) and removals, `AddPlayer` (feet position, rotation, empty held item, game mode, metadata, and ability data), `MoveActorAbsolute` (eye position and rotation packed into one byte per angle by `rotation_byte`), and `RemoveActor`, all byte for byte as gophertunnel does.
+  - Writes the build platform as `BUILD_PLATFORM_UNKNOWN` (-1), as Dragonfly does, because 1.26.70 clients disconnect on some deprecated platform values.
+- **Skins (`Skin`)**:
+  - `Skin::from_client_data` reads the skin from the verified `ClientData` JSON: image, resource patch, geometry, animations, cape, arm size, colour, persona pieces, and piece tints. Every image must hold exactly width x height x 4 bytes, at most `MAX_SKIN_SIDE` (512) pixels per side, with at most `MAX_SKIN_ANIMATIONS`, `MAX_PERSONA_PIECES`, and `MAX_PIECE_TINTS` (64 each) entries, known animation and expression types, and finite non-negative frame counts; anything else is `ProtocolError::InvalidSkin`. The whole document is already bounded by the 2 MiB `Login` limit.
+  - Writes skins in the current codec: numeric persona piece types, pack UUIDs, the wire names of piece tints, and colours in the byte order gophertunnel uses.
   - Encodes `UpdateBlock` and `LevelChunk` columns with a caller-provided payload of at most 64 sub-chunks.
 - **Inbound limits (`PacketBudget`)**:
   - A token bucket that takes the current time in milliseconds from the caller, refills continuously up to its capacity, never refills when the clock goes backwards, and never spends tokens on a rejected request.

@@ -6,7 +6,7 @@ use xo_binary::{Reader, Writer};
 use xo_nbt::{NbtEncoding, NbtTag};
 
 use crate::actor::{
-    SetActorData, UpdateAbilities, UpdateAttributes, write_set_actor_data, write_update_abilities,
+    SetActorData, UpdateAbilities, UpdateAttributes, write_ability_data, write_set_actor_data,
     write_update_attributes,
 };
 use crate::error::ProtocolError;
@@ -26,12 +26,20 @@ use crate::item::{
     CreativeContent, ItemEntry, VoxelShapes, write_creative_content, write_item_registry,
     write_voxel_shapes,
 };
+use crate::player::{
+    AddPlayer, MoveActorAbsolute, PlayerList, RemoveActor, write_add_player,
+    write_move_actor_absolute, write_player_list,
+};
 
 pub const ID_RESOURCE_PACKS_INFO: u16 = 6;
 pub const ID_RESOURCE_PACK_STACK: u16 = 7;
 pub const ID_RESOURCE_PACK_CLIENT_RESPONSE: u16 = 8;
 pub const ID_START_GAME: u16 = 11;
+pub const ID_ADD_PLAYER: u16 = 12;
+pub const ID_REMOVE_ACTOR: u16 = 14;
+pub const ID_MOVE_ACTOR_ABSOLUTE: u16 = 18;
 pub const ID_MOVE_PLAYER: u16 = 19;
+pub const ID_PLAYER_LIST: u16 = 63;
 pub const ID_UPDATE_ATTRIBUTES: u16 = 29;
 pub const ID_SET_ACTOR_DATA: u16 = 39;
 pub const ID_UPDATE_ABILITIES: u16 = 187;
@@ -222,6 +230,10 @@ pub enum GamePacket {
     SetActorData(SetActorData),
     UpdateAbilities(UpdateAbilities),
     UpdateAttributes(UpdateAttributes),
+    PlayerList(PlayerList),
+    AddPlayer(Box<AddPlayer>),
+    MoveActorAbsolute(MoveActorAbsolute),
+    RemoveActor(RemoveActor),
     Unhandled(u16),
 }
 
@@ -257,6 +269,10 @@ impl GamePacket {
             Self::SetActorData(_) => ID_SET_ACTOR_DATA,
             Self::UpdateAbilities(_) => ID_UPDATE_ABILITIES,
             Self::UpdateAttributes(_) => ID_UPDATE_ATTRIBUTES,
+            Self::PlayerList(_) => ID_PLAYER_LIST,
+            Self::AddPlayer(_) => ID_ADD_PLAYER,
+            Self::MoveActorAbsolute(_) => ID_MOVE_ACTOR_ABSOLUTE,
+            Self::RemoveActor(_) => ID_REMOVE_ACTOR,
             Self::Unhandled(id) => *id,
         }
     }
@@ -285,8 +301,12 @@ impl GamePacket {
             Self::UpdateBlock(update) => write_update_block(&mut writer, update),
             Self::MovePlayer(movement) => write_move_player(&mut writer, movement),
             Self::SetActorData(data) => write_set_actor_data(&mut writer, data)?,
-            Self::UpdateAbilities(update) => write_update_abilities(&mut writer, update)?,
+            Self::UpdateAbilities(update) => write_ability_data(&mut writer, update)?,
             Self::UpdateAttributes(update) => write_update_attributes(&mut writer, update)?,
+            Self::PlayerList(list) => write_player_list(&mut writer, list)?,
+            Self::AddPlayer(player) => write_add_player(&mut writer, player)?,
+            Self::MoveActorAbsolute(movement) => write_move_actor_absolute(&mut writer, movement),
+            Self::RemoveActor(remove) => writer.write_var_i64(remove.unique_id),
             Self::ContainerClose(close) => write_container_close(&mut writer, close),
             Self::InventoryContent(content) => write_inventory_content(&mut writer, content)?,
             Self::ItemStackResponse(responses) => {

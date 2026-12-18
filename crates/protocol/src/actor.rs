@@ -6,6 +6,7 @@ use crate::error::ProtocolError;
 use crate::item::write_len;
 
 pub const METADATA_FLAGS: u32 = 0;
+pub const METADATA_NAME: u32 = 4;
 pub const METADATA_AIR_SUPPLY: u32 = 7;
 pub const METADATA_PLAYER_FLAGS: u32 = 26;
 pub const METADATA_MAX_AIR_SUPPLY: u32 = 42;
@@ -13,6 +14,8 @@ pub const METADATA_WIDTH: u32 = 53;
 pub const METADATA_HEIGHT: u32 = 54;
 pub const METADATA_FLAGS_TWO: u32 = 92;
 
+pub const ACTOR_FLAG_SHOW_NAME: u32 = 14;
+pub const ACTOR_FLAG_ALWAYS_SHOW_NAME: u32 = 15;
 pub const ACTOR_FLAG_CLIMB: u32 = 19;
 pub const ACTOR_FLAG_BREATHING: u32 = 35;
 pub const ACTOR_FLAG_HAS_GRAVITY: u32 = 49;
@@ -121,8 +124,19 @@ pub(crate) fn write_set_actor_data(
     data: &SetActorData,
 ) -> Result<(), ProtocolError> {
     writer.write_var_u64(data.runtime_id);
-    write_len(writer, data.metadata.0.len())?;
-    for (key, value) in &data.metadata.0 {
+    write_metadata(writer, &data.metadata)?;
+    writer.write_var_u32(0);
+    writer.write_var_u32(0);
+    writer.write_var_u64(data.tick);
+    Ok(())
+}
+
+pub(crate) fn write_metadata(
+    writer: &mut Writer<'_>,
+    metadata: &ActorMetadata,
+) -> Result<(), ProtocolError> {
+    write_len(writer, metadata.0.len())?;
+    for (key, value) in &metadata.0 {
         writer.write_var_u32(*key);
         let kind = match value {
             MetadataValue::Byte(_) => TYPE_BYTE,
@@ -143,13 +157,10 @@ pub(crate) fn write_set_actor_data(
             MetadataValue::Long(value) => writer.write_var_i64(*value),
         }
     }
-    writer.write_var_u32(0);
-    writer.write_var_u32(0);
-    writer.write_var_u64(data.tick);
     Ok(())
 }
 
-pub(crate) fn write_update_abilities(
+pub(crate) fn write_ability_data(
     writer: &mut Writer<'_>,
     update: &UpdateAbilities,
 ) -> Result<(), ProtocolError> {

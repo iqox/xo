@@ -16,14 +16,14 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, timeout};
 use xo_auth::{OidcKeys, RefresherConfig, spawn_key_refresher};
 use xo_nethernet::{MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus, Signaling};
-use xo_player::{Level, LevelEvent, LevelSettings, PlayerId};
+use xo_player::{Level, LevelEvent, LevelSettings, PlayerId, PlayerProfile};
 use xo_protocol::{
     BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, BatchCodec, BatchLimits, BatchMode,
     CompressionAlgorithm, DEFAULT_COMPRESSION_THRESHOLD, DEFAULT_MAX_CHUNK_RADIUS, Disconnect,
     GAME_VERSION, GameMode, GamePacket, HandshakePacket, ID_DISCONNECT, LoginAction, LoginSequence,
     LoginSettings, LoginVerifier, NetworkSettings, PACKET_BUDGET_CAPACITY,
-    PACKET_BUDGET_PER_SECOND, PROTOCOL_VERSION, PacketBudget, SctpRecoveryProfile, StackOutcome,
-    VerifiedLogin, public_key_spki_from_scalar,
+    PACKET_BUDGET_PER_SECOND, PROTOCOL_VERSION, PacketBudget, SctpRecoveryProfile, Skin,
+    StackOutcome, VerifiedLogin, public_key_spki_from_scalar,
 };
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
 use xo_world::World;
@@ -51,6 +51,7 @@ type BoxError = Box<dyn Error + Send + Sync>;
 enum LevelCommand {
     Join {
         id: PlayerId,
+        profile: Box<PlayerProfile>,
         events: mpsc::Sender<LevelEvent>,
     },
     Packet {
@@ -355,11 +356,28 @@ async fn serve_connection(
     .await;
     match login {
         Ok(Ok(Some(login))) => {
-            let name = login.identity.display_name;
+            let name = login.identity.display_name.clone();
             tracing::info!(%peer, %name, id, "player authenticated");
+            let skin = match Skin::from_client_data(&login.client_data) {
+                Ok(skin) => skin,
+                Err(err) => {
+                    tracing::warn!(%peer, %err, "rejected skin");
+                    kick(&mut wire, "invalid skin").await;
+                    wire.link.close().await;
+                    return;
+                }
+            };
+            let profile = PlayerProfile {
+                name: login.identity.display_name,
+                uuid: login.identity.uuid,
+                xuid: login.identity.xuid.unwrap_or_default(),
+                play_fab_id: login.identity.play_fab_id.unwrap_or_default(),
+                skin: Arc::new(skin),
+            };
             let (events_tx, events) = mpsc::channel(PLAYER_EVENTS);
             let join = LevelCommand::Join {
                 id,
+                profile: Box::new(profile),
                 events: events_tx,
             };
             if level.send(join).await.is_ok() {
@@ -429,24 +447,34 @@ async fn run_level(mut level: Level, mut commands: mpsc::Receiver<LevelCommand>)
     let mut out = Vec::new();
     while let Some(command) = commands.recv().await {
         match command {
-            LevelCommand::Join { id, events } => {
+            LevelCommand::Join {
+                id,
+                profile,
+                events,
+            } => {
                 players.insert(id, events);
-                level.join(id, &mut out);
+                level.join(id, *profile, &mut out);
             }
             LevelCommand::Packet { id, packet } => level.handle(id, packet, &mut out),
             LevelCommand::Leave { id } => {
                 players.remove(&id);
-                level.leave(id);
+                level.leave(id, &mut out);
             }
         }
-        for (id, event) in out.drain(..) {
-            let kicked = matches!(event, LevelEvent::Kick(_));
-            let Some(events) = players.get(&id) else {
-                continue;
-            };
-            if events.try_send(event).is_err() || kicked {
-                players.remove(&id);
-                level.leave(id);
+        while !out.is_empty() {
+            let mut dropped = Vec::new();
+            for (id, event) in out.drain(..) {
+                let kicked = matches!(event, LevelEvent::Kick(_));
+                let Some(events) = players.get(&id) else {
+                    continue;
+                };
+                if events.try_send(event).is_err() || kicked {
+                    players.remove(&id);
+                    dropped.push(id);
+                }
+            }
+            for id in dropped {
+                level.leave(id, &mut out);
             }
         }
     }

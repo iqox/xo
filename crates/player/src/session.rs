@@ -113,6 +113,16 @@ impl PlaySession {
     }
 
     #[must_use]
+    pub fn rotation(&self) -> [f32; 3] {
+        self.rotation
+    }
+
+    #[must_use]
+    pub fn game_mode(&self) -> GameMode {
+        self.game_mode
+    }
+
+    #[must_use]
     pub fn is_flying(&self) -> bool {
         self.flying
     }
@@ -239,7 +249,7 @@ impl PlaySession {
         self.game_mode == GameMode::Creative
     }
 
-    fn abilities(&self) -> UpdateAbilities {
+    pub(crate) fn abilities(&self) -> UpdateAbilities {
         let mut values = ABILITY_DOORS_AND_SWITCHES
             | ABILITY_OPEN_CONTAINERS
             | ABILITY_ATTACK_PLAYERS

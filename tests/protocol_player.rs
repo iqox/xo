@@ -1,0 +1,179 @@
+use std::sync::Arc;
+
+use bytes::BytesMut;
+use xo_protocol::{
+    ABILITY_ALL, ABILITY_LAYER_BASE, AbilityLayer, ActorMetadata, AddPlayer, GameMode, GamePacket,
+    METADATA_FLAGS_TWO, METADATA_NAME, METADATA_PLAYER_FLAGS, MOVE_FLAG_ON_GROUND, MetadataValue,
+    MoveActorAbsolute, PersonaPiece, PieceTint, PlayerList, PlayerListEntry, RemoveActor, Skin,
+    SkinAnimation, SkinImage, UpdateAbilities, rotation_byte,
+};
+
+const PLAYER: [u8; 16] = [
+    0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
+];
+
+fn hex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .filter_map(|i| text.get(i..i + 2))
+        .filter_map(|pair| u8::from_str_radix(pair, 16).ok())
+        .collect()
+}
+
+fn encoded(packet: &GamePacket) -> Vec<u8> {
+    let mut out = BytesMut::new();
+    assert_eq!(packet.encode(&mut out), Ok(()));
+    out.to_vec()
+}
+
+fn skin() -> Skin {
+    Skin {
+        skin_id: "skin-id".to_owned(),
+        resource_patch: b"{}".to_vec(),
+        image: SkinImage {
+            width: 2,
+            height: 1,
+            data: vec![1, 2, 3, 4, 5, 6, 7, 8],
+        },
+        animations: vec![SkinAnimation {
+            image: SkinImage {
+                width: 1,
+                height: 1,
+                data: vec![9, 10, 11, 12],
+            },
+            animation_type: 1,
+            frame_count: 2.0,
+            expression_type: 1,
+        }],
+        cape: SkinImage {
+            width: 1,
+            height: 1,
+            data: vec![13, 14, 15, 16],
+        },
+        geometry: b"geo".to_vec(),
+        geometry_engine_version: b"1.26.70".to_vec(),
+        animation_data: b"anim".to_vec(),
+        cape_id: "cape-id".to_owned(),
+        full_id: "skin-id".to_owned(),
+        slim_arms: true,
+        colour: [0x10, 0x20, 0x30, 0xff],
+        persona_pieces: vec![PersonaPiece {
+            piece_id: "piece".to_owned(),
+            piece_type: 14,
+            pack_id: [
+                0x11, 0x11, 0x11, 0x11, 0x22, 0x22, 0x33, 0x33, 0x44, 0x44, 0x55, 0x55, 0x55, 0x55,
+                0x55, 0x55,
+            ],
+            default: true,
+            product_id: "product".to_owned(),
+        }],
+        piece_tints: vec![PieceTint {
+            piece_type: "persona_hand".to_owned(),
+            colours: [
+                [1, 2, 3, 4],
+                [5, 6, 7, 8],
+                [9, 10, 11, 12],
+                [13, 14, 15, 16],
+            ],
+        }],
+        premium: true,
+        persona: false,
+        cape_on_classic: true,
+    }
+}
+
+#[test]
+fn encodes_player_list_entries_like_gophertunnel() {
+    let add = GamePacket::PlayerList(PlayerList::Add(vec![PlayerListEntry {
+        uuid: PLAYER,
+        unique_id: 2,
+        name: "pqtic".to_owned(),
+        xuid: "2535".to_owned(),
+        play_fab_id: "pf".to_owned(),
+        skin: Arc::new(skin()),
+    }]));
+    assert_eq!(
+        encoded(&add),
+        hex(concat!(
+            "3f010100efcdab8967452301efcdab896745230104057071746963043235333502706600ffffffff",
+            "07736b696e2d6964027b7d020000000100000008010203040506070801010000000100000004",
+            "090a0b0c0100000040010100000001000000040d0e0f100367656f07312e32362e373004616e",
+            "696d07636170652d696407736b696e2d696400302010ff010570696563650e00000033332222",
+            "111111115555555555554444010770726f64756374010568616e647303020104070605080b0a",
+            "090c0f0e0d100100010101045472756500000000ffffffff"
+        ))
+    );
+    let remove = GamePacket::PlayerList(PlayerList::Remove(vec![PLAYER]));
+    assert_eq!(
+        encoded(&remove),
+        hex("3f010001efcdab8967452301efcdab8967452301")
+    );
+}
+
+#[test]
+fn encodes_add_player_like_gophertunnel() {
+    let mut metadata = ActorMetadata::default();
+    metadata.set_flag(49);
+    metadata.0.extend([
+        (METADATA_NAME, MetadataValue::String("pqtic".to_owned())),
+        (METADATA_PLAYER_FLAGS, MetadataValue::Byte(0)),
+        (METADATA_FLAGS_TWO, MetadataValue::Long(0)),
+    ]);
+    let packet = GamePacket::AddPlayer(Box::new(AddPlayer {
+        uuid: PLAYER,
+        name: "pqtic".to_owned(),
+        runtime_id: 2,
+        position: [0.5, 64.0, -3.0],
+        pitch: 10.0,
+        yaw: 90.0,
+        head_yaw: 90.0,
+        game_mode: GameMode::Creative,
+        metadata,
+        abilities: UpdateAbilities {
+            unique_id: 2,
+            player_permissions: 1,
+            command_permissions: 0,
+            layers: vec![AbilityLayer {
+                kind: ABILITY_LAYER_BASE,
+                abilities: ABILITY_ALL,
+                values: 63,
+                fly_speed: 0.05,
+                vertical_fly_speed: 1.0,
+                walk_speed: 0.1,
+            }],
+        },
+    }));
+    assert_eq!(
+        encoded(&packet),
+        hex(concat!(
+            "0cefcdab8967452301efcdab896745230105707174696302000000003f00008042000040c0",
+            "000000000000000000000000000020410000b4420000b4420000000000000000020400070780",
+            "808080808080020404040570717469631a0000005c0707000000020000000000000001000101",
+            "00ffff0f003f000000cdcc4c3d0000803fcdcccc3d000000ffffffff"
+        ))
+    );
+}
+
+#[test]
+fn encodes_actor_movement_and_removal_like_gophertunnel() {
+    let movement = GamePacket::MoveActorAbsolute(MoveActorAbsolute {
+        runtime_id: 2,
+        flags: MOVE_FLAG_ON_GROUND,
+        position: [0.5, 65.62, -3.0],
+        rotation: [10.0, 90.0, 180.0],
+    });
+    assert_eq!(
+        encoded(&movement),
+        hex("1202010000003f713d8342000040c0074080")
+    );
+    let remove = GamePacket::RemoveActor(RemoveActor { unique_id: 2 });
+    assert_eq!(encoded(&remove), hex("0e04"));
+}
+
+#[test]
+fn wraps_rotation_into_one_byte() {
+    assert_eq!(rotation_byte(-90.0), rotation_byte(270.0));
+    assert_eq!(rotation_byte(360.0), 0);
+    assert_eq!(rotation_byte(f32::NAN), 0);
+    assert_eq!(rotation_byte(359.9), 255);
+}

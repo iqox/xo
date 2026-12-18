@@ -1,10 +1,11 @@
 use std::sync::{Arc, LazyLock};
 
-use xo_player::{Level, LevelEvent, LevelSettings, PlayerId};
+use xo_player::{Level, LevelEvent, LevelSettings, PlayerId, PlayerProfile};
 use xo_protocol::{
-    BlockPalette, GameMode, GamePacket, HeldItem, InventoryTransaction, PackResponse,
-    PlayerAuthInput, RequestChunkRadius, ResourcePackClientResponse, SetLocalPlayerAsInitialised,
-    SpawnCatalog, USE_ITEM_BREAK_BLOCK, UseItem,
+    BlockPalette, GameMode, GamePacket, HeldItem, InventoryTransaction, MoveActorAbsolute,
+    PackResponse, PlayerAuthInput, PlayerList, RemoveActor, RequestChunkRadius,
+    ResourcePackClientResponse, SetLocalPlayerAsInitialised, Skin, SpawnCatalog,
+    USE_ITEM_BREAK_BLOCK, UseItem,
 };
 use xo_world::World;
 
@@ -44,6 +45,18 @@ fn level() -> Level {
     )
 }
 
+fn profile(id: PlayerId) -> PlayerProfile {
+    let mut uuid = [0_u8; 16];
+    uuid[15] = u8::try_from(id).unwrap_or(u8::MAX);
+    PlayerProfile {
+        name: format!("player{id}"),
+        uuid,
+        xuid: String::new(),
+        play_fab_id: String::new(),
+        skin: Arc::new(Skin::default()),
+    }
+}
+
 fn pack(response: PackResponse) -> GamePacket {
     GamePacket::ResourcePackClientResponse(ResourcePackClientResponse { response })
 }
@@ -61,7 +74,7 @@ fn initialised(runtime_id: u64) -> GamePacket {
 
 fn load(level: &mut Level, id: PlayerId) -> Events {
     let mut out = Vec::new();
-    level.join(id, &mut out);
+    level.join(id, profile(id), &mut out);
     load_rest(level, id, &mut out);
     out
 }
@@ -182,7 +195,10 @@ fn spawns_new_players_from_the_shared_world() {
 
     let joined = spawn(&mut level, 2);
     assert!(joined.contains(&(2, LevelEvent::Packet(GamePacket::LevelChunk(edited)))));
-    assert!(joined.iter().all(|(id, _)| *id == 2));
+    assert!(
+        joined.iter().all(|(id, event)| *id == 2
+            || !matches!(event, LevelEvent::Packet(GamePacket::LevelChunk(_))))
+    );
 }
 
 #[test]
@@ -190,7 +206,7 @@ fn sends_changes_to_players_still_spawning_once_their_chunk_is_sent() {
     let mut level = level();
     spawn(&mut level, 1);
     let mut out = Vec::new();
-    level.join(2, &mut out);
+    level.join(2, profile(2), &mut out);
     out.clear();
     level.handle(1, break_block([1, 63, 1]), &mut out);
     assert!(updates(&out, 2).is_empty());
@@ -210,14 +226,15 @@ fn forgets_players_that_leave_and_ignores_unknown_ones() {
     assert_eq!(level.len(), 2);
 
     let mut out = Vec::new();
-    level.join(1, &mut out);
+    level.join(1, profile(1), &mut out);
     assert!(out.is_empty());
     level.handle(9, break_block([1, 63, 1]), &mut out);
     assert!(out.is_empty());
     assert_eq!(level.world().block([1, 63, 1]), block("minecraft:stone"));
 
-    assert!(level.leave(2));
-    assert!(!level.leave(2));
+    assert!(level.leave(2, &mut out));
+    assert!(!level.leave(2, &mut out));
+    out.clear();
     level.handle(1, break_block([1, 63, 1]), &mut out);
     assert!(out.iter().all(|(id, _)| *id == 1));
     assert_eq!(level.len(), 1);
@@ -231,4 +248,139 @@ fn kicks_players_that_break_the_spawn_order() {
     level.handle(3, initialised(4), &mut out);
     assert!(matches!(out.as_slice(), [(3, LevelEvent::Kick(_))]));
     assert!(level.is_empty());
+}
+
+fn added(out: &Events, viewer: PlayerId) -> Vec<u64> {
+    out.iter()
+        .filter_map(|(id, event)| match event {
+            LevelEvent::Packet(GamePacket::AddPlayer(player)) if *id == viewer => {
+                Some(player.runtime_id)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn removed(out: &Events, viewer: PlayerId) -> Vec<i64> {
+    out.iter()
+        .filter_map(|(id, event)| match event {
+            LevelEvent::Packet(GamePacket::RemoveActor(remove)) if *id == viewer => {
+                Some(remove.unique_id)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn listed(out: &Events, viewer: PlayerId) -> Vec<Vec<i64>> {
+    out.iter()
+        .filter_map(|(id, event)| match event {
+            LevelEvent::Packet(GamePacket::PlayerList(PlayerList::Add(entries)))
+                if *id == viewer =>
+            {
+                Some(entries.iter().map(|entry| entry.unique_id).collect())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn moves(out: &Events, viewer: PlayerId) -> Vec<MoveActorAbsolute> {
+    out.iter()
+        .filter_map(|(id, event)| match event {
+            LevelEvent::Packet(GamePacket::MoveActorAbsolute(movement)) if *id == viewer => {
+                Some(*movement)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn players_list_and_show_each_other_on_spawn() {
+    let mut level = level();
+    let first = spawn(&mut level, 1);
+    assert_eq!(listed(&first, 1), vec![vec![1]]);
+    let second = spawn(&mut level, 2);
+    assert_eq!(listed(&second, 2), vec![vec![1, 2]]);
+    assert_eq!(listed(&second, 1), vec![vec![2]]);
+    assert_eq!(added(&second, 1), vec![2]);
+    assert_eq!(added(&second, 2), vec![1]);
+    assert!(level.sees(1, 2) && level.sees(2, 1));
+}
+
+#[test]
+fn sends_movement_only_to_players_that_see_the_mover() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    let mut out = Vec::new();
+    level.handle(2, walk([5.5, 65.62, 0.5]), &mut out);
+    let seen = moves(&out, 1);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].runtime_id, 2);
+    assert_eq!(seen[0].position, [5.5, 65.62, 0.5]);
+    assert!(moves(&out, 2).is_empty());
+
+    out.clear();
+    level.handle(2, walk([5.5, 65.62, 0.5]), &mut out);
+    assert!(moves(&out, 1).is_empty());
+}
+
+#[test]
+fn hides_players_that_leave_the_view_and_shows_them_again() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    let mut out = Vec::new();
+    for step in 1_u8..=16 {
+        level.handle(
+            1,
+            walk([0.5 + 10.0 * f32::from(step), 65.62, 0.5]),
+            &mut out,
+        );
+    }
+    assert_eq!(removed(&out, 2), vec![1]);
+    assert_eq!(removed(&out, 1), vec![2]);
+    assert!(!level.sees(1, 2) && !level.sees(2, 1));
+
+    out.clear();
+    level.handle(2, walk([0.5, 65.62, 0.5]), &mut out);
+    assert!(moves(&out, 1).is_empty());
+
+    for step in (0_u8..16).rev() {
+        level.handle(
+            1,
+            walk([0.5 + 10.0 * f32::from(step), 65.62, 0.5]),
+            &mut out,
+        );
+    }
+    level.handle(1, walk([0.5, 65.62, 0.5]), &mut out);
+    assert_eq!(added(&out, 1), vec![2]);
+    assert_eq!(added(&out, 2), vec![1]);
+}
+
+#[test]
+fn removes_players_that_leave_from_the_list_and_the_world() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    let mut out = Vec::new();
+    assert!(level.leave(2, &mut out));
+    let mut uuid = [0_u8; 16];
+    uuid[15] = 2;
+    assert_eq!(
+        out,
+        vec![
+            (
+                1,
+                LevelEvent::Packet(GamePacket::RemoveActor(RemoveActor { unique_id: 2 }))
+            ),
+            (
+                1,
+                LevelEvent::Packet(GamePacket::PlayerList(PlayerList::Remove(vec![uuid])))
+            ),
+        ]
+    );
+    assert!(!level.sees(1, 2));
 }
