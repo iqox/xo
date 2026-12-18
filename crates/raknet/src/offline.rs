@@ -61,7 +61,7 @@ impl ServerAdvertisement {
         let sub_motd = sanitize_field(&self.sub_motd);
         let gamemode = sanitize_field(&self.gamemode);
         format!(
-            "MCPE;{motd};{};{version};{};{};{};{sub_motd};{gamemode};1;{};{};",
+            "MCPE;{motd};{};{version};{};{};{};{sub_motd};{gamemode};1;{};{};0;0;",
             self.protocol,
             self.online_players,
             self.max_players,

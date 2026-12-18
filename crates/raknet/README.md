@@ -6,7 +6,7 @@ Minecraft Bedrock clients discover and connect to servers over UDP using the Rak
 
 Before any session exists, a client sends small unconnected UDP packets to find servers in its server list and agree on a packet size (MTU):
 
-- **`ServerAdvertisement` (`MCPE;...`):** formats the status string returned in `UnconnectedPong`, replacing semicolons inside text fields so field boundaries stay valid and keeping the compatibility field at `1`.
+- **`ServerAdvertisement` (`MCPE;...`):** formats the status string returned in `UnconnectedPong`, replacing semicolons inside text fields so field boundaries stay valid and keeping the compatibility field at `1` and appending the two trailing zero fields that current Bedrock servers send.
 - **Ping and pong (`UnconnectedPing`, `UnconnectedPong`):** answer server list probes without allocating session state.
 - **MTU negotiation and anti-spoofing (`OpenConnectionRequest1`, `OpenConnectionReply1`, `OpenConnectionRequest2`, `OpenConnectionReply2`):** measures the client's padded UDP packet size (adding 28 bytes for IP/UDP headers), clamps it within `400..=1492` bytes (`MIN_MTU..=MAX_MTU`) to avoid IP fragmentation, and supports optional 4-byte anti-spoofing cookies echoed back before session allocation.
 - **Connection rejection (`AlreadyConnected`, `NoFreeIncomingConnections`, `IncompatibleProtocolVersion`):** immediate replies when a slot limit is hit, a client already holds a session, or the RakNet protocol version mismatches.

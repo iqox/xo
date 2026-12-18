@@ -77,7 +77,7 @@ fn server_advertisement_sanitizes_semicolons_and_keeps_field_9_one() {
 
     assert_eq!(
         ad.format(),
-        "MCPE;xo alpha;2259;1.26.70;3;50;987654321;sub name;Creative Mode;1;19132;19133;"
+        "MCPE;xo alpha;2259;1.26.70;3;50;987654321;sub name;Creative Mode;1;19132;19133;0;0;"
     );
 }
 
@@ -92,7 +92,7 @@ fn roundtrip_all_offline_packets() {
         OfflinePacket::UnconnectedPong {
             ping_time: 123_456,
             server_guid: 777,
-            data: "MCPE;xo;2259;1.26.70;0;10;777;xo;Survival;1;19132;19133;".to_owned(),
+            data: "MCPE;xo;2259;1.26.70;0;10;777;xo;Survival;1;19132;19133;0;0;".to_owned(),
         },
         OfflinePacket::OpenConnectionRequest1 {
             protocol_version: RAKNET_PROTOCOL_VERSION,
