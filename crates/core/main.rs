@@ -17,16 +17,22 @@ use xo_auth::{OidcKeys, RefresherConfig, spawn_key_refresher};
 use xo_nethernet::{MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus, Signaling};
 use xo_protocol::{
     BatchCodec, BatchLimits, BatchMode, CompressionAlgorithm, DEFAULT_COMPRESSION_THRESHOLD,
-    DISCONNECT_REASON_NO_REASON, Disconnect, GAME_VERSION, HandshakePacket, LoginAction,
-    LoginSequence, LoginSettings, LoginVerifier, NetworkSettings, PROTOCOL_VERSION,
-    SctpRecoveryProfile, VerifiedLogin, public_key_spki_from_scalar,
+    DEFAULT_MAX_CHUNK_RADIUS, GAME_VERSION, GameMode, GamePacket, HandshakePacket, ID_DISCONNECT,
+    LoginAction, LoginSequence, LoginSettings, LoginVerifier, NetworkSettings, PROTOCOL_VERSION,
+    SctpRecoveryProfile, SpawnAction, SpawnSequence, SpawnSettings, VerifiedLogin,
+    public_key_spki_from_scalar,
 };
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
 
 const SERVER_PORT: u16 = 19132;
 const SERVER_GUID: i64 = 0x424242424242;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(15);
+const SPAWN_TIMEOUT: Duration = Duration::from_secs(30);
 const DISCONNECT_FLUSH_DELAY: Duration = Duration::from_millis(250);
+const PACKETS_PER_BATCH: usize = 256;
+const PLAYER_RUNTIME_ID: u64 = 1;
+const SPAWN_POSITION: [f32; 3] = [0.5, 64.0, 0.5];
+const WORLD_NAME: &str = "xo";
 const REQUIRE_XBOX_AUTH: bool = true;
 const IDENTITY_KEY_PATH: &str = "nethernet_identity.key";
 const IDENTITY_DOMAIN: &str = "self";
@@ -80,6 +86,32 @@ impl Wire {
         let mut frame = BytesMut::new();
         self.codec.encode(&[&raw], &mut frame)?;
         self.link.send(frame.freeze()).await
+    }
+
+    async fn send_game(&mut self, packets: &[GamePacket]) -> Result<(), BoxError> {
+        let mut raw = BytesMut::new();
+        let mut ends = Vec::with_capacity(PACKETS_PER_BATCH);
+        for group in packets.chunks(PACKETS_PER_BATCH) {
+            raw.clear();
+            ends.clear();
+            for packet in group {
+                packet.encode(&mut raw)?;
+                ends.push(raw.len());
+            }
+            let mut start = 0;
+            let slices: Vec<&[u8]> = ends
+                .iter()
+                .map(|&end| {
+                    let slice = &raw[start..end];
+                    start = end;
+                    slice
+                })
+                .collect();
+            let mut frame = BytesMut::new();
+            self.codec.encode(&slices, &mut frame)?;
+            self.link.send(frame.freeze()).await?;
+        }
+        Ok(())
     }
 }
 
@@ -258,16 +290,15 @@ async fn serve_connection(link: Link, keys: OidcKeys, server_scalar: [u8; 48], s
         Ok(Ok(Some(login))) => {
             let name = &login.identity.display_name;
             tracing::info!(%peer, %name, "player authenticated");
-            let farewell = HandshakePacket::Disconnect(Disconnect {
-                reason: DISCONNECT_REASON_NO_REASON,
-                hide_disconnection_screen: false,
-                message: format!("xo: authenticated as {name}"),
-                filtered_message: format!("xo: authenticated as {name}"),
-            });
-            if let Err(err) = wire.send(&farewell).await {
-                tracing::warn!(%peer, %err, "farewell failed");
+            match timeout(SPAWN_TIMEOUT, run_spawn(&mut wire)).await {
+                Ok(Ok(())) => {
+                    tracing::info!(%peer, %name, "player spawned");
+                    idle(&mut wire).await;
+                    tracing::info!(%peer, %name, "player left");
+                }
+                Ok(Err(err)) => tracing::warn!(%peer, %err, "spawn failed"),
+                Err(_) => tracing::warn!(%peer, "spawn timed out"),
             }
-            sleep(DISCONNECT_FLUSH_DELAY).await;
         }
         Ok(Ok(None)) => sleep(DISCONNECT_FLUSH_DELAY).await,
         Ok(Err(err)) => tracing::warn!(%peer, %err, "login failed"),
@@ -318,6 +349,69 @@ async fn run_login(
                         return Ok(None);
                     }
                 }
+            }
+        }
+    }
+}
+
+async fn run_spawn(wire: &mut Wire) -> Result<(), BoxError> {
+    let mut sequence = SpawnSequence::new(SpawnSettings {
+        runtime_id: PLAYER_RUNTIME_ID,
+        game_mode: GameMode::Creative,
+        position: SPAWN_POSITION,
+        world_name: WORLD_NAME.to_owned(),
+        max_chunk_radius: DEFAULT_MAX_CHUNK_RADIUS,
+    });
+    let mut actions = Vec::new();
+    sequence.start(&mut actions);
+    let mut payloads: Vec<Bytes> = Vec::new();
+
+    loop {
+        let mut outbound = Vec::new();
+        for action in actions.drain(..) {
+            match action {
+                SpawnAction::Send(packet) => outbound.push(packet),
+                SpawnAction::Spawned => {}
+            }
+        }
+        wire.send_game(&outbound).await?;
+        if sequence.is_spawned() {
+            return Ok(());
+        }
+
+        let Some(frame) = wire.link.recv().await else {
+            return Err("connection closed during spawn".into());
+        };
+        payloads.clear();
+        wire.codec.decode(&frame, &mut payloads)?;
+        for payload in &payloads {
+            let packet = GamePacket::decode(payload)?;
+            if let GamePacket::Unhandled(id) = packet {
+                tracing::debug!(peer = %wire.link.peer(), id, "ignored packet during spawn");
+            }
+            sequence.handle(packet, &mut actions)?;
+        }
+    }
+}
+
+async fn idle(wire: &mut Wire) {
+    let peer = wire.link.peer();
+    let mut payloads: Vec<Bytes> = Vec::new();
+    while let Some(frame) = wire.link.recv().await {
+        payloads.clear();
+        if let Err(err) = wire.codec.decode(&frame, &mut payloads) {
+            tracing::warn!(%peer, %err, "dropping undecodable batch");
+            return;
+        }
+        for payload in &payloads {
+            if let Ok(GamePacket::Unhandled(ID_DISCONNECT)) = GamePacket::decode(payload) {
+                match HandshakePacket::decode(payload) {
+                    Ok((_, HandshakePacket::Disconnect(disconnect))) => {
+                        tracing::info!(%peer, reason = disconnect.reason, message = %disconnect.message, "client disconnected");
+                    }
+                    Ok(_) | Err(_) => tracing::info!(%peer, "client disconnected"),
+                }
+                return;
             }
         }
     }

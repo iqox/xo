@@ -6,10 +6,12 @@ mod batch;
 mod compression;
 mod crypto;
 mod error;
+mod game;
 mod handshake;
 mod header;
 mod jwt;
 mod login;
+mod spawn;
 
 pub use auth::{
     AuthError, CLOCK_SKEW_SECS, LoginVerifier, MAX_CHAIN_JSON_BYTES, MOJANG_ROOT_PUBLIC_KEY,
@@ -27,6 +29,16 @@ pub use crypto::{
     derive_shared_key, derive_shared_key_from_scalar, public_key_spki_from_scalar,
 };
 pub use error::ProtocolError;
+pub use game::{
+    ChunkRadiusUpdated, GameMode, GamePacket, ID_CHUNK_RADIUS_UPDATED, ID_CREATIVE_CONTENT,
+    ID_ITEM_REGISTRY, ID_JIGSAW_STRUCTURE_DATA, ID_LEVEL_CHUNK, ID_NETWORK_CHUNK_PUBLISHER_UPDATE,
+    ID_REQUEST_CHUNK_RADIUS, ID_RESOURCE_PACK_CLIENT_RESPONSE, ID_RESOURCE_PACK_STACK,
+    ID_RESOURCE_PACKS_INFO, ID_SET_LOCAL_PLAYER_AS_INITIALISED, ID_START_GAME, ID_VOXEL_SHAPES,
+    LevelChunk, MAX_PACK_ID_BYTES, MAX_PACK_RESPONSE_NAME_BYTES, MAX_PACKS_TO_DOWNLOAD,
+    NetworkChunkPublisherUpdate, PLAINS_BIOME, PackResponse, RequestChunkRadius,
+    ResourcePackClientResponse, ResourcePackStack, ResourcePacksInfo, SUB_CHUNKS_PER_COLUMN,
+    SetLocalPlayerAsInitialised, StartGame,
+};
 pub use handshake::{
     Disconnect, GAME_VERSION, HandshakePacket, ID_CLIENT_TO_SERVER_HANDSHAKE, ID_DISCONNECT,
     ID_LOGIN, ID_NETWORK_SETTINGS, ID_PLAY_STATUS, ID_REQUEST_NETWORK_SETTINGS,
@@ -38,4 +50,8 @@ pub use header::{MAX_PACKET_ID, MAX_SUBCLIENT_ID, PacketHeader};
 pub use login::{
     DISCONNECT_REASON_NO_REASON, DISCONNECT_REASON_NOT_AUTHENTICATED, LoginAction, LoginRejection,
     LoginSequence, LoginSettings,
+};
+pub use spawn::{
+    DEFAULT_MAX_CHUNK_RADIUS, MAX_CHUNK_RADIUS, PLAYER_EYE_HEIGHT, SpawnAction, SpawnSequence,
+    SpawnSettings,
 };

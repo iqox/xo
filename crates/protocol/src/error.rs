@@ -63,4 +63,20 @@ pub enum ProtocolError {
     UnexpectedLoginPacket(u16),
     #[error(transparent)]
     Auth(#[from] crate::auth::AuthError),
+    #[error(transparent)]
+    Nbt(#[from] xo_nbt::NbtError),
+    #[error("unknown resource pack response: {0}")]
+    UnknownPackResponse(u32),
+    #[error("resource pack response lists {0} packs")]
+    TooManyPacks(usize),
+    #[error("packet {0} is decoded by the server only")]
+    UnencodablePacket(u16),
+    #[error("unexpected packet {0} during spawn")]
+    UnexpectedSpawnPacket(u16),
+    #[error("initialised runtime id {actual} does not match {expected}")]
+    RuntimeIdMismatch { expected: u64, actual: u64 },
+    #[error("client answered the resource packs with {0:?}")]
+    RejectedPackResponse(crate::game::PackResponse),
+    #[error("resource pack response {0:?} arrived out of order")]
+    UnexpectedPackResponse(crate::game::PackResponse),
 }

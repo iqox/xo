@@ -2620,6 +2620,7 @@ dependencies = [
  "snap",
  "thiserror",
  "xo-binary",
+ "xo-nbt",
 ]
 
 [[package]]

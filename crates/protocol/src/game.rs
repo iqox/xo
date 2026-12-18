@@ -1,0 +1,448 @@
+use std::collections::BTreeMap;
+
+use bytes::BytesMut;
+use xo_binary::{Reader, Writer};
+use xo_nbt::{NbtEncoding, NbtTag};
+
+use crate::error::ProtocolError;
+use crate::handshake::{ID_PLAY_STATUS, PlayStatus};
+use crate::header::PacketHeader;
+
+pub const ID_RESOURCE_PACKS_INFO: u16 = 6;
+pub const ID_RESOURCE_PACK_STACK: u16 = 7;
+pub const ID_RESOURCE_PACK_CLIENT_RESPONSE: u16 = 8;
+pub const ID_START_GAME: u16 = 11;
+pub const ID_LEVEL_CHUNK: u16 = 58;
+pub const ID_REQUEST_CHUNK_RADIUS: u16 = 69;
+pub const ID_CHUNK_RADIUS_UPDATED: u16 = 70;
+pub const ID_SET_LOCAL_PLAYER_AS_INITIALISED: u16 = 113;
+pub const ID_NETWORK_CHUNK_PUBLISHER_UPDATE: u16 = 121;
+pub const ID_CREATIVE_CONTENT: u16 = 145;
+pub const ID_ITEM_REGISTRY: u16 = 162;
+pub const ID_JIGSAW_STRUCTURE_DATA: u16 = 313;
+pub const ID_VOXEL_SHAPES: u16 = 337;
+
+pub const MAX_PACK_RESPONSE_NAME_BYTES: usize = 64;
+pub const MAX_PACKS_TO_DOWNLOAD: usize = 256;
+pub const MAX_PACK_ID_BYTES: usize = 256;
+pub const SUB_CHUNKS_PER_COLUMN: usize = 24;
+pub const PLAINS_BIOME: i32 = 1;
+
+const JIGSAW_SECTIONS: [&str; 4] = ["jigsaws", "processors", "structure_sets", "template_pools"];
+const VOID_COLUMN_PAYLOAD: [u8; SUB_CHUNKS_PER_COLUMN + 2] = void_column_payload();
+
+const fn void_column_payload() -> [u8; SUB_CHUNKS_PER_COLUMN + 2] {
+    let mut payload = [0xff; SUB_CHUNKS_PER_COLUMN + 2];
+    payload[0] = 0x01;
+    payload[1] = (PLAINS_BIOME as u8) << 1;
+    payload[SUB_CHUNKS_PER_COLUMN + 1] = 0x00;
+    payload
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GameMode {
+    Survival,
+    Creative,
+    Adventure,
+    Spectator,
+}
+
+impl GameMode {
+    #[must_use]
+    pub const fn to_wire(self) -> i32 {
+        match self {
+            Self::Survival => 0,
+            Self::Creative => 1,
+            Self::Adventure => 2,
+            Self::Spectator => 6,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PackResponse {
+    Refused,
+    SendPacks,
+    HaveAllPacks,
+    Completed,
+}
+
+impl PackResponse {
+    const fn from_wire(raw: u32) -> Result<Self, ProtocolError> {
+        match raw {
+            0 => Ok(Self::Refused),
+            1 => Ok(Self::SendPacks),
+            2 => Ok(Self::HaveAllPacks),
+            3 => Ok(Self::Completed),
+            _ => Err(ProtocolError::UnknownPackResponse(raw)),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ResourcePacksInfo;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ResourcePackStack {
+    pub base_game_version: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ResourcePackClientResponse {
+    pub response: PackResponse,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StartGame {
+    pub entity_unique_id: i64,
+    pub entity_runtime_id: u64,
+    pub player_game_mode: GameMode,
+    pub player_position: [f32; 3],
+    pub pitch: f32,
+    pub yaw: f32,
+    pub world_seed: i64,
+    pub dimension: i32,
+    pub generator: i32,
+    pub world_game_mode: GameMode,
+    pub hardcore: bool,
+    pub difficulty: i32,
+    pub world_spawn: [i32; 3],
+    pub achievements_disabled: bool,
+    pub day_cycle_lock_time: i32,
+    pub multiplayer_game: bool,
+    pub lan_broadcast: bool,
+    pub xbox_live_broadcast_mode: i32,
+    pub platform_broadcast_mode: i32,
+    pub commands_enabled: bool,
+    pub texture_packs_required: bool,
+    pub player_permissions: u8,
+    pub server_chunk_tick_radius: i32,
+    pub persona_disabled: bool,
+    pub custom_skins_disabled: bool,
+    pub emote_chat_muted: bool,
+    pub base_game_version: String,
+    pub new_nether: bool,
+    pub chat_restriction_level: u8,
+    pub disable_player_interactions: bool,
+    pub level_id: String,
+    pub world_name: String,
+    pub rewind_history_size: i32,
+    pub server_authoritative_block_breaking: bool,
+    pub time: i64,
+    pub multiplayer_correlation_id: String,
+    pub server_authoritative_inventory: bool,
+    pub game_version: String,
+    pub client_side_generation: bool,
+    pub block_network_ids_are_hashes: bool,
+    pub server_authoritative_sound: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RequestChunkRadius {
+    pub radius: i32,
+    pub max_radius: u8,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChunkRadiusUpdated {
+    pub radius: i32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NetworkChunkPublisherUpdate {
+    pub position: [i32; 3],
+    pub radius: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LevelChunk {
+    pub x: i32,
+    pub z: i32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SetLocalPlayerAsInitialised {
+    pub runtime_id: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum GamePacket {
+    ResourcePacksInfo(ResourcePacksInfo),
+    ResourcePackStack(ResourcePackStack),
+    ResourcePackClientResponse(ResourcePackClientResponse),
+    JigsawStructureData,
+    VoxelShapes,
+    StartGame(Box<StartGame>),
+    ItemRegistry,
+    RequestChunkRadius(RequestChunkRadius),
+    ChunkRadiusUpdated(ChunkRadiusUpdated),
+    NetworkChunkPublisherUpdate(NetworkChunkPublisherUpdate),
+    LevelChunk(LevelChunk),
+    PlayStatus(PlayStatus),
+    CreativeContent,
+    SetLocalPlayerAsInitialised(SetLocalPlayerAsInitialised),
+    Unhandled(u16),
+}
+
+impl GamePacket {
+    #[must_use]
+    pub const fn packet_id(&self) -> u16 {
+        match self {
+            Self::ResourcePacksInfo(_) => ID_RESOURCE_PACKS_INFO,
+            Self::ResourcePackStack(_) => ID_RESOURCE_PACK_STACK,
+            Self::ResourcePackClientResponse(_) => ID_RESOURCE_PACK_CLIENT_RESPONSE,
+            Self::JigsawStructureData => ID_JIGSAW_STRUCTURE_DATA,
+            Self::VoxelShapes => ID_VOXEL_SHAPES,
+            Self::StartGame(_) => ID_START_GAME,
+            Self::ItemRegistry => ID_ITEM_REGISTRY,
+            Self::RequestChunkRadius(_) => ID_REQUEST_CHUNK_RADIUS,
+            Self::ChunkRadiusUpdated(_) => ID_CHUNK_RADIUS_UPDATED,
+            Self::NetworkChunkPublisherUpdate(_) => ID_NETWORK_CHUNK_PUBLISHER_UPDATE,
+            Self::LevelChunk(_) => ID_LEVEL_CHUNK,
+            Self::PlayStatus(_) => ID_PLAY_STATUS,
+            Self::CreativeContent => ID_CREATIVE_CONTENT,
+            Self::SetLocalPlayerAsInitialised(_) => ID_SET_LOCAL_PLAYER_AS_INITIALISED,
+            Self::Unhandled(id) => *id,
+        }
+    }
+
+    pub fn encode(&self, out: &mut BytesMut) -> Result<(), ProtocolError> {
+        let mut buf = BytesMut::new();
+        let mut writer = Writer::new(&mut buf);
+        PacketHeader::new(self.packet_id()).encode(&mut writer)?;
+        match self {
+            Self::ResourcePacksInfo(_) => write_resource_packs_info(&mut writer)?,
+            Self::ResourcePackStack(stack) => write_resource_pack_stack(&mut writer, stack)?,
+            Self::JigsawStructureData => write_jigsaw_structure_data(&mut writer)?,
+            Self::VoxelShapes => {
+                writer.write_var_u32(0);
+                writer.write_var_u32(0);
+                writer.write_u16_le(0);
+            }
+            Self::StartGame(start) => write_start_game(&mut writer, start)?,
+            Self::ItemRegistry => writer.write_var_u32(0),
+            Self::ChunkRadiusUpdated(update) => writer.write_var_i32(update.radius),
+            Self::NetworkChunkPublisherUpdate(update) => {
+                write_block_pos(&mut writer, update.position);
+                writer.write_var_u32(update.radius);
+                writer.write_u32_le(0);
+            }
+            Self::LevelChunk(chunk) => write_void_level_chunk(&mut writer, *chunk)?,
+            Self::PlayStatus(status) => writer.write_u32_be(status.status.to_wire() as u32),
+            Self::CreativeContent => {
+                writer.write_var_u32(0);
+                writer.write_var_u32(0);
+            }
+            Self::ResourcePackClientResponse(_)
+            | Self::RequestChunkRadius(_)
+            | Self::SetLocalPlayerAsInitialised(_)
+            | Self::Unhandled(_) => {
+                return Err(ProtocolError::UnencodablePacket(self.packet_id()));
+            }
+        }
+        out.extend_from_slice(&buf);
+        Ok(())
+    }
+
+    pub fn decode(payload: &[u8]) -> Result<Self, ProtocolError> {
+        let mut reader = Reader::new(payload);
+        let header = PacketHeader::decode(&mut reader)?;
+        let packet = match header.packet_id {
+            ID_RESOURCE_PACK_CLIENT_RESPONSE => {
+                Self::ResourcePackClientResponse(read_pack_response(&mut reader)?)
+            }
+            ID_REQUEST_CHUNK_RADIUS => Self::RequestChunkRadius(RequestChunkRadius {
+                radius: reader.read_var_i32()?,
+                max_radius: reader.read_u8()?,
+            }),
+            ID_SET_LOCAL_PLAYER_AS_INITIALISED => {
+                Self::SetLocalPlayerAsInitialised(SetLocalPlayerAsInitialised {
+                    runtime_id: reader.read_var_u64()?,
+                })
+            }
+            other => return Ok(Self::Unhandled(other)),
+        };
+        let remaining = reader.remaining();
+        if remaining > 0 {
+            return Err(ProtocolError::TrailingBytes { remaining });
+        }
+        Ok(packet)
+    }
+}
+
+fn write_resource_packs_info(writer: &mut Writer<'_>) -> Result<(), ProtocolError> {
+    writer.write_bool(false);
+    writer.write_bool(false);
+    writer.write_bool(false);
+    writer.write_bool(false);
+    writer.write_uuid([0; 16]);
+    writer.write_str("")?;
+    writer.write_var_u32(0);
+    Ok(())
+}
+
+fn write_resource_pack_stack(
+    writer: &mut Writer<'_>,
+    stack: &ResourcePackStack,
+) -> Result<(), ProtocolError> {
+    writer.write_bool(false);
+    writer.write_var_u32(0);
+    writer.write_str(&stack.base_game_version)?;
+    writer.write_u32_le(0);
+    writer.write_bool(false);
+    writer.write_u8(0);
+    Ok(())
+}
+
+fn write_jigsaw_structure_data(writer: &mut Writer<'_>) -> Result<(), ProtocolError> {
+    let sections = JIGSAW_SECTIONS
+        .iter()
+        .map(|name| ((*name).to_owned(), NbtTag::List(Vec::new())))
+        .collect::<BTreeMap<_, _>>();
+    xo_nbt::encode(
+        writer,
+        NbtEncoding::NetworkLittleEndian,
+        "",
+        &NbtTag::Compound(sections),
+    )?;
+    Ok(())
+}
+
+fn write_start_game(writer: &mut Writer<'_>, start: &StartGame) -> Result<(), ProtocolError> {
+    writer.write_var_i64(start.entity_unique_id);
+    writer.write_var_u64(start.entity_runtime_id);
+    writer.write_var_i32(start.player_game_mode.to_wire());
+    for axis in start.player_position {
+        writer.write_f32_le(axis);
+    }
+    writer.write_f32_le(start.pitch);
+    writer.write_f32_le(start.yaw);
+    writer.write_i64_le(start.world_seed);
+    writer.write_i16_le(0);
+    writer.write_str("")?;
+    writer.write_var_i32(start.dimension);
+    writer.write_var_i32(start.generator);
+    writer.write_var_i32(start.world_game_mode.to_wire());
+    writer.write_bool(start.hardcore);
+    writer.write_var_i32(start.difficulty);
+    write_block_pos(writer, start.world_spawn);
+    writer.write_bool(start.achievements_disabled);
+    write_editor_world_settings(writer);
+    writer.write_var_i32(start.day_cycle_lock_time);
+    write_education_settings(writer)?;
+    writer.write_f32_le(0.0);
+    writer.write_f32_le(0.0);
+    writer.write_bool(false);
+    writer.write_bool(start.multiplayer_game);
+    writer.write_bool(start.lan_broadcast);
+    writer.write_var_i32(start.xbox_live_broadcast_mode);
+    writer.write_var_i32(start.platform_broadcast_mode);
+    writer.write_bool(start.commands_enabled);
+    writer.write_bool(start.texture_packs_required);
+    writer.write_var_u32(0);
+    writer.write_u32_le(0);
+    writer.write_bool(false);
+    writer.write_bool(false);
+    writer.write_bool(false);
+    writer.write_u8(start.player_permissions);
+    writer.write_i32_le(start.server_chunk_tick_radius);
+    write_world_template_flags(writer);
+    writer.write_bool(start.persona_disabled);
+    writer.write_bool(start.custom_skins_disabled);
+    writer.write_bool(start.emote_chat_muted);
+    writer.write_str(&start.base_game_version)?;
+    writer.write_i32_le(0);
+    writer.write_i32_le(0);
+    writer.write_bool(start.new_nether);
+    writer.write_str("")?;
+    writer.write_str("")?;
+    writer.write_bool(false);
+    writer.write_u8(start.chat_restriction_level);
+    writer.write_bool(start.disable_player_interactions);
+    writer.write_var_i32(0);
+    writer.write_bool(false);
+    writer.write_str(&start.level_id)?;
+    writer.write_str(&start.world_name)?;
+    writer.write_str("")?;
+    writer.write_bool(false);
+    writer.write_var_i32(start.rewind_history_size);
+    writer.write_bool(start.server_authoritative_block_breaking);
+    writer.write_i64_le(start.time);
+    writer.write_var_i32(0);
+    writer.write_var_u32(0);
+    writer.write_str(&start.multiplayer_correlation_id)?;
+    writer.write_bool(start.server_authoritative_inventory);
+    writer.write_str(&start.game_version)?;
+    xo_nbt::encode(
+        writer,
+        NbtEncoding::NetworkLittleEndian,
+        "",
+        &NbtTag::Compound(BTreeMap::new()),
+    )?;
+    writer.write_u64_le(0);
+    writer.write_uuid([0; 16]);
+    writer.write_bool(start.client_side_generation);
+    writer.write_bool(start.block_network_ids_are_hashes);
+    writer.write_bool(start.server_authoritative_sound);
+    writer.write_bool(false);
+    for _ in 0..4 {
+        writer.write_str("")?;
+    }
+    Ok(())
+}
+
+fn write_editor_world_settings(writer: &mut Writer<'_>) {
+    writer.write_var_i32(0);
+    writer.write_bool(false);
+    writer.write_bool(false);
+    writer.write_i8(0);
+}
+
+fn write_education_settings(writer: &mut Writer<'_>) -> Result<(), ProtocolError> {
+    writer.write_var_u32(0);
+    writer.write_bool(false);
+    writer.write_str("")?;
+    Ok(())
+}
+
+fn write_world_template_flags(writer: &mut Writer<'_>) {
+    for _ in 0..7 {
+        writer.write_bool(false);
+    }
+}
+
+fn write_block_pos(writer: &mut Writer<'_>, position: [i32; 3]) {
+    for axis in position {
+        writer.write_var_i32(axis);
+    }
+}
+
+fn write_void_level_chunk(writer: &mut Writer<'_>, chunk: LevelChunk) -> Result<(), ProtocolError> {
+    writer.write_var_i32(chunk.x);
+    writer.write_var_i32(chunk.z);
+    writer.write_var_i32(0);
+    writer.write_var_u32(0);
+    writer.write_bool(false);
+    writer.write_bool(false);
+    writer.write_var_u32(0);
+    writer.write_byte_array(&VOID_COLUMN_PAYLOAD)?;
+    writer.write_bool(false);
+    Ok(())
+}
+
+fn read_pack_response(
+    reader: &mut Reader<'_>,
+) -> Result<ResourcePackClientResponse, ProtocolError> {
+    let response = PackResponse::from_wire(reader.read_var_u32()?)?;
+    reader.read_str(MAX_PACK_RESPONSE_NAME_BYTES)?;
+    if response == PackResponse::SendPacks {
+        let count = reader.read_var_u32()? as usize;
+        if count > MAX_PACKS_TO_DOWNLOAD {
+            return Err(ProtocolError::TooManyPacks(count));
+        }
+        for _ in 0..count {
+            reader.read_str(MAX_PACK_ID_BYTES)?;
+        }
+    }
+    Ok(ResourcePackClientResponse { response })
+}

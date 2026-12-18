@@ -34,3 +34,11 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
   - With `encryption` disabled, as on NetherNet where DTLS already protects the transport, it answers a valid `Login` with `PlayStatus` directly and skips the encryption handshake.
   - `with_transport_key` binds the login to the key the transport already verified, so a `Login` signed by any other key is rejected.
   - Rejects incompatible protocol versions, unauthenticated players when Xbox Live is required, and any packet received out of order.
+- **Game packets (`GamePacket`)**:
+  - Encodes the server side of the spawn sequence (`ResourcePacksInfo`, `ResourcePackStack`, `JigsawStructureData`, `VoxelShapes`, `StartGame`, `ItemRegistry`, `ChunkRadiusUpdated`, `NetworkChunkPublisherUpdate`, `LevelChunk`, `PlayStatus`, and `CreativeContent`) byte for byte as gophertunnel does for protocol `2259`.
+  - `LevelChunk` describes an empty column: no sub-chunks, a uniform plains biome, and no border blocks.
+  - Decodes the client packets the spawn depends on (`ResourcePackClientResponse`, `RequestChunkRadius`, `SetLocalPlayerAsInitialised`) with bounded strings and lists; any other packet is reported as `Unhandled` without reading its body.
+- **Spawn sequence (`SpawnSequence`)**:
+  - A pure state machine that takes an authenticated player from resource pack negotiation to `SetLocalPlayerAsInitialised`.
+  - Offers no resource packs, so a client that refuses them or asks to download any is rejected, as are pack responses out of order.
+  - Clamps the requested chunk radius to both the server and client maximums, sends the columns inside that circle nearest first, and rejects packets out of order or a runtime ID other than the one announced in `StartGame`.

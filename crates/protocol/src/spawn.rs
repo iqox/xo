@@ -1,0 +1,228 @@
+use crate::error::ProtocolError;
+use crate::game::{
+    ChunkRadiusUpdated, GameMode, GamePacket, LevelChunk, NetworkChunkPublisherUpdate,
+    PackResponse, RequestChunkRadius, ResourcePackStack, ResourcePacksInfo, StartGame,
+};
+use crate::handshake::{GAME_VERSION, PlayStatus, PlayStatusKind};
+
+pub const DEFAULT_MAX_CHUNK_RADIUS: i32 = 8;
+pub const MAX_CHUNK_RADIUS: i32 = 32;
+pub const PLAYER_EYE_HEIGHT: f32 = 1.62;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpawnSettings {
+    pub runtime_id: u64,
+    pub game_mode: GameMode,
+    pub position: [f32; 3],
+    pub world_name: String,
+    pub max_chunk_radius: i32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SpawnAction {
+    Send(GamePacket),
+    Spawned,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SpawnState {
+    Idle,
+    AwaitPacks,
+    AwaitStack,
+    AwaitRadius,
+    AwaitInitialised,
+    Spawned,
+}
+
+#[derive(Debug)]
+pub struct SpawnSequence {
+    settings: SpawnSettings,
+    state: SpawnState,
+}
+
+impl SpawnSequence {
+    #[must_use]
+    pub fn new(settings: SpawnSettings) -> Self {
+        Self {
+            settings,
+            state: SpawnState::Idle,
+        }
+    }
+
+    #[must_use]
+    pub fn is_spawned(&self) -> bool {
+        self.state == SpawnState::Spawned
+    }
+
+    pub fn start(&mut self, out: &mut Vec<SpawnAction>) {
+        if self.state != SpawnState::Idle {
+            return;
+        }
+        out.push(SpawnAction::Send(GamePacket::ResourcePacksInfo(
+            ResourcePacksInfo,
+        )));
+        self.state = SpawnState::AwaitPacks;
+    }
+
+    pub fn handle(
+        &mut self,
+        packet: GamePacket,
+        out: &mut Vec<SpawnAction>,
+    ) -> Result<(), ProtocolError> {
+        match (self.state, packet) {
+            (_, GamePacket::Unhandled(_)) => Ok(()),
+            (
+                SpawnState::AwaitPacks | SpawnState::AwaitStack,
+                GamePacket::ResourcePackClientResponse(response),
+            ) => self.on_pack_response(response.response, out),
+            (SpawnState::AwaitRadius, GamePacket::RequestChunkRadius(request)) => {
+                self.send_world(request, out);
+                Ok(())
+            }
+            (SpawnState::AwaitInitialised, GamePacket::RequestChunkRadius(_)) => Ok(()),
+            (
+                SpawnState::AwaitInitialised,
+                GamePacket::SetLocalPlayerAsInitialised(initialised),
+            ) => {
+                if initialised.runtime_id != self.settings.runtime_id {
+                    return Err(ProtocolError::RuntimeIdMismatch {
+                        expected: self.settings.runtime_id,
+                        actual: initialised.runtime_id,
+                    });
+                }
+                out.push(SpawnAction::Spawned);
+                self.state = SpawnState::Spawned;
+                Ok(())
+            }
+            (SpawnState::Spawned, _) => Ok(()),
+            (_, other) => Err(ProtocolError::UnexpectedSpawnPacket(other.packet_id())),
+        }
+    }
+
+    fn on_pack_response(
+        &mut self,
+        response: PackResponse,
+        out: &mut Vec<SpawnAction>,
+    ) -> Result<(), ProtocolError> {
+        match (self.state, response) {
+            (_, PackResponse::Refused | PackResponse::SendPacks) => {
+                Err(ProtocolError::RejectedPackResponse(response))
+            }
+            (SpawnState::AwaitPacks, PackResponse::HaveAllPacks) => {
+                out.push(SpawnAction::Send(GamePacket::ResourcePackStack(
+                    ResourcePackStack {
+                        base_game_version: GAME_VERSION.to_owned(),
+                    },
+                )));
+                self.state = SpawnState::AwaitStack;
+                Ok(())
+            }
+            (SpawnState::AwaitStack, PackResponse::Completed) => {
+                out.extend(
+                    [
+                        GamePacket::JigsawStructureData,
+                        GamePacket::VoxelShapes,
+                        GamePacket::StartGame(Box::new(self.start_game())),
+                        GamePacket::ItemRegistry,
+                    ]
+                    .map(SpawnAction::Send),
+                );
+                self.state = SpawnState::AwaitRadius;
+                Ok(())
+            }
+            _ => Err(ProtocolError::UnexpectedPackResponse(response)),
+        }
+    }
+
+    fn send_world(&mut self, request: RequestChunkRadius, out: &mut Vec<SpawnAction>) {
+        let limit = self
+            .settings
+            .max_chunk_radius
+            .min(i32::from(request.max_radius))
+            .clamp(1, MAX_CHUNK_RADIUS);
+        let radius = request.radius.clamp(1, limit);
+        let [x, y, z] = self.block_position();
+        let center_x = x >> 4;
+        let center_z = z >> 4;
+        out.push(SpawnAction::Send(GamePacket::ChunkRadiusUpdated(
+            ChunkRadiusUpdated { radius },
+        )));
+        out.push(SpawnAction::Send(GamePacket::NetworkChunkPublisherUpdate(
+            NetworkChunkPublisherUpdate {
+                position: [x, y, z],
+                radius: radius.unsigned_abs() << 4,
+            },
+        )));
+        let mut offsets: Vec<(i32, i32)> = (-radius..=radius)
+            .flat_map(|dx| (-radius..=radius).map(move |dz| (dx, dz)))
+            .filter(|(dx, dz)| dx * dx + dz * dz <= radius * radius)
+            .collect();
+        offsets.sort_by_key(|(dx, dz)| (dx * dx + dz * dz, *dx, *dz));
+        out.extend(offsets.into_iter().map(|(dx, dz)| {
+            SpawnAction::Send(GamePacket::LevelChunk(LevelChunk {
+                x: center_x + dx,
+                z: center_z + dz,
+            }))
+        }));
+        out.push(SpawnAction::Send(GamePacket::PlayStatus(PlayStatus {
+            status: PlayStatusKind::PlayerSpawn,
+        })));
+        out.push(SpawnAction::Send(GamePacket::CreativeContent));
+        self.state = SpawnState::AwaitInitialised;
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn block_position(&self) -> [i32; 3] {
+        self.settings
+            .position
+            .map(|axis| axis.floor().clamp(i32::MIN as f32, i32::MAX as f32) as i32)
+    }
+
+    fn start_game(&self) -> StartGame {
+        let [x, y, z] = self.settings.position;
+        let runtime_id = self.settings.runtime_id;
+        StartGame {
+            entity_unique_id: i64::try_from(runtime_id).unwrap_or(i64::MAX),
+            entity_runtime_id: runtime_id,
+            player_game_mode: self.settings.game_mode,
+            player_position: [x, y + PLAYER_EYE_HEIGHT, z],
+            pitch: 0.0,
+            yaw: 0.0,
+            world_seed: 0,
+            dimension: 0,
+            generator: 2,
+            world_game_mode: self.settings.game_mode,
+            hardcore: false,
+            difficulty: 1,
+            world_spawn: self.block_position(),
+            achievements_disabled: true,
+            day_cycle_lock_time: 0,
+            multiplayer_game: true,
+            lan_broadcast: true,
+            xbox_live_broadcast_mode: 6,
+            platform_broadcast_mode: 6,
+            commands_enabled: true,
+            texture_packs_required: false,
+            player_permissions: 1,
+            server_chunk_tick_radius: 4,
+            persona_disabled: false,
+            custom_skins_disabled: false,
+            emote_chat_muted: false,
+            base_game_version: GAME_VERSION.to_owned(),
+            new_nether: true,
+            chat_restriction_level: 0,
+            disable_player_interactions: false,
+            level_id: String::new(),
+            world_name: self.settings.world_name.clone(),
+            rewind_history_size: 0,
+            server_authoritative_block_breaking: true,
+            time: 6_000,
+            multiplayer_correlation_id: String::new(),
+            server_authoritative_inventory: true,
+            game_version: GAME_VERSION.to_owned(),
+            client_side_generation: false,
+            block_network_ids_are_hashes: false,
+            server_authoritative_sound: false,
+        }
+    }
+}
