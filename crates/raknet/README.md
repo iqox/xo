@@ -18,7 +18,7 @@ Once the offline handshake completes, traffic moves inside numbered datagrams:
 
 - **24-bit wrap-around sequence numbers (`Seq24`):** RakNet counters live in 3 little-endian bytes (`0..=16,777,215`). `Seq24` compares sequence order modulo `2^24` so long-lived sessions never break when counters wrap back to zero.
 - **Range-compressed receipts (`AckPacket`, `decode_ack`, `encode_ack`):** `ACK` (`0xc0`) and `NACK` (`0xa0`) group consecutive sequence numbers into compact ranges while fitting within the negotiated MTU and rejecting inverted ranges or expansions above `8,192` sequences (`MAX_ACK_SEQUENCES`).
-- **Datagrams, frames, and splitting (`Datagram`, `Frame`, `Reliability`, `split_payload`):** bundles one or more frames inside a single UDP datagram, validates exact bit lengths (positive multiples of `8`), enforces `order_channel < 32` and `<= 4,096` split fragments (`MAX_SPLIT_PARTS`), and slices payloads zero-copy with `bytes::Bytes`.
+- **Datagrams, frames, and splitting (`Datagram`, `Frame`, `Reliability`, `split_payload`):** bundles one or more frames inside a single UDP datagram, validates exact bit lengths (positive multiples of `8`), enforces `order_channel < 32` and `<= 4,096` received split fragments (`MAX_SPLIT_PARTS`), never sends a message in more than `2,048` fragments (`MAX_SENT_SPLIT_PARTS`), the most a Bedrock client reassembles, and slices payloads zero-copy with `bytes::Bytes`.
 - **Connected session packets (`ConnectedPacket`):** decodes and encodes `ConnectedPing`, `ConnectedPong`, `ConnectionRequest`, `ConnectionRequestAccepted`, `NewIncomingConnection` (handling both 10- and 20-address variants), and `DisconnectNotification`.
 
 ## Reliable Session Engine (`Session` and `Reassembler`)
@@ -29,6 +29,7 @@ On top of the frame codecs, `Session` implements a deterministic RakNet state ma
 - **Independent ordered and sequenced channels:** maintains all 32 `OrderChannel` queues (`Seq24` modular ordering up to `512` queued items per channel, plus sequenced stale-packet dropping).
 - **Split reassembly (`Reassembler`):** reassembles fragmented frames across up to `16` concurrent splits (`4,096` parts max, `4 MiB` total in-flight limit) and expires incomplete splits after `10` seconds (`SPLIT_TIMEOUT_MS`).
 - **Loss recovery and congestion control:** bundles multiple small frames into single MTU-sized datagrams, emits delayed `NACK`s (`15 ms` threshold), adapts retransmission timeouts (`RTO`) with an O(1) EWMA RTT estimator, and throttles both new transmissions and resends via an AIMD sliding congestion window (`16..=512`).
+- **Split pacing:** keeps at most `256` sent split messages unacknowledged (`MAX_SPLITS_IN_FLIGHT`), the most a Bedrock client reassembles at once, and holds further splits until earlier ones are acknowledged.
 
 ## Asynchronous UDP Listener (`RakNetListener` and `Connection`)
 
@@ -36,7 +37,8 @@ On top of the frame codecs, `Session` implements a deterministic RakNet state ma
 
 - **Stateless anti-spoofing cookies (`CookieJar`):** derives 32-bit handshake tokens from rotating per-process random salts (`120 s` interval) and the sender address, preventing session allocation on forged source IPs.
 - **Lock-free status updates:** `ServerAdvertisement` strings propagate via a `watch` channel so ping responses reflect live player counts or MOTD edits without locking the socket loop.
-- **Transient socket resilience and IP rate blocking:** filters non-fatal OS socket resets (such as Windows `WSAECONNRESET` after ICMP errors) and applies bounded temporary IP blocks when peers repeatedly send malformed packets.
+- **Datagram rate limiting (`RateLimiter`):** admits at most `120` datagrams per IP and `100,000` in total per `10 ms` window (configurable through `ListenerConfig`), tracks at most `4,096` addresses per window, and blocks an IP that exceeds its budget.
+- **Transient socket resilience and IP rate blocking:** filters non-fatal OS socket resets (such as Windows `WSAECONNRESET` after ICMP errors) and applies bounded temporary IP blocks when peers repeatedly send malformed packets or exceed their datagram budget.
 - **Clean backpressure and shutdown:** configures OS UDP send/receive socket buffers (`4 MiB` default), exchanges payloads through bounded `mpsc` channels per `Connection`, and closing the listener sends `DisconnectNotification` to active peers before stopping the driver task.
 
 ## Example

@@ -5,10 +5,10 @@ use bytes::{Bytes, BytesMut};
 use xo_binary::Writer;
 use xo_raknet::{
     AckKind, AckPacket, ConnectedPacket, Datagram, Frame, MAX_ACK_SEQUENCES,
-    MAX_FRAMES_PER_DATAGRAM, MAX_MTU, MAX_ORDER_CHANNELS, MAX_SPLIT_PARTS, MIN_MTU, RakNetError,
-    Reliability, SEQ24_MASK, Seq24, SplitHeader, decode_ack, decode_connected, decode_datagram,
-    default_system_addresses, encode_ack, encode_connected, encode_datagram, split_payload,
-    write_address,
+    MAX_FRAMES_PER_DATAGRAM, MAX_MTU, MAX_ORDER_CHANNELS, MAX_SENT_SPLIT_PARTS, MAX_SPLIT_PARTS,
+    MIN_MTU, RakNetError, Reliability, SEQ24_MASK, Seq24, SplitHeader, decode_ack,
+    decode_connected, decode_datagram, default_system_addresses, encode_ack, encode_connected,
+    encode_datagram, split_payload, write_address,
 };
 
 #[test]
@@ -279,7 +279,7 @@ fn split_payload_respects_mtu_and_rejects_excessive_parts() {
 
     let large_payload = Bytes::from(vec![0x22; 1_500_000]);
     let large_parts = split_payload(large_payload.clone(), 1200).unwrap();
-    assert!(large_parts.len() > 512 && large_parts.len() <= MAX_SPLIT_PARTS as usize);
+    assert!(large_parts.len() > 512 && large_parts.len() <= MAX_SENT_SPLIT_PARTS as usize);
 
     let giant = Bytes::from(vec![0x11; 1_500_000]);
     assert!(matches!(

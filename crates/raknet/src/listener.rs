@@ -18,6 +18,7 @@ use crate::offline::{
     MAX_MTU, OfflinePacket, RAKNET_PROTOCOL_VERSION, ServerAdvertisement, clamp_mtu,
     decode_offline, encode_offline,
 };
+use crate::rate::{Admission, DEFAULT_GLOBAL_PACKET_LIMIT, DEFAULT_PACKET_LIMIT, RateLimiter};
 use crate::session::{Session, SessionEvent, SessionState};
 
 pub const DEFAULT_MAX_CONNECTIONS: usize = 256;
@@ -49,6 +50,8 @@ pub struct ListenerConfig {
     pub session_queue: usize,
     pub tick_interval_ms: u64,
     pub socket_buffer_bytes: usize,
+    pub packet_limit: u32,
+    pub global_packet_limit: u32,
 }
 
 impl ListenerConfig {
@@ -67,6 +70,8 @@ impl ListenerConfig {
             session_queue: DEFAULT_SESSION_QUEUE,
             tick_interval_ms: DEFAULT_TICK_MS,
             socket_buffer_bytes: DEFAULT_SOCKET_BUFFER_BYTES,
+            packet_limit: DEFAULT_PACKET_LIMIT,
+            global_packet_limit: DEFAULT_GLOBAL_PACKET_LIMIT,
         }
     }
 }
@@ -259,10 +264,20 @@ impl BlockList {
         entry.blocked_until_ms > now_ms
     }
 
-    fn record_strike(&mut self, ip: IpAddr, now_ms: u64, duration_ms: u64) -> bool {
+    fn block(&mut self, ip: IpAddr, now_ms: u64, duration_ms: u64) -> bool {
         if duration_ms == 0 {
             return false;
         }
+        self.make_room(ip, now_ms);
+        let entry = self.entries.entry(ip).or_insert(BlockEntry {
+            strikes: 0,
+            blocked_until_ms: 0,
+        });
+        entry.blocked_until_ms = now_ms.saturating_add(duration_ms);
+        true
+    }
+
+    fn make_room(&mut self, ip: IpAddr, now_ms: u64) {
         if !self.entries.contains_key(&ip) && self.entries.len() >= MAX_BLOCKED_IPS {
             self.entries
                 .retain(|_, entry| entry.blocked_until_ms == 0 || entry.blocked_until_ms > now_ms);
@@ -272,6 +287,13 @@ impl BlockList {
                 self.entries.remove(&evict);
             }
         }
+    }
+
+    fn record_strike(&mut self, ip: IpAddr, now_ms: u64, duration_ms: u64) -> bool {
+        if duration_ms == 0 {
+            return false;
+        }
+        self.make_room(ip, now_ms);
         let entry = self.entries.entry(ip).or_insert(BlockEntry {
             strikes: 0,
             blocked_until_ms: 0,
@@ -302,6 +324,7 @@ struct Driver {
     sessions: HashMap<SocketAddr, SessionEntry>,
     cookies: CookieJar,
     block_list: BlockList,
+    rate_limiter: RateLimiter,
     start: Instant,
     send_buf: BytesMut,
     tick_peers: Vec<SocketAddr>,
@@ -319,6 +342,7 @@ impl Driver {
         ad_rx: watch::Receiver<String>,
     ) -> Self {
         let start = Instant::now();
+        let rate_limiter = RateLimiter::new(config.packet_limit, config.global_packet_limit);
         Self {
             socket,
             config,
@@ -329,6 +353,7 @@ impl Driver {
             sessions: HashMap::new(),
             cookies: CookieJar::new(0),
             block_list: BlockList::new(),
+            rate_limiter,
             start,
             send_buf: BytesMut::with_capacity(MAX_UDP_PACKET_BYTES),
             tick_peers: Vec::new(),
@@ -392,6 +417,15 @@ impl Driver {
         };
         if self.block_list.is_blocked(peer.ip(), now_ms) {
             return;
+        }
+        match self.rate_limiter.admit(peer.ip(), now_ms) {
+            Admission::Accept => {}
+            Admission::Drop => return,
+            Admission::Exceeded => {
+                self.block_list
+                    .block(peer.ip(), now_ms, self.config.block_duration_ms);
+                return;
+            }
         }
 
         if packet_id == ID_UNCONNECTED_PING || packet_id == ID_UNCONNECTED_PING_OPEN {

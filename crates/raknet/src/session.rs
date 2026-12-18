@@ -23,6 +23,7 @@ pub const MAX_RELIABLE_WINDOW: usize = 2_048;
 pub const MAX_ORDER_WINDOW: usize = 512;
 pub const MAX_RESEND_QUEUE: usize = 2_048;
 pub const MAX_OUTBOUND_FRAMES: usize = 4_096;
+pub const MAX_SPLITS_IN_FLIGHT: usize = 256;
 pub const MIN_CWND: usize = 16;
 pub const INITIAL_CWND: usize = 32;
 pub const MAX_CWND: usize = 512;
@@ -293,6 +294,7 @@ struct SentDatagram {
     sent_at_ms: u64,
     next_resend_ms: u64,
     retries: u8,
+    split_ids: Vec<u16>,
 }
 
 pub struct Session {
@@ -315,6 +317,7 @@ pub struct Session {
     pending_resends: VecDeque<SentDatagram>,
     resend_queue: BTreeMap<u32, SentDatagram>,
     outbound_frames: VecDeque<Frame>,
+    splits_in_flight: BTreeMap<u16, u32>,
 }
 
 impl Session {
@@ -340,6 +343,7 @@ impl Session {
             pending_resends: VecDeque::new(),
             resend_queue: BTreeMap::new(),
             outbound_frames: VecDeque::new(),
+            splits_in_flight: BTreeMap::new(),
         }
     }
 
@@ -377,6 +381,12 @@ impl Session {
     #[inline]
     pub fn inflight_datagrams(&self) -> usize {
         self.resend_queue.len()
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn splits_in_flight(&self) -> usize {
+        self.splits_in_flight.len()
     }
 
     pub fn send(
@@ -584,6 +594,7 @@ impl Session {
                             self.rtt.sample(now_ms.saturating_sub(record.sent_at_ms));
                         }
                         self.cwnd.on_ack();
+                        self.release_split_parts(&record.split_ids);
                     }
                 }
             }
@@ -754,6 +765,7 @@ impl Session {
             && self.resend_queue.len() < max_inflight
         {
             let mut frames = Vec::new();
+            let mut split_ids = Vec::new();
             let mut current_len = DATAGRAM_HEADER_LEN;
             let mut has_reliable = false;
 
@@ -765,13 +777,28 @@ impl Session {
                 {
                     break;
                 }
+                if let Some(split) = next.split
+                    && split.index == 0
+                    && self.splits_in_flight.len() >= MAX_SPLITS_IN_FLIGHT
+                {
+                    break;
+                }
                 if let Some(frame) = self.outbound_frames.pop_front() {
                     if frame.reliability.is_reliable() {
                         has_reliable = true;
                     }
+                    if let Some(split) = frame.split {
+                        if split.index == 0 {
+                            *self.splits_in_flight.entry(split.id).or_insert(0) += split.count;
+                        }
+                        split_ids.push(split.id);
+                    }
                     current_len += frame_len;
                     frames.push(frame);
                 }
+            }
+            if frames.is_empty() {
+                break;
             }
 
             let seq = self.send_datagram_seq;
@@ -793,10 +820,22 @@ impl Session {
                         sent_at_ms: now_ms,
                         next_resend_ms: now_ms.saturating_add(rto),
                         retries: 0,
+                        split_ids,
                     },
                 );
             }
             outgoing.push(wire);
+        }
+    }
+
+    fn release_split_parts(&mut self, split_ids: &[u16]) {
+        for id in split_ids {
+            if let Some(pending) = self.splits_in_flight.get_mut(id) {
+                *pending = pending.saturating_sub(1);
+                if *pending == 0 {
+                    self.splits_in_flight.remove(id);
+                }
+            }
         }
     }
 }

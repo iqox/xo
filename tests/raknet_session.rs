@@ -4,11 +4,11 @@ use bytes::{Bytes, BytesMut};
 use xo_binary::Writer;
 use xo_raknet::{
     AckKind, ConnectedPacket, Datagram, Frame, IDLE_TIMEOUT_MS, INITIAL_CWND,
-    MAX_CONCURRENT_SPLITS, MAX_OUTBOUND_FRAMES, MAX_REASSEMBLED_BYTES, MAX_RTO_MS, MIN_CWND,
-    MIN_RTO_MS, NACK_DELAY_MS, RakNetError, Reassembler, Reliability, SPLIT_TIMEOUT_MS, Seq24,
-    Session, SessionEvent, SessionState, SplitHeader, decode_ack, decode_connected,
-    decode_datagram, default_system_addresses, encode_ack, encode_connected, encode_datagram,
-    split_payload,
+    MAX_CONCURRENT_SPLITS, MAX_OUTBOUND_FRAMES, MAX_REASSEMBLED_BYTES, MAX_RTO_MS,
+    MAX_SENT_SPLIT_PARTS, MAX_SPLITS_IN_FLIGHT, MIN_CWND, MIN_MTU, MIN_RTO_MS, NACK_DELAY_MS,
+    RakNetError, Reassembler, Reliability, SPLIT_TIMEOUT_MS, Seq24, Session, SessionEvent,
+    SessionState, SplitHeader, decode_ack, decode_connected, decode_datagram,
+    default_system_addresses, encode_ack, encode_connected, encode_datagram, split_payload,
 };
 
 fn test_peer() -> SocketAddr {
@@ -639,4 +639,99 @@ fn resends_respect_reduced_cwnd_under_mass_loss() {
 
     let (remaining_resends, _) = session.tick(40);
     assert_eq!(remaining_resends.len(), INITIAL_CWND - MIN_CWND);
+}
+
+fn ack_bytes(sequences: &[Seq24]) -> Bytes {
+    let mut buf = BytesMut::new();
+    let written = encode_ack(AckKind::Ack, sequences, 1400, &mut Writer::new(&mut buf));
+    assert_eq!(written, sequences.len());
+    buf.freeze()
+}
+
+#[test]
+fn rejects_messages_with_more_parts_than_the_client_reassembles() {
+    let chunk = usize::from(MIN_MTU) - 28 - 4 - 10 - 10;
+    let max_len = chunk * MAX_SENT_SPLIT_PARTS as usize;
+    let parts = split_payload(Bytes::from(vec![7; max_len]), MIN_MTU).unwrap();
+    assert_eq!(parts.len(), MAX_SENT_SPLIT_PARTS as usize);
+    assert!(matches!(
+        split_payload(Bytes::from(vec![7; max_len + 1]), MIN_MTU),
+        Err(RakNetError::InvalidSplitHeader { .. })
+    ));
+
+    let mut session = Session::new(test_peer(), MIN_MTU, 0);
+    assert!(
+        session
+            .send(
+                Bytes::from(vec![7; max_len + 1]),
+                Reliability::ReliableOrdered,
+                0
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn caps_split_messages_in_flight() {
+    let now = 1_000;
+    let mut session = Session::new(test_peer(), 1400, now);
+    let single = Bytes::from(vec![1; 1_300]);
+    while session.cwnd() <= MAX_SPLITS_IN_FLIGHT + 8 {
+        for _ in 0..64 {
+            session
+                .send(single.clone(), Reliability::ReliableOrdered, 0)
+                .unwrap();
+        }
+        let (out, _) = session.tick(now);
+        let sequences: Vec<Seq24> = out
+            .iter()
+            .map(|wire| decode_datagram(wire.clone()).unwrap().sequence)
+            .collect();
+        for batch in sequences.chunks(64) {
+            session.receive_datagram(ack_bytes(batch), now).unwrap();
+        }
+    }
+    assert_eq!(session.inflight_datagrams(), 0);
+
+    let two_parts = Bytes::from(vec![2; 1_400]);
+    for _ in 0..300 {
+        session
+            .send(two_parts.clone(), Reliability::ReliableOrdered, 0)
+            .unwrap();
+    }
+
+    let mut started = std::collections::BTreeSet::new();
+    let mut open_tails = Vec::new();
+    loop {
+        let (out, _) = session.tick(now);
+        if out.is_empty() {
+            break;
+        }
+        let mut heads = Vec::new();
+        for wire in out {
+            let datagram = decode_datagram(wire).unwrap();
+            let split = datagram.frames[0].split.unwrap();
+            if split.index == 0 {
+                started.insert(split.id);
+                heads.push(datagram.sequence);
+            } else {
+                open_tails.push(datagram.sequence);
+            }
+        }
+        for batch in heads.chunks(64) {
+            session.receive_datagram(ack_bytes(batch), now).unwrap();
+        }
+    }
+    assert_eq!(started.len(), MAX_SPLITS_IN_FLIGHT);
+    assert_eq!(session.splits_in_flight(), MAX_SPLITS_IN_FLIGHT);
+
+    session
+        .receive_datagram(ack_bytes(&open_tails[..1]), now)
+        .unwrap();
+    assert_eq!(session.splits_in_flight(), MAX_SPLITS_IN_FLIGHT - 1);
+    let (out, _) = session.tick(now);
+    let resumed = decode_datagram(out[0].clone()).unwrap();
+    let split = resumed.frames[0].split.unwrap();
+    assert_eq!(split.index, 0);
+    assert!(!started.contains(&split.id));
 }

@@ -9,6 +9,7 @@ pub const DATAGRAM_VALID_FLAG: u8 = 0x80;
 pub const DATAGRAM_DEFAULT_FLAGS: u8 = 0x84;
 pub const MAX_ORDER_CHANNELS: u8 = 32;
 pub const MAX_SPLIT_PARTS: u32 = 4_096;
+pub const MAX_SENT_SPLIT_PARTS: u32 = 2_048;
 pub const MAX_FRAMES_PER_DATAGRAM: usize = 256;
 pub const DATAGRAM_HEADER_LEN: usize = 4;
 pub const SPLIT_HEADER_LEN: usize = 10;
@@ -295,7 +296,7 @@ pub fn split_payload(payload: Bytes, mtu: u16) -> Result<Vec<Bytes>, RakNetError
     }
     let chunk_size = max_single - SPLIT_HEADER_LEN;
     let part_count = payload.len().div_ceil(chunk_size);
-    if part_count > MAX_SPLIT_PARTS as usize {
+    if part_count > MAX_SENT_SPLIT_PARTS as usize {
         return Err(RakNetError::InvalidSplitHeader {
             count: u32::try_from(part_count).unwrap_or(u32::MAX),
             index: 0,
