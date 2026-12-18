@@ -56,13 +56,13 @@ pub struct PlaySession {
     blocks: Arc<BlockPalette>,
     inventory: PlayerInventory,
     inventory_open: bool,
-    world: World,
     chunks: ChunkView,
+    changed: Vec<[i32; 3]>,
 }
 
 impl PlaySession {
     #[must_use]
-    pub fn new(settings: PlaySettings, catalog: &SpawnCatalog, world: World) -> Self {
+    pub fn new(settings: PlaySettings, catalog: &SpawnCatalog) -> Self {
         let mut session = Self {
             runtime_id: settings.runtime_id,
             game_mode: settings.game_mode,
@@ -74,8 +74,8 @@ impl PlaySession {
             blocks: Arc::clone(&catalog.blocks),
             inventory: PlayerInventory::new(catalog, settings.game_mode),
             inventory_open: false,
-            world,
             chunks: ChunkView::new([0, 0], 0, 0),
+            changed: Vec::new(),
         };
         session.chunks = ChunkView::new(
             session.chunk_position(),
@@ -93,11 +93,6 @@ impl PlaySession {
     #[must_use]
     pub fn chunks(&self) -> &ChunkView {
         &self.chunks
-    }
-
-    #[must_use]
-    pub fn world(&self) -> &World {
-        &self.world
     }
 
     #[must_use]
@@ -154,7 +149,12 @@ impl PlaySession {
         }
     }
 
-    pub fn handle(&mut self, packet: GamePacket, out: &mut Vec<GamePacket>) {
+    pub fn handle(
+        &mut self,
+        world: &mut World,
+        packet: GamePacket,
+        out: &mut Vec<GamePacket>,
+    ) -> Vec<[i32; 3]> {
         match packet {
             GamePacket::Interact(interact)
                 if interact.action == INTERACT_OPEN_INVENTORY && !self.inventory_open =>
@@ -189,15 +189,16 @@ impl PlaySession {
                     .collect();
                 out.push(GamePacket::ItemStackResponse(responses));
             }
-            GamePacket::PlayerAuthInput(input) => self.on_input(*input, out),
+            GamePacket::PlayerAuthInput(input) => self.on_input(world, *input, out),
             GamePacket::RequestChunkRadius(request) => self.on_chunk_radius(request, out),
             GamePacket::InventoryTransaction(transaction) => {
                 if let Some(use_item) = transaction.use_item {
-                    self.on_use_item(&use_item, out);
+                    self.on_use_item(world, &use_item, out);
                 }
             }
             _ => {}
         }
+        std::mem::take(&mut self.changed)
     }
 
     fn actor_data(&self) -> SetActorData {
@@ -279,7 +280,7 @@ impl PlaySession {
         }
     }
 
-    fn on_input(&mut self, input: PlayerAuthInput, out: &mut Vec<GamePacket>) {
+    fn on_input(&mut self, world: &mut World, input: PlayerAuthInput, out: &mut Vec<GamePacket>) {
         self.on_flight(&input, out);
         let rotation = [input.pitch, input.yaw, input.head_yaw];
         if rotation.iter().all(|angle| angle.is_finite()) {
@@ -299,7 +300,7 @@ impl PlaySession {
         if let Some(use_item) = input.use_item
             && use_item.action == USE_ITEM_BREAK_BLOCK
         {
-            self.break_block(use_item.position, out);
+            self.break_block(world, use_item.position, out);
         }
         for action in input.block_actions {
             if matches!(
@@ -308,11 +309,11 @@ impl PlaySession {
                     | BLOCK_ACTION_CONTINUE_DESTROY
                     | BLOCK_ACTION_PREDICT_DESTROY
             ) {
-                self.break_block(action.position, out);
+                self.break_block(world, action.position, out);
             }
         }
         for [x, z] in self.chunks.next_batch() {
-            out.push(GamePacket::LevelChunk(self.world.column(x, z)));
+            out.push(GamePacket::LevelChunk(world.column(x, z)));
         }
     }
 
@@ -370,15 +371,15 @@ impl PlaySession {
         self.game_mode == GameMode::Creative
     }
 
-    fn on_use_item(&mut self, use_item: &UseItem, out: &mut Vec<GamePacket>) {
+    fn on_use_item(&mut self, world: &mut World, use_item: &UseItem, out: &mut Vec<GamePacket>) {
         match use_item.action {
-            USE_ITEM_CLICK_BLOCK => self.place_block(use_item, out),
-            USE_ITEM_BREAK_BLOCK => self.break_block(use_item.position, out),
+            USE_ITEM_CLICK_BLOCK => self.place_block(world, use_item, out),
+            USE_ITEM_BREAK_BLOCK => self.break_block(world, use_item.position, out),
             _ => {}
         }
     }
 
-    fn place_block(&mut self, use_item: &UseItem, out: &mut Vec<GamePacket>) {
+    fn place_block(&mut self, world: &mut World, use_item: &UseItem, out: &mut Vec<GamePacket>) {
         let Some(target) = neighbour(use_item.position, use_item.face) else {
             return;
         };
@@ -394,16 +395,22 @@ impl PlaySession {
         if let Some(block) = block
             && self.can_edit_blocks()
         {
-            self.try_place(block, use_item, target);
+            self.try_place(world, block, use_item, target);
         }
-        self.send_block(target, out);
-        self.send_block(use_item.position, out);
+        send_block(world, target, out);
+        send_block(world, use_item.position, out);
     }
 
-    fn try_place(&mut self, block: u32, use_item: &UseItem, neighbour: [i32; 3]) {
+    fn try_place(
+        &mut self,
+        world: &mut World,
+        block: u32,
+        use_item: &UseItem,
+        neighbour: [i32; 3],
+    ) {
         let clicked = use_item.position;
-        let clicked_block = self.world.block(clicked);
-        if clicked_block == self.world.air() {
+        let clicked_block = world.block(clicked);
+        if clicked_block == world.air() {
             return;
         }
         let placed = oriented_block(
@@ -421,7 +428,7 @@ impl PlaySession {
             && let Some(double) = completed_slab(&self.blocks, clicked_block, placed)
         {
             if self.within_reach(clicked) {
-                let _ = self.world.set(clicked, double);
+                self.set_block(world, clicked, double);
             }
             return;
         }
@@ -430,10 +437,10 @@ impl PlaySession {
         } else {
             neighbour
         };
-        let existing = self.world.block(target);
+        let existing = world.block(target);
         if let Some(double) = merged_slab(&self.blocks, existing, placed) {
             if self.within_reach(target) {
-                let _ = self.world.set(target, double);
+                self.set_block(world, target, double);
             }
             return;
         }
@@ -441,7 +448,7 @@ impl PlaySession {
             && self.within_reach(target)
             && !self.intersects_player(target)
         {
-            let _ = self.world.set(target, placed);
+            self.set_block(world, target, placed);
         }
     }
 
@@ -453,24 +460,21 @@ impl PlaySession {
             .as_str()
     }
 
-    fn break_block(&mut self, position: [i32; 3], out: &mut Vec<GamePacket>) {
-        let air = self.world.air();
-        if self.world.block(position) == air {
+    fn break_block(&mut self, world: &mut World, position: [i32; 3], out: &mut Vec<GamePacket>) {
+        let air = world.air();
+        if world.block(position) == air {
             return;
         }
         if self.can_edit_blocks() && self.within_reach(position) {
-            let _ = self.world.set(position, air);
+            self.set_block(world, position, air);
         }
-        self.send_block(position, out);
+        send_block(world, position, out);
     }
 
-    fn send_block(&self, position: [i32; 3], out: &mut Vec<GamePacket>) {
-        out.push(GamePacket::UpdateBlock(UpdateBlock {
-            position,
-            block: self.world.block(position),
-            flags: UPDATE_BLOCK_NETWORK,
-            layer: 0,
-        }));
+    fn set_block(&mut self, world: &mut World, position: [i32; 3], block: u32) {
+        if world.block(position) != block && world.set(position, block).is_ok() {
+            self.changed.push(position);
+        }
     }
 
     #[allow(clippy::cast_precision_loss)]
@@ -502,6 +506,20 @@ impl PlaySession {
         self.position
             .map(|axis| axis.floor().clamp(i32::MIN as f32, i32::MAX as f32) as i32)
     }
+}
+
+#[must_use]
+pub fn block_update(world: &World, position: [i32; 3]) -> GamePacket {
+    GamePacket::UpdateBlock(UpdateBlock {
+        position,
+        block: world.block(position),
+        flags: UPDATE_BLOCK_NETWORK,
+        layer: 0,
+    })
+}
+
+fn send_block(world: &World, position: [i32; 3], out: &mut Vec<GamePacket>) {
+    out.push(block_update(world, position));
 }
 
 fn neighbour([x, y, z]: [i32; 3], face: u8) -> Option<[i32; 3]> {

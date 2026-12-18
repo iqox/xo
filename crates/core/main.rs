@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::io;
 use std::net::SocketAddr;
@@ -15,15 +16,14 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, timeout};
 use xo_auth::{OidcKeys, RefresherConfig, spawn_key_refresher};
 use xo_nethernet::{MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus, Signaling};
-use xo_player::{PlaySession, PlaySettings};
+use xo_player::{Level, LevelEvent, LevelSettings, PlayerId};
 use xo_protocol::{
     BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, BatchCodec, BatchLimits, BatchMode,
     CompressionAlgorithm, DEFAULT_COMPRESSION_THRESHOLD, DEFAULT_MAX_CHUNK_RADIUS, Disconnect,
     GAME_VERSION, GameMode, GamePacket, HandshakePacket, ID_DISCONNECT, LoginAction, LoginSequence,
     LoginSettings, LoginVerifier, NetworkSettings, PACKET_BUDGET_CAPACITY,
-    PACKET_BUDGET_PER_SECOND, PROTOCOL_VERSION, PacketBudget, SctpRecoveryProfile, SpawnAction,
-    SpawnCatalog, SpawnSequence, SpawnSettings, StackOutcome, VerifiedLogin,
-    public_key_spki_from_scalar,
+    PACKET_BUDGET_PER_SECOND, PROTOCOL_VERSION, PacketBudget, SctpRecoveryProfile, StackOutcome,
+    VerifiedLogin, public_key_spki_from_scalar,
 };
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
 use xo_world::World;
@@ -34,7 +34,8 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(15);
 const SPAWN_TIMEOUT: Duration = Duration::from_secs(30);
 const DISCONNECT_FLUSH_DELAY: Duration = Duration::from_millis(250);
 const PACKETS_PER_BATCH: usize = 256;
-const PLAYER_RUNTIME_ID: u64 = 1;
+const LEVEL_COMMANDS: usize = 4_096;
+const PLAYER_EVENTS: usize = 256;
 const SPAWN_POSITION: [f32; 3] = [0.5, 64.0, 0.5];
 const AIR_BLOCK: &str = "minecraft:air";
 const FLOOR_BLOCKS: [&str; 2] = ["minecraft:stone", "minecraft:grass_block"];
@@ -46,6 +47,20 @@ const IDENTITY_KEY_PATH: &str = "nethernet_identity.key";
 const IDENTITY_DOMAIN: &str = "self";
 
 type BoxError = Box<dyn Error + Send + Sync>;
+
+enum LevelCommand {
+    Join {
+        id: PlayerId,
+        events: mpsc::Sender<LevelEvent>,
+    },
+    Packet {
+        id: PlayerId,
+        packet: GamePacket,
+    },
+    Leave {
+        id: PlayerId,
+    },
+}
 
 enum Link {
     RakNet(Connection),
@@ -167,6 +182,21 @@ async fn main() -> Result<(), io::Error> {
         air,
         [block_hash(FLOOR_BLOCKS[0])?, block_hash(FLOOR_BLOCKS[1])?],
     );
+    let (level, level_commands) = mpsc::channel(LEVEL_COMMANDS);
+    let level_task = tokio::spawn(run_level(
+        Level::new(
+            world,
+            catalog,
+            LevelSettings {
+                game_mode: GAME_MODE,
+                position: SPAWN_POSITION,
+                world_name: WORLD_NAME.to_owned(),
+                max_chunk_radius: DEFAULT_MAX_CHUNK_RADIUS,
+            },
+        ),
+        level_commands,
+    ));
+    let mut next_id: PlayerId = 0;
 
     let config = ListenerConfig::new(advertisement);
     let bind_addr = SocketAddr::from(([0, 0, 0, 0], SERVER_PORT));
@@ -211,11 +241,13 @@ async fn main() -> Result<(), io::Error> {
                     break;
                 };
                 let salt = random_salt()?;
-                sessions.spawn(serve_connection(Link::RakNet(conn), keys.clone(), server_scalar, salt, catalog.clone(), world.clone()));
+                next_id += 1;
+                sessions.spawn(serve_connection(Link::RakNet(conn), next_id, keys.clone(), server_scalar, salt, level.clone()));
             }
             Some(conn) = nethernet_rx.recv() => {
                 let salt = random_salt()?;
-                sessions.spawn(serve_connection(Link::NetherNet(conn), keys.clone(), server_scalar, salt, catalog.clone(), world.clone()));
+                next_id += 1;
+                sessions.spawn(serve_connection(Link::NetherNet(conn), next_id, keys.clone(), server_scalar, salt, level.clone()));
             }
             Some(_) = sessions.join_next(), if !sessions.is_empty() => {}
             signal = &mut shutdown => {
@@ -228,6 +260,7 @@ async fn main() -> Result<(), io::Error> {
 
     signaling_task.abort();
     sessions.shutdown().await;
+    level_task.abort();
     refresher.abort();
     listener.close().await;
     tracing::info!("listener closed");
@@ -293,11 +326,11 @@ fn login_settings(encryption: bool) -> LoginSettings {
 
 async fn serve_connection(
     link: Link,
+    id: PlayerId,
     keys: OidcKeys,
     server_scalar: [u8; 48],
     salt: [u8; 16],
-    catalog: SpawnCatalog,
-    world: World,
+    level: mpsc::Sender<LevelCommand>,
 ) {
     let peer = link.peer();
     let mode = match &link {
@@ -322,17 +355,20 @@ async fn serve_connection(
     .await;
     match login {
         Ok(Ok(Some(login))) => {
-            let name = &login.identity.display_name;
-            tracing::info!(%peer, %name, "player authenticated");
-            match timeout(SPAWN_TIMEOUT, run_spawn(&mut wire, catalog.clone(), &world)).await {
-                Ok(Ok(chunk_radius)) => {
-                    tracing::info!(%peer, %name, "player spawned");
-                    play(&mut wire, &catalog, world, chunk_radius).await;
-                    tracing::info!(%peer, %name, "player left");
-                }
-                Ok(Err(err)) => tracing::warn!(%peer, %err, "spawn failed"),
-                Err(_) => tracing::warn!(%peer, "spawn timed out"),
+            let name = login.identity.display_name;
+            tracing::info!(%peer, %name, id, "player authenticated");
+            let (events_tx, events) = mpsc::channel(PLAYER_EVENTS);
+            let join = LevelCommand::Join {
+                id,
+                events: events_tx,
+            };
+            if level.send(join).await.is_ok() {
+                play(&mut wire, id, &level, events, &name).await;
             }
+            if level.send(LevelCommand::Leave { id }).await.is_err() {
+                tracing::warn!(%peer, "level stopped before the player left");
+            }
+            tracing::info!(%peer, %name, "player left");
         }
         Ok(Ok(None)) => sleep(DISCONNECT_FLUSH_DELAY).await,
         Ok(Err(err)) => tracing::warn!(%peer, %err, "login failed"),
@@ -388,130 +424,144 @@ async fn run_login(
     }
 }
 
-async fn run_spawn(wire: &mut Wire, catalog: SpawnCatalog, world: &World) -> Result<i32, BoxError> {
-    let mut sequence = SpawnSequence::new(SpawnSettings {
-        runtime_id: PLAYER_RUNTIME_ID,
-        game_mode: GAME_MODE,
-        position: SPAWN_POSITION,
-        world_name: WORLD_NAME.to_owned(),
-        max_chunk_radius: DEFAULT_MAX_CHUNK_RADIUS,
-        catalog,
-    });
-    let mut actions = Vec::new();
-    sequence.start(&mut actions);
-    let mut payloads: Vec<Bytes> = Vec::new();
-
-    loop {
-        let mut outbound = Vec::new();
-        for action in actions.drain(..) {
-            match action {
-                SpawnAction::Send(packet) => outbound.push(packet),
-                SpawnAction::SendChunk { x, z } => {
-                    outbound.push(GamePacket::LevelChunk(world.column(x, z)));
-                }
-                SpawnAction::Spawned => {}
+async fn run_level(mut level: Level, mut commands: mpsc::Receiver<LevelCommand>) {
+    let mut players: BTreeMap<PlayerId, mpsc::Sender<LevelEvent>> = BTreeMap::new();
+    let mut out = Vec::new();
+    while let Some(command) = commands.recv().await {
+        match command {
+            LevelCommand::Join { id, events } => {
+                players.insert(id, events);
+                level.join(id, &mut out);
+            }
+            LevelCommand::Packet { id, packet } => level.handle(id, packet, &mut out),
+            LevelCommand::Leave { id } => {
+                players.remove(&id);
+                level.leave(id);
             }
         }
-        wire.send_game(&outbound).await?;
-        if sequence.is_spawned() {
-            return Ok(sequence.chunk_radius());
-        }
-
-        let Some(frame) = wire.link.recv().await else {
-            return Err("connection closed during spawn".into());
-        };
-        payloads.clear();
-        wire.codec.decode(&frame, &mut payloads)?;
-        for payload in &payloads {
-            let packet = match GamePacket::decode(payload) {
-                Ok(packet) => packet,
-                Err(err) => {
-                    tracing::warn!(peer = %wire.link.peer(), %err, "ignored malformed packet during spawn");
-                    continue;
-                }
+        for (id, event) in out.drain(..) {
+            let kicked = matches!(event, LevelEvent::Kick(_));
+            let Some(events) = players.get(&id) else {
+                continue;
             };
-            if let GamePacket::Unhandled(id) = packet {
-                tracing::debug!(peer = %wire.link.peer(), id, "ignored packet during spawn");
+            if events.try_send(event).is_err() || kicked {
+                players.remove(&id);
+                level.leave(id);
             }
-            sequence.handle(packet, &mut actions)?;
         }
     }
 }
 
-async fn play(wire: &mut Wire, catalog: &SpawnCatalog, world: World, chunk_radius: i32) {
+async fn play(
+    wire: &mut Wire,
+    id: PlayerId,
+    level: &mpsc::Sender<LevelCommand>,
+    mut events: mpsc::Receiver<LevelEvent>,
+    name: &str,
+) {
     let peer = wire.link.peer();
-    let mut session = PlaySession::new(
-        PlaySettings {
-            runtime_id: PLAYER_RUNTIME_ID,
-            game_mode: GAME_MODE,
-            position: SPAWN_POSITION,
-            chunk_radius,
-            max_chunk_radius: DEFAULT_MAX_CHUNK_RADIUS,
-        },
-        catalog,
-        world,
-    );
     let started = Instant::now();
     let now_millis = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let mut batches = PacketBudget::new(BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, 0);
     let mut packets = PacketBudget::new(PACKET_BUDGET_CAPACITY, PACKET_BUDGET_PER_SECOND, 0);
+    let mut spawn_deadline = pin!(sleep(SPAWN_TIMEOUT));
+    let mut spawned = false;
     let mut outbound = Vec::new();
-    session.start(&mut outbound);
     let mut payloads: Vec<Bytes> = Vec::new();
     loop {
-        for packet in &outbound {
-            if let GamePacket::ItemStackResponse(responses) = packet {
-                for response in responses {
-                    if response.outcome == StackOutcome::Rejected {
-                        tracing::debug!(%peer, request = response.request_id, "stack request rejected");
+        tokio::select! {
+            event = events.recv() => {
+                let Some(event) = event else {
+                    kick(wire, "connection too slow").await;
+                    return;
+                };
+                let mut next = Some(event);
+                while let Some(event) = next {
+                    match event {
+                        LevelEvent::Packet(packet) => {
+                            log_rejected_stacks(peer, &packet);
+                            outbound.push(packet);
+                        }
+                        LevelEvent::Spawned => {
+                            spawned = true;
+                            tracing::info!(%peer, %name, "player spawned");
+                        }
+                        LevelEvent::Kick(message) => {
+                            if wire.send_game(&outbound).await.is_ok() {
+                                kick(wire, &message).await;
+                            }
+                            return;
+                        }
+                    }
+                    next = events.try_recv().ok();
+                }
+                if let Err(err) = wire.send_game(&outbound).await {
+                    tracing::warn!(%peer, %err, "send failed");
+                    return;
+                }
+                outbound.clear();
+            }
+            frame = wire.link.recv() => {
+                let Some(frame) = frame else {
+                    return;
+                };
+                if !batches.admit(now_millis(), 1) {
+                    kick(wire, "too many packet batches").await;
+                    return;
+                }
+                payloads.clear();
+                if let Err(err) = wire.codec.decode(&frame, &mut payloads) {
+                    tracing::warn!(%peer, %err, "dropping undecodable batch");
+                    return;
+                }
+                let count = u32::try_from(payloads.len()).unwrap_or(u32::MAX);
+                if !packets.admit(now_millis(), count) {
+                    kick(wire, "too many packets").await;
+                    return;
+                }
+                for payload in &payloads {
+                    match GamePacket::decode(payload) {
+                        Ok(GamePacket::Unhandled(ID_DISCONNECT)) => {
+                            match HandshakePacket::decode(payload) {
+                                Ok((_, HandshakePacket::Disconnect(disconnect))) => {
+                                    tracing::info!(%peer, reason = disconnect.reason, message = %disconnect.message, "client disconnected");
+                                }
+                                Ok(_) | Err(_) => tracing::info!(%peer, "client disconnected"),
+                            }
+                            return;
+                        }
+                        Ok(packet) => {
+                            if !matches!(packet, GamePacket::Unhandled(_)) {
+                                tracing::debug!(%peer, id = packet.packet_id(), "game packet");
+                            }
+                            if level.send(LevelCommand::Packet { id, packet }).await.is_err() {
+                                return;
+                            }
+                        }
+                        Err(err) if !spawned => {
+                            tracing::warn!(%peer, %err, "ignored malformed packet during spawn");
+                        }
+                        Err(err) => {
+                            tracing::warn!(%peer, %err, "malformed packet");
+                            kick(wire, "malformed packet").await;
+                            return;
+                        }
                     }
                 }
             }
+            () = &mut spawn_deadline, if !spawned => {
+                tracing::warn!(%peer, "spawn timed out");
+                return;
+            }
         }
-        if let Err(err) = wire.send_game(&outbound).await {
-            tracing::warn!(%peer, %err, "send failed");
-            return;
-        }
-        outbound.clear();
-        let Some(frame) = wire.link.recv().await else {
-            return;
-        };
-        if !batches.admit(now_millis(), 1) {
-            kick(wire, "too many packet batches").await;
-            return;
-        }
-        payloads.clear();
-        if let Err(err) = wire.codec.decode(&frame, &mut payloads) {
-            tracing::warn!(%peer, %err, "dropping undecodable batch");
-            return;
-        }
-        let count = u32::try_from(payloads.len()).unwrap_or(u32::MAX);
-        if !packets.admit(now_millis(), count) {
-            kick(wire, "too many packets").await;
-            return;
-        }
-        for payload in &payloads {
-            match GamePacket::decode(payload) {
-                Ok(GamePacket::Unhandled(ID_DISCONNECT)) => {
-                    match HandshakePacket::decode(payload) {
-                        Ok((_, HandshakePacket::Disconnect(disconnect))) => {
-                            tracing::info!(%peer, reason = disconnect.reason, message = %disconnect.message, "client disconnected");
-                        }
-                        Ok(_) | Err(_) => tracing::info!(%peer, "client disconnected"),
-                    }
-                    return;
-                }
-                Ok(packet) => {
-                    if !matches!(packet, GamePacket::Unhandled(_)) {
-                        tracing::debug!(%peer, id = packet.packet_id(), "game packet");
-                    }
-                    session.handle(packet, &mut outbound);
-                }
-                Err(err) => {
-                    tracing::warn!(%peer, %err, "malformed packet");
-                    kick(wire, "malformed packet").await;
-                    return;
-                }
+    }
+}
+
+fn log_rejected_stacks(peer: SocketAddr, packet: &GamePacket) {
+    if let GamePacket::ItemStackResponse(responses) = packet {
+        for response in responses {
+            if response.outcome == StackOutcome::Rejected {
+                tracing::debug!(%peer, request = response.request_id, "stack request rejected");
             }
         }
     }

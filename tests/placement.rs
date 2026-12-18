@@ -1,3 +1,4 @@
+use std::ops::Deref;
 use std::sync::{Arc, LazyLock};
 
 use xo_nbt::NbtTag;
@@ -10,6 +11,36 @@ use xo_world::World;
 
 const HOTBAR: u8 = 28;
 const CREATED: u8 = 60;
+
+struct Player {
+    session: PlaySession,
+    world: World,
+}
+
+impl Player {
+    fn new(settings: PlaySettings, catalog: &SpawnCatalog, world: World) -> Self {
+        Self {
+            session: PlaySession::new(settings, catalog),
+            world,
+        }
+    }
+
+    fn handle(&mut self, packet: GamePacket, out: &mut Vec<GamePacket>) -> Vec<[i32; 3]> {
+        self.session.handle(&mut self.world, packet, out)
+    }
+
+    fn world(&self) -> &World {
+        &self.world
+    }
+}
+
+impl Deref for Player {
+    type Target = PlaySession;
+
+    fn deref(&self) -> &PlaySession {
+        &self.session
+    }
+}
 
 fn palette() -> Arc<BlockPalette> {
     static PALETTE: LazyLock<Arc<BlockPalette>> = LazyLock::new(|| {
@@ -222,7 +253,7 @@ fn catalog(held: u32) -> SpawnCatalog {
     }
 }
 
-fn session(held: u32, edits: &[([i32; 3], u32)]) -> PlaySession {
+fn session(held: u32, edits: &[([i32; 3], u32)]) -> Player {
     let mut world = World::flat(
         block("minecraft:air"),
         [block("minecraft:stone"), block("minecraft:stone")],
@@ -230,7 +261,7 @@ fn session(held: u32, edits: &[([i32; 3], u32)]) -> PlaySession {
     for (position, block) in edits {
         assert_eq!(world.set(*position, *block), Ok(()));
     }
-    let mut session = PlaySession::new(
+    let mut session = Player::new(
         PlaySettings {
             runtime_id: 1,
             game_mode: GameMode::Creative,
@@ -306,7 +337,7 @@ fn places_into_replaceable_blocks_instead_of_beside_them() {
     assert_eq!(session.world().block([3, 64, 2]), stone);
 }
 
-fn name_at(session: &PlaySession, position: [i32; 3]) -> Option<String> {
+fn name_at(session: &Player, position: [i32; 3]) -> Option<String> {
     palette()
         .state(session.world().block(position))
         .map(|state| state.name.clone())

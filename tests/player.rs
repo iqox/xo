@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ops::Deref;
 use std::sync::{Arc, LazyLock};
 
 use xo_player::{
@@ -21,6 +22,36 @@ const STONE_HASH: u32 = 0x8031_0e21;
 const HOTBAR: u8 = 28;
 const CURSOR: u8 = 59;
 const CREATED: u8 = 60;
+
+struct Player {
+    session: PlaySession,
+    world: World,
+}
+
+impl Player {
+    fn new(settings: PlaySettings, catalog: &SpawnCatalog, world: World) -> Self {
+        Self {
+            session: PlaySession::new(settings, catalog),
+            world,
+        }
+    }
+
+    fn handle(&mut self, packet: GamePacket, out: &mut Vec<GamePacket>) -> Vec<[i32; 3]> {
+        self.session.handle(&mut self.world, packet, out)
+    }
+
+    fn world(&self) -> &World {
+        &self.world
+    }
+}
+
+impl Deref for Player {
+    type Target = PlaySession;
+
+    fn deref(&self) -> &PlaySession {
+        &self.session
+    }
+}
 
 fn blocks() -> Arc<BlockPalette> {
     static BLOCKS: LazyLock<Arc<BlockPalette>> = LazyLock::new(|| {
@@ -70,8 +101,8 @@ fn world() -> World {
     World::flat(air(), [STONE_HASH, STONE_HASH])
 }
 
-fn session_at(position: [f32; 3], game_mode: GameMode) -> PlaySession {
-    PlaySession::new(
+fn session_at(position: [f32; 3], game_mode: GameMode) -> Player {
+    Player::new(
         PlaySettings {
             runtime_id: 1,
             game_mode,
@@ -382,7 +413,7 @@ fn session_tracks_the_held_slot_and_answers_stack_requests() {
     assert_eq!(session.inventory().held().map(|item| item.count), Some(64));
 }
 
-fn stone_session() -> PlaySession {
+fn stone_session() -> Player {
     let mut session = session_at([0.5, 64.0, 0.5], GameMode::Creative);
     let mut out = Vec::new();
     session.handle(
@@ -696,7 +727,7 @@ fn circle(center: [i32; 2], radius: i32) -> Vec<[i32; 2]> {
     chunks
 }
 
-fn walk(session: &mut PlaySession, from: f32, to: f32) -> Vec<[i32; 2]> {
+fn walk(session: &mut Player, from: f32, to: f32) -> Vec<[i32; 2]> {
     let mut streamed = Vec::new();
     let mut x = from;
     while (x - to).abs() > f32::EPSILON {
@@ -716,7 +747,7 @@ fn walk(session: &mut PlaySession, from: f32, to: f32) -> Vec<[i32; 2]> {
     streamed
 }
 
-fn drain(session: &mut PlaySession, x: f32) -> Vec<[i32; 2]> {
+fn drain(session: &mut Player, x: f32) -> Vec<[i32; 2]> {
     let mut streamed = Vec::new();
     for _ in 0..100 {
         let mut out = Vec::new();
@@ -769,7 +800,7 @@ fn streams_chunks_nearest_first_as_the_player_moves() {
 
 #[test]
 fn spawn_sends_only_the_inner_circle_and_queues_the_rest() {
-    let session = PlaySession::new(
+    let session = Player::new(
         PlaySettings {
             runtime_id: 1,
             game_mode: GameMode::Creative,

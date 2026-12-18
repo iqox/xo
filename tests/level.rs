@@ -1,0 +1,234 @@
+use std::sync::{Arc, LazyLock};
+
+use xo_player::{Level, LevelEvent, LevelSettings, PlayerId};
+use xo_protocol::{
+    BlockPalette, GameMode, GamePacket, HeldItem, InventoryTransaction, PackResponse,
+    PlayerAuthInput, RequestChunkRadius, ResourcePackClientResponse, SetLocalPlayerAsInitialised,
+    SpawnCatalog, USE_ITEM_BREAK_BLOCK, UseItem,
+};
+use xo_world::World;
+
+type Events = Vec<(PlayerId, LevelEvent)>;
+
+fn palette() -> Arc<BlockPalette> {
+    static PALETTE: LazyLock<Arc<BlockPalette>> = LazyLock::new(|| {
+        Arc::new(xo_vanilla::block_palette(xo_vanilla::BLOCK_STATES_NBT).unwrap_or_default())
+    });
+    Arc::clone(&PALETTE)
+}
+
+fn block(name: &str) -> u32 {
+    palette().default_state(name).unwrap_or_default()
+}
+
+fn world() -> World {
+    World::flat(
+        block("minecraft:air"),
+        [block("minecraft:stone"), block("minecraft:grass_block")],
+    )
+}
+
+fn level() -> Level {
+    Level::new(
+        world(),
+        SpawnCatalog {
+            blocks: palette(),
+            ..SpawnCatalog::default()
+        },
+        LevelSettings {
+            game_mode: GameMode::Creative,
+            position: [0.5, 64.0, 0.5],
+            world_name: "xo".to_owned(),
+            max_chunk_radius: 8,
+        },
+    )
+}
+
+fn pack(response: PackResponse) -> GamePacket {
+    GamePacket::ResourcePackClientResponse(ResourcePackClientResponse { response })
+}
+
+fn radius() -> GamePacket {
+    GamePacket::RequestChunkRadius(RequestChunkRadius {
+        radius: 4,
+        max_radius: 4,
+    })
+}
+
+fn initialised(runtime_id: u64) -> GamePacket {
+    GamePacket::SetLocalPlayerAsInitialised(SetLocalPlayerAsInitialised { runtime_id })
+}
+
+fn load(level: &mut Level, id: PlayerId) -> Events {
+    let mut out = Vec::new();
+    level.join(id, &mut out);
+    load_rest(level, id, &mut out);
+    out
+}
+
+fn load_rest(level: &mut Level, id: PlayerId, out: &mut Events) {
+    for packet in [
+        pack(PackResponse::HaveAllPacks),
+        pack(PackResponse::Completed),
+        radius(),
+    ] {
+        level.handle(id, packet, out);
+    }
+}
+
+fn spawn(level: &mut Level, id: PlayerId) -> Events {
+    let mut out = load(level, id);
+    level.handle(id, initialised(id), &mut out);
+    assert!(out.contains(&(id, LevelEvent::Spawned)));
+    assert!(level.player(id).is_some());
+    out
+}
+
+fn break_block(position: [i32; 3]) -> GamePacket {
+    GamePacket::InventoryTransaction(InventoryTransaction {
+        use_item: Some(UseItem {
+            action: USE_ITEM_BREAK_BLOCK,
+            trigger: 1,
+            position,
+            face: 1,
+            hotbar_slot: 0,
+            hand: 0,
+            held: HeldItem {
+                network_id: 0,
+                count: 0,
+                metadata: 0,
+                block_runtime_id: 0,
+                stack_id: 0,
+            },
+            player_position: [0.5, 65.62, 0.5],
+            clicked_position: [0.5, 1.0, 0.5],
+            block_runtime_id: 0,
+            prediction: 1,
+        }),
+    })
+}
+
+fn walk(position: [f32; 3]) -> GamePacket {
+    GamePacket::PlayerAuthInput(Box::new(PlayerAuthInput {
+        flags: 0,
+        pitch: 0.0,
+        yaw: 0.0,
+        head_yaw: 0.0,
+        position,
+        tick: 1,
+        use_item: None,
+        stack_request: None,
+        block_actions: Vec::new(),
+    }))
+}
+
+fn updates(out: &Events, id: PlayerId) -> Vec<([i32; 3], u32)> {
+    out.iter()
+        .filter_map(|(target, event)| match event {
+            LevelEvent::Packet(GamePacket::UpdateBlock(update)) if *target == id => {
+                Some((update.position, update.block))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn shares_broken_blocks_with_players_that_see_the_chunk() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    let air = block("minecraft:air");
+    let mut out = Vec::new();
+    level.handle(1, break_block([1, 63, 1]), &mut out);
+    assert_eq!(level.world().block([1, 63, 1]), air);
+    assert_eq!(updates(&out, 1), vec![([1, 63, 1], air)]);
+    assert_eq!(updates(&out, 2), vec![([1, 63, 1], air)]);
+
+    out.clear();
+    level.handle(2, break_block([1, 63, 1]), &mut out);
+    assert!(out.is_empty());
+}
+
+#[test]
+fn keeps_changes_from_players_that_do_not_see_the_chunk() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    let mut out = Vec::new();
+    for step in 1_u8..=16 {
+        let x = 0.5 + 10.0 * f32::from(step);
+        level.handle(1, walk([x, 65.62, 0.5]), &mut out);
+    }
+    assert_eq!(
+        level.player(1).map(|player| player.position()),
+        Some([160.5, 64.0, 0.5])
+    );
+    out.clear();
+    level.handle(1, break_block([160, 63, 0]), &mut out);
+    assert_eq!(level.world().block([160, 63, 0]), block("minecraft:air"));
+    assert_eq!(updates(&out, 1).len(), 1);
+    assert!(updates(&out, 2).is_empty());
+}
+
+#[test]
+fn spawns_new_players_from_the_shared_world() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    let mut out = Vec::new();
+    level.handle(1, break_block([1, 63, 1]), &mut out);
+    let edited = level.world().column(0, 0);
+    assert_ne!(edited, world().column(0, 0));
+
+    let joined = spawn(&mut level, 2);
+    assert!(joined.contains(&(2, LevelEvent::Packet(GamePacket::LevelChunk(edited)))));
+    assert!(joined.iter().all(|(id, _)| *id == 2));
+}
+
+#[test]
+fn sends_changes_to_players_still_spawning_once_their_chunk_is_sent() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    let mut out = Vec::new();
+    level.join(2, &mut out);
+    out.clear();
+    level.handle(1, break_block([1, 63, 1]), &mut out);
+    assert!(updates(&out, 2).is_empty());
+
+    load_rest(&mut level, 2, &mut out);
+    out.clear();
+    level.handle(1, break_block([2, 63, 1]), &mut out);
+    assert_eq!(updates(&out, 2), vec![([2, 63, 1], block("minecraft:air"))]);
+    assert!(level.player(2).is_none());
+}
+
+#[test]
+fn forgets_players_that_leave_and_ignores_unknown_ones() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    assert_eq!(level.len(), 2);
+
+    let mut out = Vec::new();
+    level.join(1, &mut out);
+    assert!(out.is_empty());
+    level.handle(9, break_block([1, 63, 1]), &mut out);
+    assert!(out.is_empty());
+    assert_eq!(level.world().block([1, 63, 1]), block("minecraft:stone"));
+
+    assert!(level.leave(2));
+    assert!(!level.leave(2));
+    level.handle(1, break_block([1, 63, 1]), &mut out);
+    assert!(out.iter().all(|(id, _)| *id == 1));
+    assert_eq!(level.len(), 1);
+}
+
+#[test]
+fn kicks_players_that_break_the_spawn_order() {
+    let mut level = level();
+    let mut out = load(&mut level, 3);
+    out.clear();
+    level.handle(3, initialised(4), &mut out);
+    assert!(matches!(out.as_slice(), [(3, LevelEvent::Kick(_))]));
+    assert!(level.is_empty());
+}

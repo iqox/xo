@@ -1,9 +1,14 @@
 # xo-player
 
-Pure, deterministic player state for a spawned Minecraft: Bedrock Edition `1.26.70` (protocol `2259`) connection. It performs no I/O and keeps no clock.
+Pure, deterministic player and level state for Minecraft: Bedrock Edition `1.26.70` (protocol `2259`) connections. It performs no I/O and keeps no clock.
 
 ## What this crate does
 
+- **Shared level (`Level`, configured by `LevelSettings`)**:
+  - Owns the single `xo-world` `World` that every player edits, so there is exactly one owner and no locks. The caller feeds it `join`, `handle`, and `leave` for each `PlayerId` (which is also the player's runtime ID) and receives a list of `(PlayerId, LevelEvent)` pairs: packets to send, `Spawned`, or `Kick` when a spawn packet arrives out of order.
+  - Runs the spawn sequence for each joining player, building every spawn chunk from the shared world at the moment it is sent, then hands the player to a `PlaySession` and sends its start packets.
+  - Sends every block a player changes as `UpdateBlock` to the other players that already have that chunk, including players still spawning, as Dragonfly, PocketMine-MP, Nukkit, and Cloudburst do. Players that receive the chunk later get the change inside it.
+  - Ignores packets from unknown players, a second `join` for the same player, and everything for a player after `leave`.
 - **Server-authoritative inventory (`PlayerInventory`)**:
   - Holds the 36 hotbar and inventory slots, the cursor, and the creative output slot, assigning a unique stack network ID to every new stack.
   - Applies each `StackRequest` to a staged copy and commits it only when every action succeeds, so a rejected request never leaves a partial change.
@@ -15,7 +20,8 @@ Pure, deterministic player state for a spawned Minecraft: Bedrock Edition `1.26.
   - Follows the `StartFlying` and `StopFlying` input flags, and answers an attempt to fly where flight is not allowed with `UpdateAbilities`, so the client stops flying.
   - Sends the empty inventory, offhand, and armour windows when play starts.
   - Opens the player inventory on `Interact`, answers `ContainerClose`, follows the selected hotbar slot from `MobEquipment`, and answers every `ItemStackRequest`, including those embedded in `PlayerAuthInput`.
-- **Block interaction (`PlaySession` with an `xo-world` `World`)**:
+- **Block interaction (`PlaySession` with a borrowed `xo-world` `World`)**:
+  - `PlaySession::handle` takes the world by mutable reference and returns the positions it actually changed, so the owner of the world can tell other players.
   - Follows the player position and rotation from `PlayerAuthInput`, ignoring non-finite values.
   - Movement safety check: a single input that moves the player more than `MAX_MOVE_DISTANCE` (15 blocks) is answered with `MovePlayer` in reset mode back to the last accepted position, and later inputs are ignored until the client reports a position within `RESYNC_DISTANCE` (1 block) of it. This protects the server from teleporting clients; it is not an anti-cheat.
   - Places the held block from an `InventoryTransaction` only when the held item matches the client, the clicked block is not air, the target is within 12 blocks, and the target is clear of the player. Clicking a replaceable block (`REPLACEABLE_BLOCKS`, light blocks, and empty snow layers) places into it; otherwise the block goes against the clicked face, and only into a replaceable block. Both positions are sent back with `UpdateBlock`, so any prediction the server did not accept is undone.
