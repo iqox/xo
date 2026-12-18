@@ -9,8 +9,8 @@ use crate::error::ProtocolError;
 use crate::handshake::{ID_PLAY_STATUS, PlayStatus};
 use crate::header::PacketHeader;
 use crate::interaction::{
-    InventoryTransaction, PlayerAuthInput, UpdateBlock, read_inventory_transaction,
-    read_player_auth_input, write_update_block,
+    InventoryTransaction, MovePlayer, PlayerAuthInput, UpdateBlock, read_inventory_transaction,
+    read_player_auth_input, write_move_player, write_update_block,
 };
 use crate::inventory::{
     ContainerClose, ContainerOpen, Interact, InventoryContent, MobEquipment, StackRequest,
@@ -27,6 +27,7 @@ pub const ID_RESOURCE_PACKS_INFO: u16 = 6;
 pub const ID_RESOURCE_PACK_STACK: u16 = 7;
 pub const ID_RESOURCE_PACK_CLIENT_RESPONSE: u16 = 8;
 pub const ID_START_GAME: u16 = 11;
+pub const ID_MOVE_PLAYER: u16 = 19;
 pub const ID_UPDATE_BLOCK: u16 = 21;
 pub const ID_INVENTORY_TRANSACTION: u16 = 30;
 pub const ID_MOB_EQUIPMENT: u16 = 31;
@@ -210,6 +211,7 @@ pub enum GamePacket {
     PlayerAuthInput(Box<PlayerAuthInput>),
     InventoryTransaction(InventoryTransaction),
     UpdateBlock(UpdateBlock),
+    MovePlayer(MovePlayer),
     Unhandled(u16),
 }
 
@@ -241,6 +243,7 @@ impl GamePacket {
             Self::PlayerAuthInput(_) => ID_PLAYER_AUTH_INPUT,
             Self::InventoryTransaction(_) => ID_INVENTORY_TRANSACTION,
             Self::UpdateBlock(_) => ID_UPDATE_BLOCK,
+            Self::MovePlayer(_) => ID_MOVE_PLAYER,
             Self::Unhandled(id) => *id,
         }
     }
@@ -267,6 +270,7 @@ impl GamePacket {
             Self::CreativeContent(creative) => write_creative_content(&mut writer, creative)?,
             Self::ContainerOpen(open) => write_container_open(&mut writer, open),
             Self::UpdateBlock(update) => write_update_block(&mut writer, update),
+            Self::MovePlayer(movement) => write_move_player(&mut writer, movement),
             Self::ContainerClose(close) => write_container_close(&mut writer, close),
             Self::InventoryContent(content) => write_inventory_content(&mut writer, content)?,
             Self::ItemStackResponse(responses) => {

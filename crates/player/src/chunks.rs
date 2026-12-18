@@ -12,14 +12,15 @@ pub struct ChunkView {
 
 impl ChunkView {
     #[must_use]
-    pub fn new(center: [i32; 2], radius: i32) -> Self {
-        let sent = circle(center, radius).collect();
-        Self {
+    pub fn new(center: [i32; 2], radius: i32, sent_radius: i32) -> Self {
+        let mut view = Self {
             center,
             radius,
-            sent,
+            sent: circle(center, sent_radius.min(radius)).collect(),
             pending: Vec::new(),
-        }
+        };
+        view.refresh();
+        view
     }
 
     #[must_use]

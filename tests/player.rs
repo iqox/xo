@@ -1,22 +1,43 @@
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock};
 
 use xo_player::{
-    CHUNKS_PER_INPUT, ChunkView, INVENTORY_SLOTS, PlaySession, PlaySettings, PlayerInventory,
+    CHUNKS_PER_INPUT, ChunkView, INVENTORY_SLOTS, MAX_MOVE_DISTANCE, PlaySession, PlaySettings,
+    PlayerInventory,
 };
 use xo_protocol::{
-    BlockAction, ContainerClose, ContainerSlots, CreativeContent, CreativeItem, GameMode,
-    GamePacket, HeldItem, Interact, InventoryTransaction, ItemStack, MobEquipment, PlayerAuthInput,
-    RequestChunkRadius, SlotInfo, SlotRef, StackAction, StackOutcome, StackRequest,
-    UPDATE_BLOCK_NETWORK, UseItem,
+    BlockAction, BlockPalette, ContainerClose, ContainerSlots, CreativeContent, CreativeItem,
+    GameMode, GamePacket, HeldItem, Interact, InventoryTransaction, ItemStack, ItemStackSizes,
+    MOVE_MODE_RESET, MobEquipment, PlayerAuthInput, RequestChunkRadius, SlotInfo, SlotRef,
+    SpawnCatalog, StackAction, StackOutcome, StackRequest, UPDATE_BLOCK_NETWORK, UseItem,
 };
 use xo_world::World;
 
 const STONE: i32 = -2_144_268_767;
 const STONE_HASH: u32 = 0x8031_0e21;
-const AIR_HASH: u32 = 0x1234_5678;
 const HOTBAR: u8 = 28;
 const CURSOR: u8 = 59;
 const CREATED: u8 = 60;
+
+fn blocks() -> Arc<BlockPalette> {
+    static BLOCKS: LazyLock<Arc<BlockPalette>> = LazyLock::new(|| {
+        Arc::new(xo_vanilla::block_palette(xo_vanilla::BLOCK_STATES_NBT).unwrap_or_default())
+    });
+    Arc::clone(&BLOCKS)
+}
+
+fn air() -> u32 {
+    blocks().default_state("minecraft:air").unwrap_or_default()
+}
+
+fn catalog() -> SpawnCatalog {
+    SpawnCatalog {
+        creative: creative(),
+        stack_sizes: Arc::new(ItemStackSizes::new(BTreeMap::from([(7, 16), (9, 1)]))),
+        blocks: blocks(),
+        ..SpawnCatalog::default()
+    }
+}
 
 fn creative() -> Arc<CreativeContent> {
     let item = |network_id: u32, id: i32, block: i32| CreativeItem {
@@ -32,13 +53,18 @@ fn creative() -> Arc<CreativeContent> {
     };
     Arc::new(CreativeContent {
         groups: Vec::new(),
-        items: vec![item(1, 1, STONE), item(2, 3, 77)],
+        items: vec![
+            item(1, 1, STONE),
+            item(2, 3, 77),
+            item(3, 7, 0),
+            item(4, 9, 0),
+        ],
         shield_runtime_id: 358,
     })
 }
 
 fn world() -> World {
-    World::flat(AIR_HASH, [STONE_HASH, STONE_HASH])
+    World::flat(air(), [STONE_HASH, STONE_HASH])
 }
 
 fn session_at(position: [f32; 3], game_mode: GameMode) -> PlaySession {
@@ -50,7 +76,7 @@ fn session_at(position: [f32; 3], game_mode: GameMode) -> PlaySession {
             chunk_radius: 4,
             max_chunk_radius: 8,
         },
-        creative(),
+        &catalog(),
         world(),
     )
 }
@@ -69,6 +95,10 @@ fn request(id: i32, actions: Vec<StackAction>) -> StackRequest {
 }
 
 fn pick(id: i32, creative_id: u32, destination: SlotRef) -> StackRequest {
+    pick_count(id, creative_id, 64, destination)
+}
+
+fn pick_count(id: i32, creative_id: u32, count: u8, destination: SlotRef) -> StackRequest {
     request(
         id,
         vec![
@@ -78,7 +108,7 @@ fn pick(id: i32, creative_id: u32, destination: SlotRef) -> StackRequest {
             },
             StackAction::CraftResultsDeprecated,
             StackAction::Take {
-                count: 64,
+                count,
                 source: slot(CREATED, 50, id),
                 destination,
             },
@@ -103,7 +133,7 @@ fn info(slot: u8, count: u8, stack_id: i32) -> SlotInfo {
 
 #[test]
 fn picks_a_full_stack_from_the_creative_inventory() {
-    let mut inventory = PlayerInventory::new(creative(), GameMode::Creative);
+    let mut inventory = PlayerInventory::new(&catalog(), GameMode::Creative);
     let containers = accepted(&mut inventory, &pick(-1, 1, slot(HOTBAR, 0, 0)));
     assert_eq!(
         containers,
@@ -123,7 +153,7 @@ fn picks_a_full_stack_from_the_creative_inventory() {
 
 #[test]
 fn splits_and_merges_stacks_through_the_cursor() {
-    let mut inventory = PlayerInventory::new(creative(), GameMode::Creative);
+    let mut inventory = PlayerInventory::new(&catalog(), GameMode::Creative);
     accepted(&mut inventory, &pick(-1, 1, slot(HOTBAR, 0, 0)));
 
     let split = request(
@@ -165,7 +195,7 @@ fn splits_and_merges_stacks_through_the_cursor() {
 
 #[test]
 fn rejected_requests_leave_the_inventory_untouched() {
-    let mut inventory = PlayerInventory::new(creative(), GameMode::Creative);
+    let mut inventory = PlayerInventory::new(&catalog(), GameMode::Creative);
     accepted(&mut inventory, &pick(-1, 1, slot(HOTBAR, 0, 0)));
     accepted(&mut inventory, &pick(-3, 2, slot(HOTBAR, 1, 0)));
     let before = inventory.instances();
@@ -225,7 +255,7 @@ fn rejected_requests_leave_the_inventory_untouched() {
 
 #[test]
 fn accepts_slots_referenced_by_the_request_id() {
-    let mut inventory = PlayerInventory::new(creative(), GameMode::Creative);
+    let mut inventory = PlayerInventory::new(&catalog(), GameMode::Creative);
     let mut chained = pick(-1, 1, slot(HOTBAR, 0, 0));
     chained.actions.push(StackAction::Take {
         count: 16,
@@ -239,7 +269,7 @@ fn accepts_slots_referenced_by_the_request_id() {
 
 #[test]
 fn swaps_and_destroys_stacks() {
-    let mut inventory = PlayerInventory::new(creative(), GameMode::Creative);
+    let mut inventory = PlayerInventory::new(&catalog(), GameMode::Creative);
     accepted(&mut inventory, &pick(-1, 1, slot(HOTBAR, 0, 0)));
     accepted(&mut inventory, &pick(-3, 2, slot(HOTBAR, 1, 0)));
     accepted(
@@ -385,6 +415,9 @@ fn use_item(action: i32, position: [i32; 3], face: u8, network_id: i32) -> GameP
 
 fn input(position: [f32; 3], block_actions: Vec<BlockAction>) -> GamePacket {
     GamePacket::PlayerAuthInput(Box::new(PlayerAuthInput {
+        pitch: 0.0,
+        yaw: 0.0,
+        head_yaw: 0.0,
         position,
         tick: 1,
         use_item: None,
@@ -410,12 +443,18 @@ fn places_the_held_block_against_a_clicked_face() {
     let mut session = stone_session();
     let mut out = Vec::new();
     session.handle(use_item(0, [2, 63, -1], 1, 1), &mut out);
-    assert_eq!(updates(&out), [([2, 64, -1], STONE_HASH)]);
+    assert_eq!(
+        updates(&out),
+        [([2, 64, -1], STONE_HASH), ([2, 63, -1], STONE_HASH)]
+    );
     assert_eq!(session.world().block([2, 64, -1]), STONE_HASH);
 
     out.clear();
     session.handle(use_item(0, [2, 64, -1], 5, 1), &mut out);
-    assert_eq!(updates(&out), [([3, 64, -1], STONE_HASH)]);
+    assert_eq!(
+        updates(&out),
+        [([3, 64, -1], STONE_HASH), ([2, 64, -1], STONE_HASH)]
+    );
 }
 
 #[test]
@@ -443,7 +482,7 @@ fn reverts_placements_the_server_does_not_allow() {
     let mut out = Vec::new();
     empty_hand.handle(use_item(0, [2, 63, 2], 1, 0), &mut out);
     assert_eq!(updates(&out).len(), 2);
-    assert_eq!(empty_hand.world().block([2, 64, 2]), AIR_HASH);
+    assert_eq!(empty_hand.world().block([2, 64, 2]), air());
 
     let mut bad_face = stone_session();
     out.clear();
@@ -465,12 +504,12 @@ fn breaks_blocks_from_block_actions_and_use_item() {
         ..start
     };
     session.handle(input([0.5, 65.62, 0.5], vec![start, predict]), &mut out);
-    assert_eq!(updates(&out), [([1, 63, 1], AIR_HASH)]);
-    assert_eq!(session.world().block([1, 63, 1]), AIR_HASH);
+    assert_eq!(updates(&out), [([1, 63, 1], air())]);
+    assert_eq!(session.world().block([1, 63, 1]), air());
 
     out.clear();
     session.handle(use_item(2, [-3, 63, 2], 1, 1), &mut out);
-    assert_eq!(updates(&out), [([-3, 63, 2], AIR_HASH)]);
+    assert_eq!(updates(&out), [([-3, 63, 2], air())]);
 
     out.clear();
     let far = BlockAction {
@@ -487,6 +526,7 @@ fn breaks_blocks_from_block_actions_and_use_item() {
 fn follows_the_player_position_from_auth_input() {
     let mut session = stone_session();
     let mut out = Vec::new();
+    session.handle(input([12.5, 65.62, 0.5], Vec::new()), &mut out);
     session.handle(input([25.5, 65.62, 0.5], Vec::new()), &mut out);
     let [x, y, z] = session.position();
     assert!((x - 25.5).abs() < 1e-4 && (y - 64.0).abs() < 1e-4 && (z - 0.5).abs() < 1e-4);
@@ -500,7 +540,7 @@ fn follows_the_player_position_from_auth_input() {
         face: 1,
     };
     session.handle(input([25.5, 65.62, 0.5], vec![far]), &mut out);
-    assert_eq!(session.world().block([30, 63, 0]), AIR_HASH);
+    assert_eq!(session.world().block([30, 63, 0]), air());
 }
 
 #[test]
@@ -509,6 +549,9 @@ fn answers_stack_requests_embedded_in_auth_input() {
     let mut out = Vec::new();
     session.handle(
         GamePacket::PlayerAuthInput(Box::new(PlayerAuthInput {
+            pitch: 0.0,
+            yaw: 0.0,
+            head_yaw: 0.0,
             position: [0.5, 65.62, 0.5],
             tick: 1,
             use_item: None,
@@ -551,7 +594,7 @@ fn unsupported_actions_are_rejected_but_still_answered() {
 
 #[test]
 fn mine_block_checks_the_held_stack() {
-    let mut inventory = PlayerInventory::new(creative(), GameMode::Creative);
+    let mut inventory = PlayerInventory::new(&catalog(), GameMode::Creative);
     accepted(&mut inventory, &pick(-1, 1, slot(HOTBAR, 0, 0)));
     let mine = |stack_id: i32, hotbar_slot: i32| {
         request(
@@ -580,7 +623,7 @@ fn mine_block_checks_the_held_stack() {
 
 #[test]
 fn request_id_references_only_cover_slots_changed_by_that_request() {
-    let mut inventory = PlayerInventory::new(creative(), GameMode::Creative);
+    let mut inventory = PlayerInventory::new(&catalog(), GameMode::Creative);
     accepted(&mut inventory, &pick(-1, 1, slot(HOTBAR, 0, 0)));
     let before = inventory.instances();
     let forged = request(
@@ -604,7 +647,7 @@ fn request_id_references_only_cover_slots_changed_by_that_request() {
 
 #[test]
 fn survival_players_cannot_use_creative_actions_or_edit_blocks() {
-    let mut inventory = PlayerInventory::new(creative(), GameMode::Survival);
+    let mut inventory = PlayerInventory::new(&catalog(), GameMode::Survival);
     assert_eq!(
         inventory.handle(&pick(-1, 1, slot(HOTBAR, 0, 0))).outcome,
         StackOutcome::Rejected
@@ -648,6 +691,38 @@ fn circle(center: [i32; 2], radius: i32) -> Vec<[i32; 2]> {
     chunks
 }
 
+fn walk(session: &mut PlaySession, from: f32, to: f32) -> Vec<[i32; 2]> {
+    let mut streamed = Vec::new();
+    let mut x = from;
+    while (x - to).abs() > f32::EPSILON {
+        x = if to > x {
+            (x + 10.0).min(to)
+        } else {
+            (x - 10.0).max(to)
+        };
+        let mut out = Vec::new();
+        session.handle(input([x, 65.62, 0.5], Vec::new()), &mut out);
+        assert!(
+            !out.iter()
+                .any(|packet| matches!(packet, GamePacket::MovePlayer(_)))
+        );
+        streamed.extend(chunk_packets(&out));
+    }
+    streamed
+}
+
+fn drain(session: &mut PlaySession, x: f32) -> Vec<[i32; 2]> {
+    let mut streamed = Vec::new();
+    for _ in 0..100 {
+        let mut out = Vec::new();
+        session.handle(input([x, 65.62, 0.5], Vec::new()), &mut out);
+        let batch = chunk_packets(&out);
+        assert!(batch.len() <= CHUNKS_PER_INPUT);
+        streamed.extend(batch);
+    }
+    streamed
+}
+
 #[test]
 fn streams_chunks_nearest_first_as_the_player_moves() {
     let mut session = session_at([0.5, 64.0, 0.5], GameMode::Creative);
@@ -656,6 +731,7 @@ fn streams_chunks_nearest_first_as_the_player_moves() {
     assert!(chunk_packets(&out).is_empty());
     assert!(session.chunks().is_sent([4, 0]));
 
+    let mut streamed = walk(&mut session, 0.5, 150.5);
     out.clear();
     session.handle(input([160.5, 65.62, 0.5], Vec::new()), &mut out);
     assert!(matches!(
@@ -663,30 +739,48 @@ fn streams_chunks_nearest_first_as_the_player_moves() {
         Some(GamePacket::NetworkChunkPublisherUpdate(update))
             if update.position == [160, 64, 0] && update.radius == 64
     ));
-    let first = chunk_packets(&out);
-    assert_eq!(first.len(), CHUNKS_PER_INPUT);
-    assert_eq!(first[0], [10, 0]);
+    let mut last = chunk_packets(&out);
+    last.extend(drain(&mut session, 160.5));
+    let distances: Vec<i32> = last.iter().map(|[x, z]| (x - 10).pow(2) + z * z).collect();
+    assert!(distances.windows(2).all(|pair| pair[0] <= pair[1]));
+    streamed.extend(last);
+
+    let mut unique = streamed.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), streamed.len());
+    assert!(
+        circle([10, 0], 4)
+            .iter()
+            .all(|chunk| session.chunks().is_sent(*chunk))
+    );
     assert!(!session.chunks().is_sent([0, 0]));
 
-    let mut streamed = first;
-    for _ in 0..100 {
-        out.clear();
-        session.handle(input([160.5, 65.62, 0.5], Vec::new()), &mut out);
-        let batch = chunk_packets(&out);
-        assert!(batch.len() <= CHUNKS_PER_INPUT);
-        streamed.extend(batch);
-    }
-    let distances: Vec<i32> = streamed
-        .iter()
-        .map(|[x, z]| (x - 10).pow(2) + z * z)
-        .collect();
-    assert!(distances.windows(2).all(|pair| pair[0] <= pair[1]));
-    streamed.sort_unstable();
-    assert_eq!(streamed, circle([10, 0], 4));
+    let mut back = walk(&mut session, 160.5, 0.5);
+    back.extend(drain(&mut session, 0.5));
+    assert!(back.contains(&[0, 0]));
+    assert!(session.chunks().is_sent([0, 0]));
+}
 
-    out.clear();
-    session.handle(input([0.5, 65.62, 0.5], Vec::new()), &mut out);
-    assert_eq!(chunk_packets(&out).first(), Some(&[0, 0]));
+#[test]
+fn spawn_sends_only_the_inner_circle_and_queues_the_rest() {
+    let session = PlaySession::new(
+        PlaySettings {
+            runtime_id: 1,
+            game_mode: GameMode::Creative,
+            position: [0.5, 64.0, 0.5],
+            chunk_radius: 8,
+            max_chunk_radius: 8,
+        },
+        &catalog(),
+        world(),
+    );
+    assert!(session.chunks().is_sent([4, 0]));
+    assert!(!session.chunks().is_sent([5, 0]));
+    assert_eq!(
+        session.chunks().pending(),
+        circle([0, 0], 8).len() - circle([0, 0], 4).len()
+    );
 }
 
 #[test]
@@ -724,7 +818,7 @@ fn changes_the_chunk_radius_after_spawn() {
 
 #[test]
 fn chunk_views_at_the_coordinate_limit_do_not_overflow() {
-    let mut view = ChunkView::new([i32::MAX, i32::MIN], 2);
+    let mut view = ChunkView::new([i32::MAX, i32::MIN], 2, 2);
     assert!(view.is_sent([i32::MAX, i32::MIN]));
     assert!(view.is_sent([i32::MAX - 2, i32::MIN]));
     assert!(view.move_to([i32::MAX - 1, i32::MIN + 1]));
@@ -737,4 +831,62 @@ fn chunk_views_at_the_coordinate_limit_do_not_overflow() {
         sent.iter()
             .all(|[x, z]| *x >= i32::MAX - 3 && *z <= i32::MIN + 3)
     );
+}
+
+#[test]
+fn stacks_follow_the_item_maximum_size() {
+    let mut inventory = PlayerInventory::new(&catalog(), GameMode::Creative);
+    assert_eq!(
+        inventory.handle(&pick(-1, 3, slot(HOTBAR, 0, 0))).outcome,
+        StackOutcome::Rejected
+    );
+    accepted(&mut inventory, &pick_count(-1, 3, 16, slot(HOTBAR, 0, 0)));
+    accepted(&mut inventory, &pick_count(-3, 4, 1, slot(HOTBAR, 1, 0)));
+    assert_eq!(inventory.slot(0).map(|item| item.count), Some(16));
+    assert_eq!(inventory.slot(1).map(|item| item.count), Some(1));
+    let overfill = request(
+        -5,
+        vec![
+            StackAction::CraftCreative {
+                creative_id: 3,
+                crafts: 1,
+            },
+            StackAction::Take {
+                count: 1,
+                source: slot(CREATED, 50, 0),
+                destination: slot(HOTBAR, 0, 2),
+            },
+        ],
+    );
+    assert_eq!(inventory.handle(&overfill).outcome, StackOutcome::Rejected);
+    assert_eq!(inventory.slot(0).map(|item| item.count), Some(16));
+}
+
+#[test]
+fn reverts_moves_longer_than_the_safety_limit() {
+    let mut session = stone_session();
+    let mut out = Vec::new();
+    session.handle(input([40.5, 65.62, 0.5], Vec::new()), &mut out);
+    let [GamePacket::MovePlayer(reset)] = out.as_slice() else {
+        unreachable!("expected a reset, got {out:?}");
+    };
+    assert_eq!(reset.mode, MOVE_MODE_RESET);
+    assert_eq!(reset.runtime_id, 1);
+    assert!((reset.position[0] - 0.5).abs() < 1e-4 && (reset.position[1] - 65.62).abs() < 1e-4);
+    assert!(session.is_resyncing());
+
+    out.clear();
+    session.handle(input([5.5, 65.62, 0.5], Vec::new()), &mut out);
+    assert!(session.is_resyncing());
+    assert!((session.position()[0] - 0.5).abs() < 1e-4);
+    assert!(out.is_empty());
+
+    session.handle(input([1.0, 65.62, 0.5], Vec::new()), &mut out);
+    assert!(!session.is_resyncing());
+    assert!((session.position()[0] - 1.0).abs() < 1e-4);
+
+    session.handle(input([f32::INFINITY, 65.62, 0.5], Vec::new()), &mut out);
+    assert!(!session.is_resyncing());
+    assert!((session.position()[0] - 1.0).abs() < 1e-4);
+    assert!((MAX_MOVE_DISTANCE - 15.0).abs() < f32::EPSILON);
 }

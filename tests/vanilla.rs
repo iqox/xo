@@ -5,10 +5,11 @@ use bytes::BytesMut;
 use sha2::{Digest, Sha256};
 use xo_binary::Writer;
 use xo_nbt::{NbtEncoding, NbtTag};
-use xo_protocol::{GamePacket, ItemStack};
+use xo_protocol::{DEFAULT_MAX_STACK_SIZE, GamePacket, ItemEntry, ItemStack};
 use xo_vanilla::{
-    BLOCK_STATES_NBT, BlockStates, UNKNOWN_BLOCK, UNKNOWN_BLOCK_HASH, VanillaError,
-    creative_content, default_block_states, item_entries, load, network_block_hash,
+    BLOCK_STATES_NBT, BlockStates, MAX_STACK_SIZES, UNKNOWN_BLOCK, UNKNOWN_BLOCK_HASH,
+    VANILLA_ITEMS_NBT, VanillaError, block_palette, creative_content, default_block_states,
+    item_entries, load, network_block_hash, stack_sizes,
 };
 
 fn digest(packet: GamePacket) -> String {
@@ -231,5 +232,98 @@ fn rejects_malformed_sources() {
     assert_eq!(
         item_entries(&source),
         Err(VanillaError::OutOfRange("trailing bytes"))
+    );
+}
+
+fn runtime_id(items: &[ItemEntry], name: &str) -> i32 {
+    items
+        .iter()
+        .find(|item| item.name == name)
+        .map_or(i32::MIN, |item| i32::from(item.runtime_id))
+}
+
+#[test]
+fn resolves_maximum_stack_sizes_for_every_item() {
+    let Ok(catalog) = load() else {
+        unreachable!("the vanilla catalog must load");
+    };
+    for (name, expected) in [
+        ("minecraft:stone", 64),
+        ("minecraft:diamond_sword", 1),
+        ("minecraft:ender_pearl", 16),
+        ("minecraft:honey_bottle", 16),
+        ("minecraft:music_disc_flurry", 1),
+        ("minecraft:ice_ball", 16),
+        ("minecraft:oak_sign", 16),
+        ("minecraft:water_bucket", 1),
+        ("minecraft:bucket", 16),
+        ("minecraft:cake", 1),
+    ] {
+        let id = runtime_id(&catalog.items, name);
+        assert_ne!(id, i32::MIN, "{name}");
+        assert_eq!(catalog.stack_sizes.max(id), expected, "{name}");
+    }
+    assert_eq!(catalog.stack_sizes.max(i32::MAX), DEFAULT_MAX_STACK_SIZE);
+    assert_eq!(MAX_STACK_SIZES.lines().count(), 291);
+}
+
+#[test]
+fn rejects_malformed_stack_size_tables() {
+    let Ok(items) = item_entries(VANILLA_ITEMS_NBT) else {
+        unreachable!("the item registry must decode");
+    };
+    assert_eq!(
+        stack_sizes(&items, "minecraft:not_an_item 1"),
+        Err(VanillaError::UnknownItem(
+            "minecraft:not_an_item".to_owned()
+        ))
+    );
+    for table in [
+        "minecraft:stone 0",
+        "minecraft:stone 65",
+        "minecraft:stone x",
+    ] {
+        assert_eq!(
+            stack_sizes(&items, table),
+            Err(VanillaError::OutOfRange("max_stack_size"))
+        );
+    }
+    assert_eq!(
+        stack_sizes(&items, "minecraft:stone"),
+        Err(VanillaError::MissingField("max_stack_size"))
+    );
+    assert_eq!(
+        stack_sizes(&items, "minecraft:stone 16\nminecraft:stone 16"),
+        Err(VanillaError::DuplicateItem("minecraft:stone".to_owned()))
+    );
+}
+
+#[test]
+fn builds_a_block_palette_with_every_state() {
+    let Ok(palette) = block_palette(BLOCK_STATES_NBT) else {
+        unreachable!("the block palette must decode");
+    };
+    assert_eq!(palette.len(), 25_047);
+    assert_eq!(palette.default_state("minecraft:stone"), Some(0x8031_0e21));
+    let Some(log) = palette.default_state("minecraft:oak_log") else {
+        unreachable!("oak logs exist");
+    };
+    let Some(state) = palette.state(log) else {
+        unreachable!("the default state is registered");
+    };
+    assert_eq!(state.name, "minecraft:oak_log");
+    assert_eq!(palette.hash(&state.name, &state.states), Some(log));
+    let mut sideways = state.states.clone();
+    sideways.insert("pillar_axis".to_owned(), NbtTag::String("x".to_owned()));
+    let Some(sideways_hash) = palette.hash(&state.name, &sideways) else {
+        unreachable!("sideways logs exist");
+    };
+    assert_eq!(
+        network_block_hash(&state.name, &sideways),
+        Ok(sideways_hash)
+    );
+    assert_eq!(
+        palette.hash("minecraft:not_a_block", &BTreeMap::new()),
+        None
     );
 }

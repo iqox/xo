@@ -1,7 +1,7 @@
 use xo_protocol::{
     GameMode, GamePacket, PLAYER_EYE_HEIGHT, PackResponse, PlayStatus, PlayStatusKind,
-    ProtocolError, RequestChunkRadius, ResourcePackClientResponse, SetLocalPlayerAsInitialised,
-    SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings,
+    ProtocolError, RequestChunkRadius, ResourcePackClientResponse, SPAWN_CHUNK_RADIUS,
+    SetLocalPlayerAsInitialised, SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings,
 };
 
 fn settings(max_chunk_radius: i32) -> SpawnSettings {
@@ -280,4 +280,29 @@ fn reports_the_negotiated_chunk_radius() {
     let mut out = Vec::new();
     assert_eq!(spawn.handle(radius(12), &mut out), Ok(()));
     assert_eq!(spawn.chunk_radius(), 6);
+}
+
+#[test]
+fn sends_only_the_inner_spawn_circle_before_spawning() {
+    let mut spawn = ready_for_radius(8);
+    let mut out = Vec::new();
+    assert_eq!(spawn.handle(radius(8), &mut out), Ok(()));
+    assert_eq!(spawn.chunk_radius(), 8);
+    let chunks: Vec<(i32, i32)> = out
+        .iter()
+        .filter_map(|action| match action {
+            SpawnAction::SendChunk { x, z } => Some((*x, *z)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(chunks.len(), 49);
+    assert!(
+        chunks
+            .iter()
+            .all(|(x, z)| x * x + z * z <= SPAWN_CHUNK_RADIUS * SPAWN_CHUNK_RADIUS)
+    );
+    assert!(matches!(
+        out.first(),
+        Some(SpawnAction::Send(GamePacket::ChunkRadiusUpdated(updated))) if updated.radius == 8
+    ));
 }

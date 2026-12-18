@@ -10,6 +10,7 @@ use crate::item::SpawnCatalog;
 
 pub const DEFAULT_MAX_CHUNK_RADIUS: i32 = 8;
 pub const MAX_CHUNK_RADIUS: i32 = 32;
+pub const SPAWN_CHUNK_RADIUS: i32 = 4;
 pub const PLAYER_EYE_HEIGHT: f32 = 1.62;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -166,9 +167,10 @@ impl SpawnSequence {
                 radius: radius.unsigned_abs() << 4,
             },
         )));
-        let mut offsets: Vec<(i32, i32)> = (-radius..=radius)
-            .flat_map(|dx| (-radius..=radius).map(move |dz| (dx, dz)))
-            .filter(|(dx, dz)| dx * dx + dz * dz <= radius * radius)
+        let sent = radius.min(SPAWN_CHUNK_RADIUS);
+        let mut offsets: Vec<(i32, i32)> = (-sent..=sent)
+            .flat_map(|dx| (-sent..=sent).map(move |dz| (dx, dz)))
+            .filter(|(dx, dz)| dx * dx + dz * dz <= sent * sent)
             .collect();
         offsets.sort_by_key(|(dx, dz)| (dx * dx + dz * dz, *dx, *dz));
         out.extend(offsets.into_iter().map(|(dx, dz)| SpawnAction::SendChunk {

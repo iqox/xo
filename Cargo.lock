@@ -2611,6 +2611,7 @@ dependencies = [
 name = "xo-player"
 version = "0.0.1"
 dependencies = [
+ "xo-nbt",
  "xo-protocol",
  "xo-world",
 ]

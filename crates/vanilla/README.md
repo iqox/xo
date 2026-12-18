@@ -8,6 +8,8 @@ Vanilla Minecraft: Bedrock Edition `1.26.70` (protocol `2259`) data for the spaw
 - **Item registry (`item_entries`)**: Decodes every vanilla item with its runtime ID, component flag, version, and component data, sorted by name.
 - **Creative inventory (`creative_content`)**: Decodes the creative groups and items, resolves each item to its runtime ID, and fails with `UnknownItem` when an entry is missing from the registry instead of dropping it.
 - **Block network IDs (`network_block_hash`)**: Computes the 32-bit FNV-1a hash of the little-endian NBT `{name, states}` with sorted keys, which the client accepts when `StartGame` enables block network ID hashes. Block items without explicit properties use the first state of that block in `block_states.nbt` (`default_block_states`).
+- **Block palette (`block_palette`)**: Decodes every block state in `block_states.nbt` (at most `MAX_BLOCK_STATES`) and computes its network hash, so a hash can be resolved to its name and states and back.
+- **Maximum stack sizes (`stack_sizes`)**: Reads `data/max_stack_sizes.txt` (`MAX_STACK_SIZES`), which lists every item whose stack holds fewer than 64, rejects unknown items, duplicates, and sizes outside 1 to 64, and lets an explicit `minecraft:max_stack_size` component in the item registry take precedence.
 - **Voxel shapes (`voxel_shapes`)**: Decodes the collision shapes and their name map.
 - **Catalog (`load`)**: Builds an immutable `SpawnCatalog` once at startup that connections share through `Arc` without locks.
 
@@ -23,3 +25,5 @@ Copied from Dragonfly (`https://github.com/df-mc/dragonfly`) at commit `c57ad881
 | `data/creative_items.nbt` | `server/item/creative/creative_items.nbt` | `3b237f08287e8c0a15cc3ba6e3ae929f118463ab16bbe404594942ae96196e5b` |
 | `data/voxel_shapes.nbt` | `server/world/voxel_shapes.nbt` | `481f8e36f0eed573e929333fc8a209ae5235493cab9fdee1d9dca6ceb51d0afb` |
 | `data/block_states.nbt` | `server/world/block_states.nbt` | `51dd86845922794a3973aeed9b84a88be596b048255757dd9f880112aac9c9d6` |
+
+`data/max_stack_sizes.txt` (SHA-256 `597edd3c7012848c934b3a9987ce542e117970ef28d5bead95ff68b0fa180db8`) lists facts, not code. Its values were taken from the `maxStackSize` field of `src/MiNET/MiNET.BdsExtract/Data/items-runtime.json` in MiNET (`https://github.com/NiclasOlofsson/MiNET`, commit `096d724a667a58ffe974b8397ce9ca109b630e16`), which was read from the Bedrock Dedicated Server `1.26.60.30`. That field holds the base value of each item, so the entries the game overrides at runtime were corrected: `minecraft:bucket` holds 16, every filled bucket holds 1, `minecraft:cake` holds 1, and `minecraft:armor_stand` holds 16. `minecraft:music_disc_flurry`, added in `1.26.70`, holds 1 like every other music disc.

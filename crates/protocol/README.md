@@ -36,10 +36,12 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
   - Rejects incompatible protocol versions, unauthenticated players when Xbox Live is required, and any packet received out of order.
 - **Game packets (`GamePacket`)**:
   - Encodes the server side of the spawn sequence (`ResourcePacksInfo`, `ResourcePackStack`, `JigsawStructureData`, `VoxelShapes`, `StartGame`, `ItemRegistry`, `ChunkRadiusUpdated`, `NetworkChunkPublisherUpdate`, `LevelChunk`, `PlayStatus`, and `CreativeContent`) byte for byte as gophertunnel does for protocol `2259`.
+  - `SpawnCatalog` also shares the maximum stack size of each item (`ItemStackSizes`, 64 unless listed) and the `BlockPalette`, which maps every block state hash to its name and states and back.
   - `ItemRegistry`, `CreativeContent`, and `VoxelShapes` carry immutable `Arc` data from a `SpawnCatalog`, with item stacks and their user data (NBT, placement and break lists, shield blocking tick) laid out as gophertunnel writes them.
   - Decodes the client packets the spawn depends on (`ResourcePackClientResponse`, `RequestChunkRadius`, `SetLocalPlayerAsInitialised`) with bounded strings and lists; other gameplay packets are decoded as described below, and any remaining packet is reported as `Unhandled` without reading its body.
 - **World interaction packets**:
-  - Decodes `PlayerAuthInput` (position, tick, item interaction, embedded stack request, and block actions) and `InventoryTransaction` (every transaction type, exposing use-item data), with limits on input flags, legacy slots, transaction actions, and block actions.
+  - Decodes `PlayerAuthInput` (rotation, position, tick, item interaction, embedded stack request, and block actions) and `InventoryTransaction` (every transaction type, exposing use-item data), with limits on input flags, legacy slots, transaction actions, and block actions.
+  - Encodes `MovePlayer` (normal or reset mode, without teleport data) byte for byte as gophertunnel does.
   - Encodes `UpdateBlock` and `LevelChunk` columns with a caller-provided payload of at most 64 sub-chunks.
 - **Inbound limits (`PacketBudget`)**:
   - A token bucket that takes the current time in milliseconds from the caller, refills continuously up to its capacity, never refills when the clock goes backwards, and never spends tokens on a rejected request.
@@ -50,4 +52,4 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
 - **Spawn sequence (`SpawnSequence`)**:
   - A pure state machine that takes an authenticated player from resource pack negotiation to `SetLocalPlayerAsInitialised`.
   - Offers no resource packs, so a client that refuses them or asks to download any is rejected, as are pack responses out of order.
-  - Clamps the requested chunk radius to both the server and client maximums, asks the caller for the columns inside that circle nearest first (`SpawnAction::SendChunk`), ignores gameplay packets that arrive early, and rejects spawn packets out of order or a runtime ID other than the one announced in `StartGame`.
+  - Clamps the requested chunk radius to both the server and client maximums, asks the caller for the columns within `SPAWN_CHUNK_RADIUS` (4) of the player nearest first (`SpawnAction::SendChunk`), leaving the rest of the view to be streamed after spawn, ignores gameplay packets that arrive early, and rejects spawn packets out of order or a runtime ID other than the one announced in `StartGame`.

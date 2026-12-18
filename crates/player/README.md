@@ -7,17 +7,22 @@ Pure, deterministic player state for a spawned Minecraft: Bedrock Edition `1.26.
 - **Server-authoritative inventory (`PlayerInventory`)**:
   - Holds the 36 hotbar and inventory slots, the cursor, and the creative output slot, assigning a unique stack network ID to every new stack.
   - Applies each `StackRequest` to a staged copy and commits it only when every action succeeds, so a rejected request never leaves a partial change.
-  - Supports moving, splitting, merging (up to 64 items), swapping, and dropping stacks, plus taking items from the creative inventory and destroying them, which are allowed only in creative mode. It validates container IDs, slot ranges, and the stack network IDs the client claims; the request ID is accepted in place of a stack network ID only for slots changed earlier in the same request.
+  - Supports moving, splitting, merging (up to the maximum stack size of each item, from `SpawnCatalog::stack_sizes`), swapping, and dropping stacks, plus taking items from the creative inventory and destroying them, which are allowed only in creative mode. It validates container IDs, slot ranges, and the stack network IDs the client claims; the request ID is accepted in place of a stack network ID only for slots changed earlier in the same request.
   - Accepts `MineBlock` when the hotbar slot holds the stack the client names, and rejects every action it does not implement, so the client always receives a response.
   - Reports every changed slot in an `ItemStackResponse`, or rejects the request so the client restores its own view.
 - **Play session (`PlaySession`, configured by `PlaySettings`)**:
   - Sends the empty inventory, offhand, and armour windows when play starts.
   - Opens the player inventory on `Interact`, answers `ContainerClose`, follows the selected hotbar slot from `MobEquipment`, and answers every `ItemStackRequest`, including those embedded in `PlayerAuthInput`.
 - **Block interaction (`PlaySession` with an `xo-world` `World`)**:
-  - Follows the player position from `PlayerAuthInput`, ignoring non-finite values.
-  - Places the held block against the clicked face from an `InventoryTransaction` only when the held item matches the client, the clicked block is solid, the target is air, within 12 blocks, and clear of the player, and otherwise sends `UpdateBlock` packets that restore both blocks on the client.
+  - Follows the player position and rotation from `PlayerAuthInput`, ignoring non-finite values.
+  - Movement safety check: a single input that moves the player more than `MAX_MOVE_DISTANCE` (15 blocks) is answered with `MovePlayer` in reset mode back to the last accepted position, and later inputs are ignored until the client reports a position within `RESYNC_DISTANCE` (1 block) of it. This protects the server from teleporting clients; it is not an anti-cheat.
+  - Places the held block from an `InventoryTransaction` only when the held item matches the client, the clicked block is not air, the target is within 12 blocks, and the target is clear of the player. Clicking a replaceable block (`REPLACEABLE_BLOCKS`, light blocks, and empty snow layers) places into it; otherwise the block goes against the clicked face, and only into a replaceable block. Both positions are sent back with `UpdateBlock`, so any prediction the server did not accept is undone.
+- **Placement rules (`oriented_block`, `merged_slab`, `completed_slab`, `is_replaceable`)**:
+  - Derived from the block states in the shared `BlockPalette` rather than from per-block code: `pillar_axis` follows the clicked face, `minecraft:cardinal_direction` faces the player, stairs (`weirdo_direction` and `upside_down_bit`) face away from the player and turn upside down when placed from above or on the upper half of a side, half slabs (`minecraft:vertical_half`) take the top half under the same rule, and `minecraft:block_face` follows the clicked face.
+  - A half slab placed on the open half of the same slab, or into the space beside it with the opposite half, becomes the matching double slab.
+  - Blocks whose orientation depends on per-block semantics (`facing_direction`, `direction`, torches, doors, beds) keep their default state.
   - Breaks blocks instantly from block actions and break-block use items. Placing and breaking are allowed only in creative mode; in any other mode, and for blocks out of reach, the client's change is undone.
 - **Chunk streaming (`ChunkView`)**:
-  - Starts from the circle of columns sent during spawn, sends `NetworkChunkPublisherUpdate` whenever the player enters another chunk, forgets columns that leave the radius, and queues the new ones nearest first.
+  - Marks only the columns sent during spawn (radius `SPAWN_CHUNK_RADIUS`, 4) as sent and queues the rest of the view; it then sends `NetworkChunkPublisherUpdate` whenever the player enters another chunk, forgets columns that leave the radius, and queues the new ones nearest first.
   - Sends at most `CHUNKS_PER_INPUT` (4) columns for each `PlayerAuthInput`, so the rate follows the client tick without a clock.
   - Answers `RequestChunkRadius` after spawn with `ChunkRadiusUpdated`, clamped by both the server and client maximums.

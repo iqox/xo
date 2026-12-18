@@ -2,13 +2,13 @@ use std::sync::Arc;
 
 use xo_protocol::{
     CONTAINER_COMBINED_HOTBAR_AND_INVENTORY, CONTAINER_CREATED_OUTPUT, CONTAINER_CURSOR,
-    CONTAINER_HOTBAR, CONTAINER_INVENTORY, ContainerSlots, CreativeContent, GameMode, ItemInstance,
-    ItemStack, SlotInfo, SlotRef, StackAction, StackOutcome, StackRequest, StackResponse,
+    CONTAINER_HOTBAR, CONTAINER_INVENTORY, ContainerSlots, CreativeContent, DEFAULT_MAX_STACK_SIZE,
+    GameMode, ItemInstance, ItemStack, ItemStackSizes, SlotInfo, SlotRef, SpawnCatalog,
+    StackAction, StackOutcome, StackRequest, StackResponse,
 };
 
 pub const INVENTORY_SLOTS: usize = 36;
 pub const HOTBAR_SLOTS: u8 = 9;
-pub const MAX_STACK_SIZE: u8 = 64;
 pub const CREATED_OUTPUT_SLOT: u8 = 50;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,12 +37,14 @@ pub struct PlayerInventory {
     contents: Contents,
     held_slot: u8,
     creative: Arc<CreativeContent>,
+    stack_sizes: Arc<ItemStackSizes>,
     game_mode: GameMode,
 }
 
 struct Transaction<'a> {
     contents: Contents,
     creative: &'a CreativeContent,
+    stack_sizes: &'a ItemStackSizes,
     creative_mode: bool,
     request_id: i32,
     touched: Vec<SlotRef>,
@@ -51,7 +53,7 @@ struct Transaction<'a> {
 
 impl PlayerInventory {
     #[must_use]
-    pub fn new(creative: Arc<CreativeContent>, game_mode: GameMode) -> Self {
+    pub fn new(catalog: &SpawnCatalog, game_mode: GameMode) -> Self {
         Self {
             contents: Contents {
                 slots: std::array::from_fn(|_| None),
@@ -60,7 +62,8 @@ impl PlayerInventory {
                 next_stack_id: 1,
             },
             held_slot: 0,
-            creative,
+            creative: Arc::clone(&catalog.creative),
+            stack_sizes: Arc::clone(&catalog.stack_sizes),
             game_mode,
         }
     }
@@ -121,6 +124,7 @@ impl PlayerInventory {
         let mut transaction = Transaction {
             contents: self.contents.clone(),
             creative: &self.creative,
+            stack_sizes: &self.stack_sizes,
             creative_mode: self.game_mode == GameMode::Creative,
             request_id: request.id,
             touched: Vec::new(),
@@ -191,7 +195,7 @@ impl Transaction<'_> {
             .iter()
             .find(|item| item.network_id == creative_id)?;
         let mut item = entry.item.clone();
-        item.count = u16::from(MAX_STACK_SIZE);
+        item.count = u16::from(self.stack_sizes.max(item.network_id));
         let id = self.next_id();
         self.contents.created = Some(Slot { item, id });
         Some(())
@@ -225,7 +229,7 @@ impl Transaction<'_> {
                     return None;
                 }
                 let total = u8::try_from(existing.item.count).ok()?.checked_add(count)?;
-                if total > MAX_STACK_SIZE {
+                if total > self.stack_sizes.max(existing.item.network_id) {
                     return None;
                 }
                 existing.item.count = u16::from(total);
@@ -338,7 +342,7 @@ impl Transaction<'_> {
             let info = match self.get(location) {
                 Some(slot) => SlotInfo {
                     slot: reference.slot,
-                    count: u8::try_from(slot.item.count).unwrap_or(MAX_STACK_SIZE),
+                    count: u8::try_from(slot.item.count).unwrap_or(DEFAULT_MAX_STACK_SIZE),
                     stack_id: slot.id,
                 },
                 None => SlotInfo {

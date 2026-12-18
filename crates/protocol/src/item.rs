@@ -88,6 +88,95 @@ pub struct SpawnCatalog {
     pub items: Arc<[ItemEntry]>,
     pub creative: Arc<CreativeContent>,
     pub voxel_shapes: Arc<VoxelShapes>,
+    pub stack_sizes: Arc<ItemStackSizes>,
+    pub blocks: Arc<BlockPalette>,
+}
+
+pub const DEFAULT_MAX_STACK_SIZE: u8 = 64;
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ItemStackSizes {
+    sizes: BTreeMap<i32, u8>,
+}
+
+impl ItemStackSizes {
+    #[must_use]
+    pub fn new(sizes: BTreeMap<i32, u8>) -> Self {
+        Self {
+            sizes: sizes
+                .into_iter()
+                .filter(|(_, size)| *size != DEFAULT_MAX_STACK_SIZE)
+                .collect(),
+        }
+    }
+
+    #[must_use]
+    pub fn max(&self, network_id: i32) -> u8 {
+        self.sizes
+            .get(&network_id)
+            .copied()
+            .unwrap_or(DEFAULT_MAX_STACK_SIZE)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockState {
+    pub name: String,
+    pub states: BTreeMap<String, NbtTag>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BlockPalette {
+    states: BTreeMap<u32, BlockState>,
+    by_name: BTreeMap<String, Vec<u32>>,
+}
+
+impl BlockPalette {
+    #[must_use]
+    pub fn new(entries: impl IntoIterator<Item = (u32, BlockState)>) -> Self {
+        let mut palette = Self::default();
+        for (hash, state) in entries {
+            if palette.states.contains_key(&hash) {
+                continue;
+            }
+            palette
+                .by_name
+                .entry(state.name.clone())
+                .or_default()
+                .push(hash);
+            palette.states.insert(hash, state);
+        }
+        palette
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.states.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.states.is_empty()
+    }
+
+    #[must_use]
+    pub fn state(&self, hash: u32) -> Option<&BlockState> {
+        self.states.get(&hash)
+    }
+
+    #[must_use]
+    pub fn default_state(&self, name: &str) -> Option<u32> {
+        self.by_name.get(name)?.first().copied()
+    }
+
+    #[must_use]
+    pub fn hash(&self, name: &str, states: &BTreeMap<String, NbtTag>) -> Option<u32> {
+        self.by_name.get(name)?.iter().copied().find(|hash| {
+            self.states
+                .get(hash)
+                .is_some_and(|state| &state.states == states)
+        })
+    }
 }
 
 impl Default for SpawnCatalog {
@@ -96,6 +185,8 @@ impl Default for SpawnCatalog {
             items: Arc::from(Vec::new()),
             creative: Arc::default(),
             voxel_shapes: Arc::default(),
+            stack_sizes: Arc::default(),
+            blocks: Arc::default(),
         }
     }
 }

@@ -24,6 +24,9 @@ pub const BLOCK_ACTION_CONTINUE_DESTROY: i32 = 27;
 
 pub const UPDATE_BLOCK_NETWORK: u32 = 2;
 
+pub const MOVE_MODE_NORMAL: u8 = 0;
+pub const MOVE_MODE_RESET: u8 = 1;
+
 const TRANSACTION_NORMAL: u32 = 0;
 const TRANSACTION_MISMATCH: u32 = 1;
 const TRANSACTION_USE_ITEM: u32 = 2;
@@ -54,6 +57,9 @@ pub struct BlockAction {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayerAuthInput {
+    pub pitch: f32,
+    pub yaw: f32,
+    pub head_yaw: f32,
     pub position: [f32; 3],
     pub tick: u64,
     pub use_item: Option<UseItem>,
@@ -64,6 +70,18 @@ pub struct PlayerAuthInput {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InventoryTransaction {
     pub use_item: Option<UseItem>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MovePlayer {
+    pub runtime_id: u64,
+    pub position: [f32; 3],
+    pub pitch: f32,
+    pub yaw: f32,
+    pub head_yaw: f32,
+    pub mode: u8,
+    pub on_ground: bool,
+    pub tick: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,9 +95,11 @@ pub struct UpdateBlock {
 pub(crate) fn read_player_auth_input(
     reader: &mut Reader<'_>,
 ) -> Result<PlayerAuthInput, ProtocolError> {
-    skip_f32s(reader, 2)?;
+    let pitch = reader.read_f32_le()?;
+    let yaw = reader.read_f32_le()?;
     let position = read_vec3(reader)?;
-    skip_f32s(reader, 3)?;
+    skip_f32s(reader, 2)?;
+    let head_yaw = reader.read_f32_le()?;
     let flags = read_bounded_len(reader, MAX_INPUT_FLAGS)?;
     for _ in 0..flags {
         reader.read_var_i32()?;
@@ -127,6 +147,9 @@ pub(crate) fn read_player_auth_input(
     }
     skip_f32s(reader, 7)?;
     Ok(PlayerAuthInput {
+        pitch,
+        yaw,
+        head_yaw,
         position,
         tick,
         use_item,
@@ -167,6 +190,21 @@ pub(crate) fn read_inventory_transaction(
         other => return Err(ProtocolError::UnknownTransactionType(other)),
     };
     Ok(InventoryTransaction { use_item })
+}
+
+pub(crate) fn write_move_player(writer: &mut Writer<'_>, movement: &MovePlayer) {
+    writer.write_var_u64(movement.runtime_id);
+    for axis in movement.position {
+        writer.write_f32_le(axis);
+    }
+    writer.write_f32_le(movement.pitch);
+    writer.write_f32_le(movement.yaw);
+    writer.write_f32_le(movement.head_yaw);
+    writer.write_u8(movement.mode);
+    writer.write_bool(movement.on_ground);
+    writer.write_var_u64(0);
+    writer.write_bool(false);
+    writer.write_var_u64(movement.tick);
 }
 
 pub(crate) fn write_update_block(writer: &mut Writer<'_>, update: &UpdateBlock) {

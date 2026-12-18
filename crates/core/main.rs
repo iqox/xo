@@ -153,15 +153,14 @@ async fn main() -> Result<(), io::Error> {
         items = catalog.items.len(),
         creative = catalog.creative.items.len(),
         shapes = catalog.voxel_shapes.shapes.len(),
+        block_states = catalog.blocks.len(),
         "vanilla catalog loaded"
     );
-    let block_states =
-        xo_vanilla::default_block_states(xo_vanilla::BLOCK_STATES_NBT).map_err(io::Error::other)?;
     let block_hash = |name: &str| {
-        let states = block_states
-            .get(name)
-            .ok_or_else(|| io::Error::other(format!("unknown block {name}")))?;
-        xo_vanilla::network_block_hash(name, states).map_err(io::Error::other)
+        catalog
+            .blocks
+            .default_state(name)
+            .ok_or_else(|| io::Error::other(format!("unknown block {name}")))
     };
     let air = block_hash(AIR_BLOCK)?;
     let world = World::flat(
@@ -449,7 +448,7 @@ async fn play(wire: &mut Wire, catalog: &SpawnCatalog, world: World, chunk_radiu
             chunk_radius,
             max_chunk_radius: DEFAULT_MAX_CHUNK_RADIUS,
         },
-        Arc::clone(&catalog.creative),
+        catalog,
         world,
     );
     let started = Instant::now();

@@ -1,7 +1,8 @@
 use bytes::BytesMut;
 use xo_protocol::{
-    BlockAction, GamePacket, HeldItem, InventoryTransaction, MAX_INPUT_FLAGS, PlayerAuthInput,
-    ProtocolError, SlotRef, StackAction, StackRequest, UPDATE_BLOCK_NETWORK, UpdateBlock, UseItem,
+    BlockAction, GamePacket, HeldItem, InventoryTransaction, MAX_INPUT_FLAGS, MOVE_MODE_RESET,
+    MovePlayer, PlayerAuthInput, ProtocolError, SlotRef, StackAction, StackRequest,
+    UPDATE_BLOCK_NETWORK, UpdateBlock, UseItem,
 };
 
 const STONE: i32 = -2_144_268_767;
@@ -112,6 +113,9 @@ fn decodes_player_auth_input_from_gophertunnel_bytes() {
         "0000000000803f000000000000803f",
     ));
     let expected = PlayerAuthInput {
+        pitch: 10.0,
+        yaw: 20.0,
+        head_yaw: 20.0,
         position: [0.5, 65.62, 0.5],
         tick: 1234,
         use_item: Some(use_item(2)),
@@ -149,6 +153,9 @@ fn decodes_player_auth_input_from_gophertunnel_bytes() {
     assert_eq!(
         GamePacket::decode(&plain),
         Ok(GamePacket::PlayerAuthInput(Box::new(PlayerAuthInput {
+            pitch: 0.0,
+            yaw: 0.0,
+            head_yaw: 0.0,
             position: [3.0, 66.62, -4.0],
             tick: 7,
             use_item: None,
@@ -173,5 +180,25 @@ fn rejects_malformed_interaction_packets() {
             len: MAX_INPUT_FLAGS + 1,
             limit: MAX_INPUT_FLAGS,
         })
+    );
+}
+
+#[test]
+fn encodes_move_player_like_gophertunnel() {
+    let packet = GamePacket::MovePlayer(MovePlayer {
+        runtime_id: 1,
+        position: [0.5, 65.62, -3.0],
+        pitch: 10.0,
+        yaw: -90.0,
+        head_yaw: -90.0,
+        mode: MOVE_MODE_RESET,
+        on_ground: false,
+        tick: 1234,
+    });
+    let mut out = BytesMut::new();
+    assert_eq!(packet.encode(&mut out), Ok(()));
+    assert_eq!(
+        out.as_ref(),
+        hex("13010000003f713d8342000040c0000020410000b4c20000b4c201000000d209").as_slice()
     );
 }

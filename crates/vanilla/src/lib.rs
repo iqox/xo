@@ -9,14 +9,17 @@ use thiserror::Error;
 use xo_binary::{Reader, Writer};
 use xo_nbt::{NbtEncoding, NbtError, NbtTag};
 use xo_protocol::{
-    CreativeContent, CreativeGroup, CreativeItem, ItemEntry, ItemStack, SpawnCatalog, VoxelCells,
-    VoxelShape, VoxelShapes,
+    BlockPalette, BlockState, CreativeContent, CreativeGroup, CreativeItem, DEFAULT_MAX_STACK_SIZE,
+    ItemEntry, ItemStack, ItemStackSizes, SpawnCatalog, VoxelCells, VoxelShape, VoxelShapes,
 };
 
 pub const VANILLA_ITEMS_NBT: &[u8] = include_bytes!("../data/vanilla_items.nbt");
 pub const CREATIVE_ITEMS_NBT: &[u8] = include_bytes!("../data/creative_items.nbt");
 pub const VOXEL_SHAPES_NBT: &[u8] = include_bytes!("../data/voxel_shapes.nbt");
 pub const BLOCK_STATES_NBT: &[u8] = include_bytes!("../data/block_states.nbt");
+pub const MAX_STACK_SIZES: &str = include_str!("../data/max_stack_sizes.txt");
+
+pub const MAX_BLOCK_STATES: usize = 65_536;
 
 pub const UNKNOWN_BLOCK: &str = "minecraft:unknown";
 pub const UNKNOWN_BLOCK_HASH: u32 = 0xffff_fffe;
@@ -37,6 +40,8 @@ pub enum VanillaError {
     OutOfRange(&'static str),
     #[error("creative item `{0}` is not in the item registry")]
     UnknownItem(String),
+    #[error("item `{0}` is listed more than once")]
+    DuplicateItem(String),
     #[error("block state `{state}` of `{block}` has an unsupported tag type")]
     UnsupportedState { block: String, state: String },
 }
@@ -46,10 +51,14 @@ pub fn load() -> Result<SpawnCatalog, VanillaError> {
     let defaults = default_block_states(BLOCK_STATES_NBT)?;
     let creative = creative_content(CREATIVE_ITEMS_NBT, &items, &defaults)?;
     let voxel_shapes = voxel_shapes(VOXEL_SHAPES_NBT)?;
+    let stack_sizes = stack_sizes(&items, MAX_STACK_SIZES)?;
+    let blocks = block_palette(BLOCK_STATES_NBT)?;
     Ok(SpawnCatalog {
         items: Arc::from(items),
         creative: Arc::new(creative),
         voxel_shapes: Arc::new(voxel_shapes),
+        stack_sizes: Arc::new(stack_sizes),
+        blocks: Arc::new(blocks),
     })
 }
 
@@ -117,6 +126,77 @@ pub fn default_block_states(source: &[u8]) -> Result<BTreeMap<String, BlockState
         }
     }
     Ok(defaults)
+}
+
+pub fn stack_sizes(items: &[ItemEntry], table: &str) -> Result<ItemStackSizes, VanillaError> {
+    let runtime_ids: BTreeMap<&str, i32> = items
+        .iter()
+        .map(|item| (item.name.as_str(), i32::from(item.runtime_id)))
+        .collect();
+    let mut sizes = BTreeMap::new();
+    for line in table.lines().filter(|line| !line.trim().is_empty()) {
+        if sizes.len() >= items.len() {
+            return Err(VanillaError::OutOfRange("max_stack_size"));
+        }
+        let (name, size) = line
+            .split_once(' ')
+            .ok_or(VanillaError::MissingField("max_stack_size"))?;
+        let runtime_id = runtime_ids
+            .get(name)
+            .copied()
+            .ok_or_else(|| VanillaError::UnknownItem(name.to_owned()))?;
+        let size = size
+            .parse::<u8>()
+            .ok()
+            .filter(|size| (1..=DEFAULT_MAX_STACK_SIZE).contains(size))
+            .ok_or(VanillaError::OutOfRange("max_stack_size"))?;
+        if sizes.insert(runtime_id, size).is_some() {
+            return Err(VanillaError::DuplicateItem(name.to_owned()));
+        }
+    }
+    for item in items {
+        if let Some(size) = component_stack_size(&item.data)? {
+            sizes.insert(i32::from(item.runtime_id), size);
+        }
+    }
+    Ok(ItemStackSizes::new(sizes))
+}
+
+pub fn block_palette(source: &[u8]) -> Result<BlockPalette, VanillaError> {
+    let mut reader = Reader::new(source);
+    let mut entries = Vec::new();
+    while reader.remaining() > 0 {
+        if entries.len() >= MAX_BLOCK_STATES {
+            return Err(VanillaError::OutOfRange("block states"));
+        }
+        let (_, state) = xo_nbt::decode(&mut reader, NbtEncoding::NetworkLittleEndian)?;
+        let name = string(&state, "name")?.to_owned();
+        let states = compound(&state, "states")?.clone();
+        let hash = network_block_hash(&name, &states)?;
+        entries.push((hash, BlockState { name, states }));
+    }
+    Ok(BlockPalette::new(entries))
+}
+
+fn component_stack_size(data: &NbtTag) -> Result<Option<u8>, VanillaError> {
+    let Some(component) = data
+        .get("components")
+        .and_then(|components| components.get("minecraft:max_stack_size"))
+    else {
+        return Ok(None);
+    };
+    let value = component.get("value").unwrap_or(component);
+    let size = match value {
+        NbtTag::Byte(size) => i32::from(*size),
+        NbtTag::Short(size) => i32::from(*size),
+        NbtTag::Int(size) => *size,
+        _ => return Err(VanillaError::MissingField("minecraft:max_stack_size")),
+    };
+    u8::try_from(size)
+        .ok()
+        .filter(|size| (1..=DEFAULT_MAX_STACK_SIZE).contains(size))
+        .map(Some)
+        .ok_or(VanillaError::OutOfRange("minecraft:max_stack_size"))
 }
 
 pub fn creative_content(
