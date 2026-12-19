@@ -20,6 +20,12 @@ pub const MAX_LOGIN_REQUEST_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_HANDSHAKE_JWT_BYTES: usize = 16 * 1024;
 pub const MAX_DISCONNECT_MESSAGE_BYTES: usize = 4 * 1024;
 
+pub const DISCONNECT_SKIN_ISSUE: i32 = 9;
+pub const DISCONNECT_SERVER_FULL: i32 = 25;
+pub const DISCONNECT_TIMEOUT: i32 = 32;
+pub const DISCONNECT_LOGGED_IN_ELSEWHERE: i32 = 43;
+pub const DISCONNECT_BAD_PACKET: i32 = 90;
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SctpRecoveryProfile {
     #[default]
@@ -133,6 +139,18 @@ pub struct Disconnect {
     pub hide_disconnection_screen: bool,
     pub message: String,
     pub filtered_message: String,
+}
+
+impl Disconnect {
+    #[must_use]
+    pub fn new(reason: i32, message: &str) -> Self {
+        Self {
+            reason,
+            hide_disconnection_screen: false,
+            message: message.to_owned(),
+            filtered_message: message.to_owned(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

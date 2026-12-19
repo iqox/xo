@@ -200,11 +200,8 @@ fn reject_protocol(client_protocol: i32, out: &mut Vec<LoginAction>) {
 }
 
 fn reject_with_disconnect(message: &str, rejection: LoginRejection, out: &mut Vec<LoginAction>) {
-    out.push(LoginAction::Send(HandshakePacket::Disconnect(Disconnect {
-        reason: DISCONNECT_REASON_NOT_AUTHENTICATED,
-        hide_disconnection_screen: false,
-        message: message.to_owned(),
-        filtered_message: message.to_owned(),
-    })));
+    out.push(LoginAction::Send(HandshakePacket::Disconnect(
+        Disconnect::new(DISCONNECT_REASON_NOT_AUTHENTICATED, message),
+    )));
     out.push(LoginAction::Reject(rejection));
 }

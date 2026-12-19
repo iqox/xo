@@ -22,8 +22,9 @@ use xo_player::{
 };
 use xo_protocol::{
     BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, BatchCodec, BatchLimits, BatchMode,
-    CompressionAlgorithm, DEFAULT_COMPRESSION_THRESHOLD, DEFAULT_MAX_CHUNK_RADIUS, Disconnect,
-    GAME_VERSION, GameMode, GamePacket, HandshakePacket, ID_DISCONNECT, LoginAction, LoginSequence,
+    CompressionAlgorithm, DEFAULT_COMPRESSION_THRESHOLD, DEFAULT_MAX_CHUNK_RADIUS,
+    DISCONNECT_BAD_PACKET, DISCONNECT_SKIN_ISSUE, DISCONNECT_TIMEOUT, Disconnect, GAME_VERSION,
+    GameMode, GamePacket, HandshakePacket, ID_DISCONNECT, LoginAction, LoginSequence,
     LoginSettings, LoginVerifier, NetworkSettings, PACKET_BUDGET_CAPACITY,
     PACKET_BUDGET_PER_SECOND, PROTOCOL_VERSION, PacketBudget, SctpRecoveryProfile, Skin,
     StackOutcome, VerifiedLogin, public_key_spki_from_scalar,
@@ -45,7 +46,7 @@ const SPAWN_POSITION: [f32; 3] = [0.5, 64.0, 0.5];
 const AIR_BLOCK: &str = "minecraft:air";
 const FLOOR_BLOCKS: [&str; 2] = ["minecraft:stone", "minecraft:grass_block"];
 const GAME_MODE: GameMode = GameMode::Creative;
-const DISCONNECT_REASON_BAD_PACKET: i32 = 90;
+const MAX_PLAYERS: u32 = 20;
 const WORLD_NAME: &str = "xo";
 const REQUIRE_XBOX_AUTH: bool = true;
 const IDENTITY_KEY_PATH: &str = "nethernet_identity.key";
@@ -167,7 +168,7 @@ async fn main() -> Result<(), io::Error> {
         protocol: PROTOCOL_VERSION.unsigned_abs(),
         version: GAME_VERSION.to_owned(),
         online_players: 0,
-        max_players: 20,
+        max_players: MAX_PLAYERS,
         server_guid: SERVER_GUID,
         sub_motd: "xo".to_owned(),
         gamemode: "Survival".to_owned(),
@@ -208,6 +209,7 @@ async fn main() -> Result<(), io::Error> {
                 position: SPAWN_POSITION,
                 world_name: WORLD_NAME.to_owned(),
                 max_chunk_radius: DEFAULT_MAX_CHUNK_RADIUS,
+                max_players: usize::try_from(MAX_PLAYERS).unwrap_or(usize::MAX),
             },
         ),
         level_commands,
@@ -226,7 +228,7 @@ async fn main() -> Result<(), io::Error> {
         version: GAME_VERSION.to_owned(),
         level: "xo".to_owned(),
         players: 0,
-        max_players: 20,
+        max_players: MAX_PLAYERS,
         game_type: 0,
     });
     let identity_scalar = load_identity_key(Path::new(IDENTITY_KEY_PATH))?;
@@ -415,7 +417,11 @@ async fn serve_connection(
                 Ok(skin) => skin,
                 Err(err) => {
                     tracing::warn!(%peer, %err, "rejected skin");
-                    kick(&mut wire, "invalid skin").await;
+                    kick(
+                        &mut wire,
+                        Disconnect::new(DISCONNECT_SKIN_ISSUE, "invalid skin"),
+                    )
+                    .await;
                     wire.link.close().await;
                     return;
                 }
@@ -562,7 +568,7 @@ async fn play(
         tokio::select! {
             event = events.recv() => {
                 let Some(event) = event else {
-                    kick(wire, "connection too slow").await;
+                    kick(wire, Disconnect::new(DISCONNECT_TIMEOUT, "connection too slow")).await;
                     return;
                 };
                 let mut next = Some(event);
@@ -578,9 +584,9 @@ async fn play(
                             spawned = true;
                             tracing::info!(%peer, %name, "player spawned");
                         }
-                        LevelEvent::Kick(message) => {
+                        LevelEvent::Kick(reason) => {
                             if wire.send_game(&outbound).await.is_ok() {
-                                kick(wire, &message).await;
+                                kick(wire, reason).await;
                             }
                             return;
                         }
@@ -599,7 +605,7 @@ async fn play(
                     return;
                 };
                 if !batches.admit(now_millis(), 1) {
-                    kick(wire, "too many packet batches").await;
+                    kick(wire, Disconnect::new(DISCONNECT_BAD_PACKET, "too many packet batches")).await;
                     return;
                 }
                 payloads.clear();
@@ -609,7 +615,7 @@ async fn play(
                 }
                 let count = u32::try_from(payloads.len()).unwrap_or(u32::MAX);
                 if !packets.admit(now_millis(), count) {
-                    kick(wire, "too many packets").await;
+                    kick(wire, Disconnect::new(DISCONNECT_BAD_PACKET, "too many packets")).await;
                     return;
                 }
                 for payload in &payloads {
@@ -636,7 +642,7 @@ async fn play(
                         }
                         Err(err) => {
                             tracing::warn!(%peer, %err, "malformed packet");
-                            kick(wire, "malformed packet").await;
+                            kick(wire, Disconnect::new(DISCONNECT_BAD_PACKET, "malformed packet")).await;
                             return;
                         }
                     }
@@ -660,15 +666,13 @@ fn log_rejected_stacks(peer: SocketAddr, packet: &GamePacket) {
     }
 }
 
-async fn kick(wire: &mut Wire, message: &str) {
-    tracing::warn!(peer = %wire.link.peer(), message, "kicking player");
-    let disconnect = HandshakePacket::Disconnect(Disconnect {
-        reason: DISCONNECT_REASON_BAD_PACKET,
-        hide_disconnection_screen: false,
-        message: message.to_owned(),
-        filtered_message: message.to_owned(),
-    });
-    if wire.send(&disconnect).await.is_ok() {
+async fn kick(wire: &mut Wire, reason: Disconnect) {
+    tracing::warn!(peer = %wire.link.peer(), reason = reason.reason, message = %reason.message, "kicking player");
+    if wire
+        .send(&HandshakePacket::Disconnect(reason))
+        .await
+        .is_ok()
+    {
         sleep(DISCONNECT_FLUSH_DELAY).await;
     }
 }

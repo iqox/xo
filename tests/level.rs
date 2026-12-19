@@ -9,13 +9,14 @@ use xo_player::{
 use xo_protocol::{
     ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, BLOCK_ACTION_PREDICT_DESTROY,
     BlockAction, BlockPalette, CreativeContent, CreativeItem, DEFAULT_MAX_PACKET_BYTES,
-    EquipmentSlot, EquipmentSlots, GameMode, GamePacket, HeldItem, INPUT_MISSED_SWING,
-    INPUT_START_CRAWLING, INPUT_START_SNEAKING, INPUT_START_SWIMMING, INPUT_STOP_SNEAKING,
-    InventoryTransaction, ItemStack, MAX_SKIN_SIDE, METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS,
-    METADATA_HEIGHT, MetadataValue, MobEquipment, MoveActorAbsolute, PackResponse, PlayerAuthInput,
-    PlayerList, RemoveActor, RequestChunkRadius, ResourcePackClientResponse,
-    SetLocalPlayerAsInitialised, Skin, SkinImage, SlotRef, SpawnCatalog, StackAction, StackRequest,
-    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UseItem,
+    DISCONNECT_BAD_PACKET, DISCONNECT_LOGGED_IN_ELSEWHERE, DISCONNECT_SERVER_FULL, EquipmentSlot,
+    EquipmentSlots, GameMode, GamePacket, HeldItem, INPUT_MISSED_SWING, INPUT_START_CRAWLING,
+    INPUT_START_SNEAKING, INPUT_START_SWIMMING, INPUT_STOP_SNEAKING, InventoryTransaction,
+    ItemStack, MAX_SKIN_SIDE, METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS, METADATA_HEIGHT,
+    MetadataValue, MobEquipment, MoveActorAbsolute, PackResponse, PlayerAuthInput, PlayerList,
+    RemoveActor, RequestChunkRadius, ResourcePackClientResponse, SetLocalPlayerAsInitialised, Skin,
+    SkinImage, SlotRef, SpawnCatalog, StackAction, StackRequest, USE_ITEM_BREAK_BLOCK,
+    USE_ITEM_CLICK_BLOCK, UseItem,
 };
 use xo_world::World;
 
@@ -45,6 +46,7 @@ fn settings() -> LevelSettings {
         position: [0.5, 64.0, 0.5],
         world_name: "xo".to_owned(),
         max_chunk_radius: 8,
+        max_players: 64,
     }
 }
 
@@ -329,13 +331,37 @@ fn forgets_players_that_leave_and_ignores_unknown_ones() {
     assert_eq!(level.len(), 1);
 }
 
+fn kicks(out: &Events) -> Vec<(PlayerId, i32)> {
+    out.iter()
+        .filter_map(|(id, event)| match event {
+            LevelEvent::Kick(reason) => Some((*id, reason.reason)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn small_level(max_players: usize) -> Level {
+    Level::new(
+        world(),
+        SpawnCatalog {
+            blocks: palette(),
+            ..SpawnCatalog::default()
+        },
+        LevelSettings {
+            max_players,
+            ..settings()
+        },
+    )
+}
+
 #[test]
 fn kicks_players_that_break_the_spawn_order() {
     let mut level = level();
     let mut out = load(&mut level, 3);
     out.clear();
     act(&mut level, 3, initialised(4), &mut out);
-    assert!(matches!(out.as_slice(), [(3, LevelEvent::Kick(_))]));
+    assert_eq!(kicks(&out), vec![(3, DISCONNECT_BAD_PACKET)]);
+    assert_eq!(out.len(), 1);
     assert!(level.is_empty());
 }
 
@@ -1026,4 +1052,65 @@ fn the_largest_skins_of_many_players_fit_in_the_packets_of_the_list() {
     assert_eq!(sizes.len(), 10);
     assert!(sizes.iter().all(|size| *size <= DEFAULT_MAX_PACKET_BYTES));
     assert!(sizes.iter().sum::<usize>() > DEFAULT_MAX_PACKET_BYTES);
+}
+
+#[test]
+fn refuses_players_past_the_limit_and_admits_them_when_a_seat_is_free() {
+    let mut level = small_level(2);
+    spawn(&mut level, 1);
+    let mut out = load(&mut level, 2);
+    assert!(kicks(&out).is_empty());
+
+    out.clear();
+    level.join(3, profile(3), &mut out);
+    assert_eq!(kicks(&out), vec![(3, DISCONNECT_SERVER_FULL)]);
+    assert_eq!(out.len(), 1);
+    assert_eq!(level.len(), 2);
+    out.clear();
+    level.handle(3, pack(PackResponse::HaveAllPacks), &mut out);
+    assert!(out.is_empty());
+    assert!(!level.leave(3, &mut out));
+
+    level.leave(2, &mut out);
+    spawn(&mut level, 3);
+    assert_eq!(level.len(), 2);
+}
+
+#[test]
+fn a_returning_account_takes_its_seat_back_even_when_the_level_is_full() {
+    let mut level = small_level(2);
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    let mut out = Vec::new();
+    level.join(9, profile(2), &mut out);
+    assert_eq!(kicks(&out), vec![(2, DISCONNECT_LOGGED_IN_ELSEWHERE)]);
+    assert_eq!(removed(&out, 1), vec![2]);
+    assert!(level.player(2).is_none());
+    assert_eq!(level.len(), 2);
+
+    load_rest(&mut level, 9, &mut out);
+    out.clear();
+    act(&mut level, 9, initialised(9), &mut out);
+    assert_eq!(listed(&out, 1), vec![vec![9]]);
+    assert_eq!(added(&out, 1), vec![9]);
+    out.clear();
+    assert!(!level.leave(2, &mut out));
+    assert!(out.is_empty());
+}
+
+#[test]
+fn accounts_are_the_same_by_uuid_or_by_xuid_but_not_by_a_missing_xuid() {
+    let with = |id: PlayerId, xuid: &str| PlayerProfile {
+        xuid: xuid.to_owned(),
+        ..profile(id)
+    };
+    let mut level = level();
+    let mut out = Vec::new();
+    level.join(1, with(1, "77"), &mut out);
+    level.join(2, with(2, ""), &mut out);
+    level.join(3, with(3, ""), &mut out);
+    assert!(kicks(&out).is_empty());
+    level.join(4, with(4, "77"), &mut out);
+    assert_eq!(kicks(&out), vec![(1, DISCONNECT_LOGGED_IN_ELSEWHERE)]);
+    assert_eq!(level.len(), 3);
 }

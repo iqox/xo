@@ -5,7 +5,8 @@ use xo_protocol::{
     ACTOR_FLAG_ALWAYS_SHOW_NAME, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_CRAWLING,
     ACTOR_FLAG_GLIDING, ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_SHOW_NAME, ACTOR_FLAG_SNEAKING,
     ACTOR_FLAG_SPRINTING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, ActorMetadata, AddPlayer,
-    Animate, GameMode, GamePacket, HeldItemUpdate, ItemInstance, METADATA_AIR_SUPPLY,
+    Animate, DISCONNECT_BAD_PACKET, DISCONNECT_LOGGED_IN_ELSEWHERE, DISCONNECT_SERVER_FULL,
+    Disconnect, GameMode, GamePacket, HeldItemUpdate, ItemInstance, METADATA_AIR_SUPPLY,
     METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
     METADATA_NAME, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue, MobArmourEquipment,
     MoveActorAbsolute, PLAYER_EYE_HEIGHT, PlayerList, PlayerListEntry, RemoveActor, SetActorData,
@@ -22,13 +23,16 @@ use crate::session::{
 pub const TICKS_PER_SECOND: u32 = 20;
 pub const MAX_BLOCK_UPDATES_PER_CHUNK: usize = 512;
 
+const MESSAGE_SERVER_FULL: &str = "disconnectionScreen.serverFull";
+const MESSAGE_LOGGED_IN_ELSEWHERE: &str = "disconnectionScreen.loggedinOtherLocation";
+
 pub type PlayerId = u64;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum LevelEvent {
     Packets(Vec<GamePacket>),
     Spawned,
-    Kick(String),
+    Kick(Disconnect),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +41,7 @@ pub struct LevelSettings {
     pub position: [f32; 3],
     pub world_name: String,
     pub max_chunk_radius: i32,
+    pub max_players: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +51,12 @@ pub struct PlayerProfile {
     pub xuid: String,
     pub play_fab_id: String,
     pub skin: Arc<Skin>,
+}
+
+impl PlayerProfile {
+    fn same_account(&self, other: &Self) -> bool {
+        self.uuid == other.uuid || (!self.xuid.is_empty() && self.xuid == other.xuid)
+    }
 }
 
 #[derive(Debug)]
@@ -165,6 +176,23 @@ impl Level {
         if self.members.contains_key(&id) {
             return;
         }
+        let replaced: Vec<PlayerId> = self
+            .members
+            .iter()
+            .filter(|(_, member)| member.profile.same_account(&profile))
+            .map(|(other, _)| *other)
+            .collect();
+        for other in replaced {
+            let reason =
+                Disconnect::new(DISCONNECT_LOGGED_IN_ELSEWHERE, MESSAGE_LOGGED_IN_ELSEWHERE);
+            out.push((other, LevelEvent::Kick(reason)));
+            self.leave(other, out);
+        }
+        if self.members.len() >= self.settings.max_players {
+            let reason = Disconnect::new(DISCONNECT_SERVER_FULL, MESSAGE_SERVER_FULL);
+            out.push((id, LevelEvent::Kick(reason)));
+            return;
+        }
         let mut sequence = SpawnSequence::new(SpawnSettings {
             runtime_id: id,
             game_mode: self.settings.game_mode,
@@ -226,7 +254,8 @@ impl Level {
             MemberState::Spawning { sequence, .. } => {
                 let mut actions = Vec::new();
                 if let Err(err) = sequence.handle(packet, &mut actions) {
-                    out.push((id, LevelEvent::Kick(err.to_string())));
+                    let reason = Disconnect::new(DISCONNECT_BAD_PACKET, &err.to_string());
+                    out.push((id, LevelEvent::Kick(reason)));
                     return;
                 }
                 spawned = self.run_spawn(id, &mut member, actions, out);
