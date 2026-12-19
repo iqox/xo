@@ -402,10 +402,10 @@ impl Level {
                 let list = PlayerList::Add(vec![entry.clone()]);
                 push_packets(other, vec![GamePacket::PlayerList(list)], out);
             }
-            known.push(list_entry(other, &member.profile));
+            let list = PlayerList::Add(vec![list_entry(other, &member.profile)]);
+            known.push(GamePacket::PlayerList(list));
         }
-        let list = PlayerList::Add(known);
-        push_packets(id, vec![GamePacket::PlayerList(list)], out);
+        push_packets(id, known, out);
     }
 
     fn refresh_visibility(

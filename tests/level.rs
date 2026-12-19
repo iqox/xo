@@ -1,19 +1,21 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 
+use bytes::BytesMut;
 use xo_player::{
     CHUNKS_PER_TICK, LOW_POSE_HEIGHT, Level, LevelEvent, LevelSettings,
     MAX_BLOCK_UPDATES_PER_CHUNK, PlayerId, PlayerProfile, SNEAKING_HEIGHT, keep_last_movements,
 };
 use xo_protocol::{
     ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, BLOCK_ACTION_PREDICT_DESTROY,
-    BlockAction, BlockPalette, CreativeContent, CreativeItem, EquipmentSlot, EquipmentSlots,
-    GameMode, GamePacket, HeldItem, INPUT_MISSED_SWING, INPUT_START_CRAWLING, INPUT_START_SNEAKING,
-    INPUT_START_SWIMMING, INPUT_STOP_SNEAKING, InventoryTransaction, ItemStack,
-    METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS, METADATA_HEIGHT, MetadataValue, MobEquipment,
-    MoveActorAbsolute, PackResponse, PlayerAuthInput, PlayerList, RemoveActor, RequestChunkRadius,
-    ResourcePackClientResponse, SetLocalPlayerAsInitialised, Skin, SlotRef, SpawnCatalog,
-    StackAction, StackRequest, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UseItem,
+    BlockAction, BlockPalette, CreativeContent, CreativeItem, DEFAULT_MAX_PACKET_BYTES,
+    EquipmentSlot, EquipmentSlots, GameMode, GamePacket, HeldItem, INPUT_MISSED_SWING,
+    INPUT_START_CRAWLING, INPUT_START_SNEAKING, INPUT_START_SWIMMING, INPUT_STOP_SNEAKING,
+    InventoryTransaction, ItemStack, MAX_SKIN_SIDE, METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS,
+    METADATA_HEIGHT, MetadataValue, MobEquipment, MoveActorAbsolute, PackResponse, PlayerAuthInput,
+    PlayerList, RemoveActor, RequestChunkRadius, ResourcePackClientResponse,
+    SetLocalPlayerAsInitialised, Skin, SkinImage, SlotRef, SpawnCatalog, StackAction, StackRequest,
+    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UseItem,
 };
 use xo_world::World;
 
@@ -381,7 +383,7 @@ fn players_list_and_show_each_other_on_spawn() {
     let first = spawn(&mut level, 1);
     assert_eq!(listed(&first, 1), vec![vec![1]]);
     let second = spawn(&mut level, 2);
-    assert_eq!(listed(&second, 2), vec![vec![1, 2]]);
+    assert_eq!(listed(&second, 2), vec![vec![1], vec![2]]);
     assert_eq!(listed(&second, 1), vec![vec![2]]);
     assert_eq!(added(&second, 1), vec![2]);
     assert_eq!(added(&second, 2), vec![1]);
@@ -989,4 +991,39 @@ fn the_pose_of_other_players_decides_the_space_they_take() {
     level.handle(2, flagged(1 << INPUT_START_CRAWLING), &mut out);
     level.handle(1, above_feet, &mut out);
     assert_eq!(level.world().block([0, 65, 0]), stone);
+}
+
+#[test]
+fn the_largest_skins_of_many_players_fit_in_the_packets_of_the_list() {
+    let skin = Arc::new(Skin {
+        image: SkinImage {
+            width: MAX_SKIN_SIDE,
+            height: MAX_SKIN_SIDE,
+            data: vec![7; 512 * 512 * 4],
+        },
+        ..Skin::default()
+    });
+    let mut level = level();
+    let mut out = Vec::new();
+    for id in 1..=10 {
+        out.clear();
+        let profile = PlayerProfile {
+            skin: Arc::clone(&skin),
+            ..profile(id)
+        };
+        level.join(id, profile, &mut out);
+        load_rest(&mut level, id, &mut out);
+        level.handle(id, initialised(id), &mut out);
+    }
+    let sizes: Vec<usize> = packets(&out)
+        .filter(|(id, packet)| *id == 10 && matches!(packet, GamePacket::PlayerList(_)))
+        .map(|(_, packet)| {
+            let mut raw = BytesMut::new();
+            assert!(packet.encode(&mut raw).is_ok());
+            raw.len()
+        })
+        .collect();
+    assert_eq!(sizes.len(), 10);
+    assert!(sizes.iter().all(|size| *size <= DEFAULT_MAX_PACKET_BYTES));
+    assert!(sizes.iter().sum::<usize>() > DEFAULT_MAX_PACKET_BYTES);
 }
