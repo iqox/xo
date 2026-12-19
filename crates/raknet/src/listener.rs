@@ -8,7 +8,7 @@ use socket2::SockRef;
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, MissedTickBehavior};
+use tokio::time::{Instant, MissedTickBehavior, sleep};
 use xo_binary::Writer;
 
 use crate::cookie::CookieJar;
@@ -32,6 +32,9 @@ pub const DEFAULT_SOCKET_BUFFER_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_BLOCKED_IPS: usize = 4_096;
 
 const MAX_UDP_PACKET_BYTES: usize = 2_048;
+const RECV_BUFFER_BYTES: usize = 65_535;
+const MAX_CONSECUTIVE_SOCKET_ERRORS: u32 = 100;
+const SOCKET_RETRY_DELAY: Duration = Duration::from_millis(10);
 const ID_UNCONNECTED_PING: u8 = 0x01;
 const ID_UNCONNECTED_PING_OPEN: u8 = 0x02;
 const ID_OPEN_CONNECTION_REQUEST_1: u8 = 0x05;
@@ -352,7 +355,8 @@ impl Driver {
     }
 
     async fn run(mut self, mut shutdown_rx: oneshot::Receiver<()>) {
-        let mut recv_buf = vec![0_u8; MAX_UDP_PACKET_BYTES];
+        let mut recv_buf = vec![0_u8; RECV_BUFFER_BYTES];
+        let mut socket_errors = 0_u32;
         let tick_ms = self.config.tick_interval_ms.max(1);
         let mut ticker = tokio::time::interval(Duration::from_millis(tick_ms));
         ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -366,13 +370,20 @@ impl Driver {
                 recv_res = self.socket.recv_from(&mut recv_buf) => {
                     match recv_res {
                         Ok((len, peer)) => {
+                            socket_errors = 0;
                             let now_ms = self.now_ms();
                             self.handle_datagram(&recv_buf[..len], peer, now_ms).await;
                         }
                         Err(err) if is_transient_udp_error(&err) => {}
-                        Err(_) => {
-                            self.shutdown_sessions().await;
-                            break;
+                        Err(err) => {
+                            socket_errors += 1;
+                            if socket_errors >= MAX_CONSECUTIVE_SOCKET_ERRORS {
+                                tracing::error!(%err, "raknet socket failed, closing the listener");
+                                self.shutdown_sessions().await;
+                                break;
+                            }
+                            tracing::warn!(%err, "raknet socket error");
+                            sleep(SOCKET_RETRY_DELAY).await;
                         }
                     }
                 }
@@ -407,6 +418,9 @@ impl Driver {
                     .block(peer.ip(), now_ms, self.config.block_duration_ms);
                 return;
             }
+        }
+        if raw.len() > MAX_UDP_PACKET_BYTES {
+            return;
         }
 
         if packet_id == ID_UNCONNECTED_PING || packet_id == ID_UNCONNECTED_PING_OPEN {
@@ -806,7 +820,7 @@ fn is_transient_udp_error(err: &std::io::Error) -> bool {
     {
         if matches!(
             err.raw_os_error(),
-            Some(10051 | 10053 | 10054 | 10061 | 10065)
+            Some(10040 | 10051 | 10052 | 10053 | 10054 | 10061 | 10065)
         ) {
             return true;
         }

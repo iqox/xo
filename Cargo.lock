@@ -2644,6 +2644,7 @@ dependencies = [
  "socket2",
  "thiserror",
  "tokio",
+ "tracing",
  "xo-binary",
 ]
 

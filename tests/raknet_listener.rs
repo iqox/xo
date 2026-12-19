@@ -499,6 +499,45 @@ async fn one_faulty_peer_does_not_affect_its_address() {
 }
 
 #[tokio::test]
+async fn an_oversized_datagram_does_not_stop_the_listener() {
+    let config = ListenerConfig::new(sample_advertisement(0));
+    let mut listener = RakNetListener::bind(loopback(), config).await.unwrap();
+    let addr = listener.local_addr();
+    let mut player = TestClient::connect(addr, 1, true).await;
+    let mut connection = timeout(Duration::from_secs(2), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let attacker = UdpSocket::bind(loopback()).await.unwrap();
+    for size in [2_049, 3_000, 65_507] {
+        attacker.send_to(&vec![0x84; size], addr).await.unwrap();
+        player
+            .socket
+            .send_to(&vec![0x84; size], addr)
+            .await
+            .unwrap();
+    }
+
+    let payload = Bytes::from_static(b"\xfestill here");
+    player.send_payload(payload.clone()).await;
+    assert_eq!(
+        timeout(Duration::from_secs(2), connection.recv())
+            .await
+            .unwrap(),
+        Some(payload)
+    );
+    let _newcomer = TestClient::connect(addr, 2, true).await;
+    assert!(
+        timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .is_some()
+    );
+    listener.close().await;
+}
+
+#[tokio::test]
 async fn a_full_send_queue_closes_the_session() {
     let config = ListenerConfig::new(sample_advertisement(0));
     let mut listener = RakNetListener::bind(loopback(), config).await.unwrap();
