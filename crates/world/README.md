@@ -17,3 +17,8 @@ A pure, in-memory block world for a Minecraft: Bedrock Edition `1.26.70` (protoc
   - Encodes a `LevelChunk` payload in the network format: version 9 sub-chunks up to the highest one containing a block, followed by one plains biome for every sub-chunk and an empty border block list.
   - Keeps the encoded payload until a block of the column changes, so sending the same column to many players encodes it once.
   - Columns with nothing but air, including those beyond the 32-bit block coordinate range, carry only their biomes.
+- **Disk format (`Column::to_disk`, `Column::from_disk`)**:
+  - Converts a column to and from the records a Bedrock world keeps in its LevelDB database: chunk version 42, one version 9 sub-chunk record for each sub-chunk with blocks, the biomes, and the finalisation state, under the same binary keys (`column_prefix` followed by the record tag). It only builds and reads records; storing them is up to the caller.
+  - Writes every palette entry as NBT with the block name, its properties, and `BLOCK_STATE_VERSION`, as the game, Dragonfly, and PocketMine-MP do, so stored worlds do not depend on network IDs. A record without a value tells the caller to delete that key, which is how an emptied sub-chunk disappears.
+  - Refuses what it cannot represent instead of replacing it: an unknown block, a second block layer, another format version, or damaged data is a `DiskError`, never a partly loaded column. PocketMine-MP replaces unknown blocks when it loads them, so saving the column again loses them.
+  - Writes plains for every biome and an empty height map, and does not read either back. It neither reads nor writes block entities, entities, or scheduled ticks.

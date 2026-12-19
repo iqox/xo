@@ -2,7 +2,7 @@ use xo_binary::Writer;
 
 pub(crate) const BLOCKS_PER_SUB_CHUNK: usize = 4_096;
 
-const SUB_CHUNK_VERSION: u8 = 9;
+pub(crate) const SUB_CHUNK_VERSION: u8 = 9;
 const NETWORK_FLAG: u8 = 1;
 const INDEX_WIDTHS: [u32; 9] = [0, 1, 2, 3, 4, 5, 6, 8, 16];
 
@@ -29,6 +29,42 @@ impl SubChunk {
             }],
             words: Vec::new(),
         }
+    }
+
+    pub(crate) fn from_indices(width: u32, palette: Vec<u32>, words: Vec<u32>) -> Option<Self> {
+        let palette = palette
+            .into_iter()
+            .map(|block| PaletteEntry { block, uses: 0 })
+            .collect();
+        let mut sub_chunk = Self {
+            width,
+            palette,
+            words,
+        };
+        if sub_chunk.words.len() != word_count(width)? {
+            return None;
+        }
+        for slot in 0..BLOCKS_PER_SUB_CHUNK {
+            let index = sub_chunk.index(slot);
+            sub_chunk.palette.get_mut(index)?.uses += 1;
+        }
+        Some(sub_chunk)
+    }
+
+    pub(crate) fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub(crate) fn words(&self) -> &[u32] {
+        &self.words
+    }
+
+    pub(crate) fn palette(&self, unused: u32) -> impl ExactSizeIterator<Item = u32> {
+        self.palette.iter().map(
+            move |entry| {
+                if entry.uses == 0 { unused } else { entry.block }
+            },
+        )
     }
 
     pub(crate) fn block(&self, slot: usize) -> u32 {
@@ -93,7 +129,7 @@ impl SubChunk {
             .map(|slot| self.index(slot))
             .collect();
         self.width = width;
-        self.words = vec![0; BLOCKS_PER_SUB_CHUNK.div_ceil(per_word(width))];
+        self.words = vec![0; word_count(width).unwrap_or(0)];
         for (slot, index) in indices.into_iter().enumerate() {
             self.set_index(slot, index);
         }
@@ -122,6 +158,14 @@ impl SubChunk {
 
     fn mask(&self) -> usize {
         (1 << self.width) - 1
+    }
+}
+
+pub(crate) fn word_count(width: u32) -> Option<usize> {
+    match width {
+        0 => Some(0),
+        _ if INDEX_WIDTHS.contains(&width) => Some(BLOCKS_PER_SUB_CHUNK.div_ceil(per_word(width))),
+        _ => None,
     }
 }
 

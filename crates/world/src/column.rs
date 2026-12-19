@@ -7,13 +7,13 @@ use xo_protocol::{LevelChunk, PLAINS_BIOME, SUB_CHUNKS_PER_COLUMN};
 use crate::sub_chunk::SubChunk;
 use crate::world::{MAX_Y, MIN_Y};
 
-const REPEAT_PREVIOUS_BIOMES: u8 = 0xff;
+pub(crate) const REPEAT_PREVIOUS_BIOMES: u8 = 0xff;
 const NETWORK_FLAG: u8 = 1;
 
 #[derive(Clone, Debug)]
 pub struct Column {
-    air: u32,
-    sub_chunks: [Option<SubChunk>; SUB_CHUNKS_PER_COLUMN],
+    pub(crate) air: u32,
+    pub(crate) sub_chunks: [Option<SubChunk>; SUB_CHUNKS_PER_COLUMN],
     packet: OnceLock<LevelChunk>,
 }
 

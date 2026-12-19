@@ -1,0 +1,246 @@
+use std::sync::LazyLock;
+
+use xo_binary::Reader;
+use xo_nbt::{NbtEncoding, NbtTag};
+use xo_protocol::{BlockPalette, SUB_CHUNKS_PER_COLUMN};
+use xo_world::{CHUNK_VERSION, Column, DiskError, DiskRecord, MAX_Y, MIN_Y, column_prefix};
+
+static PALETTE: LazyLock<BlockPalette> =
+    LazyLock::new(|| xo_vanilla::block_palette(xo_vanilla::BLOCK_STATES_NBT).unwrap_or_default());
+
+const HERE: [i32; 2] = [-3, 70_000];
+
+fn block(name: &str) -> u32 {
+    PALETTE.default_state(name).unwrap_or_default()
+}
+
+fn air() -> u32 {
+    block("minecraft:air")
+}
+
+fn every_state() -> Vec<u32> {
+    let mut reader = Reader::new(xo_vanilla::BLOCK_STATES_NBT);
+    let mut hashes = Vec::new();
+    while let Ok((_, state)) = xo_nbt::decode(&mut reader, NbtEncoding::NetworkLittleEndian) {
+        let name = state.get("name").and_then(NbtTag::as_str);
+        let states = state.get("states").and_then(NbtTag::as_compound);
+        if let (Some(name), Some(states)) = (name, states) {
+            hashes.extend(PALETTE.hash(name, states));
+        }
+    }
+    hashes
+}
+
+fn save(column: &Column) -> Vec<DiskRecord> {
+    column.to_disk(HERE, &PALETTE).unwrap_or_default()
+}
+
+fn load(records: &[DiskRecord]) -> Result<Option<Column>, DiskError> {
+    let stored = records
+        .iter()
+        .filter_map(|record| Some((record.key.as_slice(), record.value.as_deref()?)));
+    Column::from_disk(HERE, air(), &PALETTE, stored)
+}
+
+fn positions() -> impl Iterator<Item = [i32; 3]> {
+    (MIN_Y..=MAX_Y).flat_map(|y| (0..256).map(move |slot| [slot >> 4, y, slot & 15]))
+}
+
+fn suffix(record: &DiskRecord) -> &[u8] {
+    record.key.get(8..).unwrap_or_default()
+}
+
+fn one_stone() -> Vec<DiskRecord> {
+    let mut column = Column::empty(air());
+    column.set([1, 2, 3], block("minecraft:stone"));
+    save(&column)
+}
+
+fn with_sub_chunk(edit: impl FnOnce(&mut Vec<u8>)) -> Result<Option<Column>, DiskError> {
+    let mut records = one_stone();
+    for record in &mut records {
+        if suffix(record) == [0x2f, 0]
+            && let Some(value) = &mut record.value
+        {
+            let mut bytes = value.to_vec();
+            edit(&mut bytes);
+            *value = bytes.into();
+            break;
+        }
+    }
+    load(&records)
+}
+
+#[test]
+fn every_block_state_survives_the_disk() {
+    let blocks = every_state();
+    assert_eq!(blocks.len(), PALETTE.len());
+    let mut column = Column::empty(air());
+    for (position, block) in positions().zip(&blocks) {
+        column.set(position, *block);
+    }
+    let loaded = load(&save(&column));
+    let Ok(Some(loaded)) = loaded else {
+        unreachable!("{loaded:?}")
+    };
+    for position in positions() {
+        assert_eq!(loaded.block(position), column.block(position));
+    }
+    assert_eq!(loaded.packet(0, 0), column.packet(0, 0));
+}
+
+#[test]
+fn records_use_the_bedrock_keys_and_layout() {
+    let mut column = Column::empty(air());
+    for slot in 0..256 {
+        for y in 0..16 {
+            column.set([slot >> 4, y, slot & 15], block("minecraft:stone"));
+        }
+    }
+    let records = save(&column);
+    assert_eq!(records.len(), 3 + SUB_CHUNKS_PER_COLUMN);
+    let prefix = [0xfd, 0xff, 0xff, 0xff, 0x70, 0x11, 0x01, 0x00];
+    assert_eq!(column_prefix(HERE), prefix);
+    assert!(records.iter().all(|record| record.key.starts_with(&prefix)));
+    let value = |key: &[u8]| {
+        records
+            .iter()
+            .find(|record| suffix(record) == key)
+            .and_then(|record| record.value.as_deref())
+    };
+    assert_eq!(value(&[0x2c]), Some([CHUNK_VERSION].as_slice()));
+    assert_eq!(value(&[0x36]), Some([2, 0, 0, 0].as_slice()));
+    let mut biomes = vec![0; 512];
+    biomes.extend([0, 1, 0, 0, 0]);
+    biomes.extend([0xff; 23]);
+    assert_eq!(value(&[0x2b]), Some(biomes.as_slice()));
+    assert_eq!(value(&[0x2f, 0xfc]), None);
+
+    let mut expected = vec![9, 1, 0, 1 << 1];
+    expected.extend([0xff; 512]);
+    expected.extend([2, 0, 0, 0]);
+    for (length, name) in [(13, "minecraft:air"), (15, "minecraft:stone")] {
+        expected.extend([10, 0, 0, 8, 4, 0]);
+        expected.extend(b"name");
+        expected.extend([length, 0]);
+        expected.extend(name.as_bytes());
+        expected.extend([10, 6, 0]);
+        expected.extend(b"states");
+        expected.extend([0, 3, 7, 0]);
+        expected.extend(b"version");
+        expected.extend([0x21, 0x3c, 0x15, 0x01, 0]);
+    }
+    assert_eq!(value(&[0x2f, 0]), Some(expected.as_slice()));
+}
+
+#[test]
+fn a_column_that_was_never_stored_is_none() {
+    assert!(matches!(load(&[]), Ok(None)));
+    let mut other = one_stone();
+    for record in &mut other {
+        record.key[0] ^= 1;
+    }
+    assert!(matches!(load(&other), Ok(None)));
+}
+
+#[test]
+fn emptied_sub_chunks_are_removed_from_the_disk() {
+    let mut column = Column::empty(air());
+    column.set([1, 2, 3], block("minecraft:stone"));
+    column.set([1, 2, 3], air());
+    let records = save(&column);
+    let removed = records.iter().filter(|record| record.value.is_none());
+    assert_eq!(removed.count(), SUB_CHUNKS_PER_COLUMN);
+    assert!(matches!(load(&records), Ok(Some(_))));
+}
+
+#[test]
+fn unknown_blocks_are_refused_instead_of_replaced() {
+    let mut column = Column::empty(air());
+    column.set([0, 0, 0], 12_345);
+    assert_eq!(
+        column.to_disk(HERE, &PALETTE),
+        Err(DiskError::UnknownBlock(12_345))
+    );
+    column.set([0, 0, 0], block("minecraft:stone"));
+    assert!(column.to_disk(HERE, &PALETTE).is_ok());
+
+    let renamed = with_sub_chunk(|bytes| {
+        if let Some(at) = bytes.windows(5).position(|name| name == b"stone") {
+            bytes[at] = b'x';
+        }
+    });
+    assert_eq!(
+        renamed.err(),
+        Some(DiskError::UnknownState("minecraft:xtone".to_owned()))
+    );
+}
+
+#[test]
+fn damaged_sub_chunks_are_errors() {
+    assert!(with_sub_chunk(|_| {}).is_ok());
+    let error = |edit: fn(&mut Vec<u8>)| with_sub_chunk(edit).err();
+    assert_eq!(
+        error(|bytes| bytes[0] = 8),
+        Some(DiskError::UnsupportedSubChunkVersion(8))
+    );
+    assert_eq!(
+        error(|bytes| bytes[1] = 2),
+        Some(DiskError::UnsupportedLayers(2))
+    );
+    assert_eq!(
+        error(|bytes| bytes[2] = 1),
+        Some(DiskError::InvalidSubChunkIndex(0))
+    );
+    for header in [3, 7 << 1, 9 << 1, 0xfe] {
+        let found = with_sub_chunk(|bytes| bytes[3] = header).err();
+        assert_eq!(found, Some(DiskError::UnsupportedPalette(header)));
+    }
+    let length = 4 + 512;
+    for count in [0, 3, 0xff] {
+        let found = with_sub_chunk(|bytes| bytes[length] = count).err();
+        assert_eq!(
+            found,
+            Some(DiskError::InvalidPaletteLength(i32::from(count)))
+        );
+    }
+    assert_eq!(
+        error(|bytes| bytes.push(0)),
+        Some(DiskError::TrailingBytes(1))
+    );
+    let mut size = 0;
+    assert!(with_sub_chunk(|bytes| size = bytes.len()).is_ok());
+    for end in 0..size {
+        assert!(with_sub_chunk(|bytes| bytes.truncate(end)).is_err());
+    }
+}
+
+#[test]
+fn blocks_outside_the_palette_are_errors() {
+    let mut column = Column::empty(air());
+    column.set([0, 0, 0], block("minecraft:stone"));
+    column.set([1, 0, 0], block("minecraft:dirt"));
+    let mut records = save(&column);
+    for record in &mut records {
+        if suffix(record) == [0x2f, 0]
+            && let Some(value) = &mut record.value
+        {
+            let mut bytes = value.to_vec();
+            bytes[4] |= 3;
+            *value = bytes.into();
+        }
+    }
+    assert_eq!(load(&records).err(), Some(DiskError::InvalidPaletteIndex));
+}
+
+#[test]
+fn versions_are_checked() {
+    let mut records = one_stone();
+    records[0].value = Some(vec![41].into());
+    assert_eq!(
+        load(&records).err(),
+        Some(DiskError::UnsupportedChunkVersion(vec![41]))
+    );
+    records.remove(0);
+    assert_eq!(load(&records).err(), Some(DiskError::MissingVersion));
+}
