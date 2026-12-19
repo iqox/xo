@@ -9,15 +9,16 @@ use xo_protocol::{
     BASE_WALK_SPEED, BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY,
     BLOCK_ACTION_START_BREAK, BlockPalette, COMMAND_PERMISSION_ANY, CONTAINER_TYPE_INVENTORY,
     ChunkRadiusUpdated, ContainerClose, ContainerOpen, GameMode, GamePacket, INPUT_MISSED_SWING,
-    INPUT_SNEAKING, INPUT_START_CRAWLING, INPUT_START_FLYING, INPUT_START_GLIDING,
+    INPUT_START_CRAWLING, INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_SNEAKING,
     INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING, INPUT_STOP_FLYING,
-    INPUT_STOP_GLIDING, INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY,
-    InventoryContent, ItemInstance, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT,
-    METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue,
-    MovePlayer, NetworkChunkPublisherUpdate, PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput,
-    RequestChunkRadius, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, UPDATE_BLOCK_NETWORK,
-    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UpdateAbilities,
-    UpdateAttributes, UpdateBlock, UseItem, clamp_chunk_radius,
+    INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING,
+    INTERACT_OPEN_INVENTORY, InventoryContent, ItemInstance, METADATA_AIR_SUPPLY,
+    METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS,
+    METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MovePlayer, NetworkChunkPublisherUpdate,
+    PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius, SPAWN_CHUNK_RADIUS,
+    SetActorData, SpawnCatalog, UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR,
+    USE_ITEM_CLICK_BLOCK, UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem,
+    clamp_chunk_radius,
 };
 use xo_world::World;
 
@@ -321,8 +322,12 @@ impl PlaySession {
     }
 
     fn on_pose(&mut self, input: &PlayerAuthInput) {
-        self.pose.sneaking = input.has_flag(INPUT_SNEAKING);
         for (start, stop, state) in [
+            (
+                INPUT_START_SNEAKING,
+                INPUT_STOP_SNEAKING,
+                &mut self.pose.sneaking,
+            ),
             (
                 INPUT_START_SPRINTING,
                 INPUT_STOP_SPRINTING,

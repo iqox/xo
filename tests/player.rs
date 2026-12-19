@@ -10,13 +10,13 @@ use xo_protocol::{
     ABILITY_BUILD, ABILITY_FLYING, ABILITY_INVULNERABLE, ABILITY_MAY_FLY, ACTOR_FLAG_BREATHING,
     ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_GRAVITY, BLOCK_ACTION_START_BREAK, BlockAction, BlockPalette,
     ContainerClose, ContainerSlots, CreativeContent, CreativeItem, EquipmentSlot, EquipmentSlots,
-    GameMode, GamePacket, HeldItem, INPUT_MISSED_SWING, INPUT_SNEAKING, INPUT_START_CRAWLING,
-    INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_SPRINTING, INPUT_START_SWIMMING,
-    INPUT_STOP_CRAWLING, INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SPRINTING,
-    INPUT_STOP_SWIMMING, Interact, InventoryContent, InventoryTransaction, ItemInstance, ItemStack,
-    ItemStackSizes, METADATA_FLAGS, MOVE_MODE_RESET, MetadataValue, MobEquipment, PlayerAuthInput,
-    RequestChunkRadius, SlotInfo, SlotRef, SpawnCatalog, StackAction, StackOutcome, StackRequest,
-    UPDATE_BLOCK_NETWORK, USE_ITEM_CLICK_AIR, UseItem,
+    GameMode, GamePacket, HeldItem, INPUT_MISSED_SWING, INPUT_START_CRAWLING, INPUT_START_FLYING,
+    INPUT_START_GLIDING, INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING,
+    INPUT_STOP_CRAWLING, INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING,
+    INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING, Interact, InventoryContent, InventoryTransaction,
+    ItemInstance, ItemStack, ItemStackSizes, METADATA_FLAGS, MOVE_MODE_RESET, MetadataValue,
+    MobEquipment, PlayerAuthInput, RequestChunkRadius, SlotInfo, SlotRef, SpawnCatalog,
+    StackAction, StackOutcome, StackRequest, UPDATE_BLOCK_NETWORK, USE_ITEM_CLICK_AIR, UseItem,
 };
 use xo_world::World;
 
@@ -1154,7 +1154,7 @@ fn tracks_pose_from_input_flags() {
     assert_eq!(session.pose(), Pose::default());
     session.handle(
         flight(
-            bit(INPUT_SNEAKING)
+            bit(INPUT_START_SNEAKING)
                 | bit(INPUT_START_SPRINTING)
                 | bit(INPUT_START_SWIMMING)
                 | bit(INPUT_START_GLIDING)
@@ -1172,12 +1172,12 @@ fn tracks_pose_from_input_flags() {
             crawling: true,
         }
     );
-    session.handle(flight(bit(INPUT_START_SPRINTING)), &mut out);
-    assert!(!session.pose().sneaking);
-    assert!(session.pose().sprinting);
+    session.handle(flight(0), &mut out);
+    assert!(session.pose().sneaking && session.pose().sprinting);
     session.handle(
         flight(
-            bit(INPUT_STOP_SPRINTING)
+            bit(INPUT_STOP_SNEAKING)
+                | bit(INPUT_STOP_SPRINTING)
                 | bit(INPUT_STOP_SWIMMING)
                 | bit(INPUT_STOP_GLIDING)
                 | bit(INPUT_STOP_CRAWLING),
@@ -1185,6 +1185,25 @@ fn tracks_pose_from_input_flags() {
         &mut out,
     );
     assert_eq!(session.pose(), Pose::default());
+}
+
+#[test]
+fn stands_up_when_sneaking_stops_while_the_key_is_still_reported() {
+    const SNEAKING_KEY: u32 = 8;
+    let mut session = session_at([0.5, 64.0, 0.5], GameMode::Creative);
+    let mut out = Vec::new();
+    session.handle(
+        flight(bit(SNEAKING_KEY) | bit(INPUT_START_SNEAKING)),
+        &mut out,
+    );
+    assert!(session.pose().sneaking);
+    session.handle(
+        flight(bit(SNEAKING_KEY) | bit(INPUT_STOP_SNEAKING)),
+        &mut out,
+    );
+    assert!(!session.pose().sneaking);
+    session.handle(flight(bit(SNEAKING_KEY)), &mut out);
+    assert!(!session.pose().sneaking);
 }
 
 #[test]

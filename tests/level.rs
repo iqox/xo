@@ -8,12 +8,12 @@ use xo_player::{
 use xo_protocol::{
     ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, BLOCK_ACTION_PREDICT_DESTROY,
     BlockAction, BlockPalette, CreativeContent, CreativeItem, EquipmentSlot, EquipmentSlots,
-    GameMode, GamePacket, HeldItem, INPUT_MISSED_SWING, INPUT_SNEAKING, INPUT_START_SWIMMING,
-    InventoryTransaction, ItemStack, METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS, METADATA_HEIGHT,
-    MetadataValue, MobEquipment, MoveActorAbsolute, PackResponse, PlayerAuthInput, PlayerList,
-    RemoveActor, RequestChunkRadius, ResourcePackClientResponse, SetLocalPlayerAsInitialised, Skin,
-    SlotRef, SpawnCatalog, StackAction, StackRequest, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK,
-    UseItem,
+    GameMode, GamePacket, HeldItem, INPUT_MISSED_SWING, INPUT_START_SNEAKING, INPUT_START_SWIMMING,
+    INPUT_STOP_SNEAKING, InventoryTransaction, ItemStack, METADATA_ALWAYS_SHOW_NAME,
+    METADATA_FLAGS, METADATA_HEIGHT, MetadataValue, MobEquipment, MoveActorAbsolute, PackResponse,
+    PlayerAuthInput, PlayerList, RemoveActor, RequestChunkRadius, ResourcePackClientResponse,
+    SetLocalPlayerAsInitialised, Skin, SlotRef, SpawnCatalog, StackAction, StackRequest,
+    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UseItem,
 };
 use xo_world::World;
 
@@ -534,16 +534,21 @@ fn shows_pose_changes_with_matching_heights() {
     spawn(&mut level, 1);
     spawn(&mut level, 2);
     let mut out = Vec::new();
-    act(&mut level, 2, flagged(1 << INPUT_SNEAKING), &mut out);
+    act(&mut level, 2, flagged(1 << INPUT_START_SNEAKING), &mut out);
     assert_eq!(heights(&out, 1), vec![(2, SNEAKING_HEIGHT)]);
     assert!(heights(&out, 2).is_empty());
 
     out.clear();
-    act(&mut level, 2, flagged(1 << INPUT_SNEAKING), &mut out);
+    act(&mut level, 2, flagged(1 << INPUT_START_SNEAKING), &mut out);
     assert!(heights(&out, 1).is_empty());
 
     out.clear();
-    act(&mut level, 2, flagged(1 << INPUT_START_SWIMMING), &mut out);
+    act(
+        &mut level,
+        2,
+        flagged((1 << INPUT_STOP_SNEAKING) | (1 << INPUT_START_SWIMMING)),
+        &mut out,
+    );
     assert_eq!(heights(&out, 1), vec![(2, LOW_POSE_HEIGHT)]);
     let Some((_, GamePacket::SetActorData(data))) = packets(&out).next() else {
         unreachable!("expected actor data, got {out:?}");
