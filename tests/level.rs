@@ -9,14 +9,14 @@ use xo_player::{
 use xo_protocol::{
     ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, BLOCK_ACTION_PREDICT_DESTROY,
     BlockAction, BlockPalette, CreativeContent, CreativeItem, DEFAULT_MAX_PACKET_BYTES,
-    DISCONNECT_BAD_PACKET, DISCONNECT_LOGGED_IN_ELSEWHERE, DISCONNECT_SERVER_FULL, EquipmentSlot,
-    EquipmentSlots, GameMode, GamePacket, HeldItem, INPUT_MISSED_SWING, INPUT_START_CRAWLING,
-    INPUT_START_SNEAKING, INPUT_START_SWIMMING, INPUT_STOP_SNEAKING, InventoryTransaction,
-    ItemStack, MAX_SKIN_SIDE, METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS, METADATA_HEIGHT,
-    MetadataValue, MobEquipment, MoveActorAbsolute, PackResponse, PlayerAuthInput, PlayerList,
-    RemoveActor, RequestChunkRadius, ResourcePackClientResponse, SetLocalPlayerAsInitialised, Skin,
-    SkinImage, SlotRef, SpawnCatalog, StackAction, StackRequest, USE_ITEM_BREAK_BLOCK,
-    USE_ITEM_CLICK_BLOCK, UseItem,
+    DISCONNECT_BAD_PACKET, DISCONNECT_LOGGED_IN_ELSEWHERE, DISCONNECT_SERVER_FULL,
+    DISCONNECT_SHUTDOWN, Disconnect, EquipmentSlot, EquipmentSlots, GameMode, GamePacket, HeldItem,
+    INPUT_MISSED_SWING, INPUT_START_CRAWLING, INPUT_START_SNEAKING, INPUT_START_SWIMMING,
+    INPUT_STOP_SNEAKING, InventoryTransaction, ItemStack, MAX_SKIN_SIDE, METADATA_ALWAYS_SHOW_NAME,
+    METADATA_FLAGS, METADATA_HEIGHT, MetadataValue, MobEquipment, MoveActorAbsolute, PackResponse,
+    PlayerAuthInput, PlayerList, RemoveActor, RequestChunkRadius, ResourcePackClientResponse,
+    SetLocalPlayerAsInitialised, Skin, SkinImage, SlotRef, SpawnCatalog, StackAction, StackRequest,
+    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UseItem,
 };
 use xo_world::World;
 
@@ -1113,4 +1113,23 @@ fn accounts_are_the_same_by_uuid_or_by_xuid_but_not_by_a_missing_xuid() {
     level.join(4, with(4, "77"), &mut out);
     assert_eq!(kicks(&out), vec![(1, DISCONNECT_LOGGED_IN_ELSEWHERE)]);
     assert_eq!(level.len(), 3);
+}
+
+#[test]
+fn closing_says_goodbye_to_everyone_even_while_they_spawn() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    load(&mut level, 2);
+    let mut out = Vec::new();
+    level.handle(1, break_block([1, 63, 1]), &mut out);
+    out.clear();
+    level.close(&Disconnect::new(DISCONNECT_SHUTDOWN, "bye"), &mut out);
+    assert_eq!(
+        kicks(&out),
+        vec![(1, DISCONNECT_SHUTDOWN), (2, DISCONNECT_SHUTDOWN)]
+    );
+    assert!(level.is_empty());
+    out.clear();
+    level.tick(&mut out);
+    assert!(out.is_empty());
 }

@@ -23,9 +23,9 @@ use xo_player::{
 use xo_protocol::{
     BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, BatchCodec, BatchLimits, BatchMode,
     CompressionAlgorithm, DEFAULT_COMPRESSION_THRESHOLD, DEFAULT_MAX_CHUNK_RADIUS,
-    DISCONNECT_BAD_PACKET, DISCONNECT_SKIN_ISSUE, DISCONNECT_TIMEOUT, Disconnect, GAME_VERSION,
-    GameMode, GamePacket, HandshakePacket, ID_DISCONNECT, LoginAction, LoginSequence,
-    LoginSettings, LoginVerifier, NetworkSettings, PACKET_BUDGET_CAPACITY,
+    DISCONNECT_BAD_PACKET, DISCONNECT_SHUTDOWN, DISCONNECT_SKIN_ISSUE, DISCONNECT_TIMEOUT,
+    Disconnect, GAME_VERSION, GameMode, GamePacket, HandshakePacket, ID_DISCONNECT, LoginAction,
+    LoginSequence, LoginSettings, LoginVerifier, NetworkSettings, PACKET_BUDGET_CAPACITY,
     PACKET_BUDGET_PER_SECOND, PROTOCOL_VERSION, PacketBudget, SctpRecoveryProfile, Skin,
     StackOutcome, VerifiedLogin, public_key_spki_from_scalar,
 };
@@ -37,6 +37,8 @@ const SERVER_GUID: i64 = 0x424242424242;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(15);
 const SPAWN_TIMEOUT: Duration = Duration::from_secs(30);
 const DISCONNECT_FLUSH_DELAY: Duration = Duration::from_millis(250);
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+const MESSAGE_SHUTDOWN: &str = "Server closed";
 const PACKETS_PER_BATCH: usize = 256;
 const BATCH_BYTES: usize = 1024 * 1024;
 const LEVEL_COMMANDS: usize = 4_096;
@@ -67,6 +69,7 @@ enum LevelCommand {
     Leave {
         id: PlayerId,
     },
+    Close,
 }
 
 enum Link {
@@ -163,7 +166,7 @@ async fn main() -> Result<(), io::Error> {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
-    let advertisement = ServerAdvertisement {
+    let mut advertisement = ServerAdvertisement {
         motd: "xo".to_owned(),
         protocol: PROTOCOL_VERSION.unsigned_abs(),
         version: GAME_VERSION.to_owned(),
@@ -171,7 +174,7 @@ async fn main() -> Result<(), io::Error> {
         max_players: MAX_PLAYERS,
         server_guid: SERVER_GUID,
         sub_motd: "xo".to_owned(),
-        gamemode: "Survival".to_owned(),
+        gamemode: GAME_MODE.name().to_owned(),
         port_v4: SERVER_PORT,
         port_v6: 19133,
     };
@@ -200,6 +203,7 @@ async fn main() -> Result<(), io::Error> {
         [block_hash(FLOOR_BLOCKS[0])?, block_hash(FLOOR_BLOCKS[1])?],
     );
     let (level, level_commands) = mpsc::channel(LEVEL_COMMANDS);
+    let (online_tx, mut online) = watch::channel(0_u32);
     let mut level_task = tokio::spawn(run_level(
         Level::new(
             world,
@@ -213,23 +217,24 @@ async fn main() -> Result<(), io::Error> {
             },
         ),
         level_commands,
+        online_tx,
     ));
     let mut next_id: PlayerId = 0;
 
-    let config = ListenerConfig::new(advertisement);
+    let config = ListenerConfig::new(advertisement.clone());
     let bind_addr = SocketAddr::from(([0, 0, 0, 0], SERVER_PORT));
     let mut listener = RakNetListener::bind(bind_addr, config).await?;
 
     tracing::info!(addr = %listener.local_addr(), "raknet listening");
 
-    let (_status_publisher, status) = watch::channel(ServerStatus {
+    let (status_publisher, status) = watch::channel(ServerStatus {
         name: "xo".to_owned(),
         protocol: PROTOCOL_VERSION.unsigned_abs(),
         version: GAME_VERSION.to_owned(),
         level: "xo".to_owned(),
         players: 0,
         max_players: MAX_PLAYERS,
-        game_type: 0,
+        game_type: u8::try_from(GAME_MODE.to_wire()).unwrap_or(0),
     });
     let identity_scalar = load_identity_key(Path::new(IDENTITY_KEY_PATH))?;
     let server_identity =
@@ -288,6 +293,13 @@ async fn main() -> Result<(), io::Error> {
                 }
                 continue;
             }
+            Ok(()) = online.changed() => {
+                let players = *online.borrow_and_update();
+                advertisement.online_players = players;
+                listener.set_advertisement(&advertisement);
+                status_publisher.send_modify(|status| status.players = players);
+                continue;
+            }
             signal = &mut shutdown => {
                 tracing::info!("shutdown signal received");
                 break signal;
@@ -315,6 +327,13 @@ async fn main() -> Result<(), io::Error> {
     }
 
     signaling_task.abort();
+    let farewell = async {
+        let _ = level.send(LevelCommand::Close).await;
+        while sessions.join_next().await.is_some() {}
+    };
+    if timeout(SHUTDOWN_GRACE, farewell).await.is_err() {
+        tracing::warn!("closing with unfinished connections");
+    }
     sessions.shutdown().await;
     level_task.abort();
     refresher.abort();
@@ -441,15 +460,28 @@ async fn serve_connection(
             };
             if level.send(join).await.is_ok() {
                 play(&mut wire, id, &level, events, &name).await;
+            } else {
+                kick(&mut wire, server_closed()).await;
             }
-            if level.send(LevelCommand::Leave { id }).await.is_err() {
-                tracing::warn!(%peer, "level stopped before the player left");
-            }
+            let _ = level.send(LevelCommand::Leave { id }).await;
             tracing::info!(%peer, %name, "player left");
         }
         Ok(Ok(None)) => sleep(DISCONNECT_FLUSH_DELAY).await,
-        Ok(Err(err)) => tracing::warn!(%peer, %err, "login failed"),
-        Err(_) => tracing::warn!(%peer, "login timed out"),
+        Ok(Err(err)) => {
+            tracing::warn!(%peer, %err, "login failed");
+            kick(
+                &mut wire,
+                Disconnect::new(DISCONNECT_BAD_PACKET, "login failed"),
+            )
+            .await;
+        }
+        Err(_) => {
+            kick(
+                &mut wire,
+                Disconnect::new(DISCONNECT_TIMEOUT, "login timed out"),
+            )
+            .await
+        }
     }
     wire.link.close().await;
 }
@@ -501,11 +533,16 @@ async fn run_login(
     }
 }
 
-async fn run_level(mut level: Level, mut commands: mpsc::Receiver<LevelCommand>) {
+async fn run_level(
+    mut level: Level,
+    mut commands: mpsc::Receiver<LevelCommand>,
+    online: watch::Sender<u32>,
+) {
     let mut players: BTreeMap<PlayerId, mpsc::Sender<LevelEvent>> = BTreeMap::new();
     let mut out = Vec::new();
     let mut ticker = interval(TICK_INTERVAL);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut closing = false;
     loop {
         tokio::select! {
             command = commands.recv() => match command {
@@ -517,6 +554,10 @@ async fn run_level(mut level: Level, mut commands: mpsc::Receiver<LevelCommand>)
                 Some(LevelCommand::Leave { id }) => {
                     players.remove(&id);
                     level.leave(id, &mut out);
+                }
+                Some(LevelCommand::Close) => {
+                    level.close(&server_closed(), &mut out);
+                    closing = true;
                 }
                 None => return,
             },
@@ -544,6 +585,11 @@ async fn run_level(mut level: Level, mut commands: mpsc::Receiver<LevelCommand>)
             for id in dropped {
                 level.leave(id, &mut out);
             }
+        }
+        let players = u32::try_from(level.len()).unwrap_or(u32::MAX);
+        online.send_if_modified(|shown| std::mem::replace(shown, players) != players);
+        if closing {
+            return;
         }
     }
 }
@@ -634,6 +680,7 @@ async fn play(
                                 tracing::debug!(%peer, id = packet.packet_id(), "game packet");
                             }
                             if level.send(LevelCommand::Packet { id, packet }).await.is_err() {
+                                kick(wire, server_closed()).await;
                                 return;
                             }
                         }
@@ -649,7 +696,7 @@ async fn play(
                 }
             }
             () = &mut spawn_deadline, if !spawned => {
-                tracing::warn!(%peer, "spawn timed out");
+                kick(wire, Disconnect::new(DISCONNECT_TIMEOUT, "spawn timed out")).await;
                 return;
             }
         }
@@ -664,6 +711,10 @@ fn log_rejected_stacks(peer: SocketAddr, packet: &GamePacket) {
             }
         }
     }
+}
+
+fn server_closed() -> Disconnect {
+    Disconnect::new(DISCONNECT_SHUTDOWN, MESSAGE_SHUTDOWN)
 }
 
 async fn kick(wire: &mut Wire, reason: Disconnect) {

@@ -24,6 +24,7 @@ pub const DISCONNECT_SKIN_ISSUE: i32 = 9;
 pub const DISCONNECT_SERVER_FULL: i32 = 25;
 pub const DISCONNECT_TIMEOUT: i32 = 32;
 pub const DISCONNECT_LOGGED_IN_ELSEWHERE: i32 = 43;
+pub const DISCONNECT_SHUTDOWN: i32 = 68;
 pub const DISCONNECT_BAD_PACKET: i32 = 90;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

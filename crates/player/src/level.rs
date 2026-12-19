@@ -240,6 +240,12 @@ impl Level {
         true
     }
 
+    pub fn close(&mut self, reason: &Disconnect, out: &mut Vec<(PlayerId, LevelEvent)>) {
+        for id in std::mem::take(&mut self.members).into_keys() {
+            out.push((id, LevelEvent::Kick(reason.clone())));
+        }
+    }
+
     pub fn handle(
         &mut self,
         id: PlayerId,
