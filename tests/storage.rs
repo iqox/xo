@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 
 use xo_protocol::BlockPalette;
-use xo_storage::{Storage, StorageError};
+use xo_storage::{Storage, StorageError, StoredPlayer};
 use xo_world::{Column, DiskError, MIN_Y, SavedColumn, UnsavedColumn};
 
 static PALETTE: LazyLock<Arc<BlockPalette>> = LazyLock::new(|| {
@@ -58,7 +58,7 @@ fn save(storage: &Storage, position: [i32; 2], column: Column) {
         revision: 7,
         column,
     };
-    let Ok(report) = storage.save(&[unsaved]) else {
+    let Ok(report) = storage.save(&[unsaved], &[]) else {
         unreachable!("the column must be saved");
     };
     let saved = SavedColumn {
@@ -119,7 +119,7 @@ fn a_column_that_cannot_be_stored_does_not_stop_the_others() {
         revision: 1,
         column: column(&[([0, 0, 0], block)]),
     });
-    let Ok(report) = storage.save(&unsaved) else {
+    let Ok(report) = storage.save(&unsaved, &[]) else {
         unreachable!("the save must succeed");
     };
     assert_eq!(report.saved, [unsaved[1].saved()]);
@@ -159,4 +159,40 @@ fn a_file_that_is_not_a_world_is_refused_and_kept() {
     let opened = Storage::open(&folder.world(), 0, Arc::clone(&PALETTE));
     assert!(matches!(opened, Err(StorageError::Database(_))));
     assert!(std::fs::read(folder.world()).is_ok_and(|bytes| bytes == b"not a world"));
+}
+
+fn player(key: &[u8], value: &[u8]) -> StoredPlayer {
+    StoredPlayer {
+        key: key.to_vec(),
+        value: value.to_vec(),
+    }
+}
+
+fn load_player(storage: &Storage, key: &[u8]) -> Option<Vec<u8>> {
+    match storage.load_player(key) {
+        Ok(player) => player,
+        Err(err) => unreachable!("{err}"),
+    }
+}
+
+#[test]
+fn players_and_columns_of_a_save_survive_closing_the_world() {
+    let folder = Folder::new("players");
+    let storage = folder.open();
+    assert_eq!(load_player(&storage, b"xuid:1"), None);
+    let unsaved = UnsavedColumn {
+        position: [0, 0],
+        revision: 1,
+        column: column(&[([0, 0, 0], block("minecraft:stone"))]),
+    };
+    let players = [player(b"xuid:1", b"first"), player(b"xuid:12", b"other")];
+    assert!(storage.save(&[unsaved], &players).is_ok());
+    assert!(storage.save(&[], &[player(b"xuid:1", b"second")]).is_ok());
+    drop(storage);
+    let storage = folder.open();
+    let read = |key| load_player(&storage, key);
+    assert_eq!(read(b"xuid:1").as_deref(), Some(b"second".as_slice()));
+    assert_eq!(read(b"xuid:12").as_deref(), Some(b"other".as_slice()));
+    assert_eq!(read(b"xuid:"), None);
+    assert!(matches!(storage.load([0, 0]), Ok(Some(_))));
 }

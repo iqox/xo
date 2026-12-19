@@ -580,7 +580,7 @@ fn run_storage(
                     StorageReply::Unreadable(position)
                 }
             },
-            StorageRequest::Save(columns) => match storage.save(&columns) {
+            StorageRequest::Save(columns) => match storage.save(&columns, &[]) {
                 Ok(report) => {
                     for (position, err) in &report.refused {
                         tracing::error!(?position, %err, "column not saved");

@@ -10,6 +10,7 @@ use xo_protocol::BlockPalette;
 use xo_world::{Column, DiskError, SavedColumn, UnsavedColumn, column_prefix};
 
 const COLUMNS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("columns");
+const PLAYERS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("players");
 const LONGEST_SUFFIX: [u8; 2] = [u8::MAX; 2];
 
 type StoredRecord = (Vec<u8>, Vec<u8>);
@@ -22,6 +23,12 @@ pub enum StorageError {
     Database(#[from] redb::Error),
     #[error(transparent)]
     Column(#[from] DiskError),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StoredPlayer {
+    pub key: Vec<u8>,
+    pub value: Vec<u8>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -42,8 +49,10 @@ impl Storage {
         if !path.try_exists()? {
             create(path)?;
         }
+        let database = Database::open(path).map_err(redb::Error::from)?;
+        create_tables(&database)?;
         Ok(Self {
-            database: Database::open(path).map_err(redb::Error::from)?,
+            database,
             air,
             blocks,
         })
@@ -62,7 +71,19 @@ impl Storage {
         )?)
     }
 
-    pub fn save(&self, columns: &[UnsavedColumn]) -> Result<SaveReport, StorageError> {
+    pub fn load_player(&self, key: &[u8]) -> Result<Option<Vec<u8>>, StorageError> {
+        let read = || -> Result<Option<Vec<u8>>, redb::Error> {
+            let table = self.database.begin_read()?.open_table(PLAYERS)?;
+            Ok(table.get(key)?.map(|value| value.value().to_vec()))
+        };
+        Ok(read()?)
+    }
+
+    pub fn save(
+        &self,
+        columns: &[UnsavedColumn],
+        players: &[StoredPlayer],
+    ) -> Result<SaveReport, StorageError> {
         let mut report = SaveReport::default();
         let mut records = Vec::new();
         for unsaved in columns {
@@ -84,6 +105,12 @@ impl Storage {
                     None => table.remove(record.key.as_slice()),
                 }
                 .map_err(redb::Error::from)?;
+            }
+            let mut table = transaction.open_table(PLAYERS).map_err(redb::Error::from)?;
+            for player in players {
+                table
+                    .insert(player.key.as_slice(), player.value.as_slice())
+                    .map_err(redb::Error::from)?;
             }
         }
         transaction.commit().map_err(redb::Error::from)?;
@@ -110,9 +137,16 @@ fn create(path: &Path) -> Result<(), StorageError> {
     let unfinished = PathBuf::from(unfinished);
     fs::File::create(&unfinished)?;
     let database = Database::create(&unfinished).map_err(redb::Error::from)?;
-    let transaction = database.begin_write().map_err(redb::Error::from)?;
-    transaction.open_table(COLUMNS).map_err(redb::Error::from)?;
-    transaction.commit().map_err(redb::Error::from)?;
+    create_tables(&database)?;
     drop(database);
     Ok(fs::rename(&unfinished, path)?)
+}
+
+fn create_tables(database: &Database) -> Result<(), redb::Error> {
+    let mut transaction = database.begin_write()?;
+    transaction.set_quick_repair(true);
+    for table in [COLUMNS, PLAYERS] {
+        transaction.open_table(table)?;
+    }
+    Ok(transaction.commit()?)
 }
