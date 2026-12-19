@@ -15,7 +15,7 @@ Current Bedrock clients that join a server by address first look for a NetherNet
   - Serves one request per TCP connection, with a 10 second deadline, at most 256 concurrent connections, and at most 8 per IP address.
   - Reads the status from a `watch` channel, so the owner can update the player count without sharing locks.
   - Answers an offer by parsing it, verifying its `a=identity` assertion, binding a UDP socket on the local address the client reached (or, for a client on the same machine that reached loopback, on its first IPv4 host candidate, since loopback never pairs with LAN candidates), and replying with the signed SDP answer.
-  - Rejects an invalid SDP with `400`, a missing or invalid identity with `403` when identity is required, and replies `503` when 256 peers are already active.
+  - Rejects an invalid SDP with `400`, a missing or invalid identity with `403` when identity is required, and replies `503` when 256 peers are already active or the address already holds 8, counting an IPv6 `/64` as one address.
 - **SDP parsing (`parse_offer`)**:
   - Extracts the DTLS fingerprints, the `a=identity` attribute, and up to 8 UDP host candidate addresses from an SDP document, and returns the SDP without the identity line so a WebRTC stack accepts it.
   - Bounds the line count, line length, number of fingerprints, and identity size before iterating, and rejects malformed or duplicate fingerprints.

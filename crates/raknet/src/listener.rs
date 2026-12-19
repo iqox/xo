@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io::ErrorKind;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
@@ -22,6 +22,7 @@ use crate::rate::{Admission, DEFAULT_GLOBAL_PACKET_LIMIT, DEFAULT_PACKET_LIMIT, 
 use crate::session::{Session, SessionEvent, SessionState};
 
 pub const DEFAULT_MAX_CONNECTIONS: usize = 256;
+pub const DEFAULT_MAX_CONNECTIONS_PER_IP: usize = 8;
 pub const DEFAULT_ACCEPT_BACKLOG: usize = 64;
 pub const DEFAULT_SESSION_QUEUE: usize = 256;
 pub const DEFAULT_TICK_MS: u64 = 10;
@@ -36,12 +37,14 @@ const ID_UNCONNECTED_PING_OPEN: u8 = 0x02;
 const ID_OPEN_CONNECTION_REQUEST_1: u8 = 0x05;
 const ID_OPEN_CONNECTION_REQUEST_2: u8 = 0x07;
 const MALFORMED_STRIKE_LIMIT: u8 = 8;
+const IPV6_NETWORK_MASK: u128 = u128::MAX << 64;
 
 #[derive(Debug, Clone)]
 pub struct ListenerConfig {
     pub server_guid: i64,
     pub advertisement: ServerAdvertisement,
     pub max_connections: usize,
+    pub max_connections_per_ip: usize,
     pub max_mtu: u16,
     pub enable_cookies: bool,
     pub handshake_timeout_ms: u64,
@@ -62,6 +65,7 @@ impl ListenerConfig {
             server_guid,
             advertisement,
             max_connections: DEFAULT_MAX_CONNECTIONS,
+            max_connections_per_ip: DEFAULT_MAX_CONNECTIONS_PER_IP,
             max_mtu: MAX_MTU,
             enable_cookies: true,
             handshake_timeout_ms: DEFAULT_HANDSHAKE_TIMEOUT_MS,
@@ -588,7 +592,7 @@ impl Driver {
                 {
                     return;
                 }
-                if self.sessions.len() >= self.config.max_connections {
+                if self.is_full_for(peer.ip()) {
                     let reply = OfflinePacket::NoFreeIncomingConnections {
                         server_guid: self.config.server_guid,
                     };
@@ -617,6 +621,17 @@ impl Driver {
             }
             _ => {}
         }
+    }
+
+    fn is_full_for(&self, ip: IpAddr) -> bool {
+        let network = network_of(ip);
+        let held = self
+            .sessions
+            .keys()
+            .filter(|peer| network_of(peer.ip()) == network)
+            .count();
+        self.sessions.len() >= self.config.max_connections
+            || held >= self.config.max_connections_per_ip
     }
 
     fn apply_session_events(&mut self, peer: SocketAddr, events: Vec<SessionEvent>) -> bool {
@@ -766,6 +781,13 @@ impl Driver {
         if encode_offline(packet, &mut Writer::new(&mut self.send_buf)).is_ok() {
             let _ = self.socket.send_to(&self.send_buf, peer).await;
         }
+    }
+}
+
+fn network_of(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => Ipv6Addr::from_bits(v6.to_bits() & IPV6_NETWORK_MASK).into(),
+        v4 => v4,
     }
 }
 

@@ -7,14 +7,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::{Semaphore, mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 use xo_protocol::{LoginVerifier, OidcTokenVerifier};
 
 use crate::http::{Parsed, ServerStatus, SignalingRequest, encode_response, parse_request};
 use crate::identity::{ServerIdentity, verify_client_assertion};
-use crate::peer::{MAX_PEERS, NetherNetConnection, PeerLink, drive};
+use crate::peer::{NetherNetConnection, PeerLink, PeerSlot, PeerSlots, drive, release};
 use crate::rtc::PeerSession;
 use crate::sdp::parse_offer;
 
@@ -36,9 +36,14 @@ pub struct Signaling<V> {
     pub accept: mpsc::Sender<NetherNetConnection>,
 }
 
+struct SlotRequest {
+    ip: IpAddr,
+    grant: oneshot::Sender<PeerSlot>,
+}
+
 struct Shared<V> {
     signaling: Signaling<V>,
-    peers: Arc<Semaphore>,
+    slots: mpsc::Sender<SlotRequest>,
 }
 
 pub async fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
@@ -49,9 +54,11 @@ pub async fn serve<V>(listener: TcpListener, signaling: Signaling<V>)
 where
     V: OidcTokenVerifier + Send + Sync + 'static,
 {
+    let (slot_tx, mut slot_requests) = mpsc::channel::<SlotRequest>(MAX_SIGNALING_CONNECTIONS);
+    let (mut slots, mut slot_releases) = PeerSlots::new();
     let shared = Arc::new(Shared {
         signaling,
-        peers: Arc::new(Semaphore::new(MAX_PEERS)),
+        slots: slot_tx,
     });
     let mut connections = JoinSet::new();
     let mut per_ip: HashMap<IpAddr, usize> = HashMap::new();
@@ -71,20 +78,20 @@ where
                     connections.spawn(answer(stream, peer, Arc::clone(&shared)));
                 }
             }
+            Some(request) = slot_requests.recv() => {
+                while let Ok(network) = slot_releases.try_recv() {
+                    slots.release(network);
+                }
+                if let Some(slot) = slots.take(request.ip) {
+                    let _ = request.grant.send(slot);
+                }
+            }
+            Some(network) = slot_releases.recv() => slots.release(network),
             Some(finished) = connections.join_next(), if !connections.is_empty() => {
                 if let Ok(ip) = finished {
                     release(&mut per_ip, ip);
                 }
             }
-        }
-    }
-}
-
-fn release(per_ip: &mut HashMap<IpAddr, usize>, ip: IpAddr) {
-    if let Some(held) = per_ip.get_mut(&ip) {
-        *held = held.saturating_sub(1);
-        if *held == 0 {
-            per_ip.remove(&ip);
         }
     }
 }
@@ -159,8 +166,8 @@ where
         Err(_) if offer.identity.is_none() && !signaling.require_identity => None,
         Err(err) => return Err(refuse(peer, 403, "identity rejected", err)),
     };
-    let permit = Arc::clone(&shared.peers)
-        .try_acquire_owned()
+    let slot = reserve(peer.ip(), &shared.slots)
+        .await
         .map_err(|err| refuse(peer, 503, "peer limit reached", err))?;
     let socket = UdpSocket::bind(SocketAddr::new(
         candidate_ip(local_ip, &offer.host_addresses),
@@ -187,9 +194,18 @@ where
         peer,
         identity,
         accept: signaling.accept.clone(),
-        permit,
+        slot,
     }));
     Ok(signed)
+}
+
+async fn reserve(
+    ip: IpAddr,
+    slots: &mpsc::Sender<SlotRequest>,
+) -> Result<PeerSlot, oneshot::error::RecvError> {
+    let (grant, granted) = oneshot::channel();
+    let _ = slots.send(SlotRequest { ip, grant }).await;
+    granted.await
 }
 
 fn candidate_ip(local_ip: IpAddr, client_hosts: &[IpAddr]) -> IpAddr {

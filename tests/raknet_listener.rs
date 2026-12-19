@@ -519,3 +519,39 @@ async fn a_full_send_queue_closes_the_session() {
     recv_until_disconnect(&mut client).await;
     listener.close().await;
 }
+
+#[tokio::test]
+async fn listener_limits_sessions_per_address() {
+    let mut config = ListenerConfig::new(sample_advertisement(0));
+    config.enable_cookies = false;
+    config.max_connections_per_ip = 2;
+    let mut listener = RakNetListener::bind(loopback(), config).await.unwrap();
+    let addr = listener.local_addr();
+    let _first = TestClient::connect(addr, 1, false).await;
+    let mut second = TestClient::connect(addr, 2, false).await;
+    let _kept = listener.accept().await.unwrap();
+    let closing = listener.accept().await.unwrap();
+
+    let third = UdpSocket::bind(loopback()).await.unwrap();
+    let request = OfflinePacket::OpenConnectionRequest2 {
+        cookie: None,
+        client_supports_security: false,
+        server_address: addr,
+        mtu: 1400,
+        client_guid: 3,
+    };
+    send_offline_packet(&third, addr, &request).await;
+    assert!(matches!(
+        recv_offline_packet(&third, false).await,
+        OfflinePacket::NoFreeIncomingConnections { .. }
+    ));
+
+    closing.close().await;
+    recv_until_disconnect(&mut second).await;
+    send_offline_packet(&third, addr, &request).await;
+    assert!(matches!(
+        recv_offline_packet(&third, false).await,
+        OfflinePacket::OpenConnectionReply2 { .. }
+    ));
+    listener.close().await;
+}

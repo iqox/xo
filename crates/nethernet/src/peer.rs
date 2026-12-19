@@ -1,19 +1,22 @@
-use std::net::SocketAddr;
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::time::Instant;
 
 use bytes::Bytes;
 use thiserror::Error;
 use tokio::net::UdpSocket;
-use tokio::sync::{OwnedSemaphorePermit, mpsc};
+use tokio::sync::mpsc;
 use tokio::time::sleep_until;
 
 use crate::identity::ClientIdentity;
 use crate::rtc::{PeerEvent, PeerSession};
 
 pub const MAX_PEERS: usize = 256;
+pub const MAX_PEERS_PER_IP: usize = 8;
 pub const PEER_QUEUE: usize = 256;
 
 const MAX_DATAGRAM_BYTES: usize = 2048;
+const IPV6_NETWORK_MASK: u128 = u128::MAX << 64;
 
 #[derive(Debug, Error, Clone, Copy, Eq, PartialEq)]
 #[error("nethernet peer is closed")]
@@ -53,7 +56,67 @@ pub(crate) struct PeerLink {
     pub peer: SocketAddr,
     pub identity: Option<ClientIdentity>,
     pub accept: mpsc::Sender<NetherNetConnection>,
-    pub permit: OwnedSemaphorePermit,
+    pub slot: PeerSlot,
+}
+
+pub(crate) struct PeerSlot {
+    network: IpAddr,
+    released: mpsc::Sender<IpAddr>,
+}
+
+impl Drop for PeerSlot {
+    fn drop(&mut self) {
+        let _ = self.released.try_send(self.network);
+    }
+}
+
+pub(crate) struct PeerSlots {
+    held: HashMap<IpAddr, usize>,
+    released: mpsc::Sender<IpAddr>,
+}
+
+impl PeerSlots {
+    pub(crate) fn new() -> (Self, mpsc::Receiver<IpAddr>) {
+        let (released, releases) = mpsc::channel(MAX_PEERS);
+        let slots = Self {
+            held: HashMap::new(),
+            released,
+        };
+        (slots, releases)
+    }
+
+    pub(crate) fn take(&mut self, ip: IpAddr) -> Option<PeerSlot> {
+        let network = network_of(ip);
+        let held = self.held.get(&network).copied().unwrap_or(0);
+        if held >= MAX_PEERS_PER_IP || self.held.values().sum::<usize>() >= MAX_PEERS {
+            return None;
+        }
+        self.held.insert(network, held + 1);
+        Some(PeerSlot {
+            network,
+            released: self.released.clone(),
+        })
+    }
+
+    pub(crate) fn release(&mut self, network: IpAddr) {
+        release(&mut self.held, network);
+    }
+}
+
+pub(crate) fn release(held: &mut HashMap<IpAddr, usize>, ip: IpAddr) {
+    if let Some(count) = held.get_mut(&ip) {
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            held.remove(&ip);
+        }
+    }
+}
+
+fn network_of(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => Ipv6Addr::from_bits(v6.to_bits() & IPV6_NETWORK_MASK).into(),
+        v4 => v4,
+    }
 }
 
 struct Channels {
@@ -69,7 +132,7 @@ pub(crate) async fn drive(link: PeerLink) {
         peer,
         mut identity,
         accept,
-        permit: _permit,
+        slot: _slot,
     } = link;
     let mut events = Vec::new();
     let mut buf = vec![0_u8; MAX_DATAGRAM_BYTES];

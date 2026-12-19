@@ -16,8 +16,8 @@ use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 use xo_nethernet::{
-    Channel, NetherNetConnection, Reassembler, ServerIdentity, ServerStatus, Signaling,
-    canonical_fingerprints, encode_segments, parse_offer, serve,
+    Channel, MAX_PEERS_PER_IP, NetherNetConnection, Reassembler, ServerIdentity, ServerStatus,
+    Signaling, canonical_fingerprints, encode_segments, parse_offer, serve,
 };
 use xo_protocol::{LoginVerifier, OIDC_AUDIENCE, OidcTokenVerifier, public_key_spki_from_scalar};
 
@@ -272,4 +272,36 @@ async fn rejects_offers_without_identity_or_with_forged_fingerprints() {
     );
     let reply = post_offer(server, &forged).await;
     assert!(reply.starts_with("HTTP/1.1 403 Forbidden\r\n"));
+}
+
+#[tokio::test]
+async fn refuses_more_peers_than_one_address_may_hold() {
+    let (server, _accepted) = start_server().await;
+    let mut client = RtcConfig::new().build(Instant::now());
+    client.add_local_candidate(
+        Candidate::host("127.0.0.1:41011".parse().unwrap(), Protocol::Udp).unwrap(),
+    );
+    let mut api = client.sdp_api();
+    api.add_channel_with_config(ChannelConfig {
+        label: "ReliableDataChannel".into(),
+        ..Default::default()
+    });
+    let (offer, _) = api.apply().unwrap();
+    let sdp = offer.to_sdp_string();
+    let signed = with_identity(&sdp, &identity_attribute(&scalar(7), &sdp));
+
+    for _ in 0..MAX_PEERS_PER_IP {
+        let reply = post_offer(server, &signed).await;
+        assert!(reply.starts_with("HTTP/1.1 200 OK\r\n"), "{reply}");
+    }
+    let reply = post_offer(server, &signed).await;
+    assert!(reply.starts_with("HTTP/1.1 503 "), "{reply}");
+
+    let mut reply = reply;
+    let deadline = Instant::now() + Duration::from_secs(40);
+    while reply.starts_with("HTTP/1.1 503 ") && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        reply = post_offer(server, &signed).await;
+    }
+    assert!(reply.starts_with("HTTP/1.1 200 OK\r\n"), "{reply}");
 }

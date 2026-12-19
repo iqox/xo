@@ -39,6 +39,7 @@ On top of the frame codecs, `Session` implements a deterministic RakNet state ma
 - **Lock-free status updates:** `ServerAdvertisement` strings propagate via a `watch` channel so ping responses reflect live player counts or MOTD edits without locking the socket loop.
 - **Datagram rate limiting (`RateLimiter`):** admits at most `120` datagrams per IP and `100,000` in total per `10 ms` window (configurable through `ListenerConfig`), tracks at most `4,096` addresses per window, and blocks an IP that exceeds its budget.
 - **Transient socket resilience and IP rate blocking:** filters non-fatal OS socket resets (such as Windows `WSAECONNRESET` after ICMP errors) and applies bounded temporary IP blocks when an address exceeds its datagram budget. Datagrams from addresses without a session are ignored, and `8` malformed datagrams close only the session that sent them.
+- **Connection limits:** accepts at most `256` sessions in total and `8` per address (configurable through `ListenerConfig`), counting an IPv6 `/64` as one address.
 - **No silent loss:** a message that does not fit in a session's outbound queue closes that session with a `DisconnectNotification` instead of being skipped, since a gap would corrupt an encrypted stream.
 - **Clean backpressure and shutdown:** configures OS UDP send/receive socket buffers (`4 MiB` default), exchanges payloads through bounded `mpsc` channels per `Connection`, and closing the listener sends `DisconnectNotification` to active peers before stopping the driver task.
 

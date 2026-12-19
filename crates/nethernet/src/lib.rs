@@ -22,7 +22,7 @@ pub use http::{
     TLS_HANDSHAKE_RECORD, encode_response, parse_request,
 };
 pub use identity::{ClientIdentity, IdentityError, ServerIdentity, verify_client_assertion};
-pub use peer::{MAX_PEERS, NetherNetConnection, PEER_QUEUE, PeerClosed};
+pub use peer::{MAX_PEERS, MAX_PEERS_PER_IP, NetherNetConnection, PEER_QUEUE, PeerClosed};
 pub use rtc::{
     CloseReason, HANDSHAKE_TIMEOUT, IDLE_TIMEOUT, MAX_BUFFERED_BYTES, MAX_OUTBOUND_FRAMES,
     MAX_PENDING_MESSAGES, PeerEvent, PeerSession, RELIABLE_LABEL, RtcError, UNRELIABLE_LABEL,
