@@ -306,6 +306,89 @@ fn accepts_slots_referenced_by_the_request_id() {
     assert_eq!(inventory.slot(4).map(|item| item.count), Some(16));
 }
 
+fn take(id: i32, source: SlotRef, destination: SlotRef) -> StackRequest {
+    request(
+        id,
+        vec![StackAction::Take {
+            count: 64,
+            source,
+            destination,
+        }],
+    )
+}
+
+#[test]
+fn quick_clicks_name_the_request_that_is_not_answered_yet() {
+    let mut inventory = PlayerInventory::new(&catalog(), GameMode::Creative);
+    accepted(&mut inventory, &pick(-1, 1, slot(HOTBAR, 0, 0)));
+    accepted(
+        &mut inventory,
+        &take(-3, slot(HOTBAR, 0, -1), slot(CURSOR, 0, 0)),
+    );
+    accepted(
+        &mut inventory,
+        &take(-5, slot(CURSOR, 0, -3), slot(HOTBAR, 0, -3)),
+    );
+    accepted(
+        &mut inventory,
+        &take(-7, slot(HOTBAR, 0, -5), slot(HOTBAR, 4, 0)),
+    );
+    assert_eq!(inventory.slot(0), None);
+    assert_eq!(inventory.cursor(), None);
+    assert_eq!(
+        inventory.slot(4).map(|item| (item.network_id, item.count)),
+        Some((1, 64))
+    );
+}
+
+#[test]
+fn only_the_last_accepted_request_of_a_slot_names_it() {
+    let mut inventory = PlayerInventory::new(&catalog(), GameMode::Creative);
+    accepted(&mut inventory, &pick(-1, 1, slot(HOTBAR, 0, 0)));
+    accepted(&mut inventory, &pick(-3, 2, slot(HOTBAR, 1, 0)));
+    accepted(
+        &mut inventory,
+        &request(
+            -5,
+            vec![StackAction::Swap {
+                source: slot(HOTBAR, 0, -1),
+                destination: slot(HOTBAR, 1, -3),
+            }],
+        ),
+    );
+    let rejected = take(-7, slot(HOTBAR, 0, -5), slot(HOTBAR, 1, -5));
+    assert_eq!(inventory.handle(&rejected).outcome, StackOutcome::Rejected);
+    let before = inventory.instances();
+    for reference in [-1, -3, -7, -9] {
+        let stale = take(-9, slot(HOTBAR, 0, reference), slot(CURSOR, 0, 0));
+        assert_eq!(inventory.handle(&stale).outcome, StackOutcome::Rejected);
+        assert_eq!(inventory.instances(), before);
+    }
+    accepted(
+        &mut inventory,
+        &take(-11, slot(HOTBAR, 0, -5), slot(CURSOR, 0, 0)),
+    );
+}
+
+#[test]
+fn a_server_change_forgets_the_request_of_a_slot() {
+    let mut inventory = equipment_inventory();
+    accepted(&mut inventory, &pick_count(-1, 1, 1, slot(HOTBAR, 0, 0)));
+    accepted(&mut inventory, &pick_count(-3, 4, 1, slot(ARMOUR, 0, 0)));
+    assert!(inventory.wear_held());
+    for source in [slot(HOTBAR, 0, -1), slot(ARMOUR, 0, -3)] {
+        let stale = request(
+            -5,
+            vec![StackAction::Take {
+                count: 1,
+                source,
+                destination: slot(CURSOR, 0, 0),
+            }],
+        );
+        assert_eq!(inventory.handle(&stale).outcome, StackOutcome::Rejected);
+    }
+}
+
 #[test]
 fn swaps_and_destroys_stacks() {
     let mut inventory = PlayerInventory::new(&catalog(), GameMode::Creative);

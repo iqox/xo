@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use xo_protocol::{
@@ -20,7 +21,7 @@ struct Slot {
     id: i32,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Location {
     Slot(usize),
     Armour(usize),
@@ -42,6 +43,7 @@ struct Contents {
 #[derive(Clone, Debug)]
 pub struct PlayerInventory {
     contents: Contents,
+    last_requests: BTreeMap<Location, i32>,
     held_slot: u8,
     creative: Arc<CreativeContent>,
     stack_sizes: Arc<ItemStackSizes>,
@@ -51,6 +53,7 @@ pub struct PlayerInventory {
 
 struct Transaction<'a> {
     contents: Contents,
+    last_requests: &'a BTreeMap<Location, i32>,
     creative: &'a CreativeContent,
     stack_sizes: &'a ItemStackSizes,
     equipment: &'a EquipmentSlots,
@@ -72,6 +75,7 @@ impl PlayerInventory {
                 created: None,
                 next_stack_id: 1,
             },
+            last_requests: BTreeMap::new(),
             held_slot: 0,
             creative: Arc::clone(&catalog.creative),
             stack_sizes: Arc::clone(&catalog.stack_sizes),
@@ -145,6 +149,9 @@ impl PlayerInventory {
             &mut contents.slots[usize::from(self.held_slot)],
             &mut contents.armour[index],
         );
+        self.last_requests
+            .remove(&Location::Slot(usize::from(self.held_slot)));
+        self.last_requests.remove(&Location::Armour(index));
         true
     }
 
@@ -163,6 +170,7 @@ impl PlayerInventory {
     pub fn handle(&mut self, request: &StackRequest) -> StackResponse {
         let mut transaction = Transaction {
             contents: self.contents.clone(),
+            last_requests: &self.last_requests,
             creative: &self.creative,
             stack_sizes: &self.stack_sizes,
             equipment: &self.equipment,
@@ -179,7 +187,10 @@ impl PlayerInventory {
             Some(()) => {
                 transaction.contents.created = None;
                 let containers = transaction.report();
+                let changed = transaction.changed;
                 self.contents = transaction.contents;
+                self.last_requests
+                    .extend(changed.into_iter().map(|location| (location, request.id)));
                 StackOutcome::Accepted(containers)
             }
             None => StackOutcome::Rejected,
@@ -339,8 +350,9 @@ impl Transaction<'_> {
         let matches = location == Location::Created
             || reference.stack_id == expected
             || (reference.stack_id < 0
-                && reference.stack_id == self.request_id
-                && self.changed.contains(&location));
+                && (self.last_requests.get(&location) == Some(&reference.stack_id)
+                    || (reference.stack_id == self.request_id
+                        && self.changed.contains(&location))));
         matches.then_some(location)
     }
 
