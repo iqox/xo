@@ -1,0 +1,273 @@
+use std::sync::LazyLock;
+
+use bytes::BytesMut;
+use xo_binary::{Reader, Writer};
+use xo_nbt::{NbtEncoding, NbtTag};
+use xo_player::{
+    ARMOUR_SLOTS, AccountKey, INVENTORY_SLOTS, InventoryItems, PlayerInventory, PlayerProfile,
+    PlayerRecord, RecordError,
+};
+use xo_protocol::{GameMode, ItemStack, Skin, SpawnCatalog};
+
+static CATALOG: LazyLock<SpawnCatalog> = LazyLock::new(|| xo_vanilla::load().unwrap_or_default());
+
+fn stack(name: &str, count: u16) -> ItemStack {
+    let id = CATALOG
+        .items
+        .iter()
+        .find(|entry| entry.name == format!("minecraft:{name}"))
+        .map(|entry| i32::from(entry.runtime_id));
+    let found = CATALOG
+        .creative
+        .items
+        .iter()
+        .find(|item| Some(item.item.network_id) == id);
+    let Some(found) = found else {
+        unreachable!("{name} must be in the creative inventory");
+    };
+    let mut stack = found.item.clone();
+    stack.count = count;
+    stack
+}
+
+fn record() -> PlayerRecord {
+    let mut record = PlayerRecord {
+        position: [-12.25, 71.5, 30_000.5],
+        rotation: [-12.0, 270.5, 269.0],
+        items: InventoryItems::default(),
+    };
+    record.items.slots[0] = Some(stack("oak_planks", 13));
+    record.items.slots[35] = Some(stack("ender_pearl", 16));
+    record.items.armour = ["helmet", "chestplate", "leggings", "boots"]
+        .map(|piece| Some(stack(&format!("diamond_{piece}"), 1)));
+    record.items.offhand = Some(stack("shield", 1));
+    record.items.cursor = Some(stack("stone", 64));
+    record.items.held_slot = 8;
+    record
+}
+
+fn save(record: &PlayerRecord) -> Vec<u8> {
+    match record.to_disk(&CATALOG) {
+        Ok(bytes) => bytes,
+        Err(err) => unreachable!("{err}"),
+    }
+}
+
+fn load(bytes: &[u8]) -> Result<PlayerRecord, RecordError> {
+    PlayerRecord::from_disk(bytes, &CATALOG)
+}
+
+fn edited(edit: impl FnOnce(&mut NbtTag)) -> Result<PlayerRecord, RecordError> {
+    let bytes = save(&record());
+    let Ok((_, mut root)) = xo_nbt::decode(&mut Reader::new(&bytes), NbtEncoding::LittleEndian)
+    else {
+        unreachable!("the record must be NBT");
+    };
+    edit(&mut root);
+    let mut out = BytesMut::new();
+    let encoding = NbtEncoding::LittleEndian;
+    assert!(xo_nbt::encode(&mut Writer::new(&mut out), encoding, "", &root).is_ok());
+    load(&out)
+}
+
+fn set(tag: &mut NbtTag, path: &[&str], value: NbtTag) {
+    let Some((key, rest)) = path.split_first() else {
+        *tag = value;
+        return;
+    };
+    match tag {
+        NbtTag::Compound(fields) => {
+            let field = fields.entry((*key).to_owned()).or_insert(NbtTag::Byte(0));
+            set(field, rest, value);
+        }
+        NbtTag::List(items) => {
+            let index: usize = key.parse().unwrap_or_default();
+            set(&mut items[index], rest, value);
+        }
+        _ => unreachable!("{path:?}"),
+    }
+}
+
+fn with(path: &[&str], value: NbtTag) -> Result<PlayerRecord, RecordError> {
+    edited(|root| set(root, path, value))
+}
+
+fn text(value: &str) -> NbtTag {
+    NbtTag::String(value.to_owned())
+}
+
+#[test]
+fn a_player_survives_the_disk() {
+    for record in [record(), PlayerRecord::default()] {
+        assert_eq!(load(&save(&record)), Ok(record));
+    }
+}
+
+#[test]
+fn every_creative_item_survives_the_disk() {
+    let mut seen = 0;
+    for items in CATALOG.creative.items.chunks(INVENTORY_SLOTS) {
+        let mut record = PlayerRecord::default();
+        for (slot, item) in record.items.slots.iter_mut().zip(items) {
+            *slot = Some(item.item.clone());
+            seen += 1;
+        }
+        assert_eq!(load(&save(&record)), Ok(record));
+    }
+    assert!(seen > 2_000);
+}
+
+#[test]
+fn items_are_stored_by_name() {
+    let bytes = save(&record());
+    let mut renumbered = CATALOG.clone();
+    let mut items = renumbered.items.to_vec();
+    for entry in &mut items {
+        entry.runtime_id = entry.runtime_id.wrapping_add(1_000);
+    }
+    renumbered.items = items.into();
+    renumbered.equipment = std::sync::Arc::default();
+    let Err(RecordError::WrongEquipment(name)) = PlayerRecord::from_disk(&bytes, &renumbered)
+    else {
+        unreachable!("the armour has no slot in this catalog");
+    };
+    assert_eq!(name, "minecraft:diamond_helmet");
+    let mut plain = record();
+    plain.items.armour = Default::default();
+    plain.items.offhand = None;
+    let Ok(loaded) = PlayerRecord::from_disk(&save(&plain), &renumbered) else {
+        unreachable!("the items must keep their names");
+    };
+    let id = |record: &PlayerRecord| record.items.slots[0].as_ref().map(|item| item.network_id);
+    assert_eq!(id(&loaded), id(&plain).map(|id| id + 1_000));
+}
+
+#[test]
+fn damaged_players_are_refused() {
+    let field = |name| Err(RecordError::InvalidField(name));
+    assert_eq!(
+        with(&["FormatVersion"], NbtTag::Int(2)),
+        Err(RecordError::UnsupportedVersion(2))
+    );
+    assert_eq!(with(&["Pos", "1"], NbtTag::Float(f32::NAN)), field("Pos"));
+    assert_eq!(
+        with(&["Rotation"], NbtTag::List(Vec::new())),
+        field("Rotation")
+    );
+    for slot in [-1, 9] {
+        let held = with(&["SelectedInventorySlot"], NbtTag::Byte(slot));
+        assert_eq!(held, field("SelectedInventorySlot"));
+    }
+    for slot in [-1, 0, 36] {
+        assert_eq!(
+            with(&["Inventory", "1", "Slot"], NbtTag::Byte(slot)),
+            Err(RecordError::InvalidSlot {
+                list: "Inventory",
+                slot,
+            })
+        );
+    }
+    for count in [-1, 0, 17, 65_552] {
+        assert_eq!(
+            with(&["Inventory", "1", "Count"], NbtTag::Int(count)),
+            Err(RecordError::InvalidCount {
+                name: "minecraft:ender_pearl".to_owned(),
+                count,
+            })
+        );
+    }
+    assert_eq!(
+        with(&["Inventory", "0", "Name"], text("xo:unknown")),
+        Err(RecordError::UnknownItem("xo:unknown".to_owned()))
+    );
+    assert_eq!(
+        with(&["Inventory", "0", "Block", "name"], text("xo:unknown")),
+        Err(RecordError::UnknownState("xo:unknown".to_owned()))
+    );
+    assert_eq!(
+        with(&["Inventory", "0", "Block"], NbtTag::Int(1)),
+        field("Block")
+    );
+    assert_eq!(
+        with(&["Armor", "0", "Name"], text("minecraft:diamond_boots")),
+        Err(RecordError::WrongEquipment(
+            "minecraft:diamond_boots".to_owned()
+        ))
+    );
+    assert_eq!(
+        with(&["Offhand", "0", "Name"], text("minecraft:diamond_boots")),
+        Err(RecordError::WrongEquipment(
+            "minecraft:diamond_boots".to_owned()
+        ))
+    );
+    let mut bytes = save(&record());
+    for length in 0..bytes.len() {
+        assert!(load(&bytes[..length]).is_err(), "{length}");
+    }
+    bytes.push(0);
+    assert_eq!(load(&bytes), Err(RecordError::TrailingBytes(1)));
+}
+
+#[test]
+fn what_cannot_be_named_is_not_saved() {
+    let mut record = PlayerRecord::default();
+    let mut unknown = stack("stone", 1);
+    unknown.network_id = i32::MAX;
+    record.items.slots[0] = Some(unknown);
+    assert_eq!(
+        record.to_disk(&CATALOG),
+        Err(RecordError::UnknownItemId(i32::MAX))
+    );
+    let mut unknown = stack("stone", 1);
+    unknown.block_runtime_id = 1;
+    record.items.slots[0] = Some(unknown);
+    assert_eq!(record.to_disk(&CATALOG), Err(RecordError::UnknownBlock(1)));
+}
+
+#[test]
+fn an_inventory_is_rebuilt_from_its_items() {
+    let items = record().items;
+    let inventory = PlayerInventory::with_items(&CATALOG, GameMode::Creative, items.clone());
+    assert_eq!(inventory.held_slot(), 8);
+    assert_eq!(inventory.cursor(), items.cursor.as_ref());
+    let mut ids: Vec<i32> = inventory
+        .instances()
+        .iter()
+        .chain(&inventory.armour())
+        .chain([&inventory.offhand(), &inventory.cursor_instance()])
+        .map(|item| item.stack_id)
+        .filter(|id| *id != 0)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), 4 + ARMOUR_SLOTS);
+
+    let mut settled = items;
+    settled.slots[1] = settled.cursor.take();
+    assert_eq!(inventory.items(), settled);
+    assert!(inventory.cursor().is_some());
+}
+
+#[test]
+fn the_cursor_is_kept_apart_when_the_inventory_is_full() {
+    let mut items = record().items;
+    items.slots = std::array::from_fn(|_| Some(stack("oak_planks", 64)));
+    let inventory = PlayerInventory::with_items(&CATALOG, GameMode::Creative, items.clone());
+    assert_eq!(inventory.items(), items);
+}
+
+#[test]
+fn accounts_are_told_apart_by_xuid_then_uuid() {
+    let profile = |xuid: &str| PlayerProfile {
+        name: "Steve".to_owned(),
+        uuid: *b"1234567890123456",
+        xuid: xuid.to_owned(),
+        play_fab_id: String::new(),
+        skin: std::sync::Arc::new(Skin::default()),
+    };
+    let online = profile("2535").account();
+    let offline = profile("").account();
+    assert_eq!(online, AccountKey::Xuid("2535".to_owned()));
+    assert_eq!(online.to_bytes(), b"xuid:2535");
+    assert_eq!(offline.to_bytes(), b"uuid:1234567890123456");
+}

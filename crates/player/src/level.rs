@@ -15,6 +15,7 @@ use xo_protocol::{
 use xo_world::{Column, SavedColumn, UnsavedColumn, World};
 
 use crate::inventory::ARMOUR_SLOTS;
+use crate::record::AccountKey;
 use crate::session::{
     MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PlaySession, PlaySettings, Pose, WINDOW_OFFHAND,
     block_update,
@@ -58,6 +59,15 @@ pub struct PlayerProfile {
 }
 
 impl PlayerProfile {
+    #[must_use]
+    pub fn account(&self) -> AccountKey {
+        if self.xuid.is_empty() {
+            AccountKey::Uuid(self.uuid)
+        } else {
+            AccountKey::Xuid(self.xuid.clone())
+        }
+    }
+
     fn same_account(&self, other: &Self) -> bool {
         self.uuid == other.uuid || (!self.xuid.is_empty() && self.xuid == other.xuid)
     }

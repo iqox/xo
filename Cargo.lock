@@ -2621,6 +2621,9 @@ dependencies = [
 name = "xo-player"
 version = "0.0.1"
 dependencies = [
+ "bytes",
+ "thiserror",
+ "xo-binary",
  "xo-nbt",
  "xo-protocol",
  "xo-world",

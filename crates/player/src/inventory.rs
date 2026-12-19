@@ -30,6 +30,27 @@ enum Location {
     Created,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct InventoryItems {
+    pub slots: [Option<ItemStack>; INVENTORY_SLOTS],
+    pub armour: [Option<ItemStack>; ARMOUR_SLOTS],
+    pub offhand: Option<ItemStack>,
+    pub cursor: Option<ItemStack>,
+    pub held_slot: u8,
+}
+
+impl Default for InventoryItems {
+    fn default() -> Self {
+        Self {
+            slots: std::array::from_fn(|_| None),
+            armour: std::array::from_fn(|_| None),
+            offhand: None,
+            cursor: None,
+            held_slot: 0,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Contents {
     slots: [Option<Slot>; INVENTORY_SLOTS],
@@ -81,6 +102,38 @@ impl PlayerInventory {
             stack_sizes: Arc::clone(&catalog.stack_sizes),
             equipment: Arc::clone(&catalog.equipment),
             game_mode,
+        }
+    }
+
+    #[must_use]
+    pub fn with_items(catalog: &SpawnCatalog, game_mode: GameMode, items: InventoryItems) -> Self {
+        let mut inventory = Self::new(catalog, game_mode);
+        inventory.select(items.held_slot);
+        let mut ids = 1..;
+        let mut stacked = |item: Option<ItemStack>| {
+            let item = item?;
+            ids.next().map(|id| Slot { item, id })
+        };
+        let contents = &mut inventory.contents;
+        contents.slots = items.slots.map(&mut stacked);
+        contents.armour = items.armour.map(&mut stacked);
+        contents.offhand = stacked(items.offhand);
+        contents.cursor = stacked(items.cursor);
+        contents.next_stack_id = ids.next().unwrap_or(1);
+        inventory
+    }
+
+    #[must_use]
+    pub fn items(&self) -> InventoryItems {
+        let mut settled = self.clone();
+        settled.return_cursor();
+        let item = |slot: Option<Slot>| slot.map(|slot| slot.item);
+        InventoryItems {
+            slots: settled.contents.slots.map(item),
+            armour: settled.contents.armour.map(item),
+            offhand: item(settled.contents.offhand),
+            cursor: item(settled.contents.cursor),
+            held_slot: settled.held_slot,
         }
     }
 

@@ -5,12 +5,13 @@ mod chunks;
 mod inventory;
 mod level;
 mod placement;
+mod record;
 mod session;
 
 pub use chunks::{CHUNKS_PER_TICK, ChunkView};
 pub use inventory::{
-    ARMOUR_SLOTS, CREATED_OUTPUT_SLOT, HOTBAR_SLOTS, INVENTORY_SLOTS, OFFHAND_PROTOCOL_SLOT,
-    PlayerInventory,
+    ARMOUR_SLOTS, CREATED_OUTPUT_SLOT, HOTBAR_SLOTS, INVENTORY_SLOTS, InventoryItems,
+    OFFHAND_PROTOCOL_SLOT, PlayerInventory,
 };
 pub use level::{
     COLUMNS_LOADED_AHEAD, Level, LevelEvent, LevelSettings, MAX_BLOCK_UPDATES_PER_CHUNK,
@@ -20,6 +21,7 @@ pub use level::{
 pub use placement::{
     REPLACEABLE_BLOCKS, completed_slab, is_replaceable, merged_slab, oriented_block,
 };
+pub use record::{AccountKey, PlayerRecord, RECORD_VERSION, RecordError};
 pub use session::{
     INTERFACE_SLOTS, LOW_POSE_HEIGHT, MAX_AIR_SUPPLY, MAX_CLICK_DRIFT, MAX_MOVE_DISTANCE,
     PlayOutcome, PlaySession, PlaySettings, Pose, RESYNC_DISTANCE, SNEAKING_HEIGHT, WINDOW_ARMOUR,
