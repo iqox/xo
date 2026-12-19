@@ -32,6 +32,8 @@ pub const WINDOW_ARMOUR: u32 = 120;
 pub const MAX_REACH: f32 = 12.0;
 pub const PLAYER_HALF_WIDTH: f32 = 0.3;
 pub const PLAYER_HEIGHT: f32 = 1.8;
+pub const SNEAKING_HEIGHT: f32 = 1.49;
+pub const LOW_POSE_HEIGHT: f32 = 0.6;
 pub const MAX_MOVE_DISTANCE: f32 = 15.0;
 pub const RESYNC_DISTANCE: f32 = 1.0;
 pub const MAX_AIR_SUPPLY: i16 = 300;
@@ -54,6 +56,19 @@ pub struct Pose {
     pub swimming: bool,
     pub gliding: bool,
     pub crawling: bool,
+}
+
+impl Pose {
+    #[must_use]
+    pub fn height(self) -> f32 {
+        if self.swimming || self.gliding || self.crawling {
+            LOW_POSE_HEIGHT
+        } else if self.sneaking {
+            SNEAKING_HEIGHT
+        } else {
+            PLAYER_HEIGHT
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -184,6 +199,7 @@ impl PlaySession {
     pub fn handle(
         &mut self,
         world: &mut World,
+        occupied: &dyn Fn([i32; 3]) -> bool,
         packet: GamePacket,
         out: &mut Vec<GamePacket>,
     ) -> PlayOutcome {
@@ -225,7 +241,7 @@ impl PlaySession {
             GamePacket::RequestChunkRadius(request) => self.on_chunk_radius(request, out),
             GamePacket::InventoryTransaction(transaction) => {
                 if let Some(use_item) = transaction.use_item {
-                    self.on_use_item(world, &use_item, out);
+                    self.on_use_item(world, occupied, &use_item, out);
                 }
             }
             _ => {}
@@ -452,11 +468,17 @@ impl PlaySession {
         self.game_mode == GameMode::Creative
     }
 
-    fn on_use_item(&mut self, world: &mut World, use_item: &UseItem, out: &mut Vec<GamePacket>) {
+    fn on_use_item(
+        &mut self,
+        world: &mut World,
+        occupied: &dyn Fn([i32; 3]) -> bool,
+        use_item: &UseItem,
+        out: &mut Vec<GamePacket>,
+    ) {
         match use_item.action {
             USE_ITEM_CLICK_BLOCK => {
                 self.swung = true;
-                self.place_block(world, use_item, out);
+                self.place_block(world, occupied, use_item, out);
             }
             USE_ITEM_BREAK_BLOCK => {
                 self.swung = true;
@@ -487,7 +509,13 @@ impl PlaySession {
         out.push(self.window(WINDOW_ARMOUR, self.inventory.armour().to_vec()));
     }
 
-    fn place_block(&mut self, world: &mut World, use_item: &UseItem, out: &mut Vec<GamePacket>) {
+    fn place_block(
+        &mut self,
+        world: &mut World,
+        occupied: &dyn Fn([i32; 3]) -> bool,
+        use_item: &UseItem,
+        out: &mut Vec<GamePacket>,
+    ) {
         let Some(target) = neighbour(use_item.position, use_item.face) else {
             return;
         };
@@ -502,24 +530,28 @@ impl PlaySession {
             .filter(|block| *block != 0);
         if let Some(block) = block
             && self.can_edit_blocks()
+            && let Some((position, placed)) = self.placement(world, block, use_item, target)
+            && self.within_reach(position)
+            && !self.obstructs_player(position, use_item.player_position)
+            && !occupied(position)
         {
-            self.try_place(world, block, use_item, target);
+            self.set_block(world, position, placed);
         }
         send_block(world, target, out);
         send_block(world, use_item.position, out);
     }
 
-    fn try_place(
-        &mut self,
-        world: &mut World,
+    fn placement(
+        &self,
+        world: &World,
         block: u32,
         use_item: &UseItem,
         neighbour: [i32; 3],
-    ) {
+    ) -> Option<([i32; 3], u32)> {
         let clicked = use_item.position;
         let clicked_block = world.block(clicked);
         if clicked_block == world.air() {
-            return;
+            return None;
         }
         let placed = oriented_block(
             &self.blocks,
@@ -535,10 +567,7 @@ impl PlaySession {
         if stacks_on_clicked
             && let Some(double) = completed_slab(&self.blocks, clicked_block, placed)
         {
-            if self.within_reach(clicked) {
-                self.set_block(world, clicked, double);
-            }
-            return;
+            return Some((clicked, double));
         }
         let target = if is_replaceable(&self.blocks, clicked_block) {
             clicked
@@ -547,17 +576,9 @@ impl PlaySession {
         };
         let existing = world.block(target);
         if let Some(double) = merged_slab(&self.blocks, existing, placed) {
-            if self.within_reach(target) {
-                self.set_block(world, target, double);
-            }
-            return;
+            return Some((target, double));
         }
-        if is_replaceable(&self.blocks, existing)
-            && self.within_reach(target)
-            && !self.obstructs_player(target, use_item.player_position)
-        {
-            self.set_block(world, target, placed);
-        }
+        is_replaceable(&self.blocks, existing).then_some((target, placed))
     }
 
     fn half(&self, block: u32) -> Option<&str> {
@@ -597,15 +618,20 @@ impl PlaySession {
         distance <= MAX_REACH * MAX_REACH
     }
 
+    #[must_use]
+    pub fn occupies(&self, block: [i32; 3]) -> bool {
+        body_intersects(self.position, self.pose.height(), block)
+    }
+
     fn obstructs_player(&self, block: [i32; 3], click_eye: [f32; 3]) -> bool {
-        if !body_intersects(self.position, block) {
+        if !self.occupies(block) {
             return false;
         }
         let [x, y, z] = click_eye;
         let click = [x, y - PLAYER_EYE_HEIGHT, z];
         let trusted = click.iter().all(|axis| axis.is_finite())
             && distance_squared(click, self.position) <= MAX_CLICK_DRIFT * MAX_CLICK_DRIFT;
-        !trusted || body_intersects(click, block)
+        !trusted || body_intersects(click, self.pose.height(), block)
     }
 
     #[allow(clippy::cast_possible_truncation)]
@@ -647,13 +673,13 @@ fn neighbour([x, y, z]: [i32; 3], face: u8) -> Option<[i32; 3]> {
 }
 
 #[allow(clippy::cast_precision_loss)]
-fn body_intersects([x, y, z]: [f32; 3], [bx, by, bz]: [i32; 3]) -> bool {
+fn body_intersects([x, y, z]: [f32; 3], height: f32, [bx, by, bz]: [i32; 3]) -> bool {
     let overlaps = |low: f32, high: f32, block: i32| {
         let block = block as f32;
         low + BODY_MARGIN < block + 1.0 && high - BODY_MARGIN > block
     };
     overlaps(x - PLAYER_HALF_WIDTH, x + PLAYER_HALF_WIDTH, bx)
-        && overlaps(y, y + PLAYER_HEIGHT, by)
+        && overlaps(y, y + height, by)
         && overlaps(z - PLAYER_HALF_WIDTH, z + PLAYER_HALF_WIDTH, bz)
 }
 

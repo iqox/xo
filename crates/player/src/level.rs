@@ -15,12 +15,10 @@ use xo_world::World;
 
 use crate::inventory::ARMOUR_SLOTS;
 use crate::session::{
-    MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PLAYER_HEIGHT, PlaySession, PlaySettings, Pose,
-    WINDOW_OFFHAND, block_update,
+    MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PlaySession, PlaySettings, Pose, WINDOW_OFFHAND,
+    block_update,
 };
 
-pub const SNEAKING_HEIGHT: f32 = 1.49;
-pub const LOW_POSE_HEIGHT: f32 = 0.6;
 pub const TICKS_PER_SECOND: u32 = 20;
 pub const MAX_BLOCK_UPDATES_PER_CHUNK: usize = 512;
 
@@ -235,7 +233,14 @@ impl Level {
             }
             MemberState::Playing(session) => {
                 let mut packets = Vec::new();
-                let outcome = session.handle(&mut self.world, packet, &mut packets);
+                let others = &self.members;
+                let occupied = |block| {
+                    others
+                        .values()
+                        .filter_map(Member::session)
+                        .any(|other| other.occupies(block))
+                };
+                let outcome = session.handle(&mut self.world, &occupied, packet, &mut packets);
                 push_packets(id, packets, out);
                 for position in outcome.changed {
                     self.changes
@@ -633,13 +638,6 @@ fn player_metadata(name: &str, pose: Pose) -> ActorMetadata {
             metadata.set_flag(flag);
         }
     }
-    let height = if pose.swimming || pose.gliding || pose.crawling {
-        LOW_POSE_HEIGHT
-    } else if pose.sneaking {
-        SNEAKING_HEIGHT
-    } else {
-        PLAYER_HEIGHT
-    };
     metadata.0.extend([
         (METADATA_NAME, MetadataValue::String(name.to_owned())),
         (METADATA_ALWAYS_SHOW_NAME, MetadataValue::Byte(1)),
@@ -653,7 +651,7 @@ fn player_metadata(name: &str, pose: Pose) -> ActorMetadata {
             METADATA_WIDTH,
             MetadataValue::Float(PLAYER_HALF_WIDTH * 2.0),
         ),
-        (METADATA_HEIGHT, MetadataValue::Float(height)),
+        (METADATA_HEIGHT, MetadataValue::Float(pose.height())),
     ]);
     metadata
 }

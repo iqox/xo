@@ -8,12 +8,12 @@ use xo_player::{
 use xo_protocol::{
     ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, BLOCK_ACTION_PREDICT_DESTROY,
     BlockAction, BlockPalette, CreativeContent, CreativeItem, EquipmentSlot, EquipmentSlots,
-    GameMode, GamePacket, HeldItem, INPUT_MISSED_SWING, INPUT_START_SNEAKING, INPUT_START_SWIMMING,
-    INPUT_STOP_SNEAKING, InventoryTransaction, ItemStack, METADATA_ALWAYS_SHOW_NAME,
-    METADATA_FLAGS, METADATA_HEIGHT, MetadataValue, MobEquipment, MoveActorAbsolute, PackResponse,
-    PlayerAuthInput, PlayerList, RemoveActor, RequestChunkRadius, ResourcePackClientResponse,
-    SetLocalPlayerAsInitialised, Skin, SlotRef, SpawnCatalog, StackAction, StackRequest,
-    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UseItem,
+    GameMode, GamePacket, HeldItem, INPUT_MISSED_SWING, INPUT_START_CRAWLING, INPUT_START_SNEAKING,
+    INPUT_START_SWIMMING, INPUT_STOP_SNEAKING, InventoryTransaction, ItemStack,
+    METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS, METADATA_HEIGHT, MetadataValue, MobEquipment,
+    MoveActorAbsolute, PackResponse, PlayerAuthInput, PlayerList, RemoveActor, RequestChunkRadius,
+    ResourcePackClientResponse, SetLocalPlayerAsInitialised, Skin, SlotRef, SpawnCatalog,
+    StackAction, StackRequest, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UseItem,
 };
 use xo_world::World;
 
@@ -921,4 +921,72 @@ fn slow_clients_skip_to_the_last_movement_of_each_player() {
         queued,
         vec![moved(2, 1.0), gone, moved(3, 1.0), moved(1, 3.0)]
     );
+}
+
+fn place_on_top(clicked: [i32; 3]) -> GamePacket {
+    let GamePacket::InventoryTransaction(mut transaction) = place_beside(clicked) else {
+        unreachable!("place_beside builds a transaction");
+    };
+    if let Some(use_item) = &mut transaction.use_item {
+        use_item.face = 1;
+    }
+    GamePacket::InventoryTransaction(transaction)
+}
+
+#[test]
+fn blocks_do_not_go_inside_other_players() {
+    let mut level = building_level();
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    let (air, stone) = (block("minecraft:air"), block("minecraft:stone"));
+    let mut out = Vec::new();
+    level.handle(1, equip(-1, 1, 28, 0), &mut out);
+    level.handle(1, walk([3.5, 65.62, 0.5]), &mut out);
+
+    out.clear();
+    act(&mut level, 1, place_on_top([0, 63, 0]), &mut out);
+    assert_eq!(level.world().block([0, 64, 0]), air);
+    assert_eq!(
+        updates(&out, 1),
+        vec![([0, 64, 0], air), ([0, 63, 0], stone)]
+    );
+    assert!(updates(&out, 2).is_empty());
+
+    level.handle(2, walk([1.2, 65.62, 0.5]), &mut out);
+    level.handle(1, place_on_top([0, 63, 0]), &mut out);
+    assert_eq!(level.world().block([0, 64, 0]), air);
+
+    level.handle(2, walk([1.3, 65.62, 0.5]), &mut out);
+    level.handle(1, place_on_top([0, 63, 0]), &mut out);
+    assert_eq!(level.world().block([0, 64, 0]), stone);
+}
+
+#[test]
+fn the_pose_of_other_players_decides_the_space_they_take() {
+    let mut level = building_level();
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    let (air, stone) = (block("minecraft:air"), block("minecraft:stone"));
+    let mut out = Vec::new();
+    level.handle(1, equip(-1, 1, 28, 0), &mut out);
+    level.handle(1, walk([3.5, 65.62, 0.5]), &mut out);
+    level.handle(1, place_beside([0, 63, 0]), &mut out);
+    for clicked in [[0, 63, 1], [0, 64, 1]] {
+        level.handle(1, place_on_top(clicked), &mut out);
+    }
+    assert_eq!(level.world().block([0, 65, 1]), stone);
+
+    let GamePacket::InventoryTransaction(mut transaction) = place_beside([0, 65, 1]) else {
+        unreachable!("place_beside builds a transaction");
+    };
+    if let Some(use_item) = &mut transaction.use_item {
+        use_item.face = 2;
+    }
+    let above_feet = GamePacket::InventoryTransaction(transaction);
+    level.handle(1, above_feet.clone(), &mut out);
+    assert_eq!(level.world().block([0, 65, 0]), air);
+
+    level.handle(2, flagged(1 << INPUT_START_CRAWLING), &mut out);
+    level.handle(1, above_feet, &mut out);
+    assert_eq!(level.world().block([0, 65, 0]), stone);
 }

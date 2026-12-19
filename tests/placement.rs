@@ -28,7 +28,8 @@ impl Player {
     }
 
     fn handle(&mut self, packet: GamePacket, out: &mut Vec<GamePacket>) -> PlayOutcome {
-        self.session.handle(&mut self.world, packet, out)
+        self.session
+            .handle(&mut self.world, &|_| false, packet, out)
     }
 
     fn world(&self) -> &World {
@@ -369,4 +370,19 @@ fn completes_slabs_into_double_slabs() {
     assert_eq!(session.world().block([5, 64, 5]), slab);
     session.handle(click([5, 64, 5], 0, 0.0, slab), &mut Vec::new());
     assert_eq!(session.world().block([5, 64, 5]), slab);
+}
+
+#[test]
+fn does_not_complete_a_slab_under_the_player_standing_on_it() {
+    let slab = block("minecraft:oak_slab");
+    let mut session = session(slab, &[([0, 63, 0], slab)]);
+    session.handle(click([0, 63, 0], 1, 0.5, slab), &mut Vec::new());
+    assert_eq!(
+        name_at(&session, [0, 63, 0]).as_deref(),
+        Some("minecraft:oak_double_slab")
+    );
+
+    let mut session = self::session(slab, &[([0, 64, 0], slab)]);
+    session.handle(click([0, 64, 0], 1, 0.5, slab), &mut Vec::new());
+    assert_eq!(session.world().block([0, 64, 0]), slab);
 }
