@@ -1373,3 +1373,113 @@ fn a_tick_resends_the_inventory_of_the_rejected_player_only() {
     level.tick(&mut out);
     assert_eq!(windows(&out, 1), 0);
 }
+
+fn solid_level() -> Server {
+    let Ok(collision) = xo_vanilla::collision_shapes(xo_vanilla::COLLISION_SHAPES_NBT, &palette())
+    else {
+        unreachable!("the collision shapes must decode");
+    };
+    let blocks = ["torch", "stone", "oak_slab", "white_carpet", "oak_fence"];
+    let items = (1..)
+        .zip(blocks)
+        .map(|(network_id, name)| CreativeItem {
+            network_id,
+            item: ItemStack {
+                network_id: network_id.cast_signed(),
+                count: 1,
+                metadata: 0,
+                block_runtime_id: block(&format!("minecraft:{name}")).cast_signed(),
+                nbt: None,
+            },
+            group_index: 0,
+        })
+        .collect();
+    Server::new(
+        world(),
+        SpawnCatalog {
+            blocks: palette(),
+            collision: Arc::new(collision),
+            creative: Arc::new(CreativeContent {
+                items,
+                ..CreativeContent::default()
+            }),
+            ..SpawnCatalog::default()
+        },
+        settings(),
+    )
+}
+
+fn place(creative_id: u32, ground: [i32; 3], stands: [f32; 3]) -> u32 {
+    let mut level = solid_level();
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    let mut out = Vec::new();
+    let eye = |[x, y, z]: [f32; 3]| [x, y + 1.62, z];
+    level.handle(1, walk(eye([3.5, 64.0, 0.5])), &mut out);
+    level.handle(2, walk(eye(stands)), &mut out);
+    let hotbar = SlotRef {
+        container: 28,
+        dynamic_id: None,
+        slot: 0,
+        stack_id: 0,
+    };
+    let pick = StackRequest {
+        id: -1,
+        actions: vec![
+            StackAction::CraftCreative {
+                creative_id,
+                crafts: 1,
+            },
+            StackAction::Take {
+                count: 1,
+                source: SlotRef {
+                    container: 60,
+                    slot: 50,
+                    ..hotbar
+                },
+                destination: hotbar,
+            },
+        ],
+    };
+    level.handle(1, GamePacket::ItemStackRequest(vec![pick]), &mut out);
+    let click = GamePacket::InventoryTransaction(InventoryTransaction {
+        use_item: Some(UseItem {
+            action: 0,
+            trigger: 1,
+            position: ground,
+            face: 1,
+            hotbar_slot: 0,
+            hand: 0,
+            held: HeldItem {
+                network_id: creative_id.cast_signed(),
+                count: 1,
+                metadata: 0,
+                block_runtime_id: 0,
+                stack_id: 1,
+            },
+            player_position: eye([3.5, 64.0, 0.5]),
+            clicked_position: [0.5, 1.0, 0.5],
+            block_runtime_id: 0,
+            prediction: 1,
+        }),
+    });
+    level.handle(1, click, &mut out);
+    level.block([ground[0], ground[1] + 1, ground[2]])
+}
+
+#[test]
+fn blocks_take_only_the_space_of_their_shape() {
+    let air = block("minecraft:air");
+    let (torch, stone, slab, carpet, fence) = (1, 2, 3, 4, 5);
+    for ground in [[0, 63, 0], [3, 63, 0]] {
+        let placed = |creative_id| place(creative_id, ground, [0.5, 64.0, 0.5]) != air;
+        assert!(placed(torch), "{ground:?}");
+        for solid in [stone, slab, carpet, fence] {
+            assert!(!placed(solid), "{ground:?} {solid}");
+        }
+    }
+    let above = |creative_id, height| place(creative_id, [0, 63, 0], [0.5, height, 0.5]) != air;
+    assert!(above(slab, 64.5) && !above(slab, 64.4));
+    assert!(above(stone, 65.0) && !above(fence, 65.0));
+    assert!(above(fence, 65.5));
+}

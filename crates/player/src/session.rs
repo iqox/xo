@@ -8,17 +8,18 @@ use xo_protocol::{
     AbilityLayer, ActorMetadata, Attribute, BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED,
     BASE_WALK_SPEED, BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY,
     BLOCK_ACTION_START_BREAK, BlockPalette, COMMAND_PERMISSION_ANY, CONTAINER_TYPE_INVENTORY,
-    ChunkRadiusUpdated, ContainerClose, ContainerOpen, GameMode, GamePacket, INPUT_MISSED_SWING,
-    INPUT_START_CRAWLING, INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_SNEAKING,
-    INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING, INPUT_STOP_FLYING,
-    INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING,
-    INTERACT_OPEN_INVENTORY, InventoryContent, ItemInstance, METADATA_AIR_SUPPLY,
-    METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS,
-    METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MovePlayer, NetworkChunkPublisherUpdate,
-    PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius, SPAWN_CHUNK_RADIUS,
-    SetActorData, SpawnCatalog, StackOutcome, StackRequest, StackResponse, UPDATE_BLOCK_NETWORK,
-    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UpdateAbilities,
-    UpdateAttributes, UpdateBlock, UseItem, clamp_chunk_radius,
+    ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose, ContainerOpen, GameMode,
+    GamePacket, INPUT_MISSED_SWING, INPUT_START_CRAWLING, INPUT_START_FLYING, INPUT_START_GLIDING,
+    INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING,
+    INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING,
+    INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent, ItemInstance,
+    METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
+    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MovePlayer,
+    NetworkChunkPublisherUpdate, PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput,
+    RequestChunkRadius, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, StackOutcome, StackRequest,
+    StackResponse, UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR,
+    USE_ITEM_CLICK_BLOCK, UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem,
+    clamp_chunk_radius,
 };
 use xo_world::World;
 
@@ -92,6 +93,7 @@ pub struct PlaySession {
     swung: bool,
     max_chunk_radius: i32,
     blocks: Arc<BlockPalette>,
+    collision: Arc<CollisionShapes>,
     inventory: PlayerInventory,
     inventory_open: bool,
     inventory_outdated: bool,
@@ -113,6 +115,7 @@ impl PlaySession {
             swung: false,
             max_chunk_radius: settings.max_chunk_radius,
             blocks: Arc::clone(&catalog.blocks),
+            collision: Arc::clone(&catalog.collision),
             inventory: PlayerInventory::new(catalog, settings.game_mode),
             inventory_open: false,
             inventory_outdated: false,
@@ -204,7 +207,7 @@ impl PlaySession {
     pub fn handle(
         &mut self,
         world: &mut World,
-        occupied: &dyn Fn([i32; 3]) -> bool,
+        occupied: &dyn Fn([i32; 3], &[CollisionBox]) -> bool,
         packet: GamePacket,
         out: &mut Vec<GamePacket>,
     ) -> PlayOutcome {
@@ -505,7 +508,7 @@ impl PlaySession {
     fn on_use_item(
         &mut self,
         world: &mut World,
-        occupied: &dyn Fn([i32; 3]) -> bool,
+        occupied: &dyn Fn([i32; 3], &[CollisionBox]) -> bool,
         use_item: &UseItem,
         out: &mut Vec<GamePacket>,
     ) {
@@ -544,7 +547,7 @@ impl PlaySession {
     fn place_block(
         &mut self,
         world: &mut World,
-        occupied: &dyn Fn([i32; 3]) -> bool,
+        occupied: &dyn Fn([i32; 3], &[CollisionBox]) -> bool,
         use_item: &UseItem,
         out: &mut Vec<GamePacket>,
     ) {
@@ -564,8 +567,9 @@ impl PlaySession {
             && self.can_edit_blocks()
             && let Some((position, placed)) = self.placement(world, block, use_item, target)
             && self.within_reach(position)
-            && !self.obstructs_player(position, use_item.player_position)
-            && !occupied(position)
+            && let boxes = self.collision.boxes(placed)
+            && !self.obstructs_player(position, boxes, use_item.player_position)
+            && !occupied(position, boxes)
         {
             self.set_block(world, position, placed);
         }
@@ -651,19 +655,24 @@ impl PlaySession {
     }
 
     #[must_use]
-    pub fn occupies(&self, block: [i32; 3]) -> bool {
-        body_intersects(self.position, self.pose.height(), block)
+    pub fn occupies(&self, block: [i32; 3], boxes: &[CollisionBox]) -> bool {
+        body_intersects(self.position, self.pose.height(), block, boxes)
     }
 
-    fn obstructs_player(&self, block: [i32; 3], click_eye: [f32; 3]) -> bool {
-        if !self.occupies(block) {
+    fn obstructs_player(
+        &self,
+        block: [i32; 3],
+        boxes: &[CollisionBox],
+        click_eye: [f32; 3],
+    ) -> bool {
+        if !self.occupies(block, boxes) {
             return false;
         }
         let [x, y, z] = click_eye;
         let click = [x, y - PLAYER_EYE_HEIGHT, z];
         let trusted = click.iter().all(|axis| axis.is_finite())
             && distance_squared(click, self.position) <= MAX_CLICK_DRIFT * MAX_CLICK_DRIFT;
-        !trusted || body_intersects(click, self.pose.height(), block)
+        !trusted || body_intersects(click, self.pose.height(), block, boxes)
     }
 
     #[allow(clippy::cast_possible_truncation)]
@@ -705,14 +714,25 @@ fn neighbour([x, y, z]: [i32; 3], face: u8) -> Option<[i32; 3]> {
 }
 
 #[allow(clippy::cast_precision_loss)]
-fn body_intersects([x, y, z]: [f32; 3], height: f32, [bx, by, bz]: [i32; 3]) -> bool {
-    let overlaps = |low: f32, high: f32, block: i32| {
-        let block = block as f32;
-        low + BODY_MARGIN < block + 1.0 && high - BODY_MARGIN > block
-    };
-    overlaps(x - PLAYER_HALF_WIDTH, x + PLAYER_HALF_WIDTH, bx)
-        && overlaps(y, y + height, by)
-        && overlaps(z - PLAYER_HALF_WIDTH, z + PLAYER_HALF_WIDTH, bz)
+fn body_intersects(
+    [x, y, z]: [f32; 3],
+    height: f32,
+    block: [i32; 3],
+    boxes: &[CollisionBox],
+) -> bool {
+    let body = [
+        (x - PLAYER_HALF_WIDTH, x + PLAYER_HALF_WIDTH),
+        (y, y + height),
+        (z - PLAYER_HALF_WIDTH, z + PLAYER_HALF_WIDTH),
+    ];
+    boxes.iter().any(|shape| {
+        (0..3).all(|axis| {
+            let (low, high) = body[axis];
+            let block = block[axis] as f32;
+            low + BODY_MARGIN < block + shape.max[axis]
+                && high - BODY_MARGIN > block + shape.min[axis]
+        })
+    })
 }
 
 fn distance_squared(left: [f32; 3], right: [f32; 3]) -> f32 {

@@ -5,12 +5,12 @@ use xo_protocol::{
     ACTOR_FLAG_ALWAYS_SHOW_NAME, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_CRAWLING,
     ACTOR_FLAG_GLIDING, ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_SHOW_NAME, ACTOR_FLAG_SNEAKING,
     ACTOR_FLAG_SPRINTING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, ActorMetadata, AddPlayer,
-    Animate, DISCONNECT_BAD_PACKET, DISCONNECT_LOGGED_IN_ELSEWHERE, DISCONNECT_SERVER_FULL,
-    Disconnect, GameMode, GamePacket, HeldItemUpdate, ItemInstance, METADATA_AIR_SUPPLY,
-    METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
-    METADATA_NAME, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue, MobArmourEquipment,
-    MoveActorAbsolute, PLAYER_EYE_HEIGHT, PlayerList, PlayerListEntry, RemoveActor, SetActorData,
-    Skin, SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings,
+    Animate, CollisionBox, DISCONNECT_BAD_PACKET, DISCONNECT_LOGGED_IN_ELSEWHERE,
+    DISCONNECT_SERVER_FULL, Disconnect, GameMode, GamePacket, HeldItemUpdate, ItemInstance,
+    METADATA_AIR_SUPPLY, METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS_TWO, METADATA_HEIGHT,
+    METADATA_MAX_AIR_SUPPLY, METADATA_NAME, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue,
+    MobArmourEquipment, MoveActorAbsolute, PLAYER_EYE_HEIGHT, PlayerList, PlayerListEntry,
+    RemoveActor, SetActorData, Skin, SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings,
 };
 use xo_world::{Column, SavedColumn, UnsavedColumn, World};
 
@@ -357,11 +357,11 @@ impl Level {
             MemberState::Playing(session) => {
                 let mut packets = Vec::new();
                 let others = &self.members;
-                let occupied = |block| {
+                let occupied = |block: [i32; 3], boxes: &[CollisionBox]| {
                     others
                         .values()
                         .filter_map(Member::session)
-                        .any(|other| other.occupies(block))
+                        .any(|other| other.occupies(block, boxes))
                 };
                 let outcome = session.handle(&mut self.world, &occupied, packet, &mut packets);
                 push_packets(id, packets, out);

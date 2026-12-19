@@ -29,7 +29,7 @@ impl Player {
 
     fn handle(&mut self, packet: GamePacket, out: &mut Vec<GamePacket>) -> PlayOutcome {
         self.session
-            .handle(&mut self.world, &|_| false, packet, out)
+            .handle(&mut self.world, &|_, _| false, packet, out)
     }
 
     fn block(&self, position: [i32; 3]) -> u32 {
