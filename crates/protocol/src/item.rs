@@ -94,6 +94,40 @@ pub struct VoxelShapes {
     pub custom_shape_count: u16,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CollisionBox {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
+impl CollisionBox {
+    pub const CUBE: Self = Self {
+        min: [0.0; 3],
+        max: [1.0; 3],
+    };
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CollisionShapes {
+    shapes: Vec<Vec<CollisionBox>>,
+    blocks: BTreeMap<u32, usize>,
+}
+
+impl CollisionShapes {
+    #[must_use]
+    pub fn new(shapes: Vec<Vec<CollisionBox>>, blocks: BTreeMap<u32, usize>) -> Self {
+        Self { shapes, blocks }
+    }
+
+    #[must_use]
+    pub fn boxes(&self, block: u32) -> &[CollisionBox] {
+        self.blocks
+            .get(&block)
+            .and_then(|shape| self.shapes.get(*shape))
+            .map_or(&[CollisionBox::CUBE], Vec::as_slice)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpawnCatalog {
     pub items: Arc<[ItemEntry]>,
@@ -102,6 +136,7 @@ pub struct SpawnCatalog {
     pub stack_sizes: Arc<ItemStackSizes>,
     pub equipment: Arc<EquipmentSlots>,
     pub blocks: Arc<BlockPalette>,
+    pub collision: Arc<CollisionShapes>,
 }
 
 pub const DEFAULT_MAX_STACK_SIZE: u8 = 64;
@@ -210,6 +245,10 @@ impl BlockPalette {
         self.states.is_empty()
     }
 
+    pub fn hashes(&self) -> impl ExactSizeIterator<Item = u32> {
+        self.states.keys().copied()
+    }
+
     #[must_use]
     pub fn state(&self, hash: u32) -> Option<&BlockState> {
         self.states.get(&hash)
@@ -239,6 +278,7 @@ impl Default for SpawnCatalog {
             stack_sizes: Arc::default(),
             equipment: Arc::default(),
             blocks: Arc::default(),
+            collision: Arc::default(),
         }
     }
 }

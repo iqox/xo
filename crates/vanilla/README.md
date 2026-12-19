@@ -1,6 +1,6 @@
 # xo-vanilla
 
-Vanilla Minecraft: Bedrock Edition `1.26.70` (protocol `2259`) data for the spawn sequence, decoded from the canonical NBT tables shipped by Dragonfly.
+Vanilla Minecraft: Bedrock Edition `1.26.70` (protocol `2259`) data for the spawn sequence, decoded from tables shipped by Dragonfly, MiNET, and Cloudburst.
 
 ## What this crate does
 
@@ -11,7 +11,8 @@ Vanilla Minecraft: Bedrock Edition `1.26.70` (protocol `2259`) data for the spaw
 - **Block palette (`block_palette`)**: Decodes every block state in `block_states.nbt` (at most `MAX_BLOCK_STATES`) and computes its network hash, so a hash can be resolved to its name and states and back.
 - **Maximum stack sizes (`stack_sizes`)**: Reads `data/max_stack_sizes.txt` (`MAX_STACK_SIZES`), which lists every item whose stack holds fewer than 64, rejects unknown items, duplicates, and sizes outside 1 to 64, and lets an explicit `minecraft:max_stack_size` component in the item registry take precedence.
 - **Equipment slots (`equipment_slots`)**: Reads `data/equipment_slots.txt` (`EQUIPMENT_SLOTS`), which assigns each wearable item to `head`, `chest`, `legs`, or `feet` and lists the items allowed in the offhand, rejecting unknown items, unknown slots, and duplicates.
-- **Voxel shapes (`voxel_shapes`)**: Decodes the collision shapes and their name map.
+- **Voxel shapes (`voxel_shapes`)**: Decodes the shapes the client receives at spawn and their name map. They are not tied to blocks.
+- **Collision shapes (`collision_shapes`)**: Reads `data/collision_shapes.nbt` (`COLLISION_SHAPES_NBT`), which assigns one of 287 lists of boxes to every block state. The table carries a hash of the palette it was made for, so one that does not match `block_states.nbt` is a `PaletteMismatch` instead of wrong shapes. Boxes can leave the cube of their block: a fence is 1.5 blocks tall. Blocks the game shifts by a position-dependent offset, such as bamboo, have the box without the offset.
 - **Catalog (`load`)**: Builds an immutable `SpawnCatalog` once at startup that connections share through `Arc` without locks.
 
 Every source is decoded with the depth, tag, and byte budgets of `xo-nbt`, and mistyped or out-of-range fields are reported as `VanillaError`.
@@ -30,3 +31,5 @@ Copied from Dragonfly (`https://github.com/df-mc/dragonfly`) at commit `c57ad881
 `data/max_stack_sizes.txt` (SHA-256 `597edd3c7012848c934b3a9987ce542e117970ef28d5bead95ff68b0fa180db8`) lists facts, not code. Its values were taken from the `maxStackSize` field of `src/MiNET/MiNET.BdsExtract/Data/items-runtime.json` in MiNET (`https://github.com/NiclasOlofsson/MiNET`, commit `096d724a667a58ffe974b8397ce9ca109b630e16`), which was read from the Bedrock Dedicated Server `1.26.60.30`. That field holds the base value of each item, so the entries the game overrides at runtime were corrected: `minecraft:bucket` holds 16, every filled bucket holds 1, `minecraft:cake` holds 1, and `minecraft:armor_stand` holds 16. `minecraft:music_disc_flurry`, added in `1.26.70`, holds 1 like every other music disc.
 
 `data/equipment_slots.txt` (SHA-256 `618ee87f001467c8e4563c5ea6994a956452893d402e13428173afb69ba296b7`) lists facts, not code, taken from the same MiNET file: the 30 items with an `armorMaterial` field, with the slot given by their name (`minecraft:elytra` uses the chest), and the 8 items whose `allowOffhand` field is true. That file does not mark the blocks worn on the head, so `minecraft:carved_pumpkin` and the seven mob heads were added following the armour inventory rules of PocketMine-MP and Dragonfly.
+
+`data/collision_shapes.nbt` (SHA-256 `f67fb5f50c8998f2c065665de4ea59b551435aea232f9ad85c94a6e88434b7ad`) is a conversion of the `geometry.collision.boxes` field of `server/src/main/resources/data/blocks.json` in Cloudburst (`https://github.com/CloudburstMC/Cloudburst`, commit `07927599a7c4edf97ecd98be9a238233d244b012`). Equal shapes are stored once, the blocks are ordered by their network hash, and everything else in that file was left out. The directory of that file is distributed under the Apache License 2.0, included as `data/LICENSE-cloudburst`; the rest of Cloudburst uses another license and nothing was taken from it.

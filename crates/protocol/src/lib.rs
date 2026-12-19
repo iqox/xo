@@ -98,9 +98,9 @@ pub use inventory::{
     StackOutcome, StackRequest, StackResponse,
 };
 pub use item::{
-    BlockPalette, BlockState, CreativeContent, CreativeGroup, CreativeItem, DEFAULT_MAX_STACK_SIZE,
-    EquipmentSlot, EquipmentSlots, ItemEntry, ItemStack, ItemStackSizes, SpawnCatalog, VoxelCells,
-    VoxelShape, VoxelShapes,
+    BlockPalette, BlockState, CollisionBox, CollisionShapes, CreativeContent, CreativeGroup,
+    CreativeItem, DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots, ItemEntry, ItemStack,
+    ItemStackSizes, SpawnCatalog, VoxelCells, VoxelShape, VoxelShapes,
 };
 pub use login::{
     DISCONNECT_REASON_NO_REASON, DISCONNECT_REASON_NOT_AUTHENTICATED, LoginAction, LoginRejection,

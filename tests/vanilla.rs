@@ -5,11 +5,15 @@ use bytes::BytesMut;
 use sha2::{Digest, Sha256};
 use xo_binary::Writer;
 use xo_nbt::{NbtEncoding, NbtTag};
-use xo_protocol::{DEFAULT_MAX_STACK_SIZE, EquipmentSlot, GamePacket, ItemEntry, ItemStack};
+use xo_protocol::{
+    BlockPalette, CollisionBox, DEFAULT_MAX_STACK_SIZE, EquipmentSlot, GamePacket, ItemEntry,
+    ItemStack,
+};
 use xo_vanilla::{
-    BLOCK_STATES_NBT, BlockStates, EQUIPMENT_SLOTS, MAX_STACK_SIZES, UNKNOWN_BLOCK,
-    UNKNOWN_BLOCK_HASH, VANILLA_ITEMS_NBT, VanillaError, block_palette, creative_content,
-    default_block_states, equipment_slots, item_entries, load, network_block_hash, stack_sizes,
+    BLOCK_STATES_NBT, BlockStates, COLLISION_SHAPES_NBT, EQUIPMENT_SLOTS, MAX_STACK_SIZES,
+    UNKNOWN_BLOCK, UNKNOWN_BLOCK_HASH, VANILLA_ITEMS_NBT, VanillaError, block_palette,
+    collision_shapes, creative_content, default_block_states, equipment_slots, item_entries, load,
+    network_block_hash, stack_sizes,
 };
 
 fn digest(packet: GamePacket) -> String {
@@ -375,5 +379,96 @@ fn rejects_malformed_equipment_tables() {
         ),
     ] {
         assert_eq!(equipment_slots(&items, table), Err(error));
+    }
+}
+
+fn boxes(name: &str, changes: &[(&str, NbtTag)]) -> Vec<[f32; 6]> {
+    let Ok(palette) = block_palette(BLOCK_STATES_NBT) else {
+        unreachable!("the palette must decode");
+    };
+    let Ok(shapes) = collision_shapes(COLLISION_SHAPES_NBT, &palette) else {
+        unreachable!("the collision shapes must decode");
+    };
+    let default = palette.default_state(name).unwrap_or_default();
+    let mut states = palette
+        .state(default)
+        .map(|state| state.states.clone())
+        .unwrap_or_default();
+    for (key, value) in changes {
+        assert!(states.insert((*key).to_owned(), value.clone()).is_some());
+    }
+    let Some(block) = palette.hash(name, &states) else {
+        unreachable!("{name} {changes:?}");
+    };
+    shapes
+        .boxes(block)
+        .iter()
+        .map(|CollisionBox { min, max }| [min[0], min[1], min[2], max[0], max[1], max[2]])
+        .collect()
+}
+
+#[test]
+fn every_block_has_the_collision_shape_of_the_game() {
+    for name in ["air", "torch", "poppy", "standing_sign", "rail", "water"] {
+        assert!(
+            boxes(&format!("minecraft:{name}"), &[]).is_empty(),
+            "{name}"
+        );
+    }
+    let cube = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    for name in ["stone", "grass_block", "oak_double_slab", "glass"] {
+        assert_eq!(boxes(&format!("minecraft:{name}"), &[]), [cube], "{name}");
+    }
+    let half = |value: &str| [("minecraft:vertical_half", NbtTag::String(value.to_owned()))];
+    assert_eq!(
+        boxes("minecraft:oak_slab", &half("bottom")),
+        [[0.0, 0.0, 0.0, 1.0, 0.5, 1.0]]
+    );
+    assert_eq!(
+        boxes("minecraft:oak_slab", &half("top")),
+        [[0.0, 0.5, 0.0, 1.0, 1.0, 1.0]]
+    );
+    assert_eq!(
+        boxes("minecraft:white_carpet", &[]),
+        [[0.0, 0.0, 0.0, 1.0, 0.0625, 1.0]]
+    );
+    let gate = |open| boxes("minecraft:fence_gate", &[("open_bit", NbtTag::Byte(open))]);
+    assert_eq!(
+        gate(0).iter().map(|shape| shape[4]).collect::<Vec<_>>(),
+        [1.5]
+    );
+    assert!(gate(1).is_empty());
+}
+
+#[test]
+fn collision_shapes_of_another_palette_or_damaged_are_refused() {
+    let other = BlockPalette::default();
+    assert_eq!(
+        collision_shapes(COLLISION_SHAPES_NBT, &other),
+        Err(VanillaError::PaletteMismatch)
+    );
+    let empty_palette = 0x811c_9dc5_u32.cast_signed();
+    let table = |shape: Vec<f32>, blocks: Vec<u8>| {
+        let shape = NbtTag::List(shape.into_iter().map(NbtTag::Float).collect());
+        nbt(compound([
+            ("palette", NbtTag::Int(empty_palette)),
+            ("shapes", NbtTag::List(vec![shape])),
+            ("blocks", NbtTag::ByteArray(blocks)),
+        ]))
+    };
+    let read = |shape, blocks| collision_shapes(&table(shape, blocks), &other);
+    assert!(read(vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], Vec::new()).is_ok());
+    for shape in [
+        vec![0.0; 5],
+        vec![1.0, 0.0, 0.0, 0.0, 1.0, 1.0],
+        vec![0.0, f32::NAN, 0.0, 1.0, 1.0, 1.0],
+    ] {
+        assert_eq!(
+            read(shape, Vec::new()),
+            Err(VanillaError::OutOfRange("shapes"))
+        );
+    }
+    for blocks in [vec![0], vec![0, 0]] {
+        assert_eq!(read(Vec::new(), blocks), Err(VanillaError::PaletteMismatch));
     }
 }

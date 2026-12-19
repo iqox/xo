@@ -9,15 +9,16 @@ use thiserror::Error;
 use xo_binary::{Reader, Writer};
 use xo_nbt::{NbtEncoding, NbtError, NbtTag};
 use xo_protocol::{
-    BlockPalette, BlockState, CreativeContent, CreativeGroup, CreativeItem, DEFAULT_MAX_STACK_SIZE,
-    EquipmentSlot, EquipmentSlots, ItemEntry, ItemStack, ItemStackSizes, SpawnCatalog, VoxelCells,
-    VoxelShape, VoxelShapes,
+    BlockPalette, BlockState, CollisionBox, CollisionShapes, CreativeContent, CreativeGroup,
+    CreativeItem, DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots, ItemEntry, ItemStack,
+    ItemStackSizes, SpawnCatalog, VoxelCells, VoxelShape, VoxelShapes,
 };
 
 pub const VANILLA_ITEMS_NBT: &[u8] = include_bytes!("../data/vanilla_items.nbt");
 pub const CREATIVE_ITEMS_NBT: &[u8] = include_bytes!("../data/creative_items.nbt");
 pub const VOXEL_SHAPES_NBT: &[u8] = include_bytes!("../data/voxel_shapes.nbt");
 pub const BLOCK_STATES_NBT: &[u8] = include_bytes!("../data/block_states.nbt");
+pub const COLLISION_SHAPES_NBT: &[u8] = include_bytes!("../data/collision_shapes.nbt");
 pub const MAX_STACK_SIZES: &str = include_str!("../data/max_stack_sizes.txt");
 
 pub const EQUIPMENT_SLOTS: &str = include_str!("../data/equipment_slots.txt");
@@ -45,6 +46,8 @@ pub enum VanillaError {
     UnknownItem(String),
     #[error("item `{0}` is listed more than once")]
     DuplicateItem(String),
+    #[error("the collision shapes belong to another block palette")]
+    PaletteMismatch,
     #[error("block state `{state}` of `{block}` has an unsupported tag type")]
     UnsupportedState { block: String, state: String },
 }
@@ -57,6 +60,7 @@ pub fn load() -> Result<SpawnCatalog, VanillaError> {
     let stack_sizes = stack_sizes(&items, MAX_STACK_SIZES)?;
     let equipment = equipment_slots(&items, EQUIPMENT_SLOTS)?;
     let blocks = block_palette(BLOCK_STATES_NBT)?;
+    let collision = collision_shapes(COLLISION_SHAPES_NBT, &blocks)?;
     Ok(SpawnCatalog {
         items: Arc::from(items),
         creative: Arc::new(creative),
@@ -64,6 +68,7 @@ pub fn load() -> Result<SpawnCatalog, VanillaError> {
         stack_sizes: Arc::new(stack_sizes),
         equipment: Arc::new(equipment),
         blocks: Arc::new(blocks),
+        collision: Arc::new(collision),
     })
 }
 
@@ -93,9 +98,13 @@ pub fn network_block_hash(name: &str, states: &BlockStates) -> Result<u32, Vanil
         "",
         &root,
     )?;
-    Ok(encoded.iter().fold(FNV_OFFSET_BASIS, |hash, byte| {
-        (hash ^ u32::from(*byte)).wrapping_mul(FNV_PRIME)
-    }))
+    Ok(fnv(encoded.iter().copied()))
+}
+
+fn fnv(bytes: impl IntoIterator<Item = u8>) -> u32 {
+    bytes.into_iter().fold(FNV_OFFSET_BASIS, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(FNV_PRIME)
+    })
 }
 
 pub fn item_entries(source: &[u8]) -> Result<Vec<ItemEntry>, VanillaError> {
@@ -210,6 +219,67 @@ pub fn block_palette(source: &[u8]) -> Result<BlockPalette, VanillaError> {
         entries.push((hash, BlockState { name, states }));
     }
     Ok(BlockPalette::new(entries))
+}
+
+pub fn collision_shapes(
+    source: &[u8],
+    palette: &BlockPalette,
+) -> Result<CollisionShapes, VanillaError> {
+    let root = decode_root(source)?;
+    let expected = fnv(palette.hashes().flat_map(u32::to_le_bytes));
+    if int(&root, "palette")?.cast_unsigned() != expected {
+        return Err(VanillaError::PaletteMismatch);
+    }
+    let shapes = list(&root, "shapes")?
+        .iter()
+        .map(collision_boxes)
+        .collect::<Result<Vec<_>, VanillaError>>()?;
+    let indices = bytes(&root, "blocks")?;
+    let (indices, rest) = indices.as_chunks::<2>();
+    if indices.len() != palette.len() || !rest.is_empty() {
+        return Err(VanillaError::PaletteMismatch);
+    }
+    let blocks = palette
+        .hashes()
+        .zip(indices)
+        .map(|(block, index)| {
+            let index = usize::from(u16::from_le_bytes(*index));
+            if index >= shapes.len() {
+                return Err(VanillaError::OutOfRange("blocks"));
+            }
+            Ok((block, index))
+        })
+        .collect::<Result<BTreeMap<_, _>, VanillaError>>()?;
+    Ok(CollisionShapes::new(shapes, blocks))
+}
+
+fn collision_boxes(shape: &NbtTag) -> Result<Vec<CollisionBox>, VanillaError> {
+    let NbtTag::List(coordinates) = shape else {
+        return Err(VanillaError::MissingField("shapes"));
+    };
+    let coordinates = coordinates
+        .iter()
+        .map(|coordinate| match coordinate {
+            NbtTag::Float(coordinate) => Ok(*coordinate),
+            _ => Err(VanillaError::MissingField("shapes")),
+        })
+        .collect::<Result<Vec<f32>, VanillaError>>()?;
+    let (boxes, rest) = coordinates.as_chunks::<6>();
+    let valid = |[x, y, z, right, top, front]: &[f32; 6]| {
+        [(x, right), (y, top), (z, front)]
+            .iter()
+            .all(|(low, high)| low.is_finite() && high.is_finite() && low <= high)
+    };
+    if !rest.is_empty() || !boxes.iter().all(valid) {
+        return Err(VanillaError::OutOfRange("shapes"));
+    }
+    Ok(boxes
+        .iter()
+        .map(|[x, y, z, right, top, front]| CollisionBox {
+            min: [*x, *y, *z],
+            max: [*right, *top, *front],
+        })
+        .collect())
 }
 
 fn component_stack_size(data: &NbtTag) -> Result<Option<u8>, VanillaError> {
