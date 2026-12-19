@@ -6,16 +6,17 @@ use xo_protocol::{
     ACTOR_FLAG_GLIDING, ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_SHOW_NAME, ACTOR_FLAG_SNEAKING,
     ACTOR_FLAG_SPRINTING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, ActorMetadata, AddPlayer,
     Animate, CollisionBox, DISCONNECT_BAD_PACKET, DISCONNECT_LOGGED_IN_ELSEWHERE,
-    DISCONNECT_SERVER_FULL, Disconnect, GameMode, GamePacket, HeldItemUpdate, ItemInstance,
-    METADATA_AIR_SUPPLY, METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS_TWO, METADATA_HEIGHT,
-    METADATA_MAX_AIR_SUPPLY, METADATA_NAME, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue,
-    MobArmourEquipment, MoveActorAbsolute, PLAYER_EYE_HEIGHT, PlayerList, PlayerListEntry,
-    RemoveActor, SetActorData, Skin, SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings,
+    DISCONNECT_REASON_NO_REASON, DISCONNECT_SERVER_FULL, Disconnect, GameMode, GamePacket,
+    HeldItemUpdate, ItemInstance, METADATA_AIR_SUPPLY, METADATA_ALWAYS_SHOW_NAME,
+    METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_NAME,
+    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue, MobArmourEquipment, MoveActorAbsolute,
+    PLAYER_EYE_HEIGHT, PlayerList, PlayerListEntry, RemoveActor, SetActorData, Skin, SpawnAction,
+    SpawnCatalog, SpawnSequence, SpawnSettings,
 };
-use xo_world::{Column, SavedColumn, UnsavedColumn, World};
+use xo_world::{Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 
 use crate::inventory::ARMOUR_SLOTS;
-use crate::record::AccountKey;
+use crate::record::{AccountKey, PlayerRecord};
 use crate::session::{
     MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PlaySession, PlaySettings, Pose, WINDOW_OFFHAND,
     block_update,
@@ -24,11 +25,14 @@ use crate::session::{
 pub const TICKS_PER_SECOND: u32 = 20;
 pub const MAX_BLOCK_UPDATES_PER_CHUNK: usize = 512;
 pub const MAX_LOADING_COLUMNS: usize = 512;
+pub const MAX_LOADING_PLAYERS: usize = 64;
 pub const COLUMNS_LOADED_AHEAD: usize = 32;
 pub const UNLOAD_INTERVAL_TICKS: u64 = 200;
 pub const SAVE_INTERVAL_TICKS: u64 = 600;
 
 const MESSAGE_SERVER_FULL: &str = "disconnectionScreen.serverFull";
+const MESSAGE_UNREADABLE_PLAYER: &str =
+    "Your player data could not be read. It has not been changed; contact the server owner.";
 const MESSAGE_LOGGED_IN_ELSEWHERE: &str = "disconnectionScreen.loggedinOtherLocation";
 
 pub type PlayerId = u64;
@@ -73,8 +77,45 @@ impl PlayerProfile {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum LoadedPlayer {
+    New,
+    Saved(Box<PlayerRecord>),
+    Unreadable,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnsavedPlayer {
+    pub account: AccountKey,
+    pub revision: u64,
+    pub record: PlayerRecord,
+}
+
+impl UnsavedPlayer {
+    #[must_use]
+    pub fn saved(&self) -> SavedPlayer {
+        SavedPlayer {
+            account: self.account.clone(),
+            revision: self.revision,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SavedPlayer {
+    pub account: AccountKey,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct UnsavedLevel {
+    pub columns: Vec<UnsavedColumn>,
+    pub players: Vec<UnsavedPlayer>,
+}
+
 #[derive(Debug)]
 enum MemberState {
+    Loading,
     Spawning {
         sequence: SpawnSequence,
         actions: VecDeque<SpawnAction>,
@@ -111,6 +152,7 @@ impl Appearance {
 #[derive(Debug)]
 struct Member {
     profile: PlayerProfile,
+    record: Option<PlayerRecord>,
     state: MemberState,
     visible: BTreeSet<PlayerId>,
     shown: Option<Appearance>,
@@ -121,6 +163,7 @@ struct Member {
 impl Member {
     fn has_chunk(&self, chunk: [i32; 2]) -> bool {
         match &self.state {
+            MemberState::Loading => false,
             MemberState::Spawning { sent, .. } => sent.contains(&chunk),
             MemberState::Playing(session) => session.chunks().is_sent(chunk),
         }
@@ -128,6 +171,7 @@ impl Member {
 
     fn missing_columns(&self, world: &World) -> Vec<[i32; 2]> {
         match &self.state {
+            MemberState::Loading => Vec::new(),
             MemberState::Spawning { actions, .. } => {
                 missing(world, actions.iter().filter_map(chunk_to_send))
             }
@@ -139,6 +183,7 @@ impl Member {
 
     fn used_columns(&self, used: &mut BTreeSet<[i32; 2]>) {
         match &self.state {
+            MemberState::Loading => {}
             MemberState::Spawning { actions, sent, .. } => {
                 used.extend(sent);
                 used.extend(actions.iter().filter_map(chunk_to_send));
@@ -150,7 +195,7 @@ impl Member {
     fn session(&self) -> Option<&PlaySession> {
         match &self.state {
             MemberState::Playing(session) => Some(session),
-            MemberState::Spawning { .. } => None,
+            MemberState::Loading | MemberState::Spawning { .. } => None,
         }
     }
 }
@@ -164,6 +209,10 @@ pub struct Level {
     changes: BTreeMap<[i32; 2], BTreeMap<[i32; 3], PlayerId>>,
     loading: BTreeSet<[i32; 2]>,
     requests: Vec<[i32; 2]>,
+    waiting: VecDeque<PlayerId>,
+    loading_players: usize,
+    unsaved: BTreeMap<AccountKey, (u64, PlayerRecord)>,
+    revision: u64,
     ticks: u64,
     save_due: bool,
     saving: bool,
@@ -180,6 +229,10 @@ impl Level {
             changes: BTreeMap::new(),
             loading: BTreeSet::new(),
             requests: Vec::new(),
+            waiting: VecDeque::new(),
+            loading_players: 0,
+            unsaved: BTreeMap::new(),
+            revision: 0,
             ticks: 0,
             save_due: false,
             saving: false,
@@ -217,18 +270,100 @@ impl Level {
         std::mem::take(&mut self.requests)
     }
 
-    pub fn take_unsaved_columns(&mut self) -> Vec<UnsavedColumn> {
-        if self.saving || !std::mem::take(&mut self.save_due) {
-            return Vec::new();
+    pub fn take_player_requests(&mut self) -> Vec<(PlayerId, AccountKey)> {
+        let mut requests = Vec::new();
+        while self.loading_players < MAX_LOADING_PLAYERS {
+            let Some(id) = self.waiting.pop_front() else {
+                break;
+            };
+            if let Some(member) = self.members.get(&id) {
+                requests.push((id, member.profile.account()));
+                self.loading_players += 1;
+            }
         }
-        let unsaved = self.world.unsaved_columns();
-        self.saving = !unsaved.is_empty();
-        unsaved
+        requests
     }
 
-    pub fn finish_save(&mut self, saved: &[SavedColumn]) {
+    pub fn load_player(
+        &mut self,
+        id: PlayerId,
+        loaded: LoadedPlayer,
+        out: &mut Vec<(PlayerId, LevelEvent)>,
+    ) {
+        self.loading_players = self.loading_players.saturating_sub(1);
+        let loading = |member: &mut Member| matches!(member.state, MemberState::Loading);
+        let Some((_, mut member)) = self.members.extract_if(id..=id, |_, m| loading(m)).next()
+        else {
+            return;
+        };
+        member.record = match loaded {
+            LoadedPlayer::New => None,
+            LoadedPlayer::Saved(record) => Some(*record),
+            LoadedPlayer::Unreadable => {
+                let reason =
+                    Disconnect::new(DISCONNECT_REASON_NO_REASON, MESSAGE_UNREADABLE_PLAYER);
+                out.push((id, LevelEvent::Kick(reason)));
+                return;
+            }
+        };
+        self.start_spawn(id, member, out);
+    }
+
+    pub fn take_unsaved(&mut self) -> Option<UnsavedLevel> {
+        if self.saving || !std::mem::take(&mut self.save_due) {
+            return None;
+        }
+        let mut members = std::mem::take(&mut self.members);
+        for member in members.values_mut() {
+            self.keep_record(member);
+        }
+        self.members = members;
+        let columns = self.world.unsaved_columns();
+        let players: Vec<UnsavedPlayer> = self
+            .unsaved
+            .iter()
+            .map(|(account, (revision, record))| UnsavedPlayer {
+                account: account.clone(),
+                revision: *revision,
+                record: record.clone(),
+            })
+            .collect();
+        self.saving = !columns.is_empty() || !players.is_empty();
+        self.saving.then_some(UnsavedLevel { columns, players })
+    }
+
+    pub fn finish_save(&mut self, columns: &[SavedColumn], players: &[SavedPlayer]) {
         self.saving = false;
-        self.world.mark_saved(saved);
+        self.world.mark_saved(columns);
+        for SavedPlayer { account, revision } in players {
+            if self.unsaved.get(account).map(|(latest, _)| latest) == Some(revision) {
+                self.unsaved.remove(account);
+            }
+        }
+    }
+
+    fn keep_record(&mut self, member: &mut Member) {
+        let Some(session) = member.session() else {
+            return;
+        };
+        let record = session.record();
+        if member.record.as_ref() != Some(&record) {
+            self.revision += 1;
+            self.unsaved
+                .insert(member.profile.account(), (self.revision, record.clone()));
+            member.record = Some(record);
+        }
+    }
+
+    fn starting_record(&self, member: &Member) -> PlayerRecord {
+        let mut record = member.record.clone().unwrap_or(PlayerRecord {
+            position: self.settings.position,
+            ..PlayerRecord::default()
+        });
+        if record.position[1] < MIN_Y as f32 {
+            record.position = self.settings.position;
+        }
+        record
     }
 
     #[must_use]
@@ -253,7 +388,7 @@ impl Level {
                 MemberState::Spawning { actions, .. } => {
                     actions.front().and_then(chunk_to_send) == Some(position)
                 }
-                MemberState::Playing(_) => false,
+                MemberState::Loading | MemberState::Playing(_) => false,
             })
             .map(|(id, _)| *id)
             .collect();
@@ -290,35 +425,61 @@ impl Level {
             out.push((id, LevelEvent::Kick(reason)));
             return;
         }
+        let unsaved = self.unsaved.get(&profile.account());
+        let member = Member {
+            record: unsaved.map(|(_, record)| record.clone()),
+            profile,
+            state: MemberState::Loading,
+            visible: BTreeSet::new(),
+            shown: None,
+            touched: false,
+            swung: false,
+        };
+        if member.record.is_some() {
+            self.start_spawn(id, member, out);
+        } else {
+            self.members.insert(id, member);
+            self.waiting.push_back(id);
+        }
+    }
+
+    fn start_spawn(
+        &mut self,
+        id: PlayerId,
+        mut member: Member,
+        out: &mut Vec<(PlayerId, LevelEvent)>,
+    ) {
+        let PlayerRecord {
+            position,
+            rotation: [pitch, yaw, _],
+            ..
+        } = self.starting_record(&member);
         let mut sequence = SpawnSequence::new(SpawnSettings {
             runtime_id: id,
             game_mode: self.settings.game_mode,
-            position: self.settings.position,
+            position,
+            pitch,
+            yaw,
+            world_spawn: self.settings.position,
             world_name: self.settings.world_name.clone(),
             max_chunk_radius: self.settings.max_chunk_radius,
             catalog: self.catalog.clone(),
         });
         let mut actions = Vec::new();
         sequence.start(&mut actions);
-        let member = Member {
-            profile,
-            state: MemberState::Spawning {
-                sequence,
-                actions: actions.into(),
-                sent: BTreeSet::new(),
-            },
-            visible: BTreeSet::new(),
-            shown: None,
-            touched: false,
-            swung: false,
+        member.state = MemberState::Spawning {
+            sequence,
+            actions: actions.into(),
+            sent: BTreeSet::new(),
         };
         self.continue_spawn(id, member, out);
     }
 
     pub fn leave(&mut self, id: PlayerId, out: &mut Vec<(PlayerId, LevelEvent)>) -> bool {
-        let Some(member) = self.members.remove(&id) else {
+        let Some(mut member) = self.members.remove(&id) else {
             return false;
         };
+        self.keep_record(&mut member);
         let was_playing = member.session().is_some();
         for (&viewer, other) in &mut self.members {
             let mut packets = Vec::new();
@@ -336,7 +497,8 @@ impl Level {
 
     pub fn close(&mut self, reason: &Disconnect, out: &mut Vec<(PlayerId, LevelEvent)>) {
         self.save_due = true;
-        for id in std::mem::take(&mut self.members).into_keys() {
+        for (id, mut member) in std::mem::take(&mut self.members) {
+            self.keep_record(&mut member);
             out.push((id, LevelEvent::Kick(reason.clone())));
         }
     }
@@ -352,6 +514,9 @@ impl Level {
         };
         member.touched = true;
         match &mut member.state {
+            MemberState::Loading => {
+                self.members.insert(id, member);
+            }
             MemberState::Spawning {
                 sequence, actions, ..
             } => {
@@ -554,7 +719,7 @@ impl Level {
                     let MemberState::Spawning { sequence, .. } = &member.state else {
                         continue;
                     };
-                    let session = PlaySession::new(
+                    let session = PlaySession::with_record(
                         PlaySettings {
                             runtime_id: id,
                             game_mode: self.settings.game_mode,
@@ -563,6 +728,7 @@ impl Level {
                             max_chunk_radius: self.settings.max_chunk_radius,
                         },
                         &self.catalog,
+                        self.starting_record(member),
                     );
                     push_packets(id, std::mem::take(&mut packets), out);
                     out.push((id, LevelEvent::Spawned));

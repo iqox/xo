@@ -61,5 +61,6 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
   - Encodes `ContainerOpen`, `ContainerClose`, `InventoryContent`, and `ItemStackResponse` byte for byte as gophertunnel does.
 - **Spawn sequence (`SpawnSequence`)**:
   - A pure state machine that takes an authenticated player from resource pack negotiation to `SetLocalPlayerAsInitialised`.
+  - Places the player at its own position and rotation and announces the world spawn separately, so a compass keeps pointing at the spawn for a player that returns elsewhere.
   - Offers no resource packs, so a client that refuses them or asks to download any is rejected, as are pack responses out of order.
   - Clamps the requested chunk radius to both the server and client maximums, asks the caller for the columns within `SPAWN_CHUNK_RADIUS` (4) of the player nearest first (`SpawnAction::SendChunk`), leaving the rest of the view to be streamed after spawn, ignores gameplay packets that arrive early, and rejects spawn packets out of order or a runtime ID other than the one announced in `StartGame`.

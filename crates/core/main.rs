@@ -17,8 +17,9 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 use xo_auth::{OidcKeys, RefresherConfig, spawn_key_refresher};
 use xo_nethernet::{MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus, Signaling};
 use xo_player::{
-    Level, LevelEvent, LevelSettings, MAX_LOADING_COLUMNS, PlayerId, PlayerProfile,
-    TICKS_PER_SECOND, keep_last_movements,
+    AccountKey, Level, LevelEvent, LevelSettings, LoadedPlayer, MAX_LOADING_COLUMNS,
+    MAX_LOADING_PLAYERS, PlayerId, PlayerProfile, PlayerRecord, SavedPlayer, TICKS_PER_SECOND,
+    UnsavedLevel, UnsavedPlayer, keep_last_movements,
 };
 use xo_protocol::{
     BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, BatchCodec, BatchLimits, BatchMode,
@@ -27,11 +28,11 @@ use xo_protocol::{
     Disconnect, GAME_VERSION, GameMode, GamePacket, HandshakePacket, ID_DISCONNECT, LoginAction,
     LoginSequence, LoginSettings, LoginVerifier, NetworkSettings, PACKET_BUDGET_CAPACITY,
     PACKET_BUDGET_PER_SECOND, PROTOCOL_VERSION, PacketBudget, SctpRecoveryProfile, Skin,
-    StackOutcome, VerifiedLogin, public_key_spki_from_scalar,
+    SpawnCatalog, StackOutcome, VerifiedLogin, public_key_spki_from_scalar,
 };
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
-use xo_storage::Storage;
-use xo_world::{Column, SavedColumn, UnsavedColumn, World};
+use xo_storage::{Storage, StoredPlayer};
+use xo_world::{Column, SavedColumn, World};
 
 const SERVER_PORT: u16 = 19132;
 const SERVER_GUID: i64 = 0x424242424242;
@@ -53,7 +54,7 @@ const MAX_PLAYERS: u32 = 20;
 const WORLD_NAME: &str = "xo";
 const REQUIRE_XBOX_AUTH: bool = true;
 const WORLD_PATH: &str = "world.redb";
-const STORAGE_REQUESTS: usize = MAX_LOADING_COLUMNS + 1;
+const STORAGE_REQUESTS: usize = MAX_LOADING_COLUMNS + MAX_LOADING_PLAYERS + 1;
 const IDENTITY_KEY_PATH: &str = "nethernet_identity.key";
 const IDENTITY_DOMAIN: &str = "self";
 
@@ -77,13 +78,15 @@ enum LevelCommand {
 
 enum StorageRequest {
     Load([i32; 2]),
-    Save(Vec<UnsavedColumn>),
+    LoadPlayer(PlayerId, AccountKey),
+    Save(UnsavedLevel),
 }
 
 enum StorageReply {
     Loaded([i32; 2], Option<Box<Column>>),
     Unreadable([i32; 2]),
-    Saved(Vec<SavedColumn>),
+    PlayerLoaded(PlayerId, LoadedPlayer),
+    Saved(Vec<SavedColumn>, Vec<SavedPlayer>),
 }
 
 enum Link {
@@ -221,9 +224,10 @@ async fn main() -> Result<(), io::Error> {
     tracing::info!(path = WORLD_PATH, "world opened");
     let (storage_requests, requests) = mpsc::channel(STORAGE_REQUESTS);
     let (replies, storage_replies) = mpsc::channel(STORAGE_REQUESTS);
+    let storage_catalog = catalog.clone();
     let storage_thread = std::thread::Builder::new()
         .name("storage".to_owned())
-        .spawn(move || run_storage(&storage, requests, &replies))?;
+        .spawn(move || run_storage(&storage, &storage_catalog, requests, &replies))?;
     let (level, level_commands) = mpsc::channel(LEVEL_COMMANDS);
     let (online_tx, mut online) = watch::channel(0_u32);
     let mut level_task = tokio::spawn(run_level(
@@ -568,6 +572,7 @@ async fn run_login(
 
 fn run_storage(
     storage: &Storage,
+    catalog: &SpawnCatalog,
     mut requests: mpsc::Receiver<StorageRequest>,
     replies: &mpsc::Sender<StorageReply>,
 ) {
@@ -580,24 +585,72 @@ fn run_storage(
                     StorageReply::Unreadable(position)
                 }
             },
-            StorageRequest::Save(columns) => match storage.save(&columns, &[]) {
-                Ok(report) => {
-                    for (position, err) in &report.refused {
-                        tracing::error!(?position, %err, "column not saved");
+            StorageRequest::LoadPlayer(id, account) => {
+                let loaded = load_player(storage, catalog, &account).unwrap_or_else(|err| {
+                    tracing::error!(id, %err, "unreadable player, keeping the stored data");
+                    LoadedPlayer::Unreadable
+                });
+                StorageReply::PlayerLoaded(id, loaded)
+            }
+            StorageRequest::Save(UnsavedLevel { columns, players }) => {
+                let (saved_players, players) = encode_players(&players, catalog);
+                match storage.save(&columns, &players) {
+                    Ok(report) => {
+                        for (position, err) in &report.refused {
+                            tracing::error!(?position, %err, "column not saved");
+                        }
+                        tracing::info!(
+                            columns = report.saved.len(),
+                            players = players.len(),
+                            "world saved"
+                        );
+                        StorageReply::Saved(report.saved, saved_players)
                     }
-                    tracing::info!(columns = report.saved.len(), "world saved");
-                    StorageReply::Saved(report.saved)
+                    Err(err) => {
+                        tracing::error!(
+                            %err,
+                            columns = columns.len(),
+                            players = players.len(),
+                            "world not saved"
+                        );
+                        StorageReply::Saved(Vec::new(), Vec::new())
+                    }
                 }
-                Err(err) => {
-                    tracing::error!(%err, columns = columns.len(), "world not saved");
-                    StorageReply::Saved(Vec::new())
-                }
-            },
+            }
         };
         if replies.blocking_send(reply).is_err() {
             return;
         }
     }
+}
+
+fn load_player(
+    storage: &Storage,
+    catalog: &SpawnCatalog,
+    account: &AccountKey,
+) -> Result<LoadedPlayer, BoxError> {
+    let Some(bytes) = storage.load_player(&account.to_bytes())? else {
+        return Ok(LoadedPlayer::New);
+    };
+    let record = PlayerRecord::from_disk(&bytes, catalog)?;
+    Ok(LoadedPlayer::Saved(Box::new(record)))
+}
+
+fn encode_players(
+    players: &[UnsavedPlayer],
+    catalog: &SpawnCatalog,
+) -> (Vec<SavedPlayer>, Vec<StoredPlayer>) {
+    let encode = |player: &UnsavedPlayer| match player.record.to_disk(catalog) {
+        Ok(value) => {
+            let key = player.account.to_bytes();
+            Some((player.saved(), StoredPlayer { key, value }))
+        }
+        Err(err) => {
+            tracing::error!(account = ?player.account, %err, "player not saved");
+            None
+        }
+    };
+    players.iter().filter_map(encode).unzip()
 }
 
 async fn run_level(
@@ -624,7 +677,12 @@ async fn run_level(
                     let column = level.world().generate(position).protect();
                     level.load(position, column, &mut out);
                 }
-                Some(StorageReply::Saved(saved)) => level.finish_save(&saved),
+                Some(StorageReply::PlayerLoaded(id, loaded)) => {
+                    level.load_player(id, loaded, &mut out);
+                }
+                Some(StorageReply::Saved(columns, players)) => {
+                    level.finish_save(&columns, &players);
+                }
                 None => {
                     tracing::error!("the storage stopped");
                     return;
@@ -675,10 +733,13 @@ async fn run_level(
             .into_iter()
             .map(StorageRequest::Load)
             .collect();
-        let unsaved = level.take_unsaved_columns();
-        if !unsaved.is_empty() {
-            requests.push(StorageRequest::Save(unsaved));
-        }
+        let players = level.take_player_requests();
+        requests.extend(
+            players
+                .into_iter()
+                .map(|(id, account)| StorageRequest::LoadPlayer(id, account)),
+        );
+        requests.extend(level.take_unsaved().map(StorageRequest::Save));
         for request in requests {
             if storage.try_send(request).is_err() {
                 tracing::error!("the storage does not answer");

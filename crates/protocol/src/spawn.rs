@@ -18,6 +18,9 @@ pub struct SpawnSettings {
     pub runtime_id: u64,
     pub game_mode: GameMode,
     pub position: [f32; 3],
+    pub pitch: f32,
+    pub yaw: f32,
+    pub world_spawn: [f32; 3],
     pub world_name: String,
     pub max_chunk_radius: i32,
     pub catalog: SpawnCatalog,
@@ -155,7 +158,7 @@ impl SpawnSequence {
     fn send_world(&mut self, request: RequestChunkRadius, out: &mut Vec<SpawnAction>) {
         let radius = clamp_chunk_radius(request, self.settings.max_chunk_radius);
         self.chunk_radius = radius;
-        let [x, y, z] = self.block_position();
+        let [x, y, z] = block_position(self.settings.position);
         let center_x = x >> 4;
         let center_z = z >> 4;
         out.push(SpawnAction::Send(GamePacket::ChunkRadiusUpdated(
@@ -186,13 +189,6 @@ impl SpawnSequence {
         self.state = SpawnState::AwaitInitialised;
     }
 
-    #[allow(clippy::cast_possible_truncation)]
-    fn block_position(&self) -> [i32; 3] {
-        self.settings
-            .position
-            .map(|axis| axis.floor().clamp(i32::MIN as f32, i32::MAX as f32) as i32)
-    }
-
     fn start_game(&self) -> StartGame {
         let [x, y, z] = self.settings.position;
         let runtime_id = self.settings.runtime_id;
@@ -201,15 +197,15 @@ impl SpawnSequence {
             entity_runtime_id: runtime_id,
             player_game_mode: self.settings.game_mode,
             player_position: [x, y + PLAYER_EYE_HEIGHT, z],
-            pitch: 0.0,
-            yaw: 0.0,
+            pitch: self.settings.pitch,
+            yaw: self.settings.yaw,
             world_seed: 0,
             dimension: 0,
             generator: 2,
             world_game_mode: self.settings.game_mode,
             hardcore: false,
             difficulty: 1,
-            world_spawn: self.block_position(),
+            world_spawn: block_position(self.settings.world_spawn),
             achievements_disabled: true,
             day_cycle_lock_time: 0,
             multiplayer_game: true,
@@ -240,6 +236,11 @@ impl SpawnSequence {
             server_authoritative_sound: false,
         }
     }
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn block_position(position: [f32; 3]) -> [i32; 3] {
+    position.map(|axis| axis.floor().clamp(i32::MIN as f32, i32::MAX as f32) as i32)
 }
 
 #[must_use]

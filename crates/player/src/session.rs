@@ -9,13 +9,13 @@ use xo_protocol::{
     BASE_WALK_SPEED, BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY,
     BLOCK_ACTION_START_BREAK, BlockPalette, COMMAND_PERMISSION_ANY, CONTAINER_TYPE_INVENTORY,
     ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose, ContainerOpen, GameMode,
-    GamePacket, INPUT_MISSED_SWING, INPUT_START_CRAWLING, INPUT_START_FLYING, INPUT_START_GLIDING,
-    INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING,
-    INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING,
-    INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent, ItemInstance,
-    METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
-    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MovePlayer,
-    NetworkChunkPublisherUpdate, PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput,
+    GamePacket, HeldItemUpdate, INPUT_MISSED_SWING, INPUT_START_CRAWLING, INPUT_START_FLYING,
+    INPUT_START_GLIDING, INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING,
+    INPUT_STOP_CRAWLING, INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING,
+    INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent,
+    ItemInstance, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT,
+    METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue,
+    MovePlayer, NetworkChunkPublisherUpdate, PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput,
     RequestChunkRadius, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, StackOutcome, StackRequest,
     StackResponse, UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR,
     USE_ITEM_CLICK_BLOCK, UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem,
@@ -26,6 +26,7 @@ use xo_world::World;
 use crate::chunks::ChunkView;
 use crate::inventory::{ARMOUR_SLOTS, PlayerInventory};
 use crate::placement::{completed_slab, is_replaceable, merged_slab, oriented_block};
+use crate::record::PlayerRecord;
 
 pub const WINDOW_INVENTORY: u32 = 0;
 pub const WINDOW_OFFHAND: u32 = 119;
@@ -131,6 +132,35 @@ impl PlaySession {
     }
 
     #[must_use]
+    pub fn with_record(
+        settings: PlaySettings,
+        catalog: &SpawnCatalog,
+        record: PlayerRecord,
+    ) -> Self {
+        let position = record.position;
+        let mut session = Self::new(
+            PlaySettings {
+                position,
+                ..settings
+            },
+            catalog,
+        );
+        session.rotation = record.rotation;
+        session.inventory_outdated = record.items.cursor.is_some();
+        session.inventory = PlayerInventory::with_items(catalog, settings.game_mode, record.items);
+        session
+    }
+
+    #[must_use]
+    pub fn record(&self) -> PlayerRecord {
+        PlayerRecord {
+            position: self.position,
+            rotation: self.rotation,
+            items: self.inventory.items(),
+        }
+    }
+
+    #[must_use]
     pub fn is_resyncing(&self) -> bool {
         self.resync.is_some()
     }
@@ -194,6 +224,16 @@ impl PlaySession {
         out.push(self.window(WINDOW_INVENTORY, self.inventory.instances()));
         out.push(self.window(WINDOW_OFFHAND, vec![self.inventory.offhand()]));
         out.push(self.window(WINDOW_ARMOUR, self.inventory.armour().to_vec()));
+        let held_slot = self.inventory.held_slot();
+        if held_slot != 0 {
+            out.push(GamePacket::HeldItemUpdate(Box::new(HeldItemUpdate {
+                runtime_id: self.runtime_id,
+                item: self.inventory.held_instance(),
+                shield_runtime_id: self.inventory.shield_runtime_id(),
+                hotbar_slot: held_slot,
+                window: 0,
+            })));
+        }
     }
 
     fn window(&self, window: u32, items: Vec<ItemInstance>) -> GamePacket {

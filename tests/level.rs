@@ -4,9 +4,10 @@ use std::sync::{Arc, LazyLock};
 
 use bytes::{Bytes, BytesMut};
 use xo_player::{
-    CHUNKS_PER_TICK, COLUMNS_LOADED_AHEAD, LOW_POSE_HEIGHT, Level, LevelEvent, LevelSettings,
-    MAX_BLOCK_UPDATES_PER_CHUNK, PlayerId, PlayerProfile, SAVE_INTERVAL_TICKS, SNEAKING_HEIGHT,
-    UNLOAD_INTERVAL_TICKS, keep_last_movements,
+    AccountKey, CHUNKS_PER_TICK, COLUMNS_LOADED_AHEAD, LOW_POSE_HEIGHT, Level, LevelEvent,
+    LevelSettings, LoadedPlayer, MAX_BLOCK_UPDATES_PER_CHUNK, MAX_LOADING_PLAYERS, PlayerId,
+    PlayerProfile, PlayerRecord, SAVE_INTERVAL_TICKS, SNEAKING_HEIGHT, SavedPlayer,
+    UNLOAD_INTERVAL_TICKS, UnsavedPlayer, keep_last_movements,
 };
 use xo_protocol::{
     ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, BLOCK_ACTION_PREDICT_DESTROY,
@@ -20,7 +21,7 @@ use xo_protocol::{
     ResourcePackClientResponse, SetLocalPlayerAsInitialised, Skin, SkinImage, SlotRef,
     SpawnCatalog, StackAction, StackRequest, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UseItem,
 };
-use xo_world::World;
+use xo_world::{SavedColumn, UnsavedColumn, World};
 
 type Events = Vec<(PlayerId, LevelEvent)>;
 
@@ -51,6 +52,9 @@ impl Server {
 
     fn serve(&mut self, out: &mut Events) {
         loop {
+            for (id, _) in self.0.take_player_requests() {
+                self.0.load_player(id, LoadedPlayer::New, out);
+            }
             let requests = self.0.take_column_requests();
             if requests.is_empty() {
                 return;
@@ -75,6 +79,17 @@ impl Server {
     fn tick(&mut self, out: &mut Events) {
         self.0.tick(out);
         self.serve(out);
+    }
+
+    fn take_unsaved_columns(&mut self) -> Vec<UnsavedColumn> {
+        self.0
+            .take_unsaved()
+            .map(|unsaved| unsaved.columns)
+            .unwrap_or_default()
+    }
+
+    fn finish_save(&mut self, columns: &[SavedColumn]) {
+        self.0.finish_save(columns, &[]);
     }
 
     fn block(&self, position: [i32; 3]) -> u32 {
@@ -1214,6 +1229,8 @@ fn spawning_waits_for_its_columns_in_order() {
     let mut level = level();
     let mut out = Vec::new();
     level.0.join(1, profile(1), &mut out);
+    assert_eq!(level.take_player_requests().len(), 1);
+    level.load_player(1, LoadedPlayer::New, &mut out);
     for packet in [
         pack(PackResponse::HaveAllPacks),
         pack(PackResponse::Completed),
@@ -1319,6 +1336,8 @@ fn blocks_of_a_protected_column_are_sent_back_unchanged() {
     let mut level = level();
     let mut out = Vec::new();
     level.0.join(1, profile(1), &mut out);
+    assert_eq!(level.take_player_requests().len(), 1);
+    level.load_player(1, LoadedPlayer::New, &mut out);
     for packet in [
         pack(PackResponse::HaveAllPacks),
         pack(PackResponse::Completed),
@@ -1482,4 +1501,263 @@ fn blocks_take_only_the_space_of_their_shape() {
     assert!(above(slab, 64.5) && !above(slab, 64.4));
     assert!(above(stone, 65.0) && !above(fence, 65.0));
     assert!(above(fence, 65.5));
+}
+
+fn account(id: PlayerId) -> AccountKey {
+    profile(id).account()
+}
+
+fn give_stone(level: &mut Server, id: PlayerId, slot: u8) {
+    let destination = SlotRef {
+        container: 28,
+        dynamic_id: None,
+        slot,
+        stack_id: 0,
+    };
+    let source = SlotRef {
+        container: 60,
+        slot: 50,
+        ..destination
+    };
+    let pick = StackRequest {
+        id: -1,
+        actions: vec![
+            StackAction::CraftCreative {
+                creative_id: 1,
+                crafts: 1,
+            },
+            StackAction::Take {
+                count: 7,
+                source,
+                destination,
+            },
+        ],
+    };
+    level.handle(
+        id,
+        GamePacket::ItemStackRequest(vec![pick]),
+        &mut Vec::new(),
+    );
+    let select = GamePacket::MobEquipment(MobEquipment {
+        runtime_id: id,
+        item: HeldItem {
+            network_id: 0,
+            count: 0,
+            metadata: 0,
+            block_runtime_id: 0,
+            stack_id: 0,
+        },
+        inventory_slot: slot,
+        hotbar_slot: slot,
+        window: 0,
+    });
+    level.handle(id, select, &mut Vec::new());
+}
+
+fn save_now(level: &mut Server) -> Vec<UnsavedPlayer> {
+    for _ in 0..SAVE_INTERVAL_TICKS {
+        level.tick(&mut Vec::new());
+    }
+    level
+        .take_unsaved()
+        .map(|unsaved| unsaved.players)
+        .unwrap_or_default()
+}
+
+fn confirm(level: &mut Server, players: &[UnsavedPlayer]) {
+    let saved: Vec<SavedPlayer> = players.iter().map(UnsavedPlayer::saved).collect();
+    level.0.finish_save(&[], &saved);
+}
+
+fn visit() -> (Server, PlayerRecord) {
+    let mut level = building_level();
+    spawn(&mut level, 1);
+    give_stone(&mut level, 1, 4);
+    let GamePacket::PlayerAuthInput(mut input) = walk([9.5, 65.62, -3.5]) else {
+        unreachable!("walk builds an input");
+    };
+    (input.pitch, input.yaw, input.head_yaw) = (10.0, 200.0, 190.0);
+    level.handle(1, GamePacket::PlayerAuthInput(input), &mut Vec::new());
+    let Some(record) = level.player(1).map(|session| session.record()) else {
+        unreachable!("the player is in the level");
+    };
+    assert_eq!(record.position[0], 9.5);
+    assert_eq!(record.rotation, [10.0, 200.0, 190.0]);
+    assert_eq!(record.items.held_slot, 4);
+    assert!(record.items.slots[4].is_some());
+    (level, record)
+}
+
+fn returns_with(level: &mut Server, record: &PlayerRecord) {
+    let mut out = Vec::new();
+    load_rest(level, 1, &mut out);
+    level.handle(1, initialised(1), &mut out);
+    assert_eq!(level.player(1).map(|s| s.record()).as_ref(), Some(record));
+    let started = packets(&out).find_map(|(_, packet)| match packet {
+        GamePacket::StartGame(start) => Some(start),
+        _ => None,
+    });
+    let Some(started) = started else {
+        unreachable!("the player must receive StartGame");
+    };
+    assert_eq!(started.player_position, [9.5, 65.62, -3.5]);
+    assert_eq!((started.pitch, started.yaw), (10.0, 200.0));
+    assert_eq!(started.world_spawn, [0, 64, 0]);
+    let held: Vec<u8> = packets(&out)
+        .filter_map(|(_, packet)| match packet {
+            GamePacket::HeldItemUpdate(held) => Some(held.hotbar_slot),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(held, [4]);
+}
+
+#[test]
+fn a_player_that_returns_before_the_save_continues_where_it_left() {
+    let (mut level, record) = visit();
+    level.leave(1, &mut Vec::new());
+    level.0.join(1, profile(1), &mut Vec::new());
+    assert!(level.take_player_requests().is_empty());
+    returns_with(&mut level, &record);
+}
+
+#[test]
+fn a_second_login_continues_from_the_first() {
+    let (mut level, record) = visit();
+    let mut out = Vec::new();
+    level.0.join(2, profile(1), &mut out);
+    assert!(level.take_player_requests().is_empty());
+    load_rest(&mut level, 2, &mut out);
+    level.handle(2, initialised(2), &mut out);
+    assert_eq!(level.player(2).map(|s| s.record()), Some(record));
+}
+
+#[test]
+fn a_saved_player_is_requested_and_restored() {
+    let (mut level, record) = visit();
+    level.leave(1, &mut Vec::new());
+    let players = save_now(&mut level);
+    assert_eq!(players.len(), 1);
+    assert_eq!(
+        (&players[0].account, &players[0].record),
+        (&account(1), &record)
+    );
+    confirm(&mut level, &players);
+    let mut out = Vec::new();
+    level.0.join(1, profile(1), &mut out);
+    assert!(out.is_empty());
+    assert_eq!(level.take_player_requests(), [(1, account(1))]);
+    level
+        .0
+        .handle(1, pack(PackResponse::HaveAllPacks), &mut out);
+    assert!(out.is_empty());
+    let loaded = LoadedPlayer::Saved(Box::new(record.clone()));
+    level.load_player(1, loaded, &mut out);
+    returns_with(&mut level, &record);
+    assert!(save_now(&mut level).is_empty());
+}
+
+#[test]
+fn only_changed_players_are_saved_and_a_failed_save_is_repeated() {
+    let (mut level, _) = visit();
+    spawn(&mut level, 2);
+    let first = save_now(&mut level);
+    assert_eq!(first.len(), 2);
+    level.0.finish_save(&[], &[first[1].saved()]);
+    let again = save_now(&mut level);
+    assert_eq!(again, first[..1]);
+
+    level.handle(1, walk([8.5, 65.62, -3.5]), &mut Vec::new());
+    level.leave(1, &mut Vec::new());
+    confirm(&mut level, &again);
+    let last = save_now(&mut level);
+    assert_eq!(last.len(), 1);
+    assert_eq!(last[0].record.position[0], 8.5);
+    confirm(&mut level, &last);
+    assert!(save_now(&mut level).is_empty());
+    assert!(!level.is_saving());
+}
+
+#[test]
+fn closing_saves_every_player() {
+    let (mut level, record) = visit();
+    level.close(&Disconnect::new(68, "closed"), &mut Vec::new());
+    let Some(unsaved) = level.take_unsaved() else {
+        unreachable!("the player must be saved");
+    };
+    assert_eq!(unsaved.players.len(), 1);
+    assert_eq!(unsaved.players[0].record, record);
+    confirm(&mut level, &unsaved.players);
+    assert!(!level.is_saving());
+}
+
+#[test]
+fn an_unreadable_player_is_turned_away_and_never_saved() {
+    let mut level = level();
+    let mut out = Vec::new();
+    level.0.join(1, profile(1), &mut out);
+    assert_eq!(level.take_player_requests().len(), 1);
+    level.load_player(1, LoadedPlayer::Unreadable, &mut out);
+    assert!(matches!(out.as_slice(), [(1, LevelEvent::Kick(_))]));
+    assert!(level.is_empty());
+    assert!(save_now(&mut level).is_empty());
+}
+
+#[test]
+fn a_late_answer_for_a_player_that_left_is_ignored() {
+    let mut level = level();
+    let mut out = Vec::new();
+    level.0.join(1, profile(1), &mut out);
+    assert_eq!(level.take_player_requests().len(), 1);
+    level.leave(1, &mut out);
+    level.load_player(1, LoadedPlayer::New, &mut out);
+    assert!(out.is_empty() && level.is_empty());
+
+    spawn(&mut level, 2);
+    let record = level.player(2).map(|session| session.record());
+    level.load_player(2, LoadedPlayer::Unreadable, &mut out);
+    assert!(out.is_empty());
+    assert_eq!(level.player(2).map(|session| session.record()), record);
+}
+
+#[test]
+fn a_player_lost_below_the_world_returns_at_the_spawn() {
+    let (mut level, mut record) = visit();
+    level.leave(1, &mut Vec::new());
+    let players = save_now(&mut level);
+    confirm(&mut level, &players);
+    record.position[1] = -65.0;
+    level.0.join(1, profile(1), &mut Vec::new());
+    assert_eq!(level.take_player_requests().len(), 1);
+    let loaded = LoadedPlayer::Saved(Box::new(record.clone()));
+    level.load_player(1, loaded, &mut Vec::new());
+    load_rest(&mut level, 1, &mut Vec::new());
+    level.handle(1, initialised(1), &mut Vec::new());
+    record.position = settings().position;
+    assert_eq!(level.player(1).map(|s| s.record()), Some(record));
+}
+
+#[test]
+fn player_requests_are_bounded() {
+    let mut level = Server::new(
+        world(),
+        SpawnCatalog::default(),
+        LevelSettings {
+            max_players: 200,
+            ..settings()
+        },
+    );
+    let mut out = Vec::new();
+    for id in 1..=100 {
+        level.0.join(id, profile(id), &mut out);
+    }
+    for id in 1..=10 {
+        level.leave(id, &mut out);
+    }
+    let requested = level.take_player_requests();
+    assert_eq!(requested.len(), MAX_LOADING_PLAYERS);
+    assert_eq!(requested[0].0, 11);
+    assert!(level.take_player_requests().is_empty());
+    level.load_player(11, LoadedPlayer::New, &mut out);
+    assert_eq!(level.take_player_requests().len(), 1);
 }

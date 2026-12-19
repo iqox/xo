@@ -157,6 +157,14 @@ impl PlayerInventory {
     }
 
     #[must_use]
+    pub fn held_instance(&self) -> ItemInstance {
+        self.contents
+            .slots
+            .get(usize::from(self.held_slot))
+            .map_or_else(ItemInstance::empty, instance)
+    }
+
+    #[must_use]
     pub fn cursor(&self) -> Option<&ItemStack> {
         self.contents.cursor.as_ref().map(|slot| &slot.item)
     }
