@@ -25,7 +25,7 @@ pub struct ItemStack {
     pub count: u16,
     pub metadata: u32,
     pub block_runtime_id: i32,
-    pub nbt: Option<NbtTag>,
+    pub nbt: Option<Arc<NbtTag>>,
 }
 
 impl ItemStack {

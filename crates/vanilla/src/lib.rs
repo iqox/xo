@@ -434,7 +434,7 @@ impl StackResolver<'_> {
             count: 1,
             metadata,
             block_runtime_id,
-            nbt: entry.get("nbt").cloned(),
+            nbt: entry.get("nbt").cloned().map(Arc::new),
         })
     }
 }
