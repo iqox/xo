@@ -253,9 +253,13 @@ impl PlaySession {
     }
 
     pub fn tick(&mut self, world: &World, out: &mut Vec<GamePacket>) {
-        for [x, z] in self.chunks.next_batch() {
-            out.push(GamePacket::LevelChunk(world.column(x, z)));
-        }
+        let batch = self.chunks.next_batch(|chunk| world.is_loaded(chunk));
+        out.extend(
+            batch
+                .into_iter()
+                .filter_map(|chunk| world.packet(chunk))
+                .map(GamePacket::LevelChunk),
+        );
     }
 
     fn actor_data(&self) -> SetActorData {
@@ -549,7 +553,7 @@ impl PlaySession {
         neighbour: [i32; 3],
     ) -> Option<([i32; 3], u32)> {
         let clicked = use_item.position;
-        let clicked_block = world.block(clicked);
+        let clicked_block = world.block(clicked)?;
         if clicked_block == world.air() {
             return None;
         }
@@ -574,7 +578,7 @@ impl PlaySession {
         } else {
             neighbour
         };
-        let existing = world.block(target);
+        let existing = world.block(target)?;
         if let Some(double) = merged_slab(&self.blocks, existing, placed) {
             return Some((target, double));
         }
@@ -591,7 +595,7 @@ impl PlaySession {
 
     fn break_block(&mut self, world: &mut World, position: [i32; 3], out: &mut Vec<GamePacket>) {
         let air = world.air();
-        if world.block(position) == air {
+        if world.block(position).is_none_or(|block| block == air) {
             return;
         }
         if self.can_edit_blocks() && self.within_reach(position) {
@@ -601,7 +605,7 @@ impl PlaySession {
     }
 
     fn set_block(&mut self, world: &mut World, position: [i32; 3], block: u32) {
-        if world.block(position) != block && world.set(position, block).is_ok() {
+        if world.block(position) != Some(block) && world.set(position, block).is_ok() {
             self.changed.push(position);
         }
     }
@@ -642,17 +646,17 @@ impl PlaySession {
 }
 
 #[must_use]
-pub fn block_update(world: &World, position: [i32; 3]) -> GamePacket {
-    GamePacket::UpdateBlock(UpdateBlock {
+pub fn block_update(world: &World, position: [i32; 3]) -> Option<GamePacket> {
+    Some(GamePacket::UpdateBlock(UpdateBlock {
         position,
-        block: world.block(position),
+        block: world.block(position)?,
         flags: UPDATE_BLOCK_NETWORK,
         layer: 0,
-    })
+    }))
 }
 
 fn send_block(world: &World, position: [i32; 3], out: &mut Vec<GamePacket>) {
-    out.push(block_update(world, position));
+    out.extend(block_update(world, position));
 }
 
 fn neighbour([x, y, z]: [i32; 3], face: u8) -> Option<[i32; 3]> {

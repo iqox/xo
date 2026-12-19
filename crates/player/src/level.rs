@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use xo_protocol::{
@@ -12,7 +12,7 @@ use xo_protocol::{
     MoveActorAbsolute, PLAYER_EYE_HEIGHT, PlayerList, PlayerListEntry, RemoveActor, SetActorData,
     Skin, SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings,
 };
-use xo_world::World;
+use xo_world::{Column, World};
 
 use crate::inventory::ARMOUR_SLOTS;
 use crate::session::{
@@ -22,6 +22,9 @@ use crate::session::{
 
 pub const TICKS_PER_SECOND: u32 = 20;
 pub const MAX_BLOCK_UPDATES_PER_CHUNK: usize = 512;
+pub const MAX_LOADING_COLUMNS: usize = 512;
+pub const COLUMNS_LOADED_AHEAD: usize = 32;
+pub const UNLOAD_INTERVAL_TICKS: u64 = 200;
 
 const MESSAGE_SERVER_FULL: &str = "disconnectionScreen.serverFull";
 const MESSAGE_LOGGED_IN_ELSEWHERE: &str = "disconnectionScreen.loggedinOtherLocation";
@@ -63,6 +66,7 @@ impl PlayerProfile {
 enum MemberState {
     Spawning {
         sequence: SpawnSequence,
+        actions: VecDeque<SpawnAction>,
         sent: BTreeSet<[i32; 2]>,
     },
     Playing(Box<PlaySession>),
@@ -111,6 +115,27 @@ impl Member {
         }
     }
 
+    fn missing_columns(&self, world: &World) -> Vec<[i32; 2]> {
+        match &self.state {
+            MemberState::Spawning { actions, .. } => {
+                missing(world, actions.iter().filter_map(chunk_to_send))
+            }
+            MemberState::Playing(session) => {
+                missing(world, session.chunks().pending().iter().copied())
+            }
+        }
+    }
+
+    fn used_columns(&self, used: &mut BTreeSet<[i32; 2]>) {
+        match &self.state {
+            MemberState::Spawning { actions, sent, .. } => {
+                used.extend(sent);
+                used.extend(actions.iter().filter_map(chunk_to_send));
+            }
+            MemberState::Playing(session) => used.extend(session.chunks().chunks()),
+        }
+    }
+
     fn session(&self) -> Option<&PlaySession> {
         match &self.state {
             MemberState::Playing(session) => Some(session),
@@ -126,6 +151,9 @@ pub struct Level {
     settings: LevelSettings,
     members: BTreeMap<PlayerId, Member>,
     changes: BTreeMap<[i32; 2], BTreeMap<[i32; 3], PlayerId>>,
+    loading: BTreeSet<[i32; 2]>,
+    requests: Vec<[i32; 2]>,
+    ticks: u64,
 }
 
 impl Level {
@@ -137,6 +165,9 @@ impl Level {
             settings,
             members: BTreeMap::new(),
             changes: BTreeMap::new(),
+            loading: BTreeSet::new(),
+            requests: Vec::new(),
+            ticks: 0,
         }
     }
 
@@ -165,6 +196,38 @@ impl Level {
         self.members
             .get(&viewer)
             .is_some_and(|member| member.visible.contains(&target))
+    }
+
+    pub fn take_column_requests(&mut self) -> Vec<[i32; 2]> {
+        std::mem::take(&mut self.requests)
+    }
+
+    pub fn load(
+        &mut self,
+        position: [i32; 2],
+        column: Column,
+        out: &mut Vec<(PlayerId, LevelEvent)>,
+    ) {
+        if !self.loading.remove(&position) {
+            return;
+        }
+        self.world.load(position, column);
+        let waiting: Vec<PlayerId> = self
+            .members
+            .iter()
+            .filter(|(_, member)| match &member.state {
+                MemberState::Spawning { actions, .. } => {
+                    actions.front().and_then(chunk_to_send) == Some(position)
+                }
+                MemberState::Playing(_) => false,
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in waiting {
+            if let Some(member) = self.members.remove(&id) {
+                self.continue_spawn(id, member, out);
+            }
+        }
     }
 
     pub fn join(
@@ -203,10 +266,11 @@ impl Level {
         });
         let mut actions = Vec::new();
         sequence.start(&mut actions);
-        let mut member = Member {
+        let member = Member {
             profile,
             state: MemberState::Spawning {
                 sequence,
+                actions: actions.into(),
                 sent: BTreeSet::new(),
             },
             visible: BTreeSet::new(),
@@ -214,11 +278,7 @@ impl Level {
             touched: false,
             swung: false,
         };
-        let spawned = self.run_spawn(id, &mut member, actions, out);
-        self.members.insert(id, member);
-        if spawned {
-            self.announce(id, out);
-        }
+        self.continue_spawn(id, member, out);
     }
 
     pub fn leave(&mut self, id: PlayerId, out: &mut Vec<(PlayerId, LevelEvent)>) -> bool {
@@ -255,16 +315,19 @@ impl Level {
         let Some(mut member) = self.members.remove(&id) else {
             return;
         };
-        let mut spawned = false;
+        member.touched = true;
         match &mut member.state {
-            MemberState::Spawning { sequence, .. } => {
-                let mut actions = Vec::new();
-                if let Err(err) = sequence.handle(packet, &mut actions) {
+            MemberState::Spawning {
+                sequence, actions, ..
+            } => {
+                let mut next = Vec::new();
+                if let Err(err) = sequence.handle(packet, &mut next) {
                     let reason = Disconnect::new(DISCONNECT_BAD_PACKET, &err.to_string());
                     out.push((id, LevelEvent::Kick(reason)));
                     return;
                 }
-                spawned = self.run_spawn(id, &mut member, actions, out);
+                actions.extend(next);
+                self.continue_spawn(id, member, out);
             }
             MemberState::Playing(session) => {
                 let mut packets = Vec::new();
@@ -284,12 +347,9 @@ impl Level {
                         .insert(position, id);
                 }
                 member.swung |= outcome.swung;
+                self.request_columns(&member);
+                self.members.insert(id, member);
             }
-        }
-        member.touched = true;
-        self.members.insert(id, member);
-        if spawned {
-            self.announce(id, out);
         }
     }
 
@@ -314,6 +374,38 @@ impl Level {
         for (id, packets) in views {
             push_packets(id, packets, out);
         }
+        self.request_missing_columns();
+        self.ticks += 1;
+        if self.ticks.is_multiple_of(UNLOAD_INTERVAL_TICKS) {
+            self.unload_columns();
+        }
+    }
+
+    fn request_missing_columns(&mut self) {
+        let members = std::mem::take(&mut self.members);
+        for member in members.values() {
+            self.request_columns(member);
+        }
+        self.members = members;
+    }
+
+    fn request_columns(&mut self, member: &Member) {
+        for position in member.missing_columns(&self.world) {
+            if self.loading.len() >= MAX_LOADING_COLUMNS {
+                return;
+            }
+            if self.loading.insert(position) {
+                self.requests.push(position);
+            }
+        }
+    }
+
+    fn unload_columns(&mut self) {
+        let mut used = BTreeSet::new();
+        for member in self.members.values() {
+            member.used_columns(&mut used);
+        }
+        self.world.unload_unused(&used);
     }
 
     fn show_players(
@@ -357,7 +449,6 @@ impl Level {
 
     fn show_blocks(&mut self, views: &mut BTreeMap<PlayerId, Vec<GamePacket>>) {
         for (chunk, positions) in std::mem::take(&mut self.changes) {
-            let mut column = None;
             for (&viewer, member) in &self.members {
                 if !member.has_chunk(chunk) {
                     continue;
@@ -369,13 +460,28 @@ impl Level {
                 }
                 let view = views.entry(viewer).or_default();
                 if count > MAX_BLOCK_UPDATES_PER_CHUNK {
-                    let column =
-                        column.get_or_insert_with(|| self.world.column(chunk[0], chunk[1]));
-                    view.push(GamePacket::LevelChunk(column.clone()));
+                    view.extend(self.world.packet(chunk).map(GamePacket::LevelChunk));
                 } else {
-                    view.extend(unseen().map(|(position, _)| block_update(&self.world, *position)));
+                    let updates = unseen();
+                    view.extend(
+                        updates.filter_map(|(position, _)| block_update(&self.world, *position)),
+                    );
                 }
             }
+        }
+    }
+
+    fn continue_spawn(
+        &mut self,
+        id: PlayerId,
+        mut member: Member,
+        out: &mut Vec<(PlayerId, LevelEvent)>,
+    ) {
+        let spawned = self.run_spawn(id, &mut member, out);
+        self.request_columns(&member);
+        self.members.insert(id, member);
+        if spawned {
+            self.announce(id, out);
         }
     }
 
@@ -383,19 +489,23 @@ impl Level {
         &self,
         id: PlayerId,
         member: &mut Member,
-        actions: Vec<SpawnAction>,
         out: &mut Vec<(PlayerId, LevelEvent)>,
     ) -> bool {
         let mut spawned = false;
         let mut packets = Vec::new();
-        for action in actions {
+        while let MemberState::Spawning { actions, sent, .. } = &mut member.state {
+            let Some(action) = actions.pop_front() else {
+                break;
+            };
             match action {
                 SpawnAction::Send(packet) => packets.push(packet),
                 SpawnAction::SendChunk { x, z } => {
-                    if let MemberState::Spawning { sent, .. } = &mut member.state {
-                        sent.insert([x, z]);
-                    }
-                    packets.push(GamePacket::LevelChunk(self.world.column(x, z)));
+                    let Some(packet) = self.world.packet([x, z]) else {
+                        actions.push_front(action);
+                        break;
+                    };
+                    sent.insert([x, z]);
+                    packets.push(GamePacket::LevelChunk(packet));
                 }
                 SpawnAction::Spawned => {
                     let MemberState::Spawning { sequence, .. } = &member.state else {
@@ -519,6 +629,20 @@ pub fn keep_last_movements(packets: &mut Vec<GamePacket>) {
         })
         .collect();
     packets.retain(|_| kept.pop().unwrap_or(true));
+}
+
+fn chunk_to_send(action: &SpawnAction) -> Option<[i32; 2]> {
+    match action {
+        SpawnAction::SendChunk { x, z } => Some([*x, *z]),
+        SpawnAction::Send(_) | SpawnAction::Spawned => None,
+    }
+}
+
+fn missing(world: &World, columns: impl Iterator<Item = [i32; 2]>) -> Vec<[i32; 2]> {
+    columns
+        .take(COLUMNS_LOADED_AHEAD)
+        .filter(|position| !world.is_loaded(*position))
+        .collect()
 }
 
 fn push_packets(id: PlayerId, packets: Vec<GamePacket>, out: &mut Vec<(PlayerId, LevelEvent)>) {

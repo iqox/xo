@@ -6,13 +6,14 @@ A pure, in-memory block world for a Minecraft: Bedrock Edition `1.26.70` (protoc
 
 - **Flat world (`World`)**:
   - Generates an endless one-block-thick floor at `y = 63` that alternates between two blocks from chunk to chunk like a checkerboard, so chunk borders are visible, with air everywhere else between `y = -64` and `y = 319`.
-  - Keeps a `Column` for every chunk column a player has edited, without a limit on the number of edits, and rejects positions outside the world height.
+  - Holds only the columns its owner loads: `generate` builds a column, `load` adds it without replacing one already present, and `unload_unused` drops those nobody uses. Edited columns are never dropped, because nothing else holds their blocks.
+  - Answers `block` and `packet` with `None` for a column that is not loaded, and `set` with `WorldError::NotLoaded`, so a missing column is never mistaken for air. Edits have no limit other than the world height.
   - Works with block network IDs as hashes, so it holds no block registry of its own.
 - **Chunk columns (`Column`)**:
   - Stores up to 24 sub-chunks of 16×16×16 blocks. A sub-chunk with nothing but air takes no storage.
   - Each sub-chunk holds a palette of its distinct blocks and packs one palette index per block into 32-bit words, using the smallest of 0, 1, 2, 3, 4, 5, 6, 8, or 16 bits that fits. This is the layout the client reads, so encoding copies the words instead of examining every block. Dragonfly, PocketMine-MP, and Cloudburst store blocks the same way.
   - Counts how many blocks use each palette entry. A new block takes the place of an entry nobody uses, so replacing the same block over and over does not grow the palette, and a sub-chunk returns to no storage when its last block becomes air. The index width never shrinks while the sub-chunk holds blocks.
-- **Chunk packets (`Column::packet`, `World::column`)**:
+- **Chunk packets (`Column::packet`, `World::packet`)**:
   - Encodes a `LevelChunk` payload in the network format: version 9 sub-chunks up to the highest one containing a block, followed by one plains biome for every sub-chunk and an empty border block list.
   - Keeps the encoded payload until a block of the column changes, so sending the same column to many players encodes it once.
   - Columns with nothing but air, including those beyond the 32-bit block coordinate range, carry only their biomes.

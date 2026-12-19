@@ -13,8 +13,9 @@ pub use inventory::{
     PlayerInventory,
 };
 pub use level::{
-    Level, LevelEvent, LevelSettings, MAX_BLOCK_UPDATES_PER_CHUNK, PlayerId, PlayerProfile,
-    TICKS_PER_SECOND, keep_last_movements,
+    COLUMNS_LOADED_AHEAD, Level, LevelEvent, LevelSettings, MAX_BLOCK_UPDATES_PER_CHUNK,
+    MAX_LOADING_COLUMNS, PlayerId, PlayerProfile, TICKS_PER_SECOND, UNLOAD_INTERVAL_TICKS,
+    keep_last_movements,
 };
 pub use placement::{
     REPLACEABLE_BLOCKS, completed_slab, is_replaceable, merged_slab, oriented_block,

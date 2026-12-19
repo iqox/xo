@@ -32,8 +32,8 @@ impl Player {
             .handle(&mut self.world, &|_| false, packet, out)
     }
 
-    fn world(&self) -> &World {
-        &self.world
+    fn block(&self, position: [i32; 3]) -> u32 {
+        self.world.block(position).unwrap_or_default()
     }
 }
 
@@ -261,6 +261,11 @@ fn session(held: u32, edits: &[([i32; 3], u32)]) -> Player {
         block("minecraft:air"),
         [block("minecraft:stone"), block("minecraft:stone")],
     );
+    for x in -2..=2 {
+        for z in -2..=2 {
+            world.load([x, z], world.generate([x, z]));
+        }
+    }
     for (position, block) in edits {
         assert_eq!(world.set(*position, *block), Ok(()));
     }
@@ -333,16 +338,16 @@ fn places_into_replaceable_blocks_instead_of_beside_them() {
     let grass = block("minecraft:short_grass");
     let mut session = session(stone, &[([2, 64, 2], grass)]);
     session.handle(click([2, 64, 2], 1, 0.2, stone), &mut Vec::new());
-    assert_eq!(session.world().block([2, 64, 2]), stone);
-    assert_eq!(session.world().block([2, 65, 2]), block("minecraft:air"));
+    assert_eq!(session.block([2, 64, 2]), stone);
+    assert_eq!(session.block([2, 65, 2]), block("minecraft:air"));
 
     session.handle(click([3, 63, 2], 1, 1.0, stone), &mut Vec::new());
-    assert_eq!(session.world().block([3, 64, 2]), stone);
+    assert_eq!(session.block([3, 64, 2]), stone);
 }
 
 fn name_at(session: &Player, position: [i32; 3]) -> Option<String> {
     palette()
-        .state(session.world().block(position))
+        .state(session.block(position))
         .map(|state| state.name.clone())
 }
 
@@ -367,9 +372,9 @@ fn completes_slabs_into_double_slabs() {
     );
 
     session.handle(click([5, 63, 5], 1, 1.0, slab), &mut Vec::new());
-    assert_eq!(session.world().block([5, 64, 5]), slab);
+    assert_eq!(session.block([5, 64, 5]), slab);
     session.handle(click([5, 64, 5], 0, 0.0, slab), &mut Vec::new());
-    assert_eq!(session.world().block([5, 64, 5]), slab);
+    assert_eq!(session.block([5, 64, 5]), slab);
 }
 
 #[test]
@@ -384,5 +389,5 @@ fn does_not_complete_a_slab_under_the_player_standing_on_it() {
 
     let mut session = self::session(slab, &[([0, 64, 0], slab)]);
     session.handle(click([0, 64, 0], 1, 0.5, slab), &mut Vec::new());
-    assert_eq!(session.world().block([0, 64, 0]), slab);
+    assert_eq!(session.block([0, 64, 0]), slab);
 }

@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
+use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, LazyLock};
 
-use bytes::BytesMut;
+use bytes::{Bytes, BytesMut};
 use xo_player::{
-    CHUNKS_PER_TICK, LOW_POSE_HEIGHT, Level, LevelEvent, LevelSettings,
-    MAX_BLOCK_UPDATES_PER_CHUNK, PlayerId, PlayerProfile, SNEAKING_HEIGHT, keep_last_movements,
+    CHUNKS_PER_TICK, COLUMNS_LOADED_AHEAD, LOW_POSE_HEIGHT, Level, LevelEvent, LevelSettings,
+    MAX_BLOCK_UPDATES_PER_CHUNK, PlayerId, PlayerProfile, SNEAKING_HEIGHT, UNLOAD_INTERVAL_TICKS,
+    keep_last_movements,
 };
 use xo_protocol::{
     ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, BLOCK_ACTION_PREDICT_DESTROY,
@@ -12,11 +14,11 @@ use xo_protocol::{
     DISCONNECT_BAD_PACKET, DISCONNECT_LOGGED_IN_ELSEWHERE, DISCONNECT_SERVER_FULL,
     DISCONNECT_SHUTDOWN, Disconnect, EquipmentSlot, EquipmentSlots, GameMode, GamePacket, HeldItem,
     INPUT_MISSED_SWING, INPUT_START_CRAWLING, INPUT_START_SNEAKING, INPUT_START_SWIMMING,
-    INPUT_STOP_SNEAKING, InventoryTransaction, ItemStack, MAX_SKIN_SIDE, METADATA_ALWAYS_SHOW_NAME,
-    METADATA_FLAGS, METADATA_HEIGHT, MetadataValue, MobEquipment, MoveActorAbsolute, PackResponse,
-    PlayerAuthInput, PlayerList, RemoveActor, RequestChunkRadius, ResourcePackClientResponse,
-    SetLocalPlayerAsInitialised, Skin, SkinImage, SlotRef, SpawnCatalog, StackAction, StackRequest,
-    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UseItem,
+    INPUT_STOP_SNEAKING, InventoryTransaction, ItemStack, LevelChunk, MAX_SKIN_SIDE,
+    METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS, METADATA_HEIGHT, MetadataValue, MobEquipment,
+    MoveActorAbsolute, PackResponse, PlayerAuthInput, PlayerList, RemoveActor, RequestChunkRadius,
+    ResourcePackClientResponse, SetLocalPlayerAsInitialised, Skin, SkinImage, SlotRef,
+    SpawnCatalog, StackAction, StackRequest, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UseItem,
 };
 use xo_world::World;
 
@@ -40,6 +42,79 @@ fn world() -> World {
     )
 }
 
+struct Server(Level);
+
+impl Server {
+    fn new(world: World, catalog: SpawnCatalog, settings: LevelSettings) -> Self {
+        Self(Level::new(world, catalog, settings))
+    }
+
+    fn serve(&mut self, out: &mut Events) {
+        loop {
+            let requests = self.0.take_column_requests();
+            if requests.is_empty() {
+                return;
+            }
+            for position in requests {
+                let column = self.0.world().generate(position);
+                self.0.load(position, column, out);
+            }
+        }
+    }
+
+    fn join(&mut self, id: PlayerId, profile: PlayerProfile, out: &mut Events) {
+        self.0.join(id, profile, out);
+        self.serve(out);
+    }
+
+    fn handle(&mut self, id: PlayerId, packet: GamePacket, out: &mut Events) {
+        self.0.handle(id, packet, out);
+        self.serve(out);
+    }
+
+    fn tick(&mut self, out: &mut Events) {
+        self.0.tick(out);
+        self.serve(out);
+    }
+
+    fn block(&self, position: [i32; 3]) -> u32 {
+        self.0.world().block(position).unwrap_or_default()
+    }
+
+    fn column(&self, position: [i32; 2]) -> LevelChunk {
+        packet_of(self.0.world(), position)
+    }
+}
+
+impl Deref for Server {
+    type Target = Level;
+
+    fn deref(&self) -> &Level {
+        &self.0
+    }
+}
+
+impl DerefMut for Server {
+    fn deref_mut(&mut self) -> &mut Level {
+        &mut self.0
+    }
+}
+
+fn packet_of(world: &World, position: [i32; 2]) -> LevelChunk {
+    world.packet(position).unwrap_or(LevelChunk {
+        x: 0,
+        z: 0,
+        sub_chunk_count: u32::MAX,
+        payload: Bytes::new(),
+    })
+}
+
+fn fresh_column(position: [i32; 2]) -> LevelChunk {
+    let mut world = world();
+    world.load(position, world.generate(position));
+    packet_of(&world, position)
+}
+
 fn settings() -> LevelSettings {
     LevelSettings {
         game_mode: GameMode::Creative,
@@ -50,8 +125,8 @@ fn settings() -> LevelSettings {
     }
 }
 
-fn level() -> Level {
-    Level::new(
+fn level() -> Server {
+    Server::new(
         world(),
         SpawnCatalog {
             blocks: palette(),
@@ -88,7 +163,7 @@ fn initialised(runtime_id: u64) -> GamePacket {
     GamePacket::SetLocalPlayerAsInitialised(SetLocalPlayerAsInitialised { runtime_id })
 }
 
-fn act(level: &mut Level, id: PlayerId, packet: GamePacket, out: &mut Events) {
+fn act(level: &mut Server, id: PlayerId, packet: GamePacket, out: &mut Events) {
     level.handle(id, packet, out);
     level.tick(out);
 }
@@ -103,14 +178,14 @@ fn packets(out: &Events) -> impl Iterator<Item = (PlayerId, &GamePacket)> {
     })
 }
 
-fn load(level: &mut Level, id: PlayerId) -> Events {
+fn load(level: &mut Server, id: PlayerId) -> Events {
     let mut out = Vec::new();
     level.join(id, profile(id), &mut out);
     load_rest(level, id, &mut out);
     out
 }
 
-fn load_rest(level: &mut Level, id: PlayerId, out: &mut Events) {
+fn load_rest(level: &mut Server, id: PlayerId, out: &mut Events) {
     for packet in [
         pack(PackResponse::HaveAllPacks),
         pack(PackResponse::Completed),
@@ -120,7 +195,7 @@ fn load_rest(level: &mut Level, id: PlayerId, out: &mut Events) {
     }
 }
 
-fn spawn(level: &mut Level, id: PlayerId) -> Events {
+fn spawn(level: &mut Server, id: PlayerId) -> Events {
     let mut out = load(level, id);
     act(level, id, initialised(id), &mut out);
     assert!(out.contains(&(id, LevelEvent::Spawned)));
@@ -168,8 +243,8 @@ fn walk(position: [f32; 3]) -> GamePacket {
 
 const STONE_ITEM: i32 = 1;
 
-fn building_level() -> Level {
-    Level::new(
+fn building_level() -> Server {
+    Server::new(
         world(),
         SpawnCatalog {
             blocks: palette(),
@@ -194,8 +269,9 @@ fn building_level() -> Level {
     )
 }
 
-fn filled_level() -> Level {
+fn filled_level() -> Server {
     let mut world = world();
+    world.load([0, 0], world.generate([0, 0]));
     for x in 0..16 {
         for z in 0..16 {
             for y in 64..80 {
@@ -203,7 +279,7 @@ fn filled_level() -> Level {
             }
         }
     }
-    Level::new(
+    Server::new(
         world,
         SpawnCatalog {
             blocks: palette(),
@@ -244,7 +320,7 @@ fn shares_broken_blocks_with_players_that_see_the_chunk() {
     let air = block("minecraft:air");
     let mut out = Vec::new();
     act(&mut level, 1, break_block([1, 63, 1]), &mut out);
-    assert_eq!(level.world().block([1, 63, 1]), air);
+    assert_eq!(level.block([1, 63, 1]), air);
     assert_eq!(updates(&out, 1), vec![([1, 63, 1], air)]);
     assert_eq!(updates(&out, 2), vec![([1, 63, 1], air)]);
 
@@ -270,7 +346,7 @@ fn keeps_changes_from_players_that_do_not_see_the_chunk() {
     );
     out.clear();
     act(&mut level, 1, break_block([160, 63, 0]), &mut out);
-    assert_eq!(level.world().block([160, 63, 0]), block("minecraft:air"));
+    assert_eq!(level.block([160, 63, 0]), block("minecraft:air"));
     assert_eq!(updates(&out, 1).len(), 1);
     assert!(updates(&out, 2).is_empty());
 }
@@ -281,8 +357,8 @@ fn spawns_new_players_from_the_shared_world() {
     spawn(&mut level, 1);
     let mut out = Vec::new();
     act(&mut level, 1, break_block([1, 63, 1]), &mut out);
-    let edited = level.world().column(0, 0);
-    assert_ne!(edited, world().column(0, 0));
+    let edited = level.column([0, 0]);
+    assert_ne!(edited, fresh_column([0, 0]));
 
     let joined = spawn(&mut level, 2);
     assert!(packets(&joined).any(|sent| sent == (2, &GamePacket::LevelChunk(edited.clone()))));
@@ -321,7 +397,7 @@ fn forgets_players_that_leave_and_ignores_unknown_ones() {
     assert!(out.is_empty());
     act(&mut level, 9, break_block([1, 63, 1]), &mut out);
     assert!(out.is_empty());
-    assert_eq!(level.world().block([1, 63, 1]), block("minecraft:stone"));
+    assert_eq!(level.block([1, 63, 1]), block("minecraft:stone"));
 
     assert!(level.leave(2, &mut out));
     assert!(!level.leave(2, &mut out));
@@ -340,8 +416,8 @@ fn kicks(out: &Events) -> Vec<(PlayerId, i32)> {
         .collect()
 }
 
-fn small_level(max_players: usize) -> Level {
-    Level::new(
+fn small_level(max_players: usize) -> Server {
+    Server::new(
         world(),
         SpawnCatalog {
             blocks: palette(),
@@ -623,7 +699,7 @@ fn shows_held_item_changes_to_players_that_see_the_holder() {
 const HELMET: i32 = 101;
 const SHIELD: i32 = 102;
 
-fn equipment_level() -> Level {
+fn equipment_level() -> Server {
     let item = |network_id: u32, id: i32| CreativeItem {
         network_id,
         item: ItemStack {
@@ -635,7 +711,7 @@ fn equipment_level() -> Level {
         },
         group_index: 0,
     };
-    Level::new(
+    Server::new(
         world(),
         SpawnCatalog {
             blocks: palette(),
@@ -808,7 +884,7 @@ fn the_last_author_of_a_block_gets_no_echo() {
 
     out.clear();
     level.handle(1, place_beside([2, 63, 3]), &mut out);
-    assert_eq!(level.world().block([3, 63, 3]), stone);
+    assert_eq!(level.block([3, 63, 3]), stone);
     out.clear();
     level.tick(&mut out);
     assert!(updates(&out, 1).is_empty());
@@ -858,8 +934,7 @@ fn many_changes_in_a_chunk_send_the_chunk_instead() {
     assert!(updates(&out, 2).is_empty());
     assert_eq!(sent_chunks(&out, 2), vec![[0, 0]]);
     assert!(
-        packets(&out)
-            .any(|sent| { sent == (2, &GamePacket::LevelChunk(level.world().column(0, 0)),) })
+        packets(&out).any(|sent| { sent == (2, &GamePacket::LevelChunk(level.column([0, 0])),) })
     );
     assert!(packets(&out).all(|(id, _)| id == 2));
 }
@@ -973,7 +1048,7 @@ fn blocks_do_not_go_inside_other_players() {
 
     out.clear();
     act(&mut level, 1, place_on_top([0, 63, 0]), &mut out);
-    assert_eq!(level.world().block([0, 64, 0]), air);
+    assert_eq!(level.block([0, 64, 0]), air);
     assert_eq!(
         updates(&out, 1),
         vec![([0, 64, 0], air), ([0, 63, 0], stone)]
@@ -982,11 +1057,11 @@ fn blocks_do_not_go_inside_other_players() {
 
     level.handle(2, walk([1.2, 65.62, 0.5]), &mut out);
     level.handle(1, place_on_top([0, 63, 0]), &mut out);
-    assert_eq!(level.world().block([0, 64, 0]), air);
+    assert_eq!(level.block([0, 64, 0]), air);
 
     level.handle(2, walk([1.3, 65.62, 0.5]), &mut out);
     level.handle(1, place_on_top([0, 63, 0]), &mut out);
-    assert_eq!(level.world().block([0, 64, 0]), stone);
+    assert_eq!(level.block([0, 64, 0]), stone);
 }
 
 #[test]
@@ -1002,7 +1077,7 @@ fn the_pose_of_other_players_decides_the_space_they_take() {
     for clicked in [[0, 63, 1], [0, 64, 1]] {
         level.handle(1, place_on_top(clicked), &mut out);
     }
-    assert_eq!(level.world().block([0, 65, 1]), stone);
+    assert_eq!(level.block([0, 65, 1]), stone);
 
     let GamePacket::InventoryTransaction(mut transaction) = place_beside([0, 65, 1]) else {
         unreachable!("place_beside builds a transaction");
@@ -1012,11 +1087,11 @@ fn the_pose_of_other_players_decides_the_space_they_take() {
     }
     let above_feet = GamePacket::InventoryTransaction(transaction);
     level.handle(1, above_feet.clone(), &mut out);
-    assert_eq!(level.world().block([0, 65, 0]), air);
+    assert_eq!(level.block([0, 65, 0]), air);
 
     level.handle(2, flagged(1 << INPUT_START_CRAWLING), &mut out);
     level.handle(1, above_feet, &mut out);
-    assert_eq!(level.world().block([0, 65, 0]), stone);
+    assert_eq!(level.block([0, 65, 0]), stone);
 }
 
 #[test]
@@ -1131,5 +1206,62 @@ fn closing_says_goodbye_to_everyone_even_while_they_spawn() {
     assert!(level.is_empty());
     out.clear();
     level.tick(&mut out);
+    assert!(out.is_empty());
+}
+
+#[test]
+fn spawning_waits_for_its_columns_in_order() {
+    let mut level = level();
+    let mut out = Vec::new();
+    level.0.join(1, profile(1), &mut out);
+    for packet in [
+        pack(PackResponse::HaveAllPacks),
+        pack(PackResponse::Completed),
+        radius(),
+    ] {
+        level.0.handle(1, packet, &mut out);
+    }
+    assert!(sent_chunks(&out, 1).is_empty());
+    let play_status = |out: &Events| packets(out).any(|(_, packet)| packet.packet_id() == 2);
+    assert!(!play_status(&out));
+
+    let requests = level.take_column_requests();
+    assert_eq!(requests.len(), COLUMNS_LOADED_AHEAD);
+    assert!(level.take_column_requests().is_empty());
+    for position in requests.into_iter().rev() {
+        assert!(sent_chunks(&out, 1).is_empty());
+        let column = level.world().generate(position);
+        level.load(position, column, &mut out);
+    }
+    assert_eq!(sent_chunks(&out, 1).len(), COLUMNS_LOADED_AHEAD);
+    assert!(!play_status(&out));
+    level.serve(&mut out);
+    assert_eq!(sent_chunks(&out, 1)[0], [0, 0]);
+    assert!(play_status(&out));
+}
+
+#[test]
+fn columns_nobody_uses_are_unloaded_unless_edited() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    let mut out = Vec::new();
+    act(&mut level, 1, break_block([1, 63, 1]), &mut out);
+    let loaded = level.world().loaded_columns();
+    assert!(loaded > 1);
+    level.leave(1, &mut out);
+    for _ in 0..UNLOAD_INTERVAL_TICKS {
+        level.tick(&mut out);
+    }
+    assert_eq!(level.world().loaded_columns(), 1);
+    assert_eq!(level.block([1, 63, 1]), block("minecraft:air"));
+}
+
+#[test]
+fn ignores_columns_that_were_not_requested() {
+    let mut level = level();
+    let column = level.world().generate([0, 0]);
+    let mut out = Vec::new();
+    level.load([0, 0], column, &mut out);
+    assert_eq!(level.world().loaded_columns(), 0);
     assert!(out.is_empty());
 }

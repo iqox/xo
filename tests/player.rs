@@ -50,8 +50,8 @@ impl Player {
         self.session.tick(&self.world, out);
     }
 
-    fn world(&self) -> &World {
-        &self.world
+    fn block(&self, position: [i32; 3]) -> u32 {
+        self.world.block(position).unwrap_or_default()
     }
 }
 
@@ -108,7 +108,13 @@ fn creative() -> Arc<CreativeContent> {
 }
 
 fn world() -> World {
-    World::flat(air(), [STONE_HASH, STONE_HASH])
+    let mut world = World::flat(air(), [STONE_HASH, STONE_HASH]);
+    for x in -20..=20 {
+        for z in -10..=10 {
+            world.load([x, z], world.generate([x, z]));
+        }
+    }
+    world
 }
 
 fn session_at(position: [f32; 3], game_mode: GameMode) -> Player {
@@ -575,7 +581,7 @@ fn places_the_held_block_against_a_clicked_face() {
         updates(&out),
         [([2, 64, -1], STONE_HASH), ([2, 63, -1], STONE_HASH)]
     );
-    assert_eq!(session.world().block([2, 64, -1]), STONE_HASH);
+    assert_eq!(session.block([2, 64, -1]), STONE_HASH);
 
     out.clear();
     session.handle(use_item(0, [2, 64, -1], 5, 1), &mut out);
@@ -596,21 +602,21 @@ fn reverts_placements_the_server_does_not_allow() {
     ];
     for (packet, target, clicked) in cases {
         let mut session = stone_session();
-        let before = session.world().block(target);
+        let before = session.block(target);
         let mut out = Vec::new();
         session.handle(packet, &mut out);
         assert_eq!(
             updates(&out),
-            [(target, before), (clicked, session.world().block(clicked))]
+            [(target, before), (clicked, session.block(clicked))]
         );
-        assert_eq!(session.world().block(target), before);
+        assert_eq!(session.block(target), before);
     }
 
     let mut empty_hand = session_at([0.5, 64.0, 0.5], GameMode::Creative);
     let mut out = Vec::new();
     empty_hand.handle(use_item(0, [2, 63, 2], 1, 0), &mut out);
     assert_eq!(updates(&out).len(), 2);
-    assert_eq!(empty_hand.world().block([2, 64, 2]), air());
+    assert_eq!(empty_hand.block([2, 64, 2]), air());
 
     let mut bad_face = stone_session();
     out.clear();
@@ -633,7 +639,7 @@ fn breaks_blocks_from_block_actions_and_use_item() {
     };
     session.handle(input([0.5, 65.62, 0.5], vec![start, predict]), &mut out);
     assert_eq!(updates(&out), [([1, 63, 1], air())]);
-    assert_eq!(session.world().block([1, 63, 1]), air());
+    assert_eq!(session.block([1, 63, 1]), air());
 
     out.clear();
     session.handle(use_item(2, [-3, 63, 2], 1, 1), &mut out);
@@ -647,7 +653,7 @@ fn breaks_blocks_from_block_actions_and_use_item() {
     };
     session.handle(input([0.5, 65.62, 0.5], vec![far]), &mut out);
     assert_eq!(updates(&out), [([30, 63, 0], STONE_HASH)]);
-    assert_eq!(session.world().block([30, 63, 0]), STONE_HASH);
+    assert_eq!(session.block([30, 63, 0]), STONE_HASH);
 }
 
 #[test]
@@ -668,7 +674,7 @@ fn follows_the_player_position_from_auth_input() {
         face: 1,
     };
     session.handle(input([25.5, 65.62, 0.5], vec![far]), &mut out);
-    assert_eq!(session.world().block([30, 63, 0]), air());
+    assert_eq!(session.block([30, 63, 0]), air());
 }
 
 #[test]
@@ -799,7 +805,7 @@ fn survival_players_cannot_use_creative_actions_or_edit_blocks() {
     };
     session.handle(input([0.5, 65.62, 0.5], vec![start]), &mut out);
     assert_eq!(updates(&out), [([1, 63, 1], STONE_HASH)]);
-    assert_eq!(session.world().block([1, 63, 1]), STONE_HASH);
+    assert_eq!(session.block([1, 63, 1]), STONE_HASH);
 }
 
 fn chunk_packets(out: &[GamePacket]) -> Vec<[i32; 2]> {
@@ -911,7 +917,7 @@ fn spawn_sends_only_the_inner_circle_and_queues_the_rest() {
     assert!(session.chunks().is_sent([4, 0]));
     assert!(!session.chunks().is_sent([5, 0]));
     assert_eq!(
-        session.chunks().pending(),
+        session.chunks().pending().len(),
         circle([0, 0], 8).len() - circle([0, 0], 4).len()
     );
 }
@@ -935,7 +941,7 @@ fn changes_the_chunk_radius_after_spawn() {
         ] if updated.radius == 6 && publisher.radius == 96
     ));
     assert_eq!(
-        session.chunks().pending(),
+        session.chunks().pending().len(),
         circle([0, 0], 6).len() - circle([0, 0], 4).len()
     );
 
@@ -948,7 +954,7 @@ fn changes_the_chunk_radius_after_spawn() {
         streamed.extend(chunk_packets(&out));
     }
     assert!(streamed.iter().all(|[x, z]| x * x + z * z > 16));
-    assert_eq!(session.chunks().pending(), 0);
+    assert_eq!(session.chunks().pending().len(), 0);
 }
 
 #[test]
@@ -958,8 +964,8 @@ fn chunk_views_at_the_coordinate_limit_do_not_overflow() {
     assert!(view.is_sent([i32::MAX - 2, i32::MIN]));
     assert!(view.move_to([i32::MAX - 1, i32::MIN + 1]));
     let mut sent = Vec::new();
-    while view.pending() > 0 {
-        sent.extend(view.next_batch());
+    while !view.pending().is_empty() {
+        sent.extend(view.next_batch(|_| true));
     }
     assert!(!sent.is_empty());
     assert!(
@@ -1121,7 +1127,7 @@ fn placed_against_body(server_feet: [f32; 3], player_eye: [f32; 3]) -> bool {
         &mut out,
     );
     session.handle(click_from(player_eye), &mut out);
-    session.world().block([1, 64, 0]) == STONE_HASH
+    session.block([1, 64, 0]) == STONE_HASH
 }
 
 #[test]
@@ -1436,4 +1442,16 @@ fn right_click_wears_the_held_armour_and_swaps_it() {
     player.handle(GamePacket::ItemStackRequest(vec![take_off]), &mut out);
     assert_eq!(worn(player.inventory()), [0; 4]);
     assert_eq!(player.inventory().instances()[1], second);
+}
+
+#[test]
+fn chunks_that_are_not_loaded_wait_without_blocking_the_others() {
+    let mut view = ChunkView::new([0, 0], 2, 0);
+    let total = view.pending().len();
+    let sent = view.next_batch(|chunk| chunk != [1, 0] && chunk != [0, 1]);
+    assert_eq!(sent.len(), CHUNKS_PER_TICK);
+    assert_eq!(view.pending().len(), total - CHUNKS_PER_TICK);
+    assert!(view.pending().starts_with(&[[0, 1], [1, 0]]));
+    assert!(!view.is_sent([1, 0]));
+    assert!(view.next_batch(|_| false).is_empty());
 }

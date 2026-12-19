@@ -1,11 +1,43 @@
+use std::collections::BTreeSet;
+
+use bytes::Bytes;
+use xo_protocol::LevelChunk;
 use xo_world::{FLOOR_Y, MIN_Y, World, WorldError};
 
 const AIR: u32 = 0x1234_5678;
 const STONE: u32 = 0x8031_0e21;
 const GRASS: u32 = 0x0abc_def0;
 
-fn world() -> World {
-    World::flat(AIR, [STONE, GRASS])
+fn world() -> Flat {
+    Flat(World::flat(AIR, [STONE, GRASS]))
+}
+
+struct Flat(World);
+
+impl Flat {
+    fn load(&mut self, position: [i32; 2]) {
+        self.0.load(position, self.0.generate(position));
+    }
+
+    fn set(&mut self, position: [i32; 3], block: u32) -> Result<(), WorldError> {
+        self.load([position[0] >> 4, position[2] >> 4]);
+        self.0.set(position, block)
+    }
+
+    fn block(&mut self, position: [i32; 3]) -> u32 {
+        self.load([position[0] >> 4, position[2] >> 4]);
+        self.0.block(position).unwrap_or_default()
+    }
+
+    fn column(&mut self, x: i32, z: i32) -> LevelChunk {
+        self.load([x, z]);
+        self.0.packet([x, z]).unwrap_or(LevelChunk {
+            x,
+            z,
+            sub_chunk_count: u32::MAX,
+            payload: Bytes::new(),
+        })
+    }
 }
 
 struct Cursor<'a> {
@@ -74,7 +106,7 @@ fn decode_column(bytes: &[u8], count: u32) -> (Vec<Vec<u32>>, usize) {
     (sub_chunks, cursor.offset)
 }
 
-fn assert_column_matches(world: &World, x: i32, z: i32) -> u32 {
+fn assert_column_matches(world: &mut Flat, x: i32, z: i32) -> u32 {
     let chunk = world.column(x, z);
     assert_eq!((chunk.x, chunk.z), (x, z));
     let (sub_chunks, _) = decode_column(&chunk.payload, chunk.sub_chunk_count);
@@ -98,7 +130,7 @@ fn assert_column_matches(world: &World, x: i32, z: i32) -> u32 {
 
 #[test]
 fn generates_an_endless_checkerboard_floor() {
-    let world = world();
+    let mut world = world();
     for (position, expected) in [
         ([0, 63, 0], STONE),
         ([15, 63, 15], STONE),
@@ -110,8 +142,8 @@ fn generates_an_endless_checkerboard_floor() {
     ] {
         assert_eq!(world.block(position), expected, "{position:?}");
     }
-    assert_eq!(world.floor(3, 5), STONE);
-    assert_eq!(world.floor(-3, 4), GRASS);
+    assert_eq!(world.0.floor(3, 5), STONE);
+    assert_eq!(world.0.floor(-3, 4), GRASS);
     assert_eq!(world.block([0, 64, 0]), AIR);
     assert_eq!(world.block([0, 62, 0]), AIR);
     assert_eq!(FLOOR_Y, 63);
@@ -120,10 +152,10 @@ fn generates_an_endless_checkerboard_floor() {
 #[test]
 fn encodes_columns_that_decode_back_to_the_world() {
     let mut world = world();
-    assert_eq!(assert_column_matches(&world, 0, 0), 8);
-    assert_eq!(assert_column_matches(&world, -1, 1), 8);
-    assert_eq!(assert_column_matches(&world, 5, 5), 8);
-    assert_eq!(assert_column_matches(&world, -40, 77), 8);
+    assert_eq!(assert_column_matches(&mut world, 0, 0), 8);
+    assert_eq!(assert_column_matches(&mut world, -1, 1), 8);
+    assert_eq!(assert_column_matches(&mut world, 5, 5), 8);
+    assert_eq!(assert_column_matches(&mut world, -40, 77), 8);
 
     assert_eq!(world.set([5, 100, 5], 7), Ok(()));
     assert_eq!(world.set([0, MIN_Y, 0], 8), Ok(()));
@@ -133,8 +165,8 @@ fn encodes_columns_that_decode_back_to_the_world() {
     for (offset, block) in (0..20).zip(5_000_u32..) {
         assert_eq!(world.set([offset, -10, 3], block), Ok(()));
     }
-    assert_eq!(assert_column_matches(&world, 0, 0), 12);
-    assert_eq!(assert_column_matches(&world, 1, 0), 8);
+    assert_eq!(assert_column_matches(&mut world, 0, 0), 12);
+    assert_eq!(assert_column_matches(&mut world, 1, 0), 8);
 }
 
 #[test]
@@ -181,12 +213,12 @@ fn rejects_blocks_outside_the_world_and_keeps_no_edit_limit() {
         let position = [index & 15, MIN_Y + (index >> 8) % 384, (index >> 4) & 15];
         assert_eq!(world.set(position, 10 + index.unsigned_abs() % 12), Ok(()));
     }
-    assert_eq!(assert_column_matches(&world, 0, 0), 24);
+    assert_eq!(assert_column_matches(&mut world, 0, 0), 24);
 }
 
 #[test]
 fn columns_beyond_the_coordinate_range_are_empty() {
-    let world = world();
+    let mut world = world();
     for [x, z] in [[i32::MAX, 0], [0, i32::MIN], [134_217_728, 134_217_728]] {
         assert_eq!(world.column(x, z).sub_chunk_count, 0);
     }
@@ -206,7 +238,7 @@ fn every_palette_width_reads_back_what_was_written() {
             let position = [slot >> 8, slot & 15, (slot >> 4) & 15];
             assert_eq!(world.block(position), 100 + slot.unsigned_abs() % kinds);
         }
-        assert_eq!(assert_column_matches(&world, 0, 0), 8);
+        assert_eq!(assert_column_matches(&mut world, 0, 0), 8);
     }
 }
 
@@ -219,7 +251,7 @@ fn replacing_one_block_many_times_does_not_grow_the_column() {
         assert_eq!(world.set([0, 0, 0], block), Ok(()));
     }
     assert!(world.column(0, 0).payload.len() <= size + 8);
-    assert_eq!(assert_column_matches(&world, 0, 0), 8);
+    assert_eq!(assert_column_matches(&mut world, 0, 0), 8);
 }
 
 #[test]
@@ -232,4 +264,35 @@ fn a_column_packet_is_reused_until_a_block_changes() {
     assert_eq!(first.payload.as_ptr(), world.column(0, 0).payload.as_ptr());
     assert_eq!(world.set([1, 64, 1], GRASS), Ok(()));
     assert_ne!(first, world.column(0, 0));
+}
+
+#[test]
+fn only_loaded_columns_can_be_read_or_changed() {
+    let mut world = World::flat(AIR, [STONE, GRASS]);
+    assert_eq!(world.block([0, 63, 0]), None);
+    assert_eq!(world.packet([0, 0]), None);
+    assert_eq!(
+        world.set([17, 63, -1], AIR),
+        Err(WorldError::NotLoaded([1, -1]))
+    );
+    world.load([0, 0], world.generate([0, 0]));
+    assert!(world.is_loaded([0, 0]));
+    assert_eq!(world.block([0, 63, 0]), Some(STONE));
+    assert_eq!(world.block([0, 1_000, 0]), Some(AIR));
+    assert_eq!(world.set([0, 63, 0], GRASS), Ok(()));
+    world.load([0, 0], world.generate([0, 0]));
+    assert_eq!(world.block([0, 63, 0]), Some(GRASS));
+}
+
+#[test]
+fn unloading_keeps_used_and_edited_columns() {
+    let mut world = World::flat(AIR, [STONE, GRASS]);
+    for x in 0..10 {
+        world.load([x, 0], world.generate([x, 0]));
+    }
+    assert_eq!(world.set([16, 63, 0], AIR), Ok(()));
+    assert_eq!(world.set([32, 63, 0], STONE), Ok(()));
+    world.unload_unused(&BTreeSet::from([[5, 0], [70, 0]]));
+    assert_eq!(world.loaded_columns(), 2);
+    assert!(world.is_loaded([1, 0]) && world.is_loaded([5, 0]));
 }

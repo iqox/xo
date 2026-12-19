@@ -570,7 +570,14 @@ async fn run_level(
                 }
             }
         }
-        while !out.is_empty() {
+        loop {
+            for position in level.take_column_requests() {
+                let column = level.world().generate(position);
+                level.load(position, column, &mut out);
+            }
+            if out.is_empty() {
+                break;
+            }
             let mut dropped = Vec::new();
             for (id, event) in out.drain(..) {
                 let kicked = matches!(event, LevelEvent::Kick(_));

@@ -39,8 +39,12 @@ impl ChunkView {
     }
 
     #[must_use]
-    pub fn pending(&self) -> usize {
-        self.pending.len()
+    pub fn pending(&self) -> &[[i32; 2]] {
+        &self.pending
+    }
+
+    pub fn chunks(&self) -> impl Iterator<Item = [i32; 2]> {
+        self.sent.iter().chain(&self.pending).copied()
     }
 
     pub fn move_to(&mut self, center: [i32; 2]) -> bool {
@@ -57,9 +61,15 @@ impl ChunkView {
         self.refresh();
     }
 
-    pub fn next_batch(&mut self) -> Vec<[i32; 2]> {
-        let count = self.pending.len().min(CHUNKS_PER_TICK);
-        let batch: Vec<[i32; 2]> = self.pending.drain(..count).collect();
+    pub fn next_batch(&mut self, ready: impl Fn([i32; 2]) -> bool) -> Vec<[i32; 2]> {
+        let batch: Vec<[i32; 2]> = self
+            .pending
+            .iter()
+            .copied()
+            .filter(|chunk| ready(*chunk))
+            .take(CHUNKS_PER_TICK)
+            .collect();
+        self.pending.retain(|chunk| !batch.contains(chunk));
         self.sent.extend(batch.iter().copied());
         batch
     }
