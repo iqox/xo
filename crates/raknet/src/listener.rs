@@ -237,73 +237,49 @@ impl Drop for RakNetListener {
     }
 }
 
-struct BlockEntry {
-    strikes: u8,
-    blocked_until_ms: u64,
-}
-
 struct BlockList {
-    entries: HashMap<IpAddr, BlockEntry>,
+    blocked_until_ms: HashMap<IpAddr, u64>,
 }
 
 impl BlockList {
     fn new() -> Self {
         Self {
-            entries: HashMap::new(),
+            blocked_until_ms: HashMap::new(),
         }
     }
 
     fn is_blocked(&mut self, ip: IpAddr, now_ms: u64) -> bool {
-        let Some(entry) = self.entries.get(&ip) else {
+        let Some(&until_ms) = self.blocked_until_ms.get(&ip) else {
             return false;
         };
-        if entry.blocked_until_ms > 0 && now_ms >= entry.blocked_until_ms {
-            self.entries.remove(&ip);
+        if now_ms >= until_ms {
+            self.blocked_until_ms.remove(&ip);
             return false;
         }
-        entry.blocked_until_ms > now_ms
-    }
-
-    fn block(&mut self, ip: IpAddr, now_ms: u64, duration_ms: u64) -> bool {
-        if duration_ms == 0 {
-            return false;
-        }
-        self.make_room(ip, now_ms);
-        let entry = self.entries.entry(ip).or_insert(BlockEntry {
-            strikes: 0,
-            blocked_until_ms: 0,
-        });
-        entry.blocked_until_ms = now_ms.saturating_add(duration_ms);
         true
     }
 
-    fn make_room(&mut self, ip: IpAddr, now_ms: u64) {
-        if !self.entries.contains_key(&ip) && self.entries.len() >= MAX_BLOCKED_IPS {
-            self.entries
-                .retain(|_, entry| entry.blocked_until_ms == 0 || entry.blocked_until_ms > now_ms);
-            if self.entries.len() >= MAX_BLOCKED_IPS
-                && let Some(evict) = self.entries.keys().next().copied()
-            {
-                self.entries.remove(&evict);
-            }
-        }
-    }
-
-    fn record_strike(&mut self, ip: IpAddr, now_ms: u64, duration_ms: u64) -> bool {
+    fn block(&mut self, ip: IpAddr, now_ms: u64, duration_ms: u64) {
         if duration_ms == 0 {
-            return false;
+            return;
         }
         self.make_room(ip, now_ms);
-        let entry = self.entries.entry(ip).or_insert(BlockEntry {
-            strikes: 0,
-            blocked_until_ms: 0,
-        });
-        entry.strikes = entry.strikes.saturating_add(1);
-        if entry.strikes >= MALFORMED_STRIKE_LIMIT {
-            entry.blocked_until_ms = now_ms.saturating_add(duration_ms);
-            return true;
+        self.blocked_until_ms
+            .insert(ip, now_ms.saturating_add(duration_ms));
+    }
+
+    fn make_room(&mut self, ip: IpAddr, now_ms: u64) {
+        if !self.blocked_until_ms.contains_key(&ip)
+            && self.blocked_until_ms.len() >= MAX_BLOCKED_IPS
+        {
+            self.blocked_until_ms
+                .retain(|_, until_ms| *until_ms > now_ms);
+            if self.blocked_until_ms.len() >= MAX_BLOCKED_IPS
+                && let Some(evict) = self.blocked_until_ms.keys().next().copied()
+            {
+                self.blocked_until_ms.remove(&evict);
+            }
         }
-        false
     }
 }
 
@@ -311,6 +287,7 @@ struct SessionEntry {
     session: Session,
     client_guid: i64,
     created_at_ms: u64,
+    strikes: u8,
     payload_tx: Option<mpsc::Sender<Bytes>>,
 }
 
@@ -478,11 +455,10 @@ impl Driver {
         {
             Ok(events) => events,
             Err(_) => {
-                if self
-                    .block_list
-                    .record_strike(peer.ip(), now_ms, self.config.block_duration_ms)
-                {
-                    self.sessions.remove(&peer);
+                entry.strikes = entry.strikes.saturating_add(1);
+                if entry.strikes >= MALFORMED_STRIKE_LIMIT {
+                    entry.session.abort();
+                    self.disconnect_and_remove(peer, now_ms).await;
                 }
                 return;
             }
@@ -577,8 +553,6 @@ impl Driver {
     async fn handle_new_peer(&mut self, raw: &[u8], peer: SocketAddr, now_ms: u64) {
         self.cookies.maybe_rotate(now_ms);
         let Ok(packet) = decode_offline(raw, self.config.enable_cookies) else {
-            self.block_list
-                .record_strike(peer.ip(), now_ms, self.config.block_duration_ms);
             return;
         };
 
@@ -629,6 +603,7 @@ impl Driver {
                         session,
                         client_guid,
                         created_at_ms: now_ms,
+                        strikes: 0,
                         payload_tx: None,
                     },
                 );
@@ -640,10 +615,7 @@ impl Driver {
                 };
                 self.send_offline(peer, &reply).await;
             }
-            _ => {
-                self.block_list
-                    .record_strike(peer.ip(), now_ms, self.config.block_duration_ms);
-            }
+            _ => {}
         }
     }
 
@@ -708,6 +680,8 @@ impl Driver {
                     .send(payload, reliability, order_channel)
                     .is_err()
                 {
+                    entry.session.abort();
+                    self.disconnect_and_remove(peer, now_ms).await;
                     return;
                 }
                 let (outgoing, events) = entry.session.tick(now_ms);

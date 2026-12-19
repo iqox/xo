@@ -91,6 +91,7 @@ impl RttEstimator {
 struct CongestionWindow {
     cwnd: usize,
     ack_progress: usize,
+    recovery_until: Option<Seq24>,
 }
 
 impl CongestionWindow {
@@ -98,6 +99,7 @@ impl CongestionWindow {
         Self {
             cwnd: INITIAL_CWND,
             ack_progress: 0,
+            recovery_until: None,
         }
     }
 
@@ -105,7 +107,13 @@ impl CongestionWindow {
         self.cwnd
     }
 
-    fn on_ack(&mut self) {
+    fn on_ack(&mut self, seq: Seq24) {
+        if self
+            .recovery_until
+            .is_some_and(|until| !seq.is_before(until))
+        {
+            self.recovery_until = None;
+        }
         if self.cwnd >= MAX_CWND {
             return;
         }
@@ -120,7 +128,14 @@ impl CongestionWindow {
         }
     }
 
-    fn on_loss(&mut self) {
+    fn on_loss(&mut self, lost: Seq24, next_sent: Seq24) {
+        if self
+            .recovery_until
+            .is_some_and(|until| lost.is_before(until))
+        {
+            return;
+        }
+        self.recovery_until = Some(next_sent);
         self.cwnd = (self.cwnd / 2).max(MIN_CWND);
         self.ack_progress = 0;
     }
@@ -414,6 +429,14 @@ impl Session {
         self.state = SessionState::Disconnected;
     }
 
+    pub fn abort(&mut self) {
+        self.outbound_frames.clear();
+        self.pending_resends.clear();
+        self.resend_queue.clear();
+        self.splits_in_flight.clear();
+        self.disconnect();
+    }
+
     pub fn receive_datagram(
         &mut self,
         raw: Bytes,
@@ -438,10 +461,10 @@ impl Session {
 
         let datagram = decode_datagram(raw)?;
         self.last_recv_ms = now_ms;
-        self.pending_acks.push(datagram.sequence);
         if !self.datagram_window.record(datagram.sequence, now_ms)? {
             return Ok(Vec::new());
         }
+        self.pending_acks.push(datagram.sequence);
 
         let mut delivered = Vec::new();
         for frame in datagram.frames {
@@ -593,21 +616,17 @@ impl Session {
                         if record.retries == 0 {
                             self.rtt.sample(now_ms.saturating_sub(record.sent_at_ms));
                         }
-                        self.cwnd.on_ack();
+                        self.cwnd.on_ack(seq);
                         self.release_split_parts(&record.split_ids);
                     }
                 }
             }
             AckKind::Nack => {
-                let mut lost = false;
                 for seq in ack.sequences {
                     if let Some(record) = self.resend_queue.remove(&seq.raw()) {
-                        lost = true;
+                        self.cwnd.on_loss(seq, self.send_datagram_seq);
                         self.pending_resends.push_back(record);
                     }
-                }
-                if lost {
-                    self.cwnd.on_loss();
                 }
             }
         }
@@ -727,12 +746,10 @@ impl Session {
                 timed_out.push(seq);
             }
         }
-        if !timed_out.is_empty() {
-            self.cwnd.on_loss();
-            for seq in timed_out {
-                if let Some(record) = self.resend_queue.remove(&seq) {
-                    self.pending_resends.push_back(record);
-                }
+        for seq in timed_out {
+            if let Some(record) = self.resend_queue.remove(&seq) {
+                self.cwnd.on_loss(Seq24::new(seq), self.send_datagram_seq);
+                self.pending_resends.push_back(record);
             }
         }
 

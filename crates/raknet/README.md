@@ -28,7 +28,7 @@ On top of the frame codecs, `Session` implements a deterministic RakNet state ma
 - **Session lifecycle (`SessionState`):** validates the full connected handshake (`Connecting -> Connected -> Disconnected`), dropping application payloads received before `NewIncomingConnection`.
 - **Independent ordered and sequenced channels:** maintains all 32 `OrderChannel` queues (`Seq24` modular ordering up to `512` queued items per channel, plus sequenced stale-packet dropping).
 - **Split reassembly (`Reassembler`):** reassembles fragmented frames across up to `16` concurrent splits (`4,096` parts max, `4 MiB` total in-flight limit) and expires incomplete splits after `10` seconds (`SPLIT_TIMEOUT_MS`).
-- **Loss recovery and congestion control:** bundles multiple small frames into single MTU-sized datagrams, emits delayed `NACK`s (`15 ms` threshold), adapts retransmission timeouts (`RTO`) with an O(1) EWMA RTT estimator, and throttles both new transmissions and resends via an AIMD sliding congestion window (`16..=512`).
+- **Loss recovery and congestion control:** bundles multiple small frames into single MTU-sized datagrams, emits delayed `NACK`s (`15 ms` threshold), adapts retransmission timeouts (`RTO`) with an O(1) EWMA RTT estimator, and throttles both new transmissions and resends via an AIMD sliding congestion window (`16..=512`) that shrinks once per loss burst rather than once per lost datagram. A datagram that arrives after it was reported missing is dropped without an `ACK`, so the peer resends it.
 - **Split pacing:** keeps at most `256` sent split messages unacknowledged (`MAX_SPLITS_IN_FLIGHT`), the most a Bedrock client reassembles at once, and holds further splits until earlier ones are acknowledged.
 
 ## Asynchronous UDP Listener (`RakNetListener` and `Connection`)
@@ -38,7 +38,8 @@ On top of the frame codecs, `Session` implements a deterministic RakNet state ma
 - **Stateless anti-spoofing cookies (`CookieJar`):** derives 32-bit handshake tokens from rotating per-process random salts (`120 s` interval) and the sender address, preventing session allocation on forged source IPs.
 - **Lock-free status updates:** `ServerAdvertisement` strings propagate via a `watch` channel so ping responses reflect live player counts or MOTD edits without locking the socket loop.
 - **Datagram rate limiting (`RateLimiter`):** admits at most `120` datagrams per IP and `100,000` in total per `10 ms` window (configurable through `ListenerConfig`), tracks at most `4,096` addresses per window, and blocks an IP that exceeds its budget.
-- **Transient socket resilience and IP rate blocking:** filters non-fatal OS socket resets (such as Windows `WSAECONNRESET` after ICMP errors) and applies bounded temporary IP blocks when peers repeatedly send malformed packets or exceed their datagram budget.
+- **Transient socket resilience and IP rate blocking:** filters non-fatal OS socket resets (such as Windows `WSAECONNRESET` after ICMP errors) and applies bounded temporary IP blocks when an address exceeds its datagram budget. Datagrams from addresses without a session are ignored, and `8` malformed datagrams close only the session that sent them.
+- **No silent loss:** a message that does not fit in a session's outbound queue closes that session with a `DisconnectNotification` instead of being skipped, since a gap would corrupt an encrypted stream.
 - **Clean backpressure and shutdown:** configures OS UDP send/receive socket buffers (`4 MiB` default), exchanges payloads through bounded `mpsc` channels per `Connection`, and closing the listener sends `DisconnectNotification` to active peers before stopping the driver task.
 
 ## Example

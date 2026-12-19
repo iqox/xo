@@ -735,3 +735,134 @@ fn caps_split_messages_in_flight() {
     assert_eq!(split.index, 0);
     assert!(!started.contains(&split.id));
 }
+
+fn nack_bytes(sequences: &[Seq24]) -> Bytes {
+    let mut buf = BytesMut::new();
+    let written = encode_ack(AckKind::Nack, sequences, 1400, &mut Writer::new(&mut buf));
+    assert_eq!(written, sequences.len());
+    buf.freeze()
+}
+
+fn acked(outgoing: &[Bytes]) -> Vec<Seq24> {
+    outgoing
+        .iter()
+        .filter_map(|wire| decode_ack(wire).ok())
+        .filter(|receipt| receipt.kind == AckKind::Ack)
+        .flat_map(|receipt| receipt.sequences)
+        .collect()
+}
+
+fn ordered_ping(seq: u32, index: u32, ping_time: i64) -> Bytes {
+    wrap_single_frame(
+        seq,
+        index,
+        index,
+        0,
+        Reliability::ReliableOrdered,
+        encode_connected_bytes(&ConnectedPacket::ConnectedPing { ping_time }),
+    )
+}
+
+fn pongs(outgoing: &[Bytes]) -> Vec<i64> {
+    outgoing
+        .iter()
+        .filter_map(|wire| decode_datagram(wire.clone()).ok())
+        .flat_map(|datagram| datagram.frames)
+        .filter_map(|frame| match decode_connected(&frame.payload) {
+            Ok(ConnectedPacket::ConnectedPong { ping_time, .. }) => Some(ping_time),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn late_datagrams_stay_unacknowledged_until_resent() {
+    let mut session = Session::new(test_peer(), 1400, 0);
+    session.receive_datagram(ordered_ping(1, 1, 11), 0).unwrap();
+    let (gap, _) = session.tick(NACK_DELAY_MS);
+    assert_eq!(acked(&gap), vec![Seq24::new(1)]);
+    assert!(pongs(&gap).is_empty());
+
+    session
+        .receive_datagram(ordered_ping(0, 0, 10), 20)
+        .unwrap();
+    let (late, _) = session.tick(30);
+    assert!(acked(&late).is_empty());
+    assert!(pongs(&late).is_empty());
+
+    session
+        .receive_datagram(ordered_ping(2, 0, 10), 40)
+        .unwrap();
+    let (resent, _) = session.tick(50);
+    assert_eq!(acked(&resent), vec![Seq24::new(2)]);
+    assert_eq!(pongs(&resent), vec![10, 11]);
+}
+
+#[test]
+fn one_loss_burst_shrinks_the_window_once() {
+    let mut session = Session::new(test_peer(), 400, 0);
+    let burst = |session: &mut Session, count: usize| {
+        for _ in 0..count {
+            session
+                .send(
+                    Bytes::from(vec![0xfe; 300]),
+                    Reliability::ReliableOrdered,
+                    0,
+                )
+                .unwrap();
+        }
+    };
+    let sequences = |outgoing: &[Bytes]| -> Vec<Seq24> {
+        outgoing
+            .iter()
+            .filter_map(|wire| decode_datagram(wire.clone()).ok())
+            .map(|datagram| datagram.sequence)
+            .collect()
+    };
+    burst(&mut session, INITIAL_CWND);
+    let grow = sequences(&session.tick(0).0);
+    session.receive_datagram(ack_bytes(&grow), 10).unwrap();
+    let full = session.cwnd();
+    assert_eq!(full, INITIAL_CWND * 2);
+
+    burst(&mut session, full);
+    let sent = sequences(&session.tick(20).0);
+    assert_eq!(sent.len(), full);
+    for lost in &sent[..4] {
+        session.receive_datagram(nack_bytes(&[*lost]), 30).unwrap();
+    }
+    assert_eq!(session.cwnd(), full / 2);
+
+    session.receive_datagram(ack_bytes(&sent[4..]), 40).unwrap();
+    let resent = sequences(&session.tick(40).0);
+    assert_eq!(resent.len(), 4);
+    let recovered = session.cwnd();
+    session
+        .receive_datagram(nack_bytes(&resent[..1]), 50)
+        .unwrap();
+    assert_eq!(session.cwnd(), recovered / 2);
+}
+
+#[test]
+fn abort_drops_queued_data_and_notifies_the_peer() {
+    let mut session = Session::new(test_peer(), 1400, 0);
+    while session
+        .send(
+            Bytes::from(vec![0xfe; 1_200]),
+            Reliability::ReliableOrdered,
+            0,
+        )
+        .is_ok()
+    {}
+    session.tick(0);
+    session.abort();
+    let (outgoing, _) = session.tick(10);
+    assert_eq!(outgoing.len(), 1);
+    let datagram = decode_datagram(outgoing[0].clone()).unwrap();
+    assert_eq!(datagram.frames.len(), 1);
+    assert_eq!(
+        decode_connected(&datagram.frames[0].payload).unwrap(),
+        ConnectedPacket::DisconnectNotification
+    );
+    assert_eq!(session.state(), SessionState::Disconnected);
+}

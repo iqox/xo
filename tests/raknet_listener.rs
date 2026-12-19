@@ -447,3 +447,75 @@ async fn listener_close_notifies_active_sessions() {
         ConnectedPacket::DisconnectNotification
     );
 }
+
+async fn recv_until_disconnect(client: &mut TestClient) {
+    loop {
+        let raw = client.recv_raw_payload().await;
+        if decode_connected(&raw) == Ok(ConnectedPacket::DisconnectNotification) {
+            return;
+        }
+    }
+}
+
+#[tokio::test]
+async fn one_faulty_peer_does_not_affect_its_address() {
+    let config = ListenerConfig::new(sample_advertisement(0));
+    let mut listener = RakNetListener::bind(loopback(), config).await.unwrap();
+    let addr = listener.local_addr();
+    let mut neighbour = TestClient::connect(addr, 1, true).await;
+    let mut kept = timeout(Duration::from_secs(2), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut faulty = TestClient::connect(addr, 2, true).await;
+    let mut dropped = timeout(Duration::from_secs(2), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let stranger = UdpSocket::bind(loopback()).await.unwrap();
+    for seq in 0..16 {
+        stranger
+            .send_to(&[0x84, seq, 0, 0, 0x60], addr)
+            .await
+            .unwrap();
+        faulty.socket.send_to(&[0x01 | 0x40], addr).await.unwrap();
+    }
+    recv_until_disconnect(&mut faulty).await;
+    assert_eq!(
+        timeout(Duration::from_secs(2), dropped.recv())
+            .await
+            .unwrap(),
+        None
+    );
+
+    let payload = Bytes::from_static(b"\xfestill here");
+    neighbour.send_payload(payload.clone()).await;
+    assert_eq!(
+        timeout(Duration::from_secs(2), kept.recv()).await.unwrap(),
+        Some(payload)
+    );
+    listener.close().await;
+}
+
+#[tokio::test]
+async fn a_full_send_queue_closes_the_session() {
+    let config = ListenerConfig::new(sample_advertisement(0));
+    let mut listener = RakNetListener::bind(loopback(), config).await.unwrap();
+    let mut client = TestClient::connect(listener.local_addr(), 1, true).await;
+    let mut conn = timeout(Duration::from_secs(2), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let message = Bytes::from(vec![0xfe; 2_000_000]);
+    for _ in 0..4 {
+        conn.send_reliable(message.clone()).await.unwrap();
+    }
+    assert_eq!(
+        timeout(Duration::from_secs(2), conn.recv()).await.unwrap(),
+        None
+    );
+    recv_until_disconnect(&mut client).await;
+    listener.close().await;
+}
