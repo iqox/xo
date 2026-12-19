@@ -71,6 +71,14 @@ pub struct HeldItemUpdate {
     pub item: ItemInstance,
     pub shield_runtime_id: i32,
     pub hotbar_slot: u8,
+    pub window: u8,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MobArmourEquipment {
+    pub runtime_id: u64,
+    pub armour: [ItemInstance; 4],
+    pub shield_runtime_id: i32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -180,6 +188,17 @@ pub(crate) fn write_held_item_update(
     write_item_instance(writer, &update.item, update.shield_runtime_id)?;
     writer.write_u8(update.hotbar_slot);
     writer.write_u8(update.hotbar_slot);
-    writer.write_u8(0);
+    writer.write_u8(update.window);
     Ok(())
+}
+
+pub(crate) fn write_mob_armour_equipment(
+    writer: &mut Writer<'_>,
+    equipment: &MobArmourEquipment,
+) -> Result<(), ProtocolError> {
+    writer.write_var_u64(equipment.runtime_id);
+    for item in &equipment.armour {
+        write_item_instance(writer, item, equipment.shield_runtime_id)?;
+    }
+    write_item_instance(writer, &ItemInstance::empty(), equipment.shield_runtime_id)
 }

@@ -4,9 +4,9 @@ use bytes::BytesMut;
 use xo_protocol::{
     ABILITY_ALL, ABILITY_LAYER_BASE, ANIMATE_SWING_ARM, AbilityLayer, ActorMetadata, AddPlayer,
     Animate, GameMode, GamePacket, HeldItemUpdate, ItemInstance, ItemStack, METADATA_FLAGS_TWO,
-    METADATA_NAME, METADATA_PLAYER_FLAGS, MOVE_FLAG_ON_GROUND, MetadataValue, MoveActorAbsolute,
-    PersonaPiece, PieceTint, PlayerList, PlayerListEntry, RemoveActor, Skin, SkinAnimation,
-    SkinImage, UpdateAbilities, rotation_byte,
+    METADATA_NAME, METADATA_PLAYER_FLAGS, MOVE_FLAG_ON_GROUND, MetadataValue, MobArmourEquipment,
+    MoveActorAbsolute, PersonaPiece, PieceTint, PlayerList, PlayerListEntry, RemoveActor, Skin,
+    SkinAnimation, SkinImage, UpdateAbilities, rotation_byte,
 };
 
 const PLAYER: [u8; 16] = [
@@ -202,9 +202,51 @@ fn encodes_arm_swing_and_held_item_like_gophertunnel() {
         },
         shield_runtime_id: 0,
         hotbar_slot: 3,
+        window: 0,
     }));
     assert_eq!(
         encoded(&held),
         hex("1f02010040000000a19cc481080a00000000000000000000030300")
+    );
+}
+
+fn single(network_id: i32) -> ItemInstance {
+    ItemInstance {
+        stack: ItemStack {
+            network_id,
+            count: 1,
+            metadata: 0,
+            block_runtime_id: 0,
+            nbt: None,
+        },
+        stack_id: 0,
+    }
+}
+
+#[test]
+fn encodes_armour_and_offhand_like_gophertunnel() {
+    let armour = GamePacket::MobArmourEquipment(Box::new(MobArmourEquipment {
+        runtime_id: 2,
+        armour: [single(346), single(574), ItemInstance::empty(), single(349)],
+        shield_runtime_id: 358,
+    }));
+    assert_eq!(
+        encoded(&armour),
+        hex(concat!(
+            "20",
+            "025a0101000000000a000000000000000000003e0201000000000a000000000000000000",
+            "0000000000000000005d0101000000000a000000000000000000000000000000000000"
+        ))
+    );
+    let offhand = GamePacket::HeldItemUpdate(Box::new(HeldItemUpdate {
+        runtime_id: 2,
+        item: single(601),
+        shield_runtime_id: 358,
+        hotbar_slot: 0,
+        window: 119,
+    }));
+    assert_eq!(
+        encoded(&offhand),
+        hex("1f02590201000000000a00000000000000000000000077")
     );
 }

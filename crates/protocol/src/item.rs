@@ -89,10 +89,50 @@ pub struct SpawnCatalog {
     pub creative: Arc<CreativeContent>,
     pub voxel_shapes: Arc<VoxelShapes>,
     pub stack_sizes: Arc<ItemStackSizes>,
+    pub equipment: Arc<EquipmentSlots>,
     pub blocks: Arc<BlockPalette>,
 }
 
 pub const DEFAULT_MAX_STACK_SIZE: u8 = 64;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EquipmentSlot {
+    Head,
+    Chest,
+    Legs,
+    Feet,
+    Offhand,
+}
+
+impl EquipmentSlot {
+    #[must_use]
+    pub const fn armour_index(self) -> Option<usize> {
+        match self {
+            Self::Head => Some(0),
+            Self::Chest => Some(1),
+            Self::Legs => Some(2),
+            Self::Feet => Some(3),
+            Self::Offhand => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct EquipmentSlots {
+    slots: BTreeMap<i32, EquipmentSlot>,
+}
+
+impl EquipmentSlots {
+    #[must_use]
+    pub fn new(slots: BTreeMap<i32, EquipmentSlot>) -> Self {
+        Self { slots }
+    }
+
+    #[must_use]
+    pub fn slot(&self, network_id: i32) -> Option<EquipmentSlot> {
+        self.slots.get(&network_id).copied()
+    }
+}
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ItemStackSizes {
@@ -186,6 +226,7 @@ impl Default for SpawnCatalog {
             creative: Arc::default(),
             voxel_shapes: Arc::default(),
             stack_sizes: Arc::default(),
+            equipment: Arc::default(),
             blocks: Arc::default(),
         }
     }

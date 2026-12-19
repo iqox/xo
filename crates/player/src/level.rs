@@ -7,14 +7,15 @@ use xo_protocol::{
     ACTOR_FLAG_SPRINTING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, ActorMetadata, AddPlayer,
     Animate, GameMode, GamePacket, HeldItemUpdate, ItemInstance, METADATA_AIR_SUPPLY,
     METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
-    METADATA_NAME, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue, MoveActorAbsolute,
-    PLAYER_EYE_HEIGHT, PlayerList, PlayerListEntry, RemoveActor, SetActorData, Skin, SpawnAction,
-    SpawnCatalog, SpawnSequence, SpawnSettings,
+    METADATA_NAME, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue, MobArmourEquipment,
+    MoveActorAbsolute, PLAYER_EYE_HEIGHT, PlayerList, PlayerListEntry, RemoveActor, SetActorData,
+    Skin, SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings,
 };
 use xo_world::World;
 
 use crate::session::{
-    MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PLAYER_HEIGHT, PlaySession, PlaySettings, Pose, block_update,
+    MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PLAYER_HEIGHT, PlaySession, PlaySettings, Pose,
+    WINDOW_OFFHAND, block_update,
 };
 
 pub const SNEAKING_HEIGHT: f32 = 1.49;
@@ -200,6 +201,8 @@ impl Level {
                 let place = (session.position(), session.rotation());
                 let pose = session.pose();
                 let held = held_item(session);
+                let armour = session.inventory().armour();
+                let offhand = session.inventory().offhand();
                 let mut packets = Vec::new();
                 let outcome = session.handle(&mut self.world, packet, &mut packets);
                 out.extend(
@@ -228,6 +231,12 @@ impl Level {
                     updates.push(GamePacket::HeldItemUpdate(Box::new(held_update(
                         id, session,
                     ))));
+                }
+                if session.inventory().armour() != armour {
+                    updates.push(armour_update(id, session));
+                }
+                if session.inventory().offhand() != offhand {
+                    updates.push(offhand_update(id, session));
                 }
             }
         }
@@ -344,14 +353,22 @@ impl Level {
         if should_see == sees {
             return;
         }
-        let event = if should_see {
-            packet(GamePacket::AddPlayer(Box::new(add_player(
+        let events = if should_see {
+            let mut events = vec![GamePacket::AddPlayer(Box::new(add_player(
                 target,
                 &target_member.profile,
                 target_session,
-            ))))
+            )))];
+            let inventory = target_session.inventory();
+            if inventory.armour() != [const { ItemInstance::empty() }; 4] {
+                events.push(armour_update(target, target_session));
+            }
+            if inventory.offhand() != ItemInstance::empty() {
+                events.push(offhand_update(target, target_session));
+            }
+            events
         } else {
-            packet(GamePacket::RemoveActor(remove_actor(target)))
+            vec![GamePacket::RemoveActor(remove_actor(target))]
         };
         if let Some(viewer_member) = self.members.get_mut(&viewer) {
             if should_see {
@@ -359,7 +376,7 @@ impl Level {
             } else {
                 viewer_member.visible.remove(&target);
             }
-            out.push((viewer, event));
+            out.extend(events.into_iter().map(|event| (viewer, packet(event))));
         }
     }
 
@@ -449,7 +466,34 @@ fn held_update(id: PlayerId, session: &PlaySession) -> HeldItemUpdate {
         item: item.unwrap_or_else(ItemInstance::empty),
         shield_runtime_id: session.inventory().shield_runtime_id(),
         hotbar_slot,
+        window: 0,
     }
+}
+
+fn shown(item: ItemInstance) -> ItemInstance {
+    ItemInstance {
+        stack_id: 0,
+        ..item
+    }
+}
+
+fn armour_update(id: PlayerId, session: &PlaySession) -> GamePacket {
+    GamePacket::MobArmourEquipment(Box::new(MobArmourEquipment {
+        runtime_id: id,
+        armour: session.inventory().armour().map(shown),
+        shield_runtime_id: session.inventory().shield_runtime_id(),
+    }))
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn offhand_update(id: PlayerId, session: &PlaySession) -> GamePacket {
+    GamePacket::HeldItemUpdate(Box::new(HeldItemUpdate {
+        runtime_id: id,
+        item: shown(session.inventory().offhand()),
+        shield_runtime_id: session.inventory().shield_runtime_id(),
+        hotbar_slot: 0,
+        window: WINDOW_OFFHAND as u8,
+    }))
 }
 
 fn player_metadata(name: &str, pose: Pose) -> ActorMetadata {

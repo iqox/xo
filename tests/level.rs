@@ -1,15 +1,17 @@
+use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 
 use xo_player::{
     LOW_POSE_HEIGHT, Level, LevelEvent, LevelSettings, PlayerId, PlayerProfile, SNEAKING_HEIGHT,
 };
 use xo_protocol::{
-    ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, BlockPalette, GameMode,
-    GamePacket, HeldItem, INPUT_MISSED_SWING, INPUT_SNEAKING, INPUT_START_SWIMMING,
-    InventoryTransaction, METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS, METADATA_HEIGHT,
-    MetadataValue, MobEquipment, MoveActorAbsolute, PackResponse, PlayerAuthInput, PlayerList,
-    RemoveActor, RequestChunkRadius, ResourcePackClientResponse, SetLocalPlayerAsInitialised, Skin,
-    SpawnCatalog, USE_ITEM_BREAK_BLOCK, UseItem,
+    ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, BlockPalette, CreativeContent,
+    CreativeItem, EquipmentSlot, EquipmentSlots, GameMode, GamePacket, HeldItem,
+    INPUT_MISSED_SWING, INPUT_SNEAKING, INPUT_START_SWIMMING, InventoryTransaction, ItemStack,
+    METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS, METADATA_HEIGHT, MetadataValue, MobEquipment,
+    MoveActorAbsolute, PackResponse, PlayerAuthInput, PlayerList, RemoveActor, RequestChunkRadius,
+    ResourcePackClientResponse, SetLocalPlayerAsInitialised, Skin, SlotRef, SpawnCatalog,
+    StackAction, StackRequest, USE_ITEM_BREAK_BLOCK, UseItem,
 };
 use xo_world::World;
 
@@ -513,4 +515,113 @@ fn shows_held_item_changes_to_players_that_see_the_holder() {
     );
     assert_eq!(held(&out, 1), vec![(2, 4)]);
     assert!(held(&out, 2).is_empty());
+}
+
+const HELMET: i32 = 101;
+const SHIELD: i32 = 102;
+
+fn equipment_level() -> Level {
+    let item = |network_id: u32, id: i32| CreativeItem {
+        network_id,
+        item: ItemStack {
+            network_id: id,
+            count: 1,
+            metadata: 0,
+            block_runtime_id: 0,
+            nbt: None,
+        },
+        group_index: 0,
+    };
+    Level::new(
+        world(),
+        SpawnCatalog {
+            blocks: palette(),
+            creative: Arc::new(CreativeContent {
+                groups: Vec::new(),
+                items: vec![item(1, HELMET), item(2, SHIELD)],
+                shield_runtime_id: SHIELD,
+            }),
+            equipment: Arc::new(EquipmentSlots::new(BTreeMap::from([
+                (HELMET, EquipmentSlot::Head),
+                (SHIELD, EquipmentSlot::Offhand),
+            ]))),
+            ..SpawnCatalog::default()
+        },
+        LevelSettings {
+            game_mode: GameMode::Creative,
+            position: [0.5, 64.0, 0.5],
+            world_name: "xo".to_owned(),
+            max_chunk_radius: 8,
+        },
+    )
+}
+
+fn equip(id: i32, creative_id: u32, container: u8, slot: u8) -> GamePacket {
+    let place = |container, slot, stack_id| SlotRef {
+        container,
+        dynamic_id: None,
+        slot,
+        stack_id,
+    };
+    GamePacket::ItemStackRequest(vec![StackRequest {
+        id,
+        actions: vec![
+            StackAction::CraftCreative {
+                creative_id,
+                crafts: 1,
+            },
+            StackAction::Take {
+                count: 1,
+                source: place(60, 50, id),
+                destination: place(container, slot, 0),
+            },
+        ],
+    }])
+}
+
+fn equipment(out: &Events, viewer: PlayerId) -> Vec<(&'static str, u64, i32)> {
+    out.iter()
+        .filter(|(id, _)| *id == viewer)
+        .filter_map(|(_, event)| match event {
+            LevelEvent::Packet(GamePacket::AddPlayer(add)) => Some(("add", add.runtime_id, 0)),
+            LevelEvent::Packet(GamePacket::MobArmourEquipment(worn)) => {
+                assert_eq!(worn.armour[0].stack_id, 0);
+                Some(("armour", worn.runtime_id, worn.armour[0].stack.network_id))
+            }
+            LevelEvent::Packet(GamePacket::HeldItemUpdate(held)) if held.window == 119 => {
+                assert_eq!(held.item.stack_id, 0);
+                Some(("offhand", held.runtime_id, held.item.stack.network_id))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn shows_equipment_to_players_that_see_the_wearer_and_to_later_ones() {
+    let mut level = equipment_level();
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    let mut out = Vec::new();
+    level.handle(2, equip(-1, 1, 6, 0), &mut out);
+    level.handle(2, equip(-3, 2, 34, 1), &mut out);
+    assert_eq!(
+        equipment(&out, 1),
+        vec![("armour", 2, HELMET), ("offhand", 2, SHIELD)]
+    );
+    assert!(equipment(&out, 2).is_empty());
+
+    let mut late = spawn(&mut level, 3);
+    level.handle(3, flagged(0), &mut late);
+    let mut seen = equipment(&late, 3);
+    seen.retain(|(_, id, _)| *id == 2);
+    assert_eq!(
+        seen,
+        vec![("add", 2, 0), ("armour", 2, HELMET), ("offhand", 2, SHIELD)]
+    );
+    assert!(
+        equipment(&late, 3)
+            .iter()
+            .all(|(kind, id, _)| *id == 2 || *kind == "add")
+    );
 }

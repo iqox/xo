@@ -16,20 +16,18 @@ use xo_protocol::{
     METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue,
     MovePlayer, NetworkChunkPublisherUpdate, PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput,
     RequestChunkRadius, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, UPDATE_BLOCK_NETWORK,
-    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UpdateAbilities, UpdateAttributes, UpdateBlock,
-    UseItem, clamp_chunk_radius,
+    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UpdateAbilities,
+    UpdateAttributes, UpdateBlock, UseItem, clamp_chunk_radius,
 };
 use xo_world::World;
 
 use crate::chunks::ChunkView;
-use crate::inventory::PlayerInventory;
+use crate::inventory::{ARMOUR_SLOTS, PlayerInventory};
 use crate::placement::{completed_slab, is_replaceable, merged_slab, oriented_block};
 
 pub const WINDOW_INVENTORY: u32 = 0;
 pub const WINDOW_OFFHAND: u32 = 119;
 pub const WINDOW_ARMOUR: u32 = 120;
-pub const OFFHAND_SLOTS: usize = 1;
-pub const ARMOUR_SLOTS: usize = 4;
 pub const MAX_REACH: f32 = 12.0;
 pub const PLAYER_HALF_WIDTH: f32 = 0.3;
 pub const PLAYER_HEIGHT: f32 = 1.8;
@@ -169,22 +167,17 @@ impl PlaySession {
             }],
             tick: 0,
         }));
-        let shield_runtime_id = self.inventory.shield_runtime_id();
-        out.push(GamePacket::InventoryContent(Box::new(InventoryContent {
-            window: WINDOW_INVENTORY,
-            items: self.inventory.instances(),
-            shield_runtime_id,
-        })));
-        for (window, slots) in [
-            (WINDOW_OFFHAND, OFFHAND_SLOTS),
-            (WINDOW_ARMOUR, ARMOUR_SLOTS),
-        ] {
-            out.push(GamePacket::InventoryContent(Box::new(InventoryContent {
-                window,
-                items: vec![ItemInstance::empty(); slots],
-                shield_runtime_id,
-            })));
-        }
+        out.push(self.window(WINDOW_INVENTORY, self.inventory.instances()));
+        out.push(self.window(WINDOW_OFFHAND, vec![self.inventory.offhand()]));
+        out.push(self.window(WINDOW_ARMOUR, self.inventory.armour().to_vec()));
+    }
+
+    fn window(&self, window: u32, items: Vec<ItemInstance>) -> GamePacket {
+        GamePacket::InventoryContent(Box::new(InventoryContent {
+            window,
+            items,
+            shield_runtime_id: self.inventory.shield_runtime_id(),
+        }))
     }
 
     pub fn handle(
@@ -461,8 +454,29 @@ impl PlaySession {
                 self.swung = true;
                 self.break_block(world, use_item.position, out);
             }
+            USE_ITEM_CLICK_AIR => self.wear_held(use_item, out),
             _ => {}
         }
+    }
+
+    fn wear_held(&mut self, use_item: &UseItem, out: &mut Vec<GamePacket>) {
+        if !self.inventory.is_wearable(use_item.held.network_id) {
+            return;
+        }
+        if let Ok(hotbar_slot) = u8::try_from(use_item.hotbar_slot) {
+            self.inventory.select(hotbar_slot);
+        }
+        if self
+            .inventory
+            .held()
+            .is_some_and(|held| held.network_id == use_item.held.network_id)
+        {
+            self.inventory.wear_held();
+        }
+        out.push(self.window(WINDOW_INVENTORY, self.inventory.instances()));
+        let cleared = vec![ItemInstance::empty(); ARMOUR_SLOTS];
+        out.push(self.window(WINDOW_ARMOUR, cleared));
+        out.push(self.window(WINDOW_ARMOUR, self.inventory.armour().to_vec()));
     }
 
     fn place_block(&mut self, world: &mut World, use_item: &UseItem, out: &mut Vec<GamePacket>) {

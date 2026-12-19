@@ -5,11 +5,11 @@ use bytes::BytesMut;
 use sha2::{Digest, Sha256};
 use xo_binary::Writer;
 use xo_nbt::{NbtEncoding, NbtTag};
-use xo_protocol::{DEFAULT_MAX_STACK_SIZE, GamePacket, ItemEntry, ItemStack};
+use xo_protocol::{DEFAULT_MAX_STACK_SIZE, EquipmentSlot, GamePacket, ItemEntry, ItemStack};
 use xo_vanilla::{
-    BLOCK_STATES_NBT, BlockStates, MAX_STACK_SIZES, UNKNOWN_BLOCK, UNKNOWN_BLOCK_HASH,
-    VANILLA_ITEMS_NBT, VanillaError, block_palette, creative_content, default_block_states,
-    item_entries, load, network_block_hash, stack_sizes,
+    BLOCK_STATES_NBT, BlockStates, EQUIPMENT_SLOTS, MAX_STACK_SIZES, UNKNOWN_BLOCK,
+    UNKNOWN_BLOCK_HASH, VANILLA_ITEMS_NBT, VanillaError, block_palette, creative_content,
+    default_block_states, equipment_slots, item_entries, load, network_block_hash, stack_sizes,
 };
 
 fn digest(packet: GamePacket) -> String {
@@ -326,4 +326,54 @@ fn builds_a_block_palette_with_every_state() {
         palette.hash("minecraft:not_a_block", &BTreeMap::new()),
         None
     );
+}
+
+#[test]
+fn resolves_equipment_slots() {
+    let Ok(catalog) = load() else {
+        unreachable!("the vanilla catalog must load");
+    };
+    for (name, expected) in [
+        ("minecraft:turtle_helmet", Some(EquipmentSlot::Head)),
+        ("minecraft:carved_pumpkin", Some(EquipmentSlot::Head)),
+        ("minecraft:elytra", Some(EquipmentSlot::Chest)),
+        ("minecraft:copper_leggings", Some(EquipmentSlot::Legs)),
+        ("minecraft:netherite_boots", Some(EquipmentSlot::Feet)),
+        ("minecraft:shield", Some(EquipmentSlot::Offhand)),
+        ("minecraft:totem_of_undying", Some(EquipmentSlot::Offhand)),
+        ("minecraft:pumpkin", None),
+        ("minecraft:diamond_sword", None),
+    ] {
+        let id = runtime_id(&catalog.items, name);
+        assert_ne!(id, i32::MIN, "{name}");
+        assert_eq!(catalog.equipment.slot(id), expected, "{name}");
+    }
+    assert_eq!(EQUIPMENT_SLOTS.lines().count(), 46);
+}
+
+#[test]
+fn rejects_malformed_equipment_tables() {
+    let Ok(items) = item_entries(VANILLA_ITEMS_NBT) else {
+        unreachable!("the item registry must decode");
+    };
+    for (table, error) in [
+        (
+            "minecraft:not_an_item head",
+            VanillaError::UnknownItem("minecraft:not_an_item".to_owned()),
+        ),
+        (
+            "minecraft:stone tail",
+            VanillaError::OutOfRange("equipment_slot"),
+        ),
+        (
+            "minecraft:stone",
+            VanillaError::MissingField("equipment_slot"),
+        ),
+        (
+            "minecraft:stone head\nminecraft:stone feet",
+            VanillaError::DuplicateItem("minecraft:stone".to_owned()),
+        ),
+    ] {
+        assert_eq!(equipment_slots(&items, table), Err(error));
+    }
 }

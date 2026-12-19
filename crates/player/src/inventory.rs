@@ -1,15 +1,18 @@
 use std::sync::Arc;
 
 use xo_protocol::{
-    CONTAINER_COMBINED_HOTBAR_AND_INVENTORY, CONTAINER_CREATED_OUTPUT, CONTAINER_CURSOR,
-    CONTAINER_HOTBAR, CONTAINER_INVENTORY, ContainerSlots, CreativeContent, DEFAULT_MAX_STACK_SIZE,
-    GameMode, ItemInstance, ItemStack, ItemStackSizes, SlotInfo, SlotRef, SpawnCatalog,
-    StackAction, StackOutcome, StackRequest, StackResponse,
+    CONTAINER_ARMOUR, CONTAINER_COMBINED_HOTBAR_AND_INVENTORY, CONTAINER_CREATED_OUTPUT,
+    CONTAINER_CURSOR, CONTAINER_HOTBAR, CONTAINER_INVENTORY, CONTAINER_OFFHAND, ContainerSlots,
+    CreativeContent, DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots, GameMode, ItemInstance,
+    ItemStack, ItemStackSizes, SlotInfo, SlotRef, SpawnCatalog, StackAction, StackOutcome,
+    StackRequest, StackResponse,
 };
 
 pub const INVENTORY_SLOTS: usize = 36;
 pub const HOTBAR_SLOTS: u8 = 9;
 pub const CREATED_OUTPUT_SLOT: u8 = 50;
+pub const ARMOUR_SLOTS: usize = 4;
+pub const OFFHAND_PROTOCOL_SLOT: u8 = 1;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Slot {
@@ -20,6 +23,8 @@ struct Slot {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Location {
     Slot(usize),
+    Armour(usize),
+    Offhand,
     Cursor,
     Created,
 }
@@ -27,6 +32,8 @@ enum Location {
 #[derive(Clone, Debug)]
 struct Contents {
     slots: [Option<Slot>; INVENTORY_SLOTS],
+    armour: [Option<Slot>; ARMOUR_SLOTS],
+    offhand: Option<Slot>,
     cursor: Option<Slot>,
     created: Option<Slot>,
     next_stack_id: i32,
@@ -38,6 +45,7 @@ pub struct PlayerInventory {
     held_slot: u8,
     creative: Arc<CreativeContent>,
     stack_sizes: Arc<ItemStackSizes>,
+    equipment: Arc<EquipmentSlots>,
     game_mode: GameMode,
 }
 
@@ -45,6 +53,7 @@ struct Transaction<'a> {
     contents: Contents,
     creative: &'a CreativeContent,
     stack_sizes: &'a ItemStackSizes,
+    equipment: &'a EquipmentSlots,
     creative_mode: bool,
     request_id: i32,
     touched: Vec<SlotRef>,
@@ -57,6 +66,8 @@ impl PlayerInventory {
         Self {
             contents: Contents {
                 slots: std::array::from_fn(|_| None),
+                armour: std::array::from_fn(|_| None),
+                offhand: None,
                 cursor: None,
                 created: None,
                 next_stack_id: 1,
@@ -64,6 +75,7 @@ impl PlayerInventory {
             held_slot: 0,
             creative: Arc::clone(&catalog.creative),
             stack_sizes: Arc::clone(&catalog.stack_sizes),
+            equipment: Arc::clone(&catalog.equipment),
             game_mode,
         }
     }
@@ -102,17 +114,45 @@ impl PlayerInventory {
 
     #[must_use]
     pub fn instances(&self) -> Vec<ItemInstance> {
-        self.contents
-            .slots
-            .iter()
-            .map(|slot| match slot {
-                Some(slot) => ItemInstance {
-                    stack: slot.item.clone(),
-                    stack_id: slot.id,
-                },
-                None => ItemInstance::empty(),
-            })
-            .collect()
+        self.contents.slots.iter().map(instance).collect()
+    }
+
+    #[must_use]
+    pub fn armour(&self) -> [ItemInstance; ARMOUR_SLOTS] {
+        std::array::from_fn(|index| instance(&self.contents.armour[index]))
+    }
+
+    #[must_use]
+    pub fn offhand(&self) -> ItemInstance {
+        instance(&self.contents.offhand)
+    }
+
+    #[must_use]
+    pub fn is_wearable(&self, network_id: i32) -> bool {
+        self.wearable_index(network_id).is_some()
+    }
+
+    pub fn wear_held(&mut self) -> bool {
+        let Some(index) = self
+            .held()
+            .filter(|held| held.count == 1)
+            .and_then(|held| self.wearable_index(held.network_id))
+        else {
+            return false;
+        };
+        let contents = &mut self.contents;
+        std::mem::swap(
+            &mut contents.slots[usize::from(self.held_slot)],
+            &mut contents.armour[index],
+        );
+        true
+    }
+
+    fn wearable_index(&self, network_id: i32) -> Option<usize> {
+        self.equipment
+            .slot(network_id)
+            .and_then(EquipmentSlot::armour_index)
+            .filter(|_| self.stack_sizes.max(network_id) == 1)
     }
 
     #[must_use]
@@ -125,6 +165,7 @@ impl PlayerInventory {
             contents: self.contents.clone(),
             creative: &self.creative,
             stack_sizes: &self.stack_sizes,
+            equipment: &self.equipment,
             creative_mode: self.game_mode == GameMode::Creative,
             request_id: request.id,
             touched: Vec::new(),
@@ -220,7 +261,7 @@ impl Transaction<'_> {
         }
         let moved = self.get(from).clone()?;
         let available = u8::try_from(moved.item.count).ok()?;
-        if available < count {
+        if available < count || !self.fits(to, &moved.item, count) {
             return None;
         }
         let merged = match self.get(to).clone() {
@@ -229,7 +270,9 @@ impl Transaction<'_> {
                     return None;
                 }
                 let total = u8::try_from(existing.item.count).ok()?.checked_add(count)?;
-                if total > self.stack_sizes.max(existing.item.network_id) {
+                if total > self.stack_sizes.max(existing.item.network_id)
+                    || !self.fits(to, &existing.item, total)
+                {
                     return None;
                 }
                 existing.item.count = u16::from(total);
@@ -258,6 +301,12 @@ impl Transaction<'_> {
         }
         let first = self.get(from).clone();
         let second = self.get(to).clone();
+        for (location, slot) in [(to, &first), (from, &second)] {
+            if let Some(slot) = slot {
+                let count = u8::try_from(slot.item.count).ok()?;
+                self.fits(location, &slot.item, count).then_some(())?;
+            }
+        }
         *self.get_mut(from) = second;
         *self.get_mut(to) = first;
         self.touch(source, from);
@@ -276,18 +325,21 @@ impl Transaction<'_> {
         Some(())
     }
 
-    fn locate(&self, reference: SlotRef) -> Option<Location> {
-        let location = match (reference.container, reference.slot) {
-            (CONTAINER_HOTBAR, slot) if slot < HOTBAR_SLOTS => Location::Slot(usize::from(slot)),
-            (CONTAINER_INVENTORY | CONTAINER_COMBINED_HOTBAR_AND_INVENTORY, slot)
-                if usize::from(slot) < INVENTORY_SLOTS =>
-            {
-                Location::Slot(usize::from(slot))
+    fn fits(&self, location: Location, item: &ItemStack, count: u8) -> bool {
+        match location {
+            Location::Armour(index) => {
+                let slot = self.equipment.slot(item.network_id);
+                count == 1 && slot.and_then(EquipmentSlot::armour_index) == Some(index)
             }
-            (CONTAINER_CURSOR, 0) => Location::Cursor,
-            (CONTAINER_CREATED_OUTPUT, CREATED_OUTPUT_SLOT) => Location::Created,
-            _ => return None,
-        };
+            Location::Offhand => {
+                self.equipment.slot(item.network_id) == Some(EquipmentSlot::Offhand)
+            }
+            Location::Slot(_) | Location::Cursor | Location::Created => true,
+        }
+    }
+
+    fn locate(&self, reference: SlotRef) -> Option<Location> {
+        let location = location_of(&reference)?;
         let expected = self.get(location).as_ref().map_or(0, |slot| slot.id);
         let matches = location == Location::Created
             || reference.stack_id == expected
@@ -300,6 +352,8 @@ impl Transaction<'_> {
     fn get(&self, location: Location) -> &Option<Slot> {
         match location {
             Location::Slot(index) => &self.contents.slots[index],
+            Location::Armour(index) => &self.contents.armour[index],
+            Location::Offhand => &self.contents.offhand,
             Location::Cursor => &self.contents.cursor,
             Location::Created => &self.contents.created,
         }
@@ -308,6 +362,8 @@ impl Transaction<'_> {
     fn get_mut(&mut self, location: Location) -> &mut Option<Slot> {
         match location {
             Location::Slot(index) => &mut self.contents.slots[index],
+            Location::Armour(index) => &mut self.contents.armour[index],
+            Location::Offhand => &mut self.contents.offhand,
             Location::Cursor => &mut self.contents.cursor,
             Location::Created => &mut self.contents.created,
         }
@@ -336,7 +392,7 @@ impl Transaction<'_> {
     fn report(&self) -> Vec<ContainerSlots> {
         let mut containers: Vec<ContainerSlots> = Vec::new();
         for reference in &self.touched {
-            let Some(location) = self.location_of(reference) else {
+            let Some(location) = location_of(reference) else {
                 continue;
             };
             let info = match self.get(location) {
@@ -365,16 +421,34 @@ impl Transaction<'_> {
         }
         containers
     }
+}
 
-    fn location_of(&self, reference: &SlotRef) -> Option<Location> {
-        match (reference.container, reference.slot) {
-            (
-                CONTAINER_HOTBAR | CONTAINER_INVENTORY | CONTAINER_COMBINED_HOTBAR_AND_INVENTORY,
-                slot,
-            ) => Some(Location::Slot(usize::from(slot))),
-            (CONTAINER_CURSOR, _) => Some(Location::Cursor),
-            _ => None,
+fn location_of(reference: &SlotRef) -> Option<Location> {
+    let index = usize::from(reference.slot);
+    match reference.container {
+        CONTAINER_HOTBAR if reference.slot < HOTBAR_SLOTS => Some(Location::Slot(index)),
+        CONTAINER_INVENTORY | CONTAINER_COMBINED_HOTBAR_AND_INVENTORY
+            if index < INVENTORY_SLOTS =>
+        {
+            Some(Location::Slot(index))
         }
+        CONTAINER_ARMOUR if index < ARMOUR_SLOTS => Some(Location::Armour(index)),
+        CONTAINER_OFFHAND if reference.slot <= OFFHAND_PROTOCOL_SLOT => Some(Location::Offhand),
+        CONTAINER_CURSOR if index == 0 => Some(Location::Cursor),
+        CONTAINER_CREATED_OUTPUT if reference.slot == CREATED_OUTPUT_SLOT => {
+            Some(Location::Created)
+        }
+        _ => None,
+    }
+}
+
+fn instance(slot: &Option<Slot>) -> ItemInstance {
+    match slot {
+        Some(slot) => ItemInstance {
+            stack: slot.item.clone(),
+            stack_id: slot.id,
+        },
+        None => ItemInstance::empty(),
     }
 }
 

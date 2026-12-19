@@ -10,7 +10,8 @@ use xo_binary::{Reader, Writer};
 use xo_nbt::{NbtEncoding, NbtError, NbtTag};
 use xo_protocol::{
     BlockPalette, BlockState, CreativeContent, CreativeGroup, CreativeItem, DEFAULT_MAX_STACK_SIZE,
-    ItemEntry, ItemStack, ItemStackSizes, SpawnCatalog, VoxelCells, VoxelShape, VoxelShapes,
+    EquipmentSlot, EquipmentSlots, ItemEntry, ItemStack, ItemStackSizes, SpawnCatalog, VoxelCells,
+    VoxelShape, VoxelShapes,
 };
 
 pub const VANILLA_ITEMS_NBT: &[u8] = include_bytes!("../data/vanilla_items.nbt");
@@ -18,6 +19,8 @@ pub const CREATIVE_ITEMS_NBT: &[u8] = include_bytes!("../data/creative_items.nbt
 pub const VOXEL_SHAPES_NBT: &[u8] = include_bytes!("../data/voxel_shapes.nbt");
 pub const BLOCK_STATES_NBT: &[u8] = include_bytes!("../data/block_states.nbt");
 pub const MAX_STACK_SIZES: &str = include_str!("../data/max_stack_sizes.txt");
+
+pub const EQUIPMENT_SLOTS: &str = include_str!("../data/equipment_slots.txt");
 
 pub const MAX_BLOCK_STATES: usize = 65_536;
 
@@ -52,12 +55,14 @@ pub fn load() -> Result<SpawnCatalog, VanillaError> {
     let creative = creative_content(CREATIVE_ITEMS_NBT, &items, &defaults)?;
     let voxel_shapes = voxel_shapes(VOXEL_SHAPES_NBT)?;
     let stack_sizes = stack_sizes(&items, MAX_STACK_SIZES)?;
+    let equipment = equipment_slots(&items, EQUIPMENT_SLOTS)?;
     let blocks = block_palette(BLOCK_STATES_NBT)?;
     Ok(SpawnCatalog {
         items: Arc::from(items),
         creative: Arc::new(creative),
         voxel_shapes: Arc::new(voxel_shapes),
         stack_sizes: Arc::new(stack_sizes),
+        equipment: Arc::new(equipment),
         blocks: Arc::new(blocks),
     })
 }
@@ -160,6 +165,35 @@ pub fn stack_sizes(items: &[ItemEntry], table: &str) -> Result<ItemStackSizes, V
         }
     }
     Ok(ItemStackSizes::new(sizes))
+}
+
+pub fn equipment_slots(items: &[ItemEntry], table: &str) -> Result<EquipmentSlots, VanillaError> {
+    let runtime_ids: BTreeMap<&str, i32> = items
+        .iter()
+        .map(|item| (item.name.as_str(), i32::from(item.runtime_id)))
+        .collect();
+    let mut slots = BTreeMap::new();
+    for line in table.lines().filter(|line| !line.trim().is_empty()) {
+        let (name, slot) = line
+            .split_once(' ')
+            .ok_or(VanillaError::MissingField("equipment_slot"))?;
+        let runtime_id = runtime_ids
+            .get(name)
+            .copied()
+            .ok_or_else(|| VanillaError::UnknownItem(name.to_owned()))?;
+        let slot = match slot {
+            "head" => EquipmentSlot::Head,
+            "chest" => EquipmentSlot::Chest,
+            "legs" => EquipmentSlot::Legs,
+            "feet" => EquipmentSlot::Feet,
+            "offhand" => EquipmentSlot::Offhand,
+            _ => return Err(VanillaError::OutOfRange("equipment_slot")),
+        };
+        if slots.insert(runtime_id, slot).is_some() {
+            return Err(VanillaError::DuplicateItem(name.to_owned()));
+        }
+    }
+    Ok(EquipmentSlots::new(slots))
 }
 
 pub fn block_palette(source: &[u8]) -> Result<BlockPalette, VanillaError> {

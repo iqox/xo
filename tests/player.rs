@@ -4,18 +4,19 @@ use std::sync::{Arc, LazyLock};
 
 use xo_player::{
     CHUNKS_PER_INPUT, ChunkView, INVENTORY_SLOTS, MAX_MOVE_DISTANCE, PlayOutcome, PlaySession,
-    PlaySettings, PlayerInventory, Pose,
+    PlaySettings, PlayerInventory, Pose, WINDOW_ARMOUR, WINDOW_INVENTORY,
 };
 use xo_protocol::{
     ABILITY_BUILD, ABILITY_FLYING, ABILITY_INVULNERABLE, ABILITY_MAY_FLY, ACTOR_FLAG_BREATHING,
     ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_GRAVITY, BLOCK_ACTION_START_BREAK, BlockAction, BlockPalette,
-    ContainerClose, ContainerSlots, CreativeContent, CreativeItem, GameMode, GamePacket, HeldItem,
-    INPUT_MISSED_SWING, INPUT_SNEAKING, INPUT_START_CRAWLING, INPUT_START_FLYING,
-    INPUT_START_GLIDING, INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING,
-    INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING, Interact,
-    InventoryTransaction, ItemStack, ItemStackSizes, METADATA_FLAGS, MOVE_MODE_RESET,
-    MetadataValue, MobEquipment, PlayerAuthInput, RequestChunkRadius, SlotInfo, SlotRef,
-    SpawnCatalog, StackAction, StackOutcome, StackRequest, UPDATE_BLOCK_NETWORK, UseItem,
+    ContainerClose, ContainerSlots, CreativeContent, CreativeItem, EquipmentSlot, EquipmentSlots,
+    GameMode, GamePacket, HeldItem, INPUT_MISSED_SWING, INPUT_SNEAKING, INPUT_START_CRAWLING,
+    INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_SPRINTING, INPUT_START_SWIMMING,
+    INPUT_STOP_CRAWLING, INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SPRINTING,
+    INPUT_STOP_SWIMMING, Interact, InventoryContent, InventoryTransaction, ItemInstance, ItemStack,
+    ItemStackSizes, METADATA_FLAGS, MOVE_MODE_RESET, MetadataValue, MobEquipment, PlayerAuthInput,
+    RequestChunkRadius, SlotInfo, SlotRef, SpawnCatalog, StackAction, StackOutcome, StackRequest,
+    UPDATE_BLOCK_NETWORK, USE_ITEM_CLICK_AIR, UseItem,
 };
 use xo_world::World;
 
@@ -24,6 +25,8 @@ const STONE_HASH: u32 = 0x8031_0e21;
 const HOTBAR: u8 = 28;
 const CURSOR: u8 = 59;
 const CREATED: u8 = 60;
+const ARMOUR: u8 = 6;
+const OFFHAND: u8 = 34;
 
 struct Player {
     session: PlaySession,
@@ -1114,4 +1117,210 @@ fn reports_arm_swings_once_per_packet() {
     );
     assert!(outcome.swung);
     assert_eq!(outcome.changed, vec![[3, 63, 3]]);
+}
+
+fn equipment_catalog() -> SpawnCatalog {
+    let item = |network_id: u32, id: i32| CreativeItem {
+        network_id,
+        item: ItemStack {
+            network_id: id,
+            count: 1,
+            metadata: 0,
+            block_runtime_id: 0,
+            nbt: None,
+        },
+        group_index: 0,
+    };
+    SpawnCatalog {
+        creative: Arc::new(CreativeContent {
+            groups: Vec::new(),
+            items: vec![
+                item(1, 101),
+                item(2, 102),
+                item(3, 103),
+                item(4, 104),
+                item(5, 105),
+            ],
+            shield_runtime_id: 103,
+        }),
+        stack_sizes: Arc::new(ItemStackSizes::new(BTreeMap::from([
+            (101, 1),
+            (102, 1),
+            (103, 1),
+        ]))),
+        equipment: Arc::new(EquipmentSlots::new(BTreeMap::from([
+            (101, EquipmentSlot::Head),
+            (102, EquipmentSlot::Feet),
+            (103, EquipmentSlot::Offhand),
+            (104, EquipmentSlot::Head),
+        ]))),
+        blocks: blocks(),
+        ..SpawnCatalog::default()
+    }
+}
+
+fn equipment_inventory() -> PlayerInventory {
+    PlayerInventory::new(&equipment_catalog(), GameMode::Creative)
+}
+
+fn snapshot(inventory: &PlayerInventory) -> Vec<ItemInstance> {
+    let mut items = inventory.instances();
+    items.extend(inventory.armour());
+    items.push(inventory.offhand());
+    items
+}
+
+fn worn(inventory: &PlayerInventory) -> [i32; 4] {
+    inventory.armour().map(|item| item.stack.network_id)
+}
+
+#[test]
+fn equipment_only_enters_its_own_slot() {
+    let mut inventory = equipment_inventory();
+    let helmet = accepted(&mut inventory, &pick_count(-1, 1, 1, slot(ARMOUR, 0, 0)));
+    assert_eq!(helmet[0].container, ARMOUR);
+    assert_eq!(helmet[0].slots, [info(0, 1, 2)]);
+    let shield = accepted(&mut inventory, &pick_count(-3, 3, 1, slot(OFFHAND, 1, 0)));
+    assert_eq!(shield[0].container, OFFHAND);
+    assert_eq!(shield[0].slots, [info(1, 1, 4)]);
+    assert_eq!(worn(&inventory), [101, 0, 0, 0]);
+    assert_eq!(inventory.offhand().stack.network_id, 103);
+
+    let before = snapshot(&inventory);
+    for (creative_id, destination) in [
+        (1, slot(ARMOUR, 3, 0)),
+        (2, slot(ARMOUR, 1, 0)),
+        (5, slot(ARMOUR, 2, 0)),
+        (3, slot(ARMOUR, 1, 0)),
+        (2, slot(ARMOUR, 4, 0)),
+        (3, slot(OFFHAND, 2, 0)),
+    ] {
+        let response = inventory.handle(&pick_count(-5, creative_id, 1, destination));
+        assert_eq!(response.outcome, StackOutcome::Rejected);
+        assert_eq!(snapshot(&inventory), before);
+    }
+}
+
+#[test]
+fn offhand_rejects_items_that_do_not_allow_it() {
+    let mut inventory = equipment_inventory();
+    for creative_id in [1, 2, 4, 5] {
+        let response = inventory.handle(&pick_count(-1, creative_id, 1, slot(OFFHAND, 1, 0)));
+        assert_eq!(response.outcome, StackOutcome::Rejected);
+    }
+    assert_eq!(inventory.offhand(), ItemInstance::empty());
+}
+
+#[test]
+fn armour_slots_hold_a_single_item() {
+    let mut inventory = equipment_inventory();
+    let both = pick_count(-1, 4, 2, slot(ARMOUR, 0, 0));
+    assert_eq!(inventory.handle(&both).outcome, StackOutcome::Rejected);
+    accepted(&mut inventory, &pick_count(-1, 4, 1, slot(ARMOUR, 0, 0)));
+    let id = inventory.armour()[0].stack_id;
+    let second = pick_count(-3, 4, 1, slot(ARMOUR, 0, id));
+    assert_eq!(inventory.handle(&second).outcome, StackOutcome::Rejected);
+    assert_eq!(inventory.armour()[0].stack.count, 1);
+}
+
+#[test]
+fn swaps_check_both_sides_of_an_equipment_slot() {
+    let mut inventory = equipment_inventory();
+    accepted(&mut inventory, &pick_count(-1, 1, 1, slot(ARMOUR, 0, 0)));
+    accepted(&mut inventory, &pick_count(-3, 2, 1, slot(HOTBAR, 0, 0)));
+    accepted(&mut inventory, &pick_count(-5, 4, 1, slot(HOTBAR, 1, 0)));
+    let helmet = inventory.armour()[0].stack_id;
+    let ids: Vec<i32> = inventory
+        .instances()
+        .iter()
+        .map(|item| item.stack_id)
+        .collect();
+    let before = snapshot(&inventory);
+    let swap = |source, destination| {
+        request(
+            -7,
+            vec![StackAction::Swap {
+                source,
+                destination,
+            }],
+        )
+    };
+    for wrong in [
+        swap(slot(HOTBAR, 0, ids[0]), slot(ARMOUR, 0, helmet)),
+        swap(slot(ARMOUR, 0, helmet), slot(HOTBAR, 0, ids[0])),
+    ] {
+        assert_eq!(inventory.handle(&wrong).outcome, StackOutcome::Rejected);
+        assert_eq!(snapshot(&inventory), before);
+    }
+    accepted(
+        &mut inventory,
+        &swap(slot(HOTBAR, 1, ids[1]), slot(ARMOUR, 0, helmet)),
+    );
+    assert_eq!(worn(&inventory), [104, 0, 0, 0]);
+    assert_eq!(inventory.slot(1).map(|item| item.network_id), Some(101));
+}
+
+fn contents(out: &[GamePacket], window: u32) -> Vec<&InventoryContent> {
+    out.iter()
+        .filter_map(|packet| match packet {
+            GamePacket::InventoryContent(content) if content.window == window => {
+                Some(content.as_ref())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn right_click_wears_the_held_armour_and_swaps_it() {
+    let mut player = Player::new(
+        PlaySettings {
+            runtime_id: 1,
+            game_mode: GameMode::Creative,
+            position: [0.5, 64.0, 0.5],
+            chunk_radius: 4,
+            max_chunk_radius: 8,
+        },
+        &equipment_catalog(),
+        world(),
+    );
+    let mut out = Vec::new();
+    let give = |player: &mut Player, id: i32, creative_id: u32| {
+        let picked = pick_count(id, creative_id, 1, slot(HOTBAR, 0, 0));
+        player.handle(GamePacket::ItemStackRequest(vec![picked]), &mut Vec::new());
+    };
+    give(&mut player, -1, 1);
+    let first = player.inventory().instances()[0].clone();
+    player.handle(use_item(USE_ITEM_CLICK_AIR, [0, 0, 0], 0, 102), &mut out);
+    assert_eq!(worn(player.inventory()), [0; 4]);
+
+    out.clear();
+    player.handle(use_item(USE_ITEM_CLICK_AIR, [0, 0, 0], 0, 101), &mut out);
+    assert_eq!(player.inventory().armour()[0], first);
+    assert_eq!(player.inventory().held(), None);
+    let armour = contents(&out, WINDOW_ARMOUR);
+    assert_eq!(armour.len(), 2);
+    assert_eq!(armour[0].items, vec![ItemInstance::empty(); 4]);
+    assert_eq!(armour[1].items[0], first);
+    assert_eq!(contents(&out, WINDOW_INVENTORY).len(), 1);
+
+    give(&mut player, -3, 1);
+    let second = player.inventory().instances()[0].clone();
+    assert_ne!(second.stack_id, first.stack_id);
+    player.handle(use_item(USE_ITEM_CLICK_AIR, [0, 0, 0], 0, 101), &mut out);
+    assert_eq!(player.inventory().armour()[0], second);
+    assert_eq!(player.inventory().instances()[0], first);
+
+    out.clear();
+    let take_off = request(
+        -5,
+        vec![StackAction::Take {
+            count: 1,
+            source: slot(ARMOUR, 0, second.stack_id),
+            destination: slot(HOTBAR, 1, 0),
+        }],
+    );
+    player.handle(GamePacket::ItemStackRequest(vec![take_off]), &mut out);
+    assert_eq!(worn(player.inventory()), [0; 4]);
+    assert_eq!(player.inventory().instances()[1], second);
 }
