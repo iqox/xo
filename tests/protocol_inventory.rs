@@ -1,8 +1,9 @@
 use bytes::BytesMut;
 use xo_protocol::{
     ContainerClose, ContainerOpen, ContainerSlots, GamePacket, HeldItem, Interact,
-    InventoryContent, ItemInstance, ItemStack, MAX_STACK_REQUESTS, MobEquipment, ProtocolError,
-    SlotInfo, SlotRef, StackAction, StackOutcome, StackRequest, StackResponse,
+    InventoryContent, ItemInstance, ItemStack, MAX_STACK_ACTIONS_PER_PACKET, MAX_STACK_REQUESTS,
+    MobEquipment, ProtocolError, SlotInfo, SlotRef, StackAction, StackOutcome, StackRequest,
+    StackResponse,
 };
 
 const STONE: i32 = -2_144_268_767;
@@ -256,6 +257,33 @@ fn rejects_unsupported_and_oversized_stack_requests() {
         Err(ProtocolError::CollectionLimitExceeded {
             len: MAX_STACK_REQUESTS + 1,
             limit: MAX_STACK_REQUESTS,
+        })
+    );
+}
+
+#[test]
+fn bounds_the_stack_actions_of_a_whole_packet() {
+    let packet = |counts: &[u8]| {
+        let mut bytes = hex("9301");
+        bytes.push(u8::try_from(counts.len()).unwrap());
+        for count in counts {
+            bytes.extend([1, *count]);
+            for _ in 0..*count {
+                bytes.extend([6, 6, 0]);
+            }
+            bytes.extend([0; 5]);
+        }
+        GamePacket::decode(&bytes)
+    };
+    assert!(matches!(
+        packet(&[64; 4]),
+        Ok(GamePacket::ItemStackRequest(requests)) if requests.len() == 4
+    ));
+    assert_eq!(
+        packet(&[64, 64, 64, 64, 1]),
+        Err(ProtocolError::CollectionLimitExceeded {
+            len: MAX_STACK_ACTIONS_PER_PACKET + 1,
+            limit: MAX_STACK_ACTIONS_PER_PACKET,
         })
     );
 }

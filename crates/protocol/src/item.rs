@@ -62,6 +62,17 @@ pub struct CreativeContent {
     pub shield_runtime_id: i32,
 }
 
+impl CreativeContent {
+    #[must_use]
+    pub fn item(&self, network_id: u32) -> Option<&ItemStack> {
+        self.items
+            .binary_search_by_key(&network_id, |item| item.network_id)
+            .ok()
+            .and_then(|index| self.items.get(index))
+            .map(|item| &item.item)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct VoxelCells {
     pub size: [u8; 3],

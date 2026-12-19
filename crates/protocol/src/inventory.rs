@@ -5,6 +5,7 @@ use crate::item::{ItemStack, write_item_stack_body, write_len};
 
 pub const MAX_STACK_REQUESTS: usize = 64;
 pub const MAX_STACK_ACTIONS: usize = 64;
+pub const MAX_STACK_ACTIONS_PER_PACKET: usize = 256;
 pub const MAX_FILTER_STRINGS: usize = 64;
 pub const MAX_FILTER_STRING_BYTES: usize = 256;
 pub const MAX_ITEM_USER_DATA_BYTES: usize = 64 * 1024;
@@ -308,8 +309,17 @@ pub(crate) fn read_item_stack_request(
 ) -> Result<Vec<StackRequest>, ProtocolError> {
     let count = read_bounded_len(reader, MAX_STACK_REQUESTS)?;
     let mut requests = Vec::with_capacity(count);
+    let mut actions = 0;
     for _ in 0..count {
-        requests.push(read_stack_request(reader)?);
+        let request = read_stack_request(reader)?;
+        actions += request.actions.len();
+        if actions > MAX_STACK_ACTIONS_PER_PACKET {
+            return Err(ProtocolError::CollectionLimitExceeded {
+                len: actions,
+                limit: MAX_STACK_ACTIONS_PER_PACKET,
+            });
+        }
+        requests.push(request);
     }
     Ok(requests)
 }

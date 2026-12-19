@@ -230,12 +230,7 @@ impl Transaction<'_> {
     }
 
     fn craft_creative(&mut self, creative_id: u32) -> Option<()> {
-        let entry = self
-            .creative
-            .items
-            .iter()
-            .find(|item| item.network_id == creative_id)?;
-        let mut item = entry.item.clone();
+        let mut item = self.creative.item(creative_id)?.clone();
         item.count = u16::from(self.stack_sizes.max(item.network_id));
         let id = self.next_id();
         self.contents.created = Some(Slot { item, id });

@@ -92,8 +92,8 @@ pub use inventory::{
     CONTAINER_TYPE_INVENTORY, ContainerClose, ContainerOpen, ContainerSlots, HeldItem,
     INTERACT_OPEN_INVENTORY, Interact, InventoryContent, ItemInstance, MAX_FILTER_STRING_BYTES,
     MAX_FILTER_STRINGS, MAX_ITEM_IDENTIFIER_BYTES, MAX_ITEM_USER_DATA_BYTES, MAX_STACK_ACTIONS,
-    MAX_STACK_REQUESTS, MobEquipment, SlotInfo, SlotRef, StackAction, StackOutcome, StackRequest,
-    StackResponse,
+    MAX_STACK_ACTIONS_PER_PACKET, MAX_STACK_REQUESTS, MobEquipment, SlotInfo, SlotRef, StackAction,
+    StackOutcome, StackRequest, StackResponse,
 };
 pub use item::{
     BlockPalette, BlockState, CreativeContent, CreativeGroup, CreativeItem, DEFAULT_MAX_STACK_SIZE,
