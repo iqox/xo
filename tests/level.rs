@@ -1340,3 +1340,36 @@ fn blocks_of_a_protected_column_are_sent_back_unchanged() {
         vec![([1, 63, 1], block("minecraft:stone"))]
     );
 }
+
+#[test]
+fn a_tick_resends_the_inventory_of_the_rejected_player_only() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    let mut out = Vec::new();
+    let unsupported = StackRequest {
+        id: -1,
+        actions: vec![StackAction::Unsupported(9)],
+    };
+    for _ in 0..50 {
+        let packet = GamePacket::ItemStackRequest(vec![unsupported.clone()]);
+        level.handle(1, packet, &mut out);
+    }
+    out.clear();
+    level.tick(&mut out);
+    let windows = |out: &Events, id| {
+        out.iter()
+            .filter(|(to, _)| *to == id)
+            .filter_map(|(_, event)| match event {
+                LevelEvent::Packets(packets) => Some(packets),
+                _ => None,
+            })
+            .flatten()
+            .filter(|packet| matches!(packet, GamePacket::InventoryContent(_)))
+            .count()
+    };
+    assert_eq!((windows(&out, 1), windows(&out, 2)), (5, 0));
+    out.clear();
+    level.tick(&mut out);
+    assert_eq!(windows(&out, 1), 0);
+}

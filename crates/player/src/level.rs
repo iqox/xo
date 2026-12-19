@@ -389,6 +389,11 @@ impl Level {
                     relocated.insert(id);
                     views.insert(id, chunks);
                 }
+                let mut windows = Vec::new();
+                session.resend_inventory(&mut windows);
+                if !windows.is_empty() {
+                    views.entry(id).or_default().extend(windows);
+                }
             }
         }
         self.show_players(&mut relocated, &mut views);

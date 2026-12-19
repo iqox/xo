@@ -21,7 +21,7 @@ pub use placement::{
     REPLACEABLE_BLOCKS, completed_slab, is_replaceable, merged_slab, oriented_block,
 };
 pub use session::{
-    LOW_POSE_HEIGHT, MAX_AIR_SUPPLY, MAX_CLICK_DRIFT, MAX_MOVE_DISTANCE, PlayOutcome, PlaySession,
-    PlaySettings, Pose, RESYNC_DISTANCE, SNEAKING_HEIGHT, WINDOW_ARMOUR, WINDOW_INVENTORY,
-    WINDOW_OFFHAND, block_update,
+    INTERFACE_SLOTS, LOW_POSE_HEIGHT, MAX_AIR_SUPPLY, MAX_CLICK_DRIFT, MAX_MOVE_DISTANCE,
+    PlayOutcome, PlaySession, PlaySettings, Pose, RESYNC_DISTANCE, SNEAKING_HEIGHT, WINDOW_ARMOUR,
+    WINDOW_INTERFACE, WINDOW_INVENTORY, WINDOW_OFFHAND, block_update,
 };

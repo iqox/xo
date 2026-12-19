@@ -24,13 +24,14 @@ Pure, deterministic player and level state for Minecraft: Bedrock Edition `1.26.
   - Wears the held armour piece (`wear_held`), exchanging it with the piece already worn.
   - Does not model durability, damage reduction, or the binding curse.
   - Accepts `MineBlock` when the hotbar slot holds the stack the client names, and rejects every action it does not implement, so the client always receives a response.
-  - Reports every changed slot in an `ItemStackResponse`, or rejects the request so the client restores its own view.
+  - Reports every changed slot in an `ItemStackResponse`, or rejects the request so the client undoes its prediction.
 - **Play session (`PlaySession`, configured by `PlaySettings`)**:
   - Sends the player state when play starts, as Dragonfly, PocketMine-MP, Nukkit, and MiNET do: `SetActorData` with gravity, climbing, and breathing enabled, the player size, and full air (`MAX_AIR_SUPPLY`); `UpdateAbilities` with the base layer for the game mode (flight, instant building, and invulnerability only in creative mode) and the vanilla fly and walk speeds; and `UpdateAttributes` with the vanilla movement speed. Without these the client floats after flight and moves at the wrong speed.
   - Follows the `StartFlying` and `StopFlying` input flags, and answers an attempt to fly where flight is not allowed with `UpdateAbilities`, so the client stops flying.
   - Sends the inventory, offhand, and armour windows when play starts.
   - Wears the held armour when the player uses it on air, and answers with the inventory window, an empty armour window, and the real armour window. The client ignores a new stack network ID when the item in an armour slot did not change, so without the empty window it would keep its predicted ID and could not take the armour off; PocketMine-MP clears the slot for the same reason.
   - Opens the player inventory on `Interact`, answers `ContainerClose`, follows the selected hotbar slot from `MobEquipment`, and answers every `ItemStackRequest`, including those embedded in `PlayerAuthInput`.
+  - Sends the whole inventory again after a rejected request (`resend_inventory`, called by each `Level` tick): the inventory, the armour, the interface window (`WINDOW_INTERFACE`) with the cursor, and the offhand. The client only undoes the rejected request, so without this a client that was already wrong would stay wrong. PocketMine-MP and MiNET do the same, the latter after observing it in the official server. Any number of rejections in a tick causes a single resend, so it cannot be used to multiply traffic.
 - **Block interaction (`PlaySession` with a borrowed `xo-world` `World`)**:
   - `PlaySession::handle` takes the world by mutable reference and returns the positions it actually changed, so the owner of the world can tell other players.
   - Follows the player position and rotation from `PlayerAuthInput`, ignoring non-finite values.

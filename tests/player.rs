@@ -3,8 +3,9 @@ use std::ops::Deref;
 use std::sync::{Arc, LazyLock};
 
 use xo_player::{
-    CHUNKS_PER_TICK, ChunkView, INVENTORY_SLOTS, MAX_MOVE_DISTANCE, PlayOutcome, PlaySession,
-    PlaySettings, PlayerInventory, Pose, WINDOW_ARMOUR, WINDOW_INVENTORY,
+    CHUNKS_PER_TICK, ChunkView, INTERFACE_SLOTS, INVENTORY_SLOTS, MAX_MOVE_DISTANCE, PlayOutcome,
+    PlaySession, PlaySettings, PlayerInventory, Pose, WINDOW_ARMOUR, WINDOW_INTERFACE,
+    WINDOW_INVENTORY, WINDOW_OFFHAND,
 };
 use xo_protocol::{
     ABILITY_BUILD, ABILITY_FLYING, ABILITY_INVULNERABLE, ABILITY_MAY_FLY, ACTOR_FLAG_BREATHING,
@@ -1454,4 +1455,60 @@ fn chunks_that_are_not_loaded_wait_without_blocking_the_others() {
     assert!(view.pending().starts_with(&[[0, 1], [1, 0]]));
     assert!(!view.is_sent([1, 0]));
     assert!(view.next_batch(|_| false).is_empty());
+}
+
+fn windows(session: &mut Player) -> Vec<(u32, Vec<ItemInstance>)> {
+    let mut out = Vec::new();
+    session.session.resend_inventory(&mut out);
+    out.into_iter()
+        .filter_map(|packet| match packet {
+            GamePacket::InventoryContent(content) => Some((content.window, content.items)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn hold_on_cursor(session: &mut Player, request_id: i32, creative_id: u32, count: u8) {
+    let picked = pick_count(request_id, creative_id, count, slot(CURSOR, 0, 0));
+    session.handle(GamePacket::ItemStackRequest(vec![picked]), &mut Vec::new());
+    assert!(session.inventory().cursor().is_some());
+}
+
+#[test]
+fn resends_the_inventory_once_after_rejected_requests() {
+    let mut session = stone_session();
+    hold_on_cursor(&mut session, -3, 2, 5);
+    assert!(windows(&mut session).is_empty());
+
+    let stale = take(-5, slot(HOTBAR, 0, 99), slot(HOTBAR, 1, 0));
+    let packet = GamePacket::ItemStackRequest(vec![stale.clone(), stale.clone()]);
+    session.handle(packet, &mut Vec::new());
+    let GamePacket::PlayerAuthInput(mut embedded) = input([0.5, 65.62, 0.5], Vec::new()) else {
+        unreachable!("input builds an auth input");
+    };
+    embedded.stack_request = Some(stale);
+    session.handle(GamePacket::PlayerAuthInput(embedded), &mut Vec::new());
+
+    let sent = windows(&mut session);
+    let sizes: Vec<(u32, usize)> = sent.iter().map(|(id, items)| (*id, items.len())).collect();
+    assert_eq!(
+        sizes,
+        [
+            (WINDOW_INVENTORY, INVENTORY_SLOTS),
+            (WINDOW_ARMOUR, 4),
+            (WINDOW_ARMOUR, 4),
+            (WINDOW_INTERFACE, INTERFACE_SLOTS),
+            (WINDOW_OFFHAND, 1),
+        ]
+    );
+    assert_eq!(sent[0].1, session.inventory().instances());
+    let cursor = &sent[3].1[0];
+    assert_eq!((cursor.stack.network_id, cursor.stack.count), (3, 5));
+    assert_ne!(cursor.stack_id, 0);
+    assert!(
+        sent[3].1[1..]
+            .iter()
+            .all(|item| *item == ItemInstance::empty())
+    );
+    assert!(windows(&mut session).is_empty());
 }

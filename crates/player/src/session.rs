@@ -16,9 +16,9 @@ use xo_protocol::{
     METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS,
     METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MovePlayer, NetworkChunkPublisherUpdate,
     PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius, SPAWN_CHUNK_RADIUS,
-    SetActorData, SpawnCatalog, UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR,
-    USE_ITEM_CLICK_BLOCK, UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem,
-    clamp_chunk_radius,
+    SetActorData, SpawnCatalog, StackOutcome, StackRequest, StackResponse, UPDATE_BLOCK_NETWORK,
+    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UpdateAbilities,
+    UpdateAttributes, UpdateBlock, UseItem, clamp_chunk_radius,
 };
 use xo_world::World;
 
@@ -29,6 +29,8 @@ use crate::placement::{completed_slab, is_replaceable, merged_slab, oriented_blo
 pub const WINDOW_INVENTORY: u32 = 0;
 pub const WINDOW_OFFHAND: u32 = 119;
 pub const WINDOW_ARMOUR: u32 = 120;
+pub const WINDOW_INTERFACE: u32 = 124;
+pub const INTERFACE_SLOTS: usize = 54;
 pub const MAX_REACH: f32 = 12.0;
 pub const PLAYER_HALF_WIDTH: f32 = 0.3;
 pub const PLAYER_HEIGHT: f32 = 1.8;
@@ -91,6 +93,7 @@ pub struct PlaySession {
     blocks: Arc<BlockPalette>,
     inventory: PlayerInventory,
     inventory_open: bool,
+    inventory_outdated: bool,
     chunks: ChunkView,
     changed: Vec<[i32; 3]>,
 }
@@ -111,6 +114,7 @@ impl PlaySession {
             blocks: Arc::clone(&catalog.blocks),
             inventory: PlayerInventory::new(catalog, settings.game_mode),
             inventory_open: false,
+            inventory_outdated: false,
             chunks: ChunkView::new([0, 0], 0, 0),
             changed: Vec::new(),
         };
@@ -233,7 +237,7 @@ impl PlaySession {
             GamePacket::ItemStackRequest(requests) => {
                 let responses = requests
                     .iter()
-                    .map(|request| self.inventory.handle(request))
+                    .map(|request| self.answer_stack_request(request))
                     .collect();
                 out.push(GamePacket::ItemStackResponse(responses));
             }
@@ -260,6 +264,30 @@ impl PlaySession {
                 .filter_map(|chunk| world.packet(chunk))
                 .map(GamePacket::LevelChunk),
         );
+    }
+
+    pub fn resend_inventory(&mut self, out: &mut Vec<GamePacket>) {
+        if !std::mem::take(&mut self.inventory_outdated) {
+            return;
+        }
+        let mut interface = vec![ItemInstance::empty(); INTERFACE_SLOTS];
+        interface[0] = self.inventory.cursor_instance();
+        out.push(self.window(WINDOW_INVENTORY, self.inventory.instances()));
+        self.push_armour(out);
+        out.push(self.window(WINDOW_INTERFACE, interface));
+        out.push(self.window(WINDOW_OFFHAND, vec![self.inventory.offhand()]));
+    }
+
+    fn push_armour(&self, out: &mut Vec<GamePacket>) {
+        let cleared = vec![ItemInstance::empty(); ARMOUR_SLOTS];
+        out.push(self.window(WINDOW_ARMOUR, cleared));
+        out.push(self.window(WINDOW_ARMOUR, self.inventory.armour().to_vec()));
+    }
+
+    fn answer_stack_request(&mut self, request: &StackRequest) -> StackResponse {
+        let response = self.inventory.handle(request);
+        self.inventory_outdated |= response.outcome == StackOutcome::Rejected;
+        response
     }
 
     fn actor_data(&self) -> SetActorData {
@@ -396,7 +424,7 @@ impl PlaySession {
             self.publish_chunks(out);
         }
         if let Some(request) = input.stack_request {
-            let response = self.inventory.handle(&request);
+            let response = self.answer_stack_request(&request);
             out.push(GamePacket::ItemStackResponse(vec![response]));
         }
         if let Some(use_item) = input.use_item
@@ -508,9 +536,7 @@ impl PlaySession {
             self.inventory.wear_held();
         }
         out.push(self.window(WINDOW_INVENTORY, self.inventory.instances()));
-        let cleared = vec![ItemInstance::empty(); ARMOUR_SLOTS];
-        out.push(self.window(WINDOW_ARMOUR, cleared));
-        out.push(self.window(WINDOW_ARMOUR, self.inventory.armour().to_vec()));
+        self.push_armour(out);
     }
 
     fn place_block(

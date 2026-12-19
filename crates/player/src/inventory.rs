@@ -108,6 +108,11 @@ impl PlayerInventory {
         self.contents.cursor.as_ref().map(|slot| &slot.item)
     }
 
+    #[must_use]
+    pub fn cursor_instance(&self) -> ItemInstance {
+        instance(&self.contents.cursor)
+    }
+
     pub fn select(&mut self, hotbar_slot: u8) -> bool {
         if hotbar_slot >= HOTBAR_SLOTS {
             return false;
