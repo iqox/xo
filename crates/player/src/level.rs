@@ -13,6 +13,7 @@ use xo_protocol::{
 };
 use xo_world::World;
 
+use crate::inventory::ARMOUR_SLOTS;
 use crate::session::{
     MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PLAYER_HEIGHT, PlaySession, PlaySettings, Pose,
     WINDOW_OFFHAND, block_update,
@@ -20,12 +21,14 @@ use crate::session::{
 
 pub const SNEAKING_HEIGHT: f32 = 1.49;
 pub const LOW_POSE_HEIGHT: f32 = 0.6;
+pub const TICKS_PER_SECOND: u32 = 20;
+pub const MAX_BLOCK_UPDATES_PER_CHUNK: usize = 512;
 
 pub type PlayerId = u64;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum LevelEvent {
-    Packet(GamePacket),
+    Packets(Vec<GamePacket>),
     Spawned,
     Kick(String),
 }
@@ -56,11 +59,39 @@ enum MemberState {
     Playing(Box<PlaySession>),
 }
 
+#[derive(Debug, PartialEq)]
+struct Appearance {
+    position: [f32; 3],
+    rotation: [f32; 3],
+    pose: Pose,
+    held: (u8, Option<ItemInstance>),
+    armour: [ItemInstance; ARMOUR_SLOTS],
+    offhand: ItemInstance,
+    view: ([i32; 2], i32),
+}
+
+impl Appearance {
+    fn of(session: &PlaySession) -> Self {
+        Self {
+            position: session.position(),
+            rotation: session.rotation(),
+            pose: session.pose(),
+            held: held_item(session),
+            armour: session.inventory().armour(),
+            offhand: session.inventory().offhand(),
+            view: (session.chunks().center(), session.chunks().radius()),
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Member {
     profile: PlayerProfile,
     state: MemberState,
     visible: BTreeSet<PlayerId>,
+    shown: Option<Appearance>,
+    touched: bool,
+    swung: bool,
 }
 
 impl Member {
@@ -85,6 +116,7 @@ pub struct Level {
     catalog: SpawnCatalog,
     settings: LevelSettings,
     members: BTreeMap<PlayerId, Member>,
+    changes: BTreeMap<[i32; 2], BTreeMap<[i32; 3], PlayerId>>,
 }
 
 impl Level {
@@ -95,6 +127,7 @@ impl Level {
             catalog,
             settings,
             members: BTreeMap::new(),
+            changes: BTreeMap::new(),
         }
     }
 
@@ -151,6 +184,9 @@ impl Level {
                 sent: BTreeSet::new(),
             },
             visible: BTreeSet::new(),
+            shown: None,
+            touched: false,
+            swung: false,
         };
         let spawned = self.run_spawn(id, &mut member, actions, out);
         self.members.insert(id, member);
@@ -165,13 +201,15 @@ impl Level {
         };
         let was_playing = member.session().is_some();
         for (&viewer, other) in &mut self.members {
+            let mut packets = Vec::new();
             if other.visible.remove(&id) {
-                out.push((viewer, packet(GamePacket::RemoveActor(remove_actor(id)))));
+                packets.push(GamePacket::RemoveActor(remove_actor(id)));
             }
             if was_playing && other.session().is_some() {
                 let list = PlayerList::Remove(vec![member.profile.uuid]);
-                out.push((viewer, packet(GamePacket::PlayerList(list))));
+                packets.push(GamePacket::PlayerList(list));
             }
+            push_packets(viewer, packets, out);
         }
         true
     }
@@ -186,8 +224,6 @@ impl Level {
             return;
         };
         let mut spawned = false;
-        let mut updates = Vec::new();
-        let mut changed = Vec::new();
         match &mut member.state {
             MemberState::Spawning { sequence, .. } => {
                 let mut actions = Vec::new();
@@ -198,58 +234,108 @@ impl Level {
                 spawned = self.run_spawn(id, &mut member, actions, out);
             }
             MemberState::Playing(session) => {
-                let place = (session.position(), session.rotation());
-                let pose = session.pose();
-                let held = held_item(session);
-                let armour = session.inventory().armour();
-                let offhand = session.inventory().offhand();
                 let mut packets = Vec::new();
                 let outcome = session.handle(&mut self.world, packet, &mut packets);
-                out.extend(
-                    packets
-                        .into_iter()
-                        .map(|packet| (id, LevelEvent::Packet(packet))),
-                );
-                changed = outcome.changed;
-                if (session.position(), session.rotation()) != place {
-                    updates.push(GamePacket::MoveActorAbsolute(movement(id, session)));
+                push_packets(id, packets, out);
+                for position in outcome.changed {
+                    self.changes
+                        .entry([position[0] >> 4, position[2] >> 4])
+                        .or_default()
+                        .insert(position, id);
                 }
-                if outcome.swung {
-                    updates.push(GamePacket::Animate(Animate {
-                        action: ANIMATE_SWING_ARM,
-                        runtime_id: id,
-                    }));
-                }
-                if session.pose() != pose {
-                    updates.push(GamePacket::SetActorData(SetActorData {
-                        runtime_id: id,
-                        metadata: player_metadata(&member.profile.name, session.pose()),
-                        tick: 0,
-                    }));
-                }
-                if held_item(session) != held {
-                    updates.push(GamePacket::HeldItemUpdate(Box::new(held_update(
-                        id, session,
-                    ))));
-                }
-                if session.inventory().armour() != armour {
-                    updates.push(armour_update(id, session));
-                }
-                if session.inventory().offhand() != offhand {
-                    updates.push(offhand_update(id, session));
-                }
+                member.swung |= outcome.swung;
             }
         }
+        member.touched = true;
         self.members.insert(id, member);
-        self.broadcast_blocks(id, &changed, out);
         if spawned {
             self.announce(id, out);
         }
-        for update in updates {
-            self.broadcast(id, &update, out);
+    }
+
+    pub fn tick(&mut self, out: &mut Vec<(PlayerId, LevelEvent)>) {
+        let mut views: BTreeMap<PlayerId, Vec<GamePacket>> = BTreeMap::new();
+        let mut relocated = BTreeSet::new();
+        for (&id, member) in &mut self.members {
+            if let MemberState::Playing(session) = &mut member.state {
+                let mut chunks = Vec::new();
+                session.tick(&self.world, &mut chunks);
+                if !chunks.is_empty() {
+                    relocated.insert(id);
+                    views.insert(id, chunks);
+                }
+            }
         }
-        if self.player(id).is_some() {
-            self.refresh_visibility(id, out);
+        self.show_players(&mut relocated, &mut views);
+        for id in relocated {
+            self.refresh_visibility(id, &mut views);
+        }
+        self.show_blocks(&mut views);
+        for (id, packets) in views {
+            push_packets(id, packets, out);
+        }
+    }
+
+    fn show_players(
+        &mut self,
+        relocated: &mut BTreeSet<PlayerId>,
+        views: &mut BTreeMap<PlayerId, Vec<GamePacket>>,
+    ) {
+        let mut updates = Vec::new();
+        for (&id, member) in &mut self.members {
+            if !std::mem::take(&mut member.touched) {
+                continue;
+            }
+            let MemberState::Playing(session) = &member.state else {
+                continue;
+            };
+            let swung = std::mem::take(&mut member.swung);
+            let current = Appearance::of(session);
+            if member.shown.as_ref().map(|shown| shown.view) != Some(current.view) {
+                relocated.insert(id);
+            }
+            if let Some(shown) = &member.shown {
+                let changes =
+                    appearance_updates(id, &member.profile.name, session, shown, &current, swung);
+                if !changes.is_empty() {
+                    updates.push((id, changes));
+                }
+            }
+            member.shown = Some(current);
+        }
+        for (id, changes) in updates {
+            for (&viewer, member) in &self.members {
+                if member.visible.contains(&id) {
+                    views
+                        .entry(viewer)
+                        .or_default()
+                        .extend(changes.iter().cloned());
+                }
+            }
+        }
+    }
+
+    fn show_blocks(&mut self, views: &mut BTreeMap<PlayerId, Vec<GamePacket>>) {
+        for (chunk, positions) in std::mem::take(&mut self.changes) {
+            let mut column = None;
+            for (&viewer, member) in &self.members {
+                if !member.has_chunk(chunk) {
+                    continue;
+                }
+                let unseen = || positions.iter().filter(|(_, author)| **author != viewer);
+                let count = unseen().count();
+                if count == 0 {
+                    continue;
+                }
+                let view = views.entry(viewer).or_default();
+                if count > MAX_BLOCK_UPDATES_PER_CHUNK {
+                    let column =
+                        column.get_or_insert_with(|| self.world.column(chunk[0], chunk[1]));
+                    view.push(GamePacket::LevelChunk(column.clone()));
+                } else {
+                    view.extend(unseen().map(|(position, _)| block_update(&self.world, *position)));
+                }
+            }
         }
     }
 
@@ -261,15 +347,15 @@ impl Level {
         out: &mut Vec<(PlayerId, LevelEvent)>,
     ) -> bool {
         let mut spawned = false;
+        let mut packets = Vec::new();
         for action in actions {
             match action {
-                SpawnAction::Send(packet) => out.push((id, LevelEvent::Packet(packet))),
+                SpawnAction::Send(packet) => packets.push(packet),
                 SpawnAction::SendChunk { x, z } => {
                     if let MemberState::Spawning { sent, .. } = &mut member.state {
                         sent.insert([x, z]);
                     }
-                    let chunk = GamePacket::LevelChunk(self.world.column(x, z));
-                    out.push((id, LevelEvent::Packet(chunk)));
+                    packets.push(GamePacket::LevelChunk(self.world.column(x, z)));
                 }
                 SpawnAction::Spawned => {
                     let MemberState::Spawning { sequence, .. } = &member.state else {
@@ -285,19 +371,15 @@ impl Level {
                         },
                         &self.catalog,
                     );
+                    push_packets(id, std::mem::take(&mut packets), out);
                     out.push((id, LevelEvent::Spawned));
-                    let mut packets = Vec::new();
                     session.start(&mut packets);
-                    out.extend(
-                        packets
-                            .into_iter()
-                            .map(|packet| (id, LevelEvent::Packet(packet))),
-                    );
                     member.state = MemberState::Playing(Box::new(session));
                     spawned = true;
                 }
             }
         }
+        push_packets(id, packets, out);
         spawned
     }
 
@@ -313,14 +395,19 @@ impl Level {
             }
             if other != id {
                 let list = PlayerList::Add(vec![entry.clone()]);
-                out.push((other, packet(GamePacket::PlayerList(list))));
+                push_packets(other, vec![GamePacket::PlayerList(list)], out);
             }
             known.push(list_entry(other, &member.profile));
         }
-        out.push((id, packet(GamePacket::PlayerList(PlayerList::Add(known)))));
+        let list = PlayerList::Add(known);
+        push_packets(id, vec![GamePacket::PlayerList(list)], out);
     }
 
-    fn refresh_visibility(&mut self, id: PlayerId, out: &mut Vec<(PlayerId, LevelEvent)>) {
+    fn refresh_visibility(
+        &mut self,
+        id: PlayerId,
+        views: &mut BTreeMap<PlayerId, Vec<GamePacket>>,
+    ) {
         let others: Vec<PlayerId> = self
             .members
             .iter()
@@ -328,8 +415,8 @@ impl Level {
             .map(|(other, _)| *other)
             .collect();
         for other in others {
-            self.update_view(id, other, out);
-            self.update_view(other, id, out);
+            self.update_view(id, other, views);
+            self.update_view(other, id, views);
         }
     }
 
@@ -337,7 +424,7 @@ impl Level {
         &mut self,
         viewer: PlayerId,
         target: PlayerId,
-        out: &mut Vec<(PlayerId, LevelEvent)>,
+        views: &mut BTreeMap<PlayerId, Vec<GamePacket>>,
     ) {
         let (Some(viewer_member), Some(target_member)) =
             (self.members.get(&viewer), self.members.get(&target))
@@ -360,7 +447,7 @@ impl Level {
                 target_session,
             )))];
             let inventory = target_session.inventory();
-            if inventory.armour() != [const { ItemInstance::empty() }; 4] {
+            if inventory.armour() != [const { ItemInstance::empty() }; ARMOUR_SLOTS] {
                 events.push(armour_update(target, target_session));
             }
             if inventory.offhand() != ItemInstance::empty() {
@@ -376,42 +463,67 @@ impl Level {
             } else {
                 viewer_member.visible.remove(&target);
             }
-            out.extend(events.into_iter().map(|event| (viewer, packet(event))));
-        }
-    }
-
-    fn broadcast(
-        &self,
-        source: PlayerId,
-        update: &GamePacket,
-        out: &mut Vec<(PlayerId, LevelEvent)>,
-    ) {
-        for (&viewer, member) in &self.members {
-            if member.visible.contains(&source) {
-                out.push((viewer, packet(update.clone())));
-            }
-        }
-    }
-
-    fn broadcast_blocks(
-        &self,
-        source: PlayerId,
-        changed: &[[i32; 3]],
-        out: &mut Vec<(PlayerId, LevelEvent)>,
-    ) {
-        for &position in changed {
-            let chunk = [position[0] >> 4, position[2] >> 4];
-            for (&viewer, member) in &self.members {
-                if viewer != source && member.has_chunk(chunk) {
-                    out.push((viewer, packet(block_update(&self.world, position))));
-                }
-            }
+            views.entry(viewer).or_default().extend(events);
         }
     }
 }
 
-fn packet(packet: GamePacket) -> LevelEvent {
-    LevelEvent::Packet(packet)
+pub fn keep_last_movements(packets: &mut Vec<GamePacket>) {
+    let mut seen = BTreeSet::new();
+    let mut kept: Vec<bool> = packets
+        .iter()
+        .rev()
+        .map(|packet| match packet {
+            GamePacket::MoveActorAbsolute(movement) => seen.insert(movement.runtime_id),
+            _ => true,
+        })
+        .collect();
+    packets.retain(|_| kept.pop().unwrap_or(true));
+}
+
+fn push_packets(id: PlayerId, packets: Vec<GamePacket>, out: &mut Vec<(PlayerId, LevelEvent)>) {
+    if !packets.is_empty() {
+        out.push((id, LevelEvent::Packets(packets)));
+    }
+}
+
+fn appearance_updates(
+    id: PlayerId,
+    name: &str,
+    session: &PlaySession,
+    shown: &Appearance,
+    current: &Appearance,
+    swung: bool,
+) -> Vec<GamePacket> {
+    let mut updates = Vec::new();
+    if (current.position, current.rotation) != (shown.position, shown.rotation) {
+        updates.push(GamePacket::MoveActorAbsolute(movement(id, session)));
+    }
+    if swung {
+        updates.push(GamePacket::Animate(Animate {
+            action: ANIMATE_SWING_ARM,
+            runtime_id: id,
+        }));
+    }
+    if current.pose != shown.pose {
+        updates.push(GamePacket::SetActorData(SetActorData {
+            runtime_id: id,
+            metadata: player_metadata(name, current.pose),
+            tick: 0,
+        }));
+    }
+    if current.held != shown.held {
+        updates.push(GamePacket::HeldItemUpdate(Box::new(held_update(
+            id, session,
+        ))));
+    }
+    if current.armour != shown.armour {
+        updates.push(armour_update(id, session));
+    }
+    if current.offhand != shown.offhand {
+        updates.push(offhand_update(id, session));
+    }
+    updates
 }
 
 fn unique_id(id: PlayerId) -> i64 {

@@ -7,13 +7,14 @@ mod level;
 mod placement;
 mod session;
 
-pub use chunks::{CHUNKS_PER_INPUT, ChunkView};
+pub use chunks::{CHUNKS_PER_TICK, ChunkView};
 pub use inventory::{
     ARMOUR_SLOTS, CREATED_OUTPUT_SLOT, HOTBAR_SLOTS, INVENTORY_SLOTS, OFFHAND_PROTOCOL_SLOT,
     PlayerInventory,
 };
 pub use level::{
-    LOW_POSE_HEIGHT, Level, LevelEvent, LevelSettings, PlayerId, PlayerProfile, SNEAKING_HEIGHT,
+    LOW_POSE_HEIGHT, Level, LevelEvent, LevelSettings, MAX_BLOCK_UPDATES_PER_CHUNK, PlayerId,
+    PlayerProfile, SNEAKING_HEIGHT, TICKS_PER_SECOND, keep_last_movements,
 };
 pub use placement::{
     REPLACEABLE_BLOCKS, completed_slab, is_replaceable, merged_slab, oriented_block,

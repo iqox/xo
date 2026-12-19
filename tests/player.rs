@@ -3,7 +3,7 @@ use std::ops::Deref;
 use std::sync::{Arc, LazyLock};
 
 use xo_player::{
-    CHUNKS_PER_INPUT, ChunkView, INVENTORY_SLOTS, MAX_MOVE_DISTANCE, PlayOutcome, PlaySession,
+    CHUNKS_PER_TICK, ChunkView, INVENTORY_SLOTS, MAX_MOVE_DISTANCE, PlayOutcome, PlaySession,
     PlaySettings, PlayerInventory, Pose, WINDOW_ARMOUR, WINDOW_INVENTORY,
 };
 use xo_protocol::{
@@ -43,6 +43,10 @@ impl Player {
 
     fn handle(&mut self, packet: GamePacket, out: &mut Vec<GamePacket>) -> PlayOutcome {
         self.session.handle(&mut self.world, packet, out)
+    }
+
+    fn tick(&mut self, out: &mut Vec<GamePacket>) {
+        self.session.tick(&self.world, out);
     }
 
     fn world(&self) -> &World {
@@ -826,6 +830,7 @@ fn walk(session: &mut Player, from: f32, to: f32) -> Vec<[i32; 2]> {
         };
         let mut out = Vec::new();
         session.handle(input([x, 65.62, 0.5], Vec::new()), &mut out);
+        session.tick(&mut out);
         assert!(
             !out.iter()
                 .any(|packet| matches!(packet, GamePacket::MovePlayer(_)))
@@ -840,8 +845,9 @@ fn drain(session: &mut Player, x: f32) -> Vec<[i32; 2]> {
     for _ in 0..100 {
         let mut out = Vec::new();
         session.handle(input([x, 65.62, 0.5], Vec::new()), &mut out);
+        session.tick(&mut out);
         let batch = chunk_packets(&out);
-        assert!(batch.len() <= CHUNKS_PER_INPUT);
+        assert!(batch.len() <= CHUNKS_PER_TICK);
         streamed.extend(batch);
     }
     streamed
@@ -852,12 +858,14 @@ fn streams_chunks_nearest_first_as_the_player_moves() {
     let mut session = session_at([0.5, 64.0, 0.5], GameMode::Creative);
     let mut out = Vec::new();
     session.handle(input([0.5, 65.62, 0.5], Vec::new()), &mut out);
+    session.tick(&mut out);
     assert!(chunk_packets(&out).is_empty());
     assert!(session.chunks().is_sent([4, 0]));
 
     let mut streamed = walk(&mut session, 0.5, 150.5);
     out.clear();
     session.handle(input([160.5, 65.62, 0.5], Vec::new()), &mut out);
+    session.tick(&mut out);
     assert!(matches!(
         out.first(),
         Some(GamePacket::NetworkChunkPublisherUpdate(update))
@@ -934,6 +942,8 @@ fn changes_the_chunk_radius_after_spawn() {
     for _ in 0..100 {
         out.clear();
         session.handle(input([0.5, 65.62, 0.5], Vec::new()), &mut out);
+        assert!(chunk_packets(&out).is_empty());
+        session.tick(&mut out);
         streamed.extend(chunk_packets(&out));
     }
     assert!(streamed.iter().all(|[x, z]| x * x + z * z > 16));

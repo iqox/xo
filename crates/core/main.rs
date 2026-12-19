@@ -13,10 +13,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use bytes::{Bytes, BytesMut};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 use xo_auth::{OidcKeys, RefresherConfig, spawn_key_refresher};
 use xo_nethernet::{MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus, Signaling};
-use xo_player::{Level, LevelEvent, LevelSettings, PlayerId, PlayerProfile};
+use xo_player::{
+    Level, LevelEvent, LevelSettings, PlayerId, PlayerProfile, TICKS_PER_SECOND,
+    keep_last_movements,
+};
 use xo_protocol::{
     BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, BatchCodec, BatchLimits, BatchMode,
     CompressionAlgorithm, DEFAULT_COMPRESSION_THRESHOLD, DEFAULT_MAX_CHUNK_RADIUS, Disconnect,
@@ -34,8 +37,10 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(15);
 const SPAWN_TIMEOUT: Duration = Duration::from_secs(30);
 const DISCONNECT_FLUSH_DELAY: Duration = Duration::from_millis(250);
 const PACKETS_PER_BATCH: usize = 256;
+const BATCH_BYTES: usize = 1024 * 1024;
 const LEVEL_COMMANDS: usize = 4_096;
 const PLAYER_EVENTS: usize = 256;
+const TICK_INTERVAL: Duration = Duration::from_millis(1_000 / TICKS_PER_SECOND as u64);
 const SPAWN_POSITION: [f32; 3] = [0.5, 64.0, 0.5];
 const AIR_BLOCK: &str = "minecraft:air";
 const FLOOR_BLOCKS: [&str; 2] = ["minecraft:stone", "minecraft:grass_block"];
@@ -114,28 +119,38 @@ impl Wire {
 
     async fn send_game(&mut self, packets: &[GamePacket]) -> Result<(), BoxError> {
         let mut raw = BytesMut::new();
-        let mut ends = Vec::with_capacity(PACKETS_PER_BATCH);
-        for group in packets.chunks(PACKETS_PER_BATCH) {
-            raw.clear();
-            ends.clear();
-            for packet in group {
-                packet.encode(&mut raw)?;
-                ends.push(raw.len());
+        let mut ends = Vec::with_capacity(packets.len().min(PACKETS_PER_BATCH));
+        for packet in packets {
+            let start = raw.len();
+            packet.encode(&mut raw)?;
+            let full = ends.len() >= PACKETS_PER_BATCH || raw.len() > BATCH_BYTES;
+            if full && !ends.is_empty() {
+                let next = raw.split_off(start);
+                self.send_batch(&raw, &ends).await?;
+                raw = next;
+                ends.clear();
             }
-            let mut start = 0;
-            let slices: Vec<&[u8]> = ends
-                .iter()
-                .map(|&end| {
-                    let slice = &raw[start..end];
-                    start = end;
-                    slice
-                })
-                .collect();
-            let mut frame = BytesMut::new();
-            self.codec.encode(&slices, &mut frame)?;
-            self.link.send(frame.freeze()).await?;
+            ends.push(raw.len());
         }
-        Ok(())
+        if ends.is_empty() {
+            return Ok(());
+        }
+        self.send_batch(&raw, &ends).await
+    }
+
+    async fn send_batch(&mut self, raw: &[u8], ends: &[usize]) -> Result<(), BoxError> {
+        let mut start = 0;
+        let slices: Vec<&[u8]> = ends
+            .iter()
+            .map(|&end| {
+                let slice = &raw[start..end];
+                start = end;
+                slice
+            })
+            .collect();
+        let mut frame = BytesMut::new();
+        self.codec.encode(&slices, &mut frame)?;
+        self.link.send(frame.freeze()).await
     }
 }
 
@@ -483,20 +498,29 @@ async fn run_login(
 async fn run_level(mut level: Level, mut commands: mpsc::Receiver<LevelCommand>) {
     let mut players: BTreeMap<PlayerId, mpsc::Sender<LevelEvent>> = BTreeMap::new();
     let mut out = Vec::new();
-    while let Some(command) = commands.recv().await {
-        match command {
-            LevelCommand::Join {
-                id,
-                profile,
-                events,
-            } => {
-                players.insert(id, events);
-                level.join(id, *profile, &mut out);
-            }
-            LevelCommand::Packet { id, packet } => level.handle(id, packet, &mut out),
-            LevelCommand::Leave { id } => {
-                players.remove(&id);
-                level.leave(id, &mut out);
+    let mut ticker = interval(TICK_INTERVAL);
+    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            command = commands.recv() => match command {
+                Some(LevelCommand::Join { id, profile, events }) => {
+                    players.insert(id, events);
+                    level.join(id, *profile, &mut out);
+                }
+                Some(LevelCommand::Packet { id, packet }) => level.handle(id, packet, &mut out),
+                Some(LevelCommand::Leave { id }) => {
+                    players.remove(&id);
+                    level.leave(id, &mut out);
+                }
+                None => return,
+            },
+            _ = ticker.tick() => {
+                let started = Instant::now();
+                level.tick(&mut out);
+                let elapsed = started.elapsed();
+                if elapsed > TICK_INTERVAL {
+                    tracing::warn!(?elapsed, players = level.len(), "level tick took too long");
+                }
             }
         }
         while !out.is_empty() {
@@ -544,9 +568,11 @@ async fn play(
                 let mut next = Some(event);
                 while let Some(event) = next {
                     match event {
-                        LevelEvent::Packet(packet) => {
-                            log_rejected_stacks(peer, &packet);
-                            outbound.push(packet);
+                        LevelEvent::Packets(packets) => {
+                            for packet in &packets {
+                                log_rejected_stacks(peer, packet);
+                            }
+                            outbound.extend(packets);
                         }
                         LevelEvent::Spawned => {
                             spawned = true;
@@ -561,6 +587,7 @@ async fn play(
                     }
                     next = events.try_recv().ok();
                 }
+                keep_last_movements(&mut outbound);
                 if let Err(err) = wire.send_game(&outbound).await {
                     tracing::warn!(%peer, %err, "send failed");
                     return;

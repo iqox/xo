@@ -235,6 +235,12 @@ impl PlaySession {
         }
     }
 
+    pub fn tick(&mut self, world: &World, out: &mut Vec<GamePacket>) {
+        for [x, z] in self.chunks.next_batch() {
+            out.push(GamePacket::LevelChunk(world.column(x, z)));
+        }
+    }
+
     fn actor_data(&self) -> SetActorData {
         let mut metadata = ActorMetadata::default();
         metadata
@@ -384,9 +390,6 @@ impl PlaySession {
                 self.swung = true;
                 self.break_block(world, action.position, out);
             }
-        }
-        for [x, z] in self.chunks.next_batch() {
-            out.push(GamePacket::LevelChunk(world.column(x, z)));
         }
     }
 
