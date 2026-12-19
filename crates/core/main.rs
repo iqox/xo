@@ -17,8 +17,8 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 use xo_auth::{OidcKeys, RefresherConfig, spawn_key_refresher};
 use xo_nethernet::{MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus, Signaling};
 use xo_player::{
-    Level, LevelEvent, LevelSettings, PlayerId, PlayerProfile, TICKS_PER_SECOND,
-    keep_last_movements,
+    Level, LevelEvent, LevelSettings, MAX_LOADING_COLUMNS, PlayerId, PlayerProfile,
+    TICKS_PER_SECOND, keep_last_movements,
 };
 use xo_protocol::{
     BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, BatchCodec, BatchLimits, BatchMode,
@@ -30,7 +30,8 @@ use xo_protocol::{
     StackOutcome, VerifiedLogin, public_key_spki_from_scalar,
 };
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
-use xo_world::World;
+use xo_storage::Storage;
+use xo_world::{Column, SavedColumn, UnsavedColumn, World};
 
 const SERVER_PORT: u16 = 19132;
 const SERVER_GUID: i64 = 0x424242424242;
@@ -51,6 +52,8 @@ const GAME_MODE: GameMode = GameMode::Creative;
 const MAX_PLAYERS: u32 = 20;
 const WORLD_NAME: &str = "xo";
 const REQUIRE_XBOX_AUTH: bool = true;
+const WORLD_PATH: &str = "world.redb";
+const STORAGE_REQUESTS: usize = MAX_LOADING_COLUMNS + 1;
 const IDENTITY_KEY_PATH: &str = "nethernet_identity.key";
 const IDENTITY_DOMAIN: &str = "self";
 
@@ -70,6 +73,17 @@ enum LevelCommand {
         id: PlayerId,
     },
     Close,
+}
+
+enum StorageRequest {
+    Load([i32; 2]),
+    Save(Vec<UnsavedColumn>),
+}
+
+enum StorageReply {
+    Loaded([i32; 2], Option<Box<Column>>),
+    Unreadable([i32; 2]),
+    Saved(Vec<SavedColumn>),
 }
 
 enum Link {
@@ -202,6 +216,14 @@ async fn main() -> Result<(), io::Error> {
         air,
         [block_hash(FLOOR_BLOCKS[0])?, block_hash(FLOOR_BLOCKS[1])?],
     );
+    let storage = Storage::open(Path::new(WORLD_PATH), air, Arc::clone(&catalog.blocks))
+        .map_err(|err| io::Error::other(format!("cannot open {WORLD_PATH}: {err}")))?;
+    tracing::info!(path = WORLD_PATH, "world opened");
+    let (storage_requests, requests) = mpsc::channel(STORAGE_REQUESTS);
+    let (replies, storage_replies) = mpsc::channel(STORAGE_REQUESTS);
+    let storage_thread = std::thread::Builder::new()
+        .name("storage".to_owned())
+        .spawn(move || run_storage(&storage, requests, &replies))?;
     let (level, level_commands) = mpsc::channel(LEVEL_COMMANDS);
     let (online_tx, mut online) = watch::channel(0_u32);
     let mut level_task = tokio::spawn(run_level(
@@ -217,6 +239,8 @@ async fn main() -> Result<(), io::Error> {
             },
         ),
         level_commands,
+        storage_requests,
+        storage_replies,
         online_tx,
     ));
     let mut next_id: PlayerId = 0;
@@ -335,7 +359,16 @@ async fn main() -> Result<(), io::Error> {
         tracing::warn!("closing with unfinished connections");
     }
     sessions.shutdown().await;
-    level_task.abort();
+    drop(level);
+    if !level_task.is_finished() {
+        tracing::info!("saving the world");
+        if (&mut level_task).await.is_err() {
+            tracing::error!("the level stopped before the world was saved");
+        }
+    }
+    if storage_thread.join().is_err() {
+        tracing::error!("the storage stopped before the world was closed");
+    }
     refresher.abort();
     listener.close().await;
     tracing::info!("listener closed");
@@ -533,9 +566,45 @@ async fn run_login(
     }
 }
 
+fn run_storage(
+    storage: &Storage,
+    mut requests: mpsc::Receiver<StorageRequest>,
+    replies: &mpsc::Sender<StorageReply>,
+) {
+    while let Some(request) = requests.blocking_recv() {
+        let reply = match request {
+            StorageRequest::Load(position) => match storage.load(position) {
+                Ok(column) => StorageReply::Loaded(position, column.map(Box::new)),
+                Err(err) => {
+                    tracing::error!(?position, %err, "unreadable column, protecting it");
+                    StorageReply::Unreadable(position)
+                }
+            },
+            StorageRequest::Save(columns) => match storage.save(&columns) {
+                Ok(report) => {
+                    for (position, err) in &report.refused {
+                        tracing::error!(?position, %err, "column not saved");
+                    }
+                    tracing::info!(columns = report.saved.len(), "world saved");
+                    StorageReply::Saved(report.saved)
+                }
+                Err(err) => {
+                    tracing::error!(%err, columns = columns.len(), "world not saved");
+                    StorageReply::Saved(Vec::new())
+                }
+            },
+        };
+        if replies.blocking_send(reply).is_err() {
+            return;
+        }
+    }
+}
+
 async fn run_level(
     mut level: Level,
     mut commands: mpsc::Receiver<LevelCommand>,
+    storage: mpsc::Sender<StorageRequest>,
+    mut replies: mpsc::Receiver<StorageReply>,
     online: watch::Sender<u32>,
 ) {
     let mut players: BTreeMap<PlayerId, mpsc::Sender<LevelEvent>> = BTreeMap::new();
@@ -545,7 +614,23 @@ async fn run_level(
     let mut closing = false;
     loop {
         tokio::select! {
-            command = commands.recv() => match command {
+            reply = replies.recv() => match reply {
+                Some(StorageReply::Loaded(position, column)) => {
+                    let column =
+                        column.map_or_else(|| level.world().generate(position), |column| *column);
+                    level.load(position, column, &mut out);
+                }
+                Some(StorageReply::Unreadable(position)) => {
+                    let column = level.world().generate(position).protect();
+                    level.load(position, column, &mut out);
+                }
+                Some(StorageReply::Saved(saved)) => level.finish_save(&saved),
+                None => {
+                    tracing::error!("the storage stopped");
+                    return;
+                }
+            },
+            command = commands.recv(), if !closing => match command {
                 Some(LevelCommand::Join { id, profile, events }) => {
                     players.insert(id, events);
                     level.join(id, *profile, &mut out);
@@ -555,13 +640,12 @@ async fn run_level(
                     players.remove(&id);
                     level.leave(id, &mut out);
                 }
-                Some(LevelCommand::Close) => {
+                Some(LevelCommand::Close) | None => {
                     level.close(&server_closed(), &mut out);
                     closing = true;
                 }
-                None => return,
             },
-            _ = ticker.tick() => {
+            _ = ticker.tick(), if !closing => {
                 let started = Instant::now();
                 level.tick(&mut out);
                 let elapsed = started.elapsed();
@@ -570,14 +654,7 @@ async fn run_level(
                 }
             }
         }
-        loop {
-            for position in level.take_column_requests() {
-                let column = level.world().generate(position);
-                level.load(position, column, &mut out);
-            }
-            if out.is_empty() {
-                break;
-            }
+        while !out.is_empty() {
             let mut dropped = Vec::new();
             for (id, event) in out.drain(..) {
                 let kicked = matches!(event, LevelEvent::Kick(_));
@@ -593,9 +670,24 @@ async fn run_level(
                 level.leave(id, &mut out);
             }
         }
+        let mut requests: Vec<StorageRequest> = level
+            .take_column_requests()
+            .into_iter()
+            .map(StorageRequest::Load)
+            .collect();
+        let unsaved = level.take_unsaved_columns();
+        if !unsaved.is_empty() {
+            requests.push(StorageRequest::Save(unsaved));
+        }
+        for request in requests {
+            if storage.try_send(request).is_err() {
+                tracing::error!("the storage does not answer");
+                return;
+            }
+        }
         let players = u32::try_from(level.len()).unwrap_or(u32::MAX);
         online.send_if_modified(|shown| std::mem::replace(shown, players) != players);
-        if closing {
+        if closing && !level.is_saving() {
             return;
         }
     }

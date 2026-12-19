@@ -1,0 +1,13 @@
+[package]
+name = "xo-storage"
+version = "0.0.1"
+license = "MIT"
+readme = "README.md"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+redb = "4.6"
+thiserror = "2"
+xo-protocol = { path = "../protocol" }
+xo-world = { path = "../world" }

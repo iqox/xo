@@ -1506,6 +1506,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "redb"
+version = "4.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "096b1dd5ec053c9c2a5a26a93aafeadf73ebcb710ea54dc3151f17a8e20535ef"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "regex-automata"
 version = "0.4.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2556,6 +2565,7 @@ dependencies = [
  "xo-player",
  "xo-protocol",
  "xo-raknet",
+ "xo-storage",
  "xo-vanilla",
  "xo-world",
 ]
@@ -2646,6 +2656,16 @@ dependencies = [
  "tokio",
  "tracing",
  "xo-binary",
+]
+
+[[package]]
+name = "xo-storage"
+version = "0.0.1"
+dependencies = [
+ "redb",
+ "thiserror",
+ "xo-protocol",
+ "xo-world",
 ]
 
 [[package]]

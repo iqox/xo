@@ -5,8 +5,8 @@ use std::sync::{Arc, LazyLock};
 use bytes::{Bytes, BytesMut};
 use xo_player::{
     CHUNKS_PER_TICK, COLUMNS_LOADED_AHEAD, LOW_POSE_HEIGHT, Level, LevelEvent, LevelSettings,
-    MAX_BLOCK_UPDATES_PER_CHUNK, PlayerId, PlayerProfile, SNEAKING_HEIGHT, UNLOAD_INTERVAL_TICKS,
-    keep_last_movements,
+    MAX_BLOCK_UPDATES_PER_CHUNK, PlayerId, PlayerProfile, SAVE_INTERVAL_TICKS, SNEAKING_HEIGHT,
+    UNLOAD_INTERVAL_TICKS, keep_last_movements,
 };
 use xo_protocol::{
     ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, BLOCK_ACTION_PREDICT_DESTROY,
@@ -1264,4 +1264,79 @@ fn ignores_columns_that_were_not_requested() {
     level.load([0, 0], column, &mut out);
     assert_eq!(level.world().loaded_columns(), 0);
     assert!(out.is_empty());
+}
+
+#[test]
+fn saves_edited_columns_on_an_interval_one_save_at_a_time() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    let mut out = Vec::new();
+    act(&mut level, 1, break_block([1, 63, 1]), &mut out);
+    assert!(level.take_unsaved_columns().is_empty());
+    for _ in 0..SAVE_INTERVAL_TICKS {
+        level.tick(&mut out);
+    }
+    let unsaved = level.take_unsaved_columns();
+    assert_eq!(unsaved.len(), 1);
+    assert_eq!(unsaved[0].position, [0, 0]);
+    assert!(level.is_saving());
+
+    for _ in 0..SAVE_INTERVAL_TICKS {
+        level.tick(&mut out);
+    }
+    assert!(level.take_unsaved_columns().is_empty());
+    level.finish_save(&[]);
+    let again = level.take_unsaved_columns();
+    assert_eq!(again.len(), 1);
+    level.finish_save(&[again[0].saved()]);
+    assert!(!level.is_saving());
+}
+
+#[test]
+fn closing_saves_what_is_left_even_during_another_save() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    let mut out = Vec::new();
+    act(&mut level, 1, break_block([1, 63, 1]), &mut out);
+    for _ in 0..SAVE_INTERVAL_TICKS {
+        level.tick(&mut out);
+    }
+    let first = level.take_unsaved_columns();
+    act(&mut level, 1, break_block([2, 63, 2]), &mut out);
+    level.close(&Disconnect::new(68, "closed"), &mut out);
+    assert!(level.take_unsaved_columns().is_empty());
+    assert!(level.is_saving());
+    level.finish_save(&[first[0].saved()]);
+    let last = level.take_unsaved_columns();
+    assert_eq!(last.len(), 1);
+    assert_eq!(last[0].column.block([2, 63, 2]), block("minecraft:air"));
+    level.finish_save(&[last[0].saved()]);
+    assert!(!level.is_saving());
+}
+
+#[test]
+fn blocks_of_a_protected_column_are_sent_back_unchanged() {
+    let mut level = level();
+    let mut out = Vec::new();
+    level.0.join(1, profile(1), &mut out);
+    for packet in [
+        pack(PackResponse::HaveAllPacks),
+        pack(PackResponse::Completed),
+        radius(),
+        initialised(1),
+    ] {
+        level.0.handle(1, packet, &mut out);
+        for position in level.take_column_requests() {
+            let column = level.world().generate(position).protect();
+            level.load(position, column, &mut out);
+        }
+        level.serve(&mut out);
+    }
+    out.clear();
+    act(&mut level, 1, break_block([1, 63, 1]), &mut out);
+    assert_eq!(level.block([1, 63, 1]), block("minecraft:stone"));
+    assert_eq!(
+        updates(&out, 1),
+        vec![([1, 63, 1], block("minecraft:stone"))]
+    );
 }

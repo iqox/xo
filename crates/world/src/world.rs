@@ -14,12 +14,38 @@ pub enum WorldError {
     OutOfBounds([i32; 3]),
     #[error("column {0:?} is not loaded")]
     NotLoaded([i32; 2]),
+    #[error("column {0:?} is protected")]
+    Protected([i32; 2]),
 }
 
 #[derive(Clone, Debug)]
 struct LoadedColumn {
     column: Column,
-    edited: bool,
+    revision: u64,
+    saved: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SavedColumn {
+    pub position: [i32; 2],
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct UnsavedColumn {
+    pub position: [i32; 2],
+    pub revision: u64,
+    pub column: Column,
+}
+
+impl UnsavedColumn {
+    #[must_use]
+    pub fn saved(&self) -> SavedColumn {
+        SavedColumn {
+            position: self.position,
+            revision: self.revision,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -57,13 +83,35 @@ impl World {
     pub fn load(&mut self, position: [i32; 2], column: Column) {
         self.columns.entry(position).or_insert(LoadedColumn {
             column,
-            edited: false,
+            revision: 0,
+            saved: 0,
         });
     }
 
     pub fn unload_unused(&mut self, used: &BTreeSet<[i32; 2]>) {
         self.columns
-            .retain(|position, loaded| loaded.edited || used.contains(position));
+            .retain(|position, loaded| loaded.revision != loaded.saved || used.contains(position));
+    }
+
+    #[must_use]
+    pub fn unsaved_columns(&self) -> Vec<UnsavedColumn> {
+        self.columns
+            .iter()
+            .filter(|(_, loaded)| loaded.revision != loaded.saved)
+            .map(|(position, loaded)| UnsavedColumn {
+                position: *position,
+                revision: loaded.revision,
+                column: loaded.column.clone(),
+            })
+            .collect()
+    }
+
+    pub fn mark_saved(&mut self, saved: &[SavedColumn]) {
+        for SavedColumn { position, revision } in saved {
+            if let Some(loaded) = self.columns.get_mut(position) {
+                loaded.saved = *revision;
+            }
+        }
     }
 
     #[must_use]
@@ -81,7 +129,12 @@ impl World {
             .columns
             .get_mut(&key)
             .ok_or(WorldError::NotLoaded(key))?;
-        loaded.edited |= loaded.column.set(position, block);
+        if loaded.column.is_protected() {
+            return Err(WorldError::Protected(key));
+        }
+        if loaded.column.set(position, block) {
+            loaded.revision += 1;
+        }
         Ok(())
     }
 

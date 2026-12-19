@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
 use xo_binary::{DecodeError, Reader, Writer};
@@ -120,7 +121,7 @@ impl Column {
                         .ok()
                         .and_then(|slot| column.sub_chunks.get_mut(slot))
                         .ok_or(DiskError::InvalidSubChunkIndex(index))?;
-                    *slot = (!sub_chunk.is_filled_with(air)).then_some(sub_chunk);
+                    *slot = (!sub_chunk.is_filled_with(air)).then(|| Arc::new(sub_chunk));
                     stored = true;
                 }
                 _ => {}

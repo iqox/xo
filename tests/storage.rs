@@ -1,0 +1,162 @@
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
+
+use xo_protocol::BlockPalette;
+use xo_storage::{Storage, StorageError};
+use xo_world::{Column, DiskError, MIN_Y, SavedColumn, UnsavedColumn};
+
+static PALETTE: LazyLock<Arc<BlockPalette>> = LazyLock::new(|| {
+    Arc::new(xo_vanilla::block_palette(xo_vanilla::BLOCK_STATES_NBT).unwrap_or_default())
+});
+
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("xo-{name}-{}", std::process::id()));
+        assert!(std::fs::create_dir_all(&path).is_ok());
+        Self(path)
+    }
+
+    fn world(&self) -> PathBuf {
+        self.0.join("world.redb")
+    }
+
+    fn open(&self) -> Storage {
+        self.open_with(Arc::clone(&PALETTE))
+    }
+
+    fn open_with(&self, palette: Arc<BlockPalette>) -> Storage {
+        match Storage::open(&self.world(), block("minecraft:air"), palette) {
+            Ok(storage) => storage,
+            Err(err) => unreachable!("{err}"),
+        }
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn block(name: &str) -> u32 {
+    PALETTE.default_state(name).unwrap_or_default()
+}
+
+fn column(blocks: &[([i32; 3], u32)]) -> Column {
+    let mut column = Column::empty(block("minecraft:air"));
+    for (position, block) in blocks {
+        column.set(*position, *block);
+    }
+    column
+}
+
+fn save(storage: &Storage, position: [i32; 2], column: Column) {
+    let unsaved = UnsavedColumn {
+        position,
+        revision: 7,
+        column,
+    };
+    let Ok(report) = storage.save(&[unsaved]) else {
+        unreachable!("the column must be saved");
+    };
+    let saved = SavedColumn {
+        position,
+        revision: 7,
+    };
+    assert_eq!(report.saved, [saved]);
+    assert!(report.refused.is_empty());
+}
+
+fn loaded(storage: &Storage, position: [i32; 2]) -> Column {
+    match storage.load(position) {
+        Ok(Some(column)) => column,
+        other => unreachable!("{other:?}"),
+    }
+}
+
+#[test]
+fn columns_survive_closing_the_world() {
+    let folder = Folder::new("reopen");
+    let stone = block("minecraft:stone");
+    let storage = folder.open();
+    assert!(matches!(storage.load([0, 0]), Ok(None)));
+    for position in [[0, 0], [-1, 0], [0, -1], [i32::MIN, i32::MAX]] {
+        save(&storage, position, column(&[([1, 100, 2], stone)]));
+    }
+    drop(storage);
+    let storage = folder.open();
+    for position in [[0, 0], [-1, 0], [0, -1], [i32::MIN, i32::MAX]] {
+        assert_eq!(loaded(&storage, position).block([1, 100, 2]), stone);
+    }
+    assert!(matches!(storage.load([1, 0]), Ok(None)));
+    assert!(matches!(storage.load([-1, -1]), Ok(None)));
+}
+
+#[test]
+fn saving_again_replaces_the_whole_column() {
+    let folder = Folder::new("replace");
+    let (stone, dirt) = (block("minecraft:stone"), block("minecraft:dirt"));
+    let storage = folder.open();
+    save(
+        &storage,
+        [3, 4],
+        column(&[([0, MIN_Y, 0], stone), ([0, 200, 0], stone)]),
+    );
+    save(&storage, [3, 4], column(&[([0, MIN_Y, 0], dirt)]));
+    let column = loaded(&storage, [3, 4]);
+    assert_eq!(column.block([0, MIN_Y, 0]), dirt);
+    assert_eq!(column.block([0, 200, 0]), block("minecraft:air"));
+}
+
+#[test]
+fn a_column_that_cannot_be_stored_does_not_stop_the_others() {
+    let folder = Folder::new("refused");
+    let storage = folder.open();
+    let unsaved = [12_345, block("minecraft:stone")].map(|block| UnsavedColumn {
+        position: [i32::from(block != 12_345), 0],
+        revision: 1,
+        column: column(&[([0, 0, 0], block)]),
+    });
+    let Ok(report) = storage.save(&unsaved) else {
+        unreachable!("the save must succeed");
+    };
+    assert_eq!(report.saved, [unsaved[1].saved()]);
+    assert_eq!(report.refused, [([0, 0], DiskError::UnknownBlock(12_345))]);
+    assert!(matches!(storage.load([0, 0]), Ok(None)));
+    assert!(matches!(storage.load([1, 0]), Ok(Some(_))));
+}
+
+#[test]
+fn a_column_with_unknown_blocks_is_an_error_and_stays_intact() {
+    let folder = Folder::new("unknown");
+    let stone = block("minecraft:stone");
+    save(&folder.open(), [0, 0], column(&[([0, 0, 0], stone)]));
+    let storage = folder.open_with(Arc::new(BlockPalette::default()));
+    assert!(matches!(
+        storage.load([0, 0]),
+        Err(StorageError::Column(DiskError::UnknownState(_)))
+    ));
+    drop(storage);
+    assert_eq!(loaded(&folder.open(), [0, 0]).block([0, 0, 0]), stone);
+}
+
+#[test]
+fn an_unfinished_creation_is_started_again() {
+    let folder = Folder::new("unfinished");
+    let unfinished = folder.0.join("world.redb.new");
+    assert!(std::fs::write(&unfinished, vec![0; 9_000]).is_ok());
+    let storage = folder.open();
+    assert!(matches!(storage.load([0, 0]), Ok(None)));
+    assert!(!unfinished.exists());
+}
+
+#[test]
+fn a_file_that_is_not_a_world_is_refused_and_kept() {
+    let folder = Folder::new("foreign");
+    assert!(std::fs::write(folder.world(), b"not a world").is_ok());
+    let opened = Storage::open(&folder.world(), 0, Arc::clone(&PALETTE));
+    assert!(matches!(opened, Err(StorageError::Database(_))));
+    assert!(std::fs::read(folder.world()).is_ok_and(|bytes| bytes == b"not a world"));
+}

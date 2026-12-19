@@ -12,7 +12,7 @@ use xo_protocol::{
     MoveActorAbsolute, PLAYER_EYE_HEIGHT, PlayerList, PlayerListEntry, RemoveActor, SetActorData,
     Skin, SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings,
 };
-use xo_world::{Column, World};
+use xo_world::{Column, SavedColumn, UnsavedColumn, World};
 
 use crate::inventory::ARMOUR_SLOTS;
 use crate::session::{
@@ -25,6 +25,7 @@ pub const MAX_BLOCK_UPDATES_PER_CHUNK: usize = 512;
 pub const MAX_LOADING_COLUMNS: usize = 512;
 pub const COLUMNS_LOADED_AHEAD: usize = 32;
 pub const UNLOAD_INTERVAL_TICKS: u64 = 200;
+pub const SAVE_INTERVAL_TICKS: u64 = 600;
 
 const MESSAGE_SERVER_FULL: &str = "disconnectionScreen.serverFull";
 const MESSAGE_LOGGED_IN_ELSEWHERE: &str = "disconnectionScreen.loggedinOtherLocation";
@@ -154,6 +155,8 @@ pub struct Level {
     loading: BTreeSet<[i32; 2]>,
     requests: Vec<[i32; 2]>,
     ticks: u64,
+    save_due: bool,
+    saving: bool,
 }
 
 impl Level {
@@ -168,6 +171,8 @@ impl Level {
             loading: BTreeSet::new(),
             requests: Vec::new(),
             ticks: 0,
+            save_due: false,
+            saving: false,
         }
     }
 
@@ -200,6 +205,25 @@ impl Level {
 
     pub fn take_column_requests(&mut self) -> Vec<[i32; 2]> {
         std::mem::take(&mut self.requests)
+    }
+
+    pub fn take_unsaved_columns(&mut self) -> Vec<UnsavedColumn> {
+        if self.saving || !std::mem::take(&mut self.save_due) {
+            return Vec::new();
+        }
+        let unsaved = self.world.unsaved_columns();
+        self.saving = !unsaved.is_empty();
+        unsaved
+    }
+
+    pub fn finish_save(&mut self, saved: &[SavedColumn]) {
+        self.saving = false;
+        self.world.mark_saved(saved);
+    }
+
+    #[must_use]
+    pub fn is_saving(&self) -> bool {
+        self.saving || self.save_due
     }
 
     pub fn load(
@@ -301,6 +325,7 @@ impl Level {
     }
 
     pub fn close(&mut self, reason: &Disconnect, out: &mut Vec<(PlayerId, LevelEvent)>) {
+        self.save_due = true;
         for id in std::mem::take(&mut self.members).into_keys() {
             out.push((id, LevelEvent::Kick(reason.clone())));
         }
@@ -378,6 +403,9 @@ impl Level {
         self.ticks += 1;
         if self.ticks.is_multiple_of(UNLOAD_INTERVAL_TICKS) {
             self.unload_columns();
+        }
+        if self.ticks.is_multiple_of(SAVE_INTERVAL_TICKS) {
+            self.save_due = true;
         }
     }
 

@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use bytes::BytesMut;
 use xo_binary::Writer;
@@ -13,7 +13,8 @@ const NETWORK_FLAG: u8 = 1;
 #[derive(Clone, Debug)]
 pub struct Column {
     pub(crate) air: u32,
-    pub(crate) sub_chunks: [Option<SubChunk>; SUB_CHUNKS_PER_COLUMN],
+    pub(crate) sub_chunks: [Option<Arc<SubChunk>>; SUB_CHUNKS_PER_COLUMN],
+    protected: bool,
     packet: OnceLock<LevelChunk>,
 }
 
@@ -23,8 +24,22 @@ impl Column {
         Self {
             air,
             sub_chunks: [const { None }; SUB_CHUNKS_PER_COLUMN],
+            protected: false,
             packet: OnceLock::new(),
         }
+    }
+
+    #[must_use]
+    pub fn protect(self) -> Self {
+        Self {
+            protected: true,
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn is_protected(&self) -> bool {
+        self.protected
     }
 
     #[must_use]
@@ -41,7 +56,9 @@ impl Column {
         if self.block(position) == block {
             return false;
         }
-        let sub_chunk = self.sub_chunks[index].get_or_insert_with(|| SubChunk::filled(self.air));
+        let sub_chunk = Arc::make_mut(
+            self.sub_chunks[index].get_or_insert_with(|| Arc::new(SubChunk::filled(self.air))),
+        );
         sub_chunk.set(slot, block);
         if block == self.air && sub_chunk.is_filled_with(self.air) {
             self.sub_chunks[index] = None;
@@ -68,7 +85,7 @@ impl Column {
             .map_or(0, |index| index + 1);
         let mut payload = BytesMut::new();
         let mut writer = Writer::new(&mut payload);
-        let empty = SubChunk::filled(self.air);
+        let empty = Arc::new(SubChunk::filled(self.air));
         for (sub_chunk, index) in self.sub_chunks.iter().take(count).zip(MIN_Y >> 4..) {
             let sub_chunk = sub_chunk.as_ref().unwrap_or(&empty);
             sub_chunk.write(&mut writer, i8::try_from(index).unwrap_or(0));

@@ -296,3 +296,42 @@ fn unloading_keeps_used_and_edited_columns() {
     assert_eq!(world.loaded_columns(), 2);
     assert!(world.is_loaded([1, 0]) && world.is_loaded([5, 0]));
 }
+
+#[test]
+fn a_column_is_unsaved_until_its_latest_revision_is_saved() {
+    let mut world = World::flat(AIR, [STONE, GRASS]);
+    world.load([0, 0], world.generate([0, 0]));
+    world.load([1, 0], world.generate([1, 0]));
+    assert!(world.unsaved_columns().is_empty());
+    assert_eq!(world.set([0, 63, 0], STONE), Ok(()));
+    assert!(world.unsaved_columns().is_empty());
+
+    assert_eq!(world.set([0, 64, 0], STONE), Ok(()));
+    let unsaved = world.unsaved_columns();
+    assert_eq!(unsaved.len(), 1);
+    assert_eq!(world.set([0, 64, 0], GRASS), Ok(()));
+    assert_eq!(unsaved[0].column.block([0, 64, 0]), STONE);
+    world.mark_saved(&[unsaved[0].saved()]);
+    world.unload_unused(&BTreeSet::new());
+    assert!(world.is_loaded([0, 0]) && !world.is_loaded([1, 0]));
+
+    let unsaved = world.unsaved_columns();
+    assert_eq!(unsaved[0].column.block([0, 64, 0]), GRASS);
+    world.mark_saved(&[unsaved[0].saved()]);
+    assert!(world.unsaved_columns().is_empty());
+    world.unload_unused(&BTreeSet::new());
+    assert_eq!(world.loaded_columns(), 0);
+}
+
+#[test]
+fn protected_columns_are_shown_but_never_changed() {
+    let mut world = World::flat(AIR, [STONE, GRASS]);
+    world.load([0, 0], world.generate([0, 0]).protect());
+    assert_eq!(
+        world.set([0, 63, 0], AIR),
+        Err(WorldError::Protected([0, 0]))
+    );
+    assert_eq!(world.block([0, 63, 0]), Some(STONE));
+    assert!(world.packet([0, 0]).is_some());
+    assert!(world.unsaved_columns().is_empty());
+}

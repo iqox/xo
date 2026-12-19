@@ -1,3 +1,5 @@
 /.idea/
 /target/
 /nethernet_identity.key
+/world.redb
+/world.redb.new
