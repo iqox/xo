@@ -1,11 +1,15 @@
 use std::sync::{Arc, LazyLock};
 
-use xo_player::{Level, LevelEvent, LevelSettings, PlayerId, PlayerProfile};
+use xo_player::{
+    LOW_POSE_HEIGHT, Level, LevelEvent, LevelSettings, PlayerId, PlayerProfile, SNEAKING_HEIGHT,
+};
 use xo_protocol::{
-    BlockPalette, GameMode, GamePacket, HeldItem, InventoryTransaction, MoveActorAbsolute,
-    PackResponse, PlayerAuthInput, PlayerList, RemoveActor, RequestChunkRadius,
-    ResourcePackClientResponse, SetLocalPlayerAsInitialised, Skin, SpawnCatalog,
-    USE_ITEM_BREAK_BLOCK, UseItem,
+    ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, BlockPalette, GameMode,
+    GamePacket, HeldItem, INPUT_MISSED_SWING, INPUT_SNEAKING, INPUT_START_SWIMMING,
+    InventoryTransaction, METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS, METADATA_HEIGHT,
+    MetadataValue, MobEquipment, MoveActorAbsolute, PackResponse, PlayerAuthInput, PlayerList,
+    RemoveActor, RequestChunkRadius, ResourcePackClientResponse, SetLocalPlayerAsInitialised, Skin,
+    SpawnCatalog, USE_ITEM_BREAK_BLOCK, UseItem,
 };
 use xo_world::World;
 
@@ -160,7 +164,8 @@ fn shares_broken_blocks_with_players_that_see_the_chunk() {
 
     out.clear();
     level.handle(2, break_block([1, 63, 1]), &mut out);
-    assert!(out.is_empty());
+    assert!(updates(&out, 1).is_empty() && updates(&out, 2).is_empty());
+    assert_eq!(swings(&out, 1), vec![2]);
 }
 
 #[test]
@@ -383,4 +388,129 @@ fn removes_players_that_leave_from_the_list_and_the_world() {
         ]
     );
     assert!(!level.sees(1, 2));
+}
+
+fn flagged(flags: u128) -> GamePacket {
+    GamePacket::PlayerAuthInput(Box::new(PlayerAuthInput {
+        flags,
+        pitch: 0.0,
+        yaw: 0.0,
+        head_yaw: 0.0,
+        position: [0.5, 65.62, 0.5],
+        tick: 1,
+        use_item: None,
+        stack_request: None,
+        block_actions: Vec::new(),
+    }))
+}
+
+fn swings(out: &Events, viewer: PlayerId) -> Vec<u64> {
+    out.iter()
+        .filter_map(|(id, event)| match event {
+            LevelEvent::Packet(GamePacket::Animate(animate))
+                if *id == viewer && animate.action == ANIMATE_SWING_ARM =>
+            {
+                Some(animate.runtime_id)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn heights(out: &Events, viewer: PlayerId) -> Vec<(u64, f32)> {
+    out.iter()
+        .filter_map(|(id, event)| match event {
+            LevelEvent::Packet(GamePacket::SetActorData(data)) if *id == viewer => {
+                match data.metadata.0.get(&METADATA_HEIGHT) {
+                    Some(MetadataValue::Float(height)) => Some((data.runtime_id, *height)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn held(out: &Events, viewer: PlayerId) -> Vec<(u64, u8)> {
+    out.iter()
+        .filter_map(|(id, event)| match event {
+            LevelEvent::Packet(GamePacket::HeldItemUpdate(update)) if *id == viewer => {
+                Some((update.runtime_id, update.hotbar_slot))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn shows_arm_swings_to_players_that_see_the_swinger() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    let mut out = Vec::new();
+    level.handle(2, flagged(1 << INPUT_MISSED_SWING), &mut out);
+    assert_eq!(swings(&out, 1), vec![2]);
+    assert!(swings(&out, 2).is_empty());
+
+    out.clear();
+    level.handle(2, flagged(0), &mut out);
+    assert!(swings(&out, 1).is_empty());
+}
+
+#[test]
+fn shows_pose_changes_with_matching_heights() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    let mut out = Vec::new();
+    level.handle(2, flagged(1 << INPUT_SNEAKING), &mut out);
+    assert_eq!(heights(&out, 1), vec![(2, SNEAKING_HEIGHT)]);
+    assert!(heights(&out, 2).is_empty());
+
+    out.clear();
+    level.handle(2, flagged(1 << INPUT_SNEAKING), &mut out);
+    assert!(heights(&out, 1).is_empty());
+
+    out.clear();
+    level.handle(2, flagged(1 << INPUT_START_SWIMMING), &mut out);
+    assert_eq!(heights(&out, 1), vec![(2, LOW_POSE_HEIGHT)]);
+    let Some((_, LevelEvent::Packet(GamePacket::SetActorData(data)))) = out.first() else {
+        unreachable!("expected actor data, got {out:?}");
+    };
+    assert_eq!(
+        data.metadata.0.get(&METADATA_ALWAYS_SHOW_NAME),
+        Some(&MetadataValue::Byte(1))
+    );
+    assert!(matches!(
+        data.metadata.0.get(&METADATA_FLAGS),
+        Some(MetadataValue::Long(flags)) if flags & (1 << ACTOR_FLAG_SWIMMING) != 0
+            && flags & (1 << ACTOR_FLAG_SNEAKING) == 0
+    ));
+}
+
+#[test]
+fn shows_held_item_changes_to_players_that_see_the_holder() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    let mut out = Vec::new();
+    level.handle(
+        2,
+        GamePacket::MobEquipment(MobEquipment {
+            runtime_id: 2,
+            item: HeldItem {
+                network_id: 0,
+                count: 0,
+                metadata: 0,
+                block_runtime_id: 0,
+                stack_id: 0,
+            },
+            inventory_slot: 4,
+            hotbar_slot: 4,
+            window: 0,
+        }),
+        &mut out,
+    );
+    assert_eq!(held(&out, 1), vec![(2, 4)]);
+    assert!(held(&out, 2).is_empty());
 }

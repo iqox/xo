@@ -6,6 +6,16 @@ use crate::inventory::{
 };
 
 pub const MAX_INPUT_FLAGS: usize = 66;
+pub const INPUT_SNEAKING: u32 = 8;
+pub const INPUT_START_SPRINTING: u32 = 25;
+pub const INPUT_STOP_SPRINTING: u32 = 26;
+pub const INPUT_START_SWIMMING: u32 = 29;
+pub const INPUT_STOP_SWIMMING: u32 = 30;
+pub const INPUT_START_GLIDING: u32 = 32;
+pub const INPUT_STOP_GLIDING: u32 = 33;
+pub const INPUT_MISSED_SWING: u32 = 39;
+pub const INPUT_START_CRAWLING: u32 = 40;
+pub const INPUT_STOP_CRAWLING: u32 = 41;
 pub const INPUT_START_FLYING: u32 = 42;
 pub const INPUT_STOP_FLYING: u32 = 43;
 pub const MAX_TRANSACTION_ACTIONS: usize = 64;

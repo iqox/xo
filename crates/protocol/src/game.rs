@@ -27,8 +27,9 @@ use crate::item::{
     write_voxel_shapes,
 };
 use crate::player::{
-    AddPlayer, MoveActorAbsolute, PlayerList, RemoveActor, write_add_player,
-    write_move_actor_absolute, write_player_list,
+    AddPlayer, Animate, HeldItemUpdate, MoveActorAbsolute, PlayerList, RemoveActor,
+    write_add_player, write_animate, write_held_item_update, write_move_actor_absolute,
+    write_player_list,
 };
 
 pub const ID_RESOURCE_PACKS_INFO: u16 = 6;
@@ -39,6 +40,7 @@ pub const ID_ADD_PLAYER: u16 = 12;
 pub const ID_REMOVE_ACTOR: u16 = 14;
 pub const ID_MOVE_ACTOR_ABSOLUTE: u16 = 18;
 pub const ID_MOVE_PLAYER: u16 = 19;
+pub const ID_ANIMATE: u16 = 44;
 pub const ID_PLAYER_LIST: u16 = 63;
 pub const ID_UPDATE_ATTRIBUTES: u16 = 29;
 pub const ID_SET_ACTOR_DATA: u16 = 39;
@@ -234,6 +236,8 @@ pub enum GamePacket {
     AddPlayer(Box<AddPlayer>),
     MoveActorAbsolute(MoveActorAbsolute),
     RemoveActor(RemoveActor),
+    Animate(Animate),
+    HeldItemUpdate(Box<HeldItemUpdate>),
     Unhandled(u16),
 }
 
@@ -273,6 +277,8 @@ impl GamePacket {
             Self::AddPlayer(_) => ID_ADD_PLAYER,
             Self::MoveActorAbsolute(_) => ID_MOVE_ACTOR_ABSOLUTE,
             Self::RemoveActor(_) => ID_REMOVE_ACTOR,
+            Self::Animate(_) => ID_ANIMATE,
+            Self::HeldItemUpdate(_) => ID_MOB_EQUIPMENT,
             Self::Unhandled(id) => *id,
         }
     }
@@ -307,6 +313,8 @@ impl GamePacket {
             Self::AddPlayer(player) => write_add_player(&mut writer, player)?,
             Self::MoveActorAbsolute(movement) => write_move_actor_absolute(&mut writer, movement),
             Self::RemoveActor(remove) => writer.write_var_i64(remove.unique_id),
+            Self::Animate(animate) => write_animate(&mut writer, animate),
+            Self::HeldItemUpdate(update) => write_held_item_update(&mut writer, update)?,
             Self::ContainerClose(close) => write_container_close(&mut writer, close),
             Self::InventoryContent(content) => write_inventory_content(&mut writer, content)?,
             Self::ItemStackResponse(responses) => {

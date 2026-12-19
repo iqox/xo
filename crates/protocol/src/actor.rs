@@ -7,6 +7,7 @@ use crate::item::write_len;
 
 pub const METADATA_FLAGS: u32 = 0;
 pub const METADATA_NAME: u32 = 4;
+pub const METADATA_ALWAYS_SHOW_NAME: u32 = 81;
 pub const METADATA_AIR_SUPPLY: u32 = 7;
 pub const METADATA_PLAYER_FLAGS: u32 = 26;
 pub const METADATA_MAX_AIR_SUPPLY: u32 = 42;
@@ -14,11 +15,16 @@ pub const METADATA_WIDTH: u32 = 53;
 pub const METADATA_HEIGHT: u32 = 54;
 pub const METADATA_FLAGS_TWO: u32 = 92;
 
+pub const ACTOR_FLAG_SNEAKING: u32 = 1;
+pub const ACTOR_FLAG_SPRINTING: u32 = 3;
 pub const ACTOR_FLAG_SHOW_NAME: u32 = 14;
 pub const ACTOR_FLAG_ALWAYS_SHOW_NAME: u32 = 15;
 pub const ACTOR_FLAG_CLIMB: u32 = 19;
 pub const ACTOR_FLAG_BREATHING: u32 = 35;
+pub const ACTOR_FLAG_GLIDING: u32 = 32;
 pub const ACTOR_FLAG_HAS_GRAVITY: u32 = 49;
+pub const ACTOR_FLAG_SWIMMING: u32 = 57;
+pub const ACTOR_FLAG_CRAWLING: u32 = 114;
 
 pub const ABILITY_BUILD: u32 = 1 << 0;
 pub const ABILITY_MINE: u32 = 1 << 1;

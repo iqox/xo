@@ -2,10 +2,11 @@ use std::sync::Arc;
 
 use bytes::BytesMut;
 use xo_protocol::{
-    ABILITY_ALL, ABILITY_LAYER_BASE, AbilityLayer, ActorMetadata, AddPlayer, GameMode, GamePacket,
-    METADATA_FLAGS_TWO, METADATA_NAME, METADATA_PLAYER_FLAGS, MOVE_FLAG_ON_GROUND, MetadataValue,
-    MoveActorAbsolute, PersonaPiece, PieceTint, PlayerList, PlayerListEntry, RemoveActor, Skin,
-    SkinAnimation, SkinImage, UpdateAbilities, rotation_byte,
+    ABILITY_ALL, ABILITY_LAYER_BASE, ANIMATE_SWING_ARM, AbilityLayer, ActorMetadata, AddPlayer,
+    Animate, GameMode, GamePacket, HeldItemUpdate, ItemInstance, ItemStack, METADATA_FLAGS_TWO,
+    METADATA_NAME, METADATA_PLAYER_FLAGS, MOVE_FLAG_ON_GROUND, MetadataValue, MoveActorAbsolute,
+    PersonaPiece, PieceTint, PlayerList, PlayerListEntry, RemoveActor, Skin, SkinAnimation,
+    SkinImage, UpdateAbilities, rotation_byte,
 };
 
 const PLAYER: [u8; 16] = [
@@ -127,6 +128,8 @@ fn encodes_add_player_like_gophertunnel() {
         pitch: 10.0,
         yaw: 90.0,
         head_yaw: 90.0,
+        held: ItemInstance::empty(),
+        shield_runtime_id: 0,
         game_mode: GameMode::Creative,
         metadata,
         abilities: UpdateAbilities {
@@ -176,4 +179,32 @@ fn wraps_rotation_into_one_byte() {
     assert_eq!(rotation_byte(360.0), 0);
     assert_eq!(rotation_byte(f32::NAN), 0);
     assert_eq!(rotation_byte(359.9), 255);
+}
+
+#[test]
+fn encodes_arm_swing_and_held_item_like_gophertunnel() {
+    let swing = GamePacket::Animate(Animate {
+        action: ANIMATE_SWING_ARM,
+        runtime_id: 2,
+    });
+    assert_eq!(encoded(&swing), hex("2c0102000000000000"));
+    let held = GamePacket::HeldItemUpdate(Box::new(HeldItemUpdate {
+        runtime_id: 2,
+        item: ItemInstance {
+            stack: ItemStack {
+                network_id: 1,
+                count: 64,
+                metadata: 0,
+                block_runtime_id: -2_144_268_767,
+                nbt: None,
+            },
+            stack_id: 0,
+        },
+        shield_runtime_id: 0,
+        hotbar_slot: 3,
+    }));
+    assert_eq!(
+        encoded(&held),
+        hex("1f02010040000000a19cc481080a00000000000000000000030300")
+    );
 }

@@ -13,6 +13,7 @@ pub const BUILD_PLATFORM_UNKNOWN: i32 = -1;
 pub const MOVE_FLAG_ON_GROUND: u8 = 1;
 pub const MOVE_FLAG_TELEPORT: u8 = 2;
 pub const PLAYER_LIST_COLOUR: u32 = 0xffff_ffff;
+pub const ANIMATE_SWING_ARM: u8 = 1;
 
 const PLAYER_LIST_ADD: u8 = 0;
 const PLAYER_LIST_REMOVE: u8 = 1;
@@ -43,6 +44,8 @@ pub struct AddPlayer {
     pub pitch: f32,
     pub yaw: f32,
     pub head_yaw: f32,
+    pub held: ItemInstance,
+    pub shield_runtime_id: i32,
     pub game_mode: GameMode,
     pub metadata: ActorMetadata,
     pub abilities: UpdateAbilities,
@@ -54,6 +57,20 @@ pub struct MoveActorAbsolute {
     pub flags: u8,
     pub position: [f32; 3],
     pub rotation: [f32; 3],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Animate {
+    pub action: u8,
+    pub runtime_id: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeldItemUpdate {
+    pub runtime_id: u64,
+    pub item: ItemInstance,
+    pub shield_runtime_id: i32,
+    pub hotbar_slot: u8,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -125,7 +142,7 @@ pub(crate) fn write_add_player(
     writer.write_f32_le(player.pitch);
     writer.write_f32_le(player.yaw);
     writer.write_f32_le(player.head_yaw);
-    write_item_instance(writer, &ItemInstance::empty(), 0)?;
+    write_item_instance(writer, &player.held, player.shield_runtime_id)?;
     writer.write_var_i32(player.game_mode.to_wire());
     write_metadata(writer, &player.metadata)?;
     writer.write_var_u32(0);
@@ -145,4 +162,24 @@ pub(crate) fn write_move_actor_absolute(writer: &mut Writer<'_>, movement: &Move
     for angle in movement.rotation {
         writer.write_u8(rotation_byte(angle));
     }
+}
+
+pub(crate) fn write_animate(writer: &mut Writer<'_>, animate: &Animate) {
+    writer.write_u8(animate.action);
+    writer.write_var_u64(animate.runtime_id);
+    writer.write_f32_le(0.0);
+    writer.write_bool(false);
+    writer.write_u8(0);
+}
+
+pub(crate) fn write_held_item_update(
+    writer: &mut Writer<'_>,
+    update: &HeldItemUpdate,
+) -> Result<(), ProtocolError> {
+    writer.write_var_u64(update.runtime_id);
+    write_item_instance(writer, &update.item, update.shield_runtime_id)?;
+    writer.write_u8(update.hotbar_slot);
+    writer.write_u8(update.hotbar_slot);
+    writer.write_u8(0);
+    Ok(())
 }

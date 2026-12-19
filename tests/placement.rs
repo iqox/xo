@@ -2,7 +2,9 @@ use std::ops::Deref;
 use std::sync::{Arc, LazyLock};
 
 use xo_nbt::NbtTag;
-use xo_player::{PlaySession, PlaySettings, is_replaceable, merged_slab, oriented_block};
+use xo_player::{
+    PlayOutcome, PlaySession, PlaySettings, is_replaceable, merged_slab, oriented_block,
+};
 use xo_protocol::{
     BlockPalette, CreativeContent, CreativeItem, GameMode, GamePacket, HeldItem,
     InventoryTransaction, ItemStack, SlotRef, SpawnCatalog, StackAction, StackRequest, UseItem,
@@ -25,7 +27,7 @@ impl Player {
         }
     }
 
-    fn handle(&mut self, packet: GamePacket, out: &mut Vec<GamePacket>) -> Vec<[i32; 3]> {
+    fn handle(&mut self, packet: GamePacket, out: &mut Vec<GamePacket>) -> PlayOutcome {
         self.session.handle(&mut self.world, packet, out)
     }
 

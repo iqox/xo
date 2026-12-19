@@ -8,11 +8,13 @@ use xo_protocol::{
     AbilityLayer, ActorMetadata, Attribute, BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED,
     BASE_WALK_SPEED, BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY,
     BLOCK_ACTION_START_BREAK, BlockPalette, COMMAND_PERMISSION_ANY, CONTAINER_TYPE_INVENTORY,
-    ChunkRadiusUpdated, ContainerClose, ContainerOpen, GameMode, GamePacket, INPUT_START_FLYING,
-    INPUT_STOP_FLYING, INTERACT_OPEN_INVENTORY, InventoryContent, ItemInstance,
-    METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
-    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MovePlayer,
-    NetworkChunkPublisherUpdate, PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput,
+    ChunkRadiusUpdated, ContainerClose, ContainerOpen, GameMode, GamePacket, INPUT_MISSED_SWING,
+    INPUT_SNEAKING, INPUT_START_CRAWLING, INPUT_START_FLYING, INPUT_START_GLIDING,
+    INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING, INPUT_STOP_FLYING,
+    INPUT_STOP_GLIDING, INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY,
+    InventoryContent, ItemInstance, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT,
+    METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue,
+    MovePlayer, NetworkChunkPublisherUpdate, PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput,
     RequestChunkRadius, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, UPDATE_BLOCK_NETWORK,
     USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UpdateAbilities, UpdateAttributes, UpdateBlock,
     UseItem, clamp_chunk_radius,
@@ -46,6 +48,21 @@ pub struct PlaySettings {
     pub max_chunk_radius: i32,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Pose {
+    pub sneaking: bool,
+    pub sprinting: bool,
+    pub swimming: bool,
+    pub gliding: bool,
+    pub crawling: bool,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PlayOutcome {
+    pub changed: Vec<[i32; 3]>,
+    pub swung: bool,
+}
+
 #[derive(Debug)]
 pub struct PlaySession {
     runtime_id: u64,
@@ -54,6 +71,8 @@ pub struct PlaySession {
     rotation: [f32; 3],
     resync: Option<[f32; 3]>,
     flying: bool,
+    pose: Pose,
+    swung: bool,
     max_chunk_radius: i32,
     blocks: Arc<BlockPalette>,
     inventory: PlayerInventory,
@@ -72,6 +91,8 @@ impl PlaySession {
             rotation: [0.0; 3],
             resync: None,
             flying: false,
+            pose: Pose::default(),
+            swung: false,
             max_chunk_radius: settings.max_chunk_radius,
             blocks: Arc::clone(&catalog.blocks),
             inventory: PlayerInventory::new(catalog, settings.game_mode),
@@ -123,6 +144,11 @@ impl PlaySession {
     }
 
     #[must_use]
+    pub fn pose(&self) -> Pose {
+        self.pose
+    }
+
+    #[must_use]
     pub fn is_flying(&self) -> bool {
         self.flying
     }
@@ -166,7 +192,7 @@ impl PlaySession {
         world: &mut World,
         packet: GamePacket,
         out: &mut Vec<GamePacket>,
-    ) -> Vec<[i32; 3]> {
+    ) -> PlayOutcome {
         match packet {
             GamePacket::Interact(interact)
                 if interact.action == INTERACT_OPEN_INVENTORY && !self.inventory_open =>
@@ -210,7 +236,10 @@ impl PlaySession {
             }
             _ => {}
         }
-        std::mem::take(&mut self.changed)
+        PlayOutcome {
+            changed: std::mem::take(&mut self.changed),
+            swung: std::mem::take(&mut self.swung),
+        }
     }
 
     fn actor_data(&self) -> SetActorData {
@@ -292,8 +321,45 @@ impl PlaySession {
         }
     }
 
+    fn on_pose(&mut self, input: &PlayerAuthInput) {
+        self.pose.sneaking = input.has_flag(INPUT_SNEAKING);
+        for (start, stop, state) in [
+            (
+                INPUT_START_SPRINTING,
+                INPUT_STOP_SPRINTING,
+                &mut self.pose.sprinting,
+            ),
+            (
+                INPUT_START_SWIMMING,
+                INPUT_STOP_SWIMMING,
+                &mut self.pose.swimming,
+            ),
+            (
+                INPUT_START_GLIDING,
+                INPUT_STOP_GLIDING,
+                &mut self.pose.gliding,
+            ),
+            (
+                INPUT_START_CRAWLING,
+                INPUT_STOP_CRAWLING,
+                &mut self.pose.crawling,
+            ),
+        ] {
+            if input.has_flag(start) {
+                *state = true;
+            }
+            if input.has_flag(stop) {
+                *state = false;
+            }
+        }
+        if input.has_flag(INPUT_MISSED_SWING) {
+            self.swung = true;
+        }
+    }
+
     fn on_input(&mut self, world: &mut World, input: PlayerAuthInput, out: &mut Vec<GamePacket>) {
         self.on_flight(&input, out);
+        self.on_pose(&input);
         let rotation = [input.pitch, input.yaw, input.head_yaw];
         if rotation.iter().all(|angle| angle.is_finite()) {
             self.rotation = rotation;
@@ -312,6 +378,7 @@ impl PlaySession {
         if let Some(use_item) = input.use_item
             && use_item.action == USE_ITEM_BREAK_BLOCK
         {
+            self.swung = true;
             self.break_block(world, use_item.position, out);
         }
         for action in input.block_actions {
@@ -321,6 +388,7 @@ impl PlaySession {
                     | BLOCK_ACTION_CONTINUE_DESTROY
                     | BLOCK_ACTION_PREDICT_DESTROY
             ) {
+                self.swung = true;
                 self.break_block(world, action.position, out);
             }
         }
@@ -385,8 +453,14 @@ impl PlaySession {
 
     fn on_use_item(&mut self, world: &mut World, use_item: &UseItem, out: &mut Vec<GamePacket>) {
         match use_item.action {
-            USE_ITEM_CLICK_BLOCK => self.place_block(world, use_item, out),
-            USE_ITEM_BREAK_BLOCK => self.break_block(world, use_item.position, out),
+            USE_ITEM_CLICK_BLOCK => {
+                self.swung = true;
+                self.place_block(world, use_item, out);
+            }
+            USE_ITEM_BREAK_BLOCK => {
+                self.swung = true;
+                self.break_block(world, use_item.position, out);
+            }
             _ => {}
         }
     }

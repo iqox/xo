@@ -3,17 +3,19 @@ use std::ops::Deref;
 use std::sync::{Arc, LazyLock};
 
 use xo_player::{
-    CHUNKS_PER_INPUT, ChunkView, INVENTORY_SLOTS, MAX_MOVE_DISTANCE, PlaySession, PlaySettings,
-    PlayerInventory,
+    CHUNKS_PER_INPUT, ChunkView, INVENTORY_SLOTS, MAX_MOVE_DISTANCE, PlayOutcome, PlaySession,
+    PlaySettings, PlayerInventory, Pose,
 };
 use xo_protocol::{
     ABILITY_BUILD, ABILITY_FLYING, ABILITY_INVULNERABLE, ABILITY_MAY_FLY, ACTOR_FLAG_BREATHING,
-    ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_GRAVITY, BlockAction, BlockPalette, ContainerClose,
-    ContainerSlots, CreativeContent, CreativeItem, GameMode, GamePacket, HeldItem,
-    INPUT_START_FLYING, INPUT_STOP_FLYING, Interact, InventoryTransaction, ItemStack,
-    ItemStackSizes, METADATA_FLAGS, MOVE_MODE_RESET, MetadataValue, MobEquipment, PlayerAuthInput,
-    RequestChunkRadius, SlotInfo, SlotRef, SpawnCatalog, StackAction, StackOutcome, StackRequest,
-    UPDATE_BLOCK_NETWORK, UseItem,
+    ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_GRAVITY, BLOCK_ACTION_START_BREAK, BlockAction, BlockPalette,
+    ContainerClose, ContainerSlots, CreativeContent, CreativeItem, GameMode, GamePacket, HeldItem,
+    INPUT_MISSED_SWING, INPUT_SNEAKING, INPUT_START_CRAWLING, INPUT_START_FLYING,
+    INPUT_START_GLIDING, INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING,
+    INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING, Interact,
+    InventoryTransaction, ItemStack, ItemStackSizes, METADATA_FLAGS, MOVE_MODE_RESET,
+    MetadataValue, MobEquipment, PlayerAuthInput, RequestChunkRadius, SlotInfo, SlotRef,
+    SpawnCatalog, StackAction, StackOutcome, StackRequest, UPDATE_BLOCK_NETWORK, UseItem,
 };
 use xo_world::World;
 
@@ -36,7 +38,7 @@ impl Player {
         }
     }
 
-    fn handle(&mut self, packet: GamePacket, out: &mut Vec<GamePacket>) -> Vec<[i32; 3]> {
+    fn handle(&mut self, packet: GamePacket, out: &mut Vec<GamePacket>) -> PlayOutcome {
         self.session.handle(&mut self.world, packet, out)
     }
 
@@ -1043,4 +1045,73 @@ fn rejects_blocks_inside_the_player_by_both_positions() {
         [1.1, 64.0, 0.5],
         [f32::INFINITY, 65.62, 0.5]
     ));
+}
+
+fn bit(flag: u32) -> u128 {
+    1_u128 << flag
+}
+
+#[test]
+fn tracks_pose_from_input_flags() {
+    let mut session = session_at([0.5, 64.0, 0.5], GameMode::Creative);
+    let mut out = Vec::new();
+    assert_eq!(session.pose(), Pose::default());
+    session.handle(
+        flight(
+            bit(INPUT_SNEAKING)
+                | bit(INPUT_START_SPRINTING)
+                | bit(INPUT_START_SWIMMING)
+                | bit(INPUT_START_GLIDING)
+                | bit(INPUT_START_CRAWLING),
+        ),
+        &mut out,
+    );
+    assert_eq!(
+        session.pose(),
+        Pose {
+            sneaking: true,
+            sprinting: true,
+            swimming: true,
+            gliding: true,
+            crawling: true,
+        }
+    );
+    session.handle(flight(bit(INPUT_START_SPRINTING)), &mut out);
+    assert!(!session.pose().sneaking);
+    assert!(session.pose().sprinting);
+    session.handle(
+        flight(
+            bit(INPUT_STOP_SPRINTING)
+                | bit(INPUT_STOP_SWIMMING)
+                | bit(INPUT_STOP_GLIDING)
+                | bit(INPUT_STOP_CRAWLING),
+        ),
+        &mut out,
+    );
+    assert_eq!(session.pose(), Pose::default());
+}
+
+#[test]
+fn reports_arm_swings_once_per_packet() {
+    let mut session = session_at([0.5, 64.0, 0.5], GameMode::Creative);
+    let mut out = Vec::new();
+    assert!(
+        session
+            .handle(flight(bit(INPUT_MISSED_SWING)), &mut out)
+            .swung
+    );
+    assert!(!session.handle(flight(0), &mut out).swung);
+    let outcome = session.handle(
+        input(
+            [0.5, 65.62, 0.5],
+            vec![BlockAction {
+                action: BLOCK_ACTION_START_BREAK,
+                position: [3, 63, 3],
+                face: 1,
+            }],
+        ),
+        &mut out,
+    );
+    assert!(outcome.swung);
+    assert_eq!(outcome.changed, vec![[3, 63, 3]]);
 }

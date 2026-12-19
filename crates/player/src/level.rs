@@ -2,18 +2,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use xo_protocol::{
-    ACTOR_FLAG_ALWAYS_SHOW_NAME, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_GRAVITY,
-    ACTOR_FLAG_SHOW_NAME, ActorMetadata, AddPlayer, GameMode, GamePacket, METADATA_AIR_SUPPLY,
-    METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_NAME,
-    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue, MoveActorAbsolute, PLAYER_EYE_HEIGHT,
-    PlayerList, PlayerListEntry, RemoveActor, Skin, SpawnAction, SpawnCatalog, SpawnSequence,
-    SpawnSettings,
+    ACTOR_FLAG_ALWAYS_SHOW_NAME, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_CRAWLING,
+    ACTOR_FLAG_GLIDING, ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_SHOW_NAME, ACTOR_FLAG_SNEAKING,
+    ACTOR_FLAG_SPRINTING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, ActorMetadata, AddPlayer,
+    Animate, GameMode, GamePacket, HeldItemUpdate, ItemInstance, METADATA_AIR_SUPPLY,
+    METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
+    METADATA_NAME, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue, MoveActorAbsolute,
+    PLAYER_EYE_HEIGHT, PlayerList, PlayerListEntry, RemoveActor, SetActorData, Skin, SpawnAction,
+    SpawnCatalog, SpawnSequence, SpawnSettings,
 };
 use xo_world::World;
 
 use crate::session::{
-    MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PLAYER_HEIGHT, PlaySession, PlaySettings, block_update,
+    MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PLAYER_HEIGHT, PlaySession, PlaySettings, Pose, block_update,
 };
+
+pub const SNEAKING_HEIGHT: f32 = 1.49;
+pub const LOW_POSE_HEIGHT: f32 = 0.6;
 
 pub type PlayerId = u64;
 
@@ -180,7 +185,7 @@ impl Level {
             return;
         };
         let mut spawned = false;
-        let mut moved = None;
+        let mut updates = Vec::new();
         let mut changed = Vec::new();
         match &mut member.state {
             MemberState::Spawning { sequence, .. } => {
@@ -192,16 +197,37 @@ impl Level {
                 spawned = self.run_spawn(id, &mut member, actions, out);
             }
             MemberState::Playing(session) => {
-                let before = (session.position(), session.rotation());
+                let place = (session.position(), session.rotation());
+                let pose = session.pose();
+                let held = held_item(session);
                 let mut packets = Vec::new();
-                changed = session.handle(&mut self.world, packet, &mut packets);
+                let outcome = session.handle(&mut self.world, packet, &mut packets);
                 out.extend(
                     packets
                         .into_iter()
                         .map(|packet| (id, LevelEvent::Packet(packet))),
                 );
-                if (session.position(), session.rotation()) != before {
-                    moved = Some(movement(id, session));
+                changed = outcome.changed;
+                if (session.position(), session.rotation()) != place {
+                    updates.push(GamePacket::MoveActorAbsolute(movement(id, session)));
+                }
+                if outcome.swung {
+                    updates.push(GamePacket::Animate(Animate {
+                        action: ANIMATE_SWING_ARM,
+                        runtime_id: id,
+                    }));
+                }
+                if session.pose() != pose {
+                    updates.push(GamePacket::SetActorData(SetActorData {
+                        runtime_id: id,
+                        metadata: player_metadata(&member.profile.name, session.pose()),
+                        tick: 0,
+                    }));
+                }
+                if held_item(session) != held {
+                    updates.push(GamePacket::HeldItemUpdate(Box::new(held_update(
+                        id, session,
+                    ))));
                 }
             }
         }
@@ -210,8 +236,8 @@ impl Level {
         if spawned {
             self.announce(id, out);
         }
-        if let Some(movement) = moved {
-            self.broadcast_movement(id, movement, out);
+        for update in updates {
+            self.broadcast(id, &update, out);
         }
         if self.player(id).is_some() {
             self.refresh_visibility(id, out);
@@ -337,15 +363,15 @@ impl Level {
         }
     }
 
-    fn broadcast_movement(
+    fn broadcast(
         &self,
         source: PlayerId,
-        movement: MoveActorAbsolute,
+        update: &GamePacket,
         out: &mut Vec<(PlayerId, LevelEvent)>,
     ) {
         for (&viewer, member) in &self.members {
             if member.visible.contains(&source) {
-                out.push((viewer, packet(GamePacket::MoveActorAbsolute(movement))));
+                out.push((viewer, packet(update.clone())));
             }
         }
     }
@@ -408,7 +434,25 @@ fn movement(id: PlayerId, session: &PlaySession) -> MoveActorAbsolute {
     }
 }
 
-fn add_player(id: PlayerId, profile: &PlayerProfile, session: &PlaySession) -> AddPlayer {
+fn held_item(session: &PlaySession) -> (u8, Option<ItemInstance>) {
+    let item = session.inventory().held().map(|stack| ItemInstance {
+        stack: stack.clone(),
+        stack_id: 0,
+    });
+    (session.inventory().held_slot(), item)
+}
+
+fn held_update(id: PlayerId, session: &PlaySession) -> HeldItemUpdate {
+    let (hotbar_slot, item) = held_item(session);
+    HeldItemUpdate {
+        runtime_id: id,
+        item: item.unwrap_or_else(ItemInstance::empty),
+        shield_runtime_id: session.inventory().shield_runtime_id(),
+        hotbar_slot,
+    }
+}
+
+fn player_metadata(name: &str, pose: Pose) -> ActorMetadata {
     let mut metadata = ActorMetadata::default();
     metadata
         .0
@@ -422,8 +466,27 @@ fn add_player(id: PlayerId, profile: &PlayerProfile, session: &PlaySession) -> A
     ] {
         metadata.set_flag(flag);
     }
+    for (active, flag) in [
+        (pose.sneaking, ACTOR_FLAG_SNEAKING),
+        (pose.sprinting, ACTOR_FLAG_SPRINTING),
+        (pose.swimming, ACTOR_FLAG_SWIMMING),
+        (pose.gliding, ACTOR_FLAG_GLIDING),
+        (pose.crawling, ACTOR_FLAG_CRAWLING),
+    ] {
+        if active {
+            metadata.set_flag(flag);
+        }
+    }
+    let height = if pose.swimming || pose.gliding || pose.crawling {
+        LOW_POSE_HEIGHT
+    } else if pose.sneaking {
+        SNEAKING_HEIGHT
+    } else {
+        PLAYER_HEIGHT
+    };
     metadata.0.extend([
-        (METADATA_NAME, MetadataValue::String(profile.name.clone())),
+        (METADATA_NAME, MetadataValue::String(name.to_owned())),
+        (METADATA_ALWAYS_SHOW_NAME, MetadataValue::Byte(1)),
         (METADATA_AIR_SUPPLY, MetadataValue::Short(MAX_AIR_SUPPLY)),
         (METADATA_PLAYER_FLAGS, MetadataValue::Byte(0)),
         (
@@ -434,9 +497,14 @@ fn add_player(id: PlayerId, profile: &PlayerProfile, session: &PlaySession) -> A
             METADATA_WIDTH,
             MetadataValue::Float(PLAYER_HALF_WIDTH * 2.0),
         ),
-        (METADATA_HEIGHT, MetadataValue::Float(PLAYER_HEIGHT)),
+        (METADATA_HEIGHT, MetadataValue::Float(height)),
     ]);
+    metadata
+}
+
+fn add_player(id: PlayerId, profile: &PlayerProfile, session: &PlaySession) -> AddPlayer {
     let [pitch, yaw, head_yaw] = session.rotation();
+    let held = held_update(id, session);
     AddPlayer {
         uuid: profile.uuid,
         name: profile.name.clone(),
@@ -445,8 +513,10 @@ fn add_player(id: PlayerId, profile: &PlayerProfile, session: &PlaySession) -> A
         pitch,
         yaw,
         head_yaw,
+        held: held.item,
+        shield_runtime_id: held.shield_runtime_id,
         game_mode: session.game_mode(),
-        metadata,
+        metadata: player_metadata(&profile.name, session.pose()),
         abilities: session.abilities(),
     }
 }
