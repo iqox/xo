@@ -1,33 +1,24 @@
 use std::collections::BTreeMap;
 
-use bytes::BytesMut;
-use xo_binary::Writer;
-use xo_protocol::{LevelChunk, PLAINS_BIOME, SUB_CHUNKS_PER_COLUMN};
+use xo_protocol::LevelChunk;
 
-use crate::sub_chunk::{BLOCKS_PER_SUB_CHUNK, write_sub_chunk};
+use crate::column::Column;
 
 pub const MIN_Y: i32 = -64;
 pub const MAX_Y: i32 = 319;
 pub const FLOOR_Y: i32 = 63;
-pub const MAX_EDITED_BLOCKS: usize = 65_536;
-
-const REPEAT_PREVIOUS_BIOMES: u8 = 0xff;
-const NETWORK_FLAG: u8 = 1;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum WorldError {
     #[error("block position {0:?} is outside the world height")]
     OutOfBounds([i32; 3]),
-    #[error("more than {MAX_EDITED_BLOCKS} edited blocks")]
-    TooManyEdits,
 }
 
 #[derive(Clone, Debug)]
 pub struct World {
     air: u32,
     floor: [u32; 2],
-    edits: BTreeMap<[i32; 2], BTreeMap<[i32; 3], u32>>,
-    edited: usize,
+    edited: BTreeMap<[i32; 2], Column>,
 }
 
 impl World {
@@ -36,8 +27,7 @@ impl World {
         Self {
             air,
             floor,
-            edits: BTreeMap::new(),
-            edited: 0,
+            edited: BTreeMap::new(),
         }
     }
 
@@ -48,72 +38,36 @@ impl World {
 
     #[must_use]
     pub fn block(&self, position: [i32; 3]) -> u32 {
-        self.edits
-            .get(&column_of(position))
-            .and_then(|column| column.get(&position))
-            .copied()
-            .unwrap_or_else(|| self.generated(position))
+        let [x, y, z] = position;
+        match self.edited.get(&column_of(position)) {
+            Some(column) => column.block(position),
+            None if y == FLOOR_Y => self.floor(x >> 4, z >> 4),
+            None => self.air,
+        }
     }
 
     pub fn set(&mut self, position: [i32; 3], block: u32) -> Result<(), WorldError> {
         if !(MIN_Y..=MAX_Y).contains(&position[1]) {
             return Err(WorldError::OutOfBounds(position));
         }
-        let generated = self.generated(position);
-        let key = column_of(position);
-        if block == generated {
-            if let Some(column) = self.edits.get_mut(&key) {
-                if column.remove(&position).is_some() {
-                    self.edited -= 1;
-                }
-                if column.is_empty() {
-                    self.edits.remove(&key);
-                }
-            }
+        if self.block(position) == block {
             return Ok(());
         }
-        let column = self.edits.entry(key).or_default();
-        if !column.contains_key(&position) {
-            if self.edited >= MAX_EDITED_BLOCKS {
-                if column.is_empty() {
-                    self.edits.remove(&key);
-                }
-                return Err(WorldError::TooManyEdits);
-            }
-            self.edited += 1;
-        }
-        column.insert(position, block);
+        let key = column_of(position);
+        let mut column = match self.edited.remove(&key) {
+            Some(column) => column,
+            None => self.generate(key[0], key[1]),
+        };
+        column.set(position, block);
+        self.edited.insert(key, column);
         Ok(())
     }
 
     #[must_use]
     pub fn column(&self, x: i32, z: i32) -> LevelChunk {
-        let sub_chunks: Vec<Option<Vec<u32>>> = (0..SUB_CHUNKS_PER_COLUMN)
-            .map(|index| self.sub_chunk_blocks(x, z, index))
-            .collect();
-        let count = sub_chunks
-            .iter()
-            .rposition(Option::is_some)
-            .map_or(0, |index| index + 1);
-        let mut payload = BytesMut::new();
-        let mut writer = Writer::new(&mut payload);
-        for (index, blocks) in sub_chunks.iter().take(count).enumerate() {
-            let air = [self.air];
-            let blocks = blocks.as_deref().unwrap_or(&air);
-            let index = i8::try_from(index as i32 + (MIN_Y >> 4)).unwrap_or(0);
-            write_sub_chunk(&mut writer, index, blocks);
-        }
-        writer.write_u8(NETWORK_FLAG);
-        writer.write_var_i32(PLAINS_BIOME);
-        for _ in 1..SUB_CHUNKS_PER_COLUMN {
-            writer.write_u8(REPEAT_PREVIOUS_BIOMES);
-        }
-        writer.write_u8(0);
-        LevelChunk {
-            x,
-            z,
-            sub_chunk_count: u32::try_from(count).unwrap_or(0),
-            payload: payload.freeze(),
+        match self.edited.get(&[x, z]) {
+            Some(column) => column.packet(x, z),
+            None => self.generate(x, z).packet(x, z),
         }
     }
 
@@ -123,38 +77,17 @@ impl World {
         self.floor[parity]
     }
 
-    fn generated(&self, [x, y, z]: [i32; 3]) -> u32 {
-        if y == FLOOR_Y {
-            self.floor(x >> 4, z >> 4)
-        } else {
-            self.air
+    #[must_use]
+    pub fn generate(&self, x: i32, z: i32) -> Column {
+        let mut column = Column::empty(self.air);
+        if x.checked_mul(16).is_none() || z.checked_mul(16).is_none() {
+            return column;
         }
-    }
-
-    fn sub_chunk_blocks(&self, chunk_x: i32, chunk_z: i32, index: usize) -> Option<Vec<u32>> {
-        let base_y = MIN_Y + 16 * i32::try_from(index).ok()?;
-        let edited = self.edits.get(&[chunk_x, chunk_z]).is_some_and(|column| {
-            column
-                .keys()
-                .any(|position| (base_y..base_y + 16).contains(&position[1]))
-        });
-        let floor = (base_y..base_y + 16).contains(&FLOOR_Y);
-        if !edited && !floor {
-            return None;
+        let floor = self.floor(x, z);
+        for local in 0..256 {
+            column.set([local >> 4, FLOOR_Y, local & 15], floor);
         }
-        let mut blocks = vec![self.air; BLOCKS_PER_SUB_CHUNK];
-        let mut any_solid = false;
-        for (slot, block) in blocks.iter_mut().enumerate() {
-            let local = i32::try_from(slot).ok()?;
-            let position = [
-                chunk_x.checked_mul(16)?.checked_add(local >> 8)?,
-                base_y + (local & 0xf),
-                chunk_z.checked_mul(16)?.checked_add((local >> 4) & 0xf)?,
-            ];
-            *block = self.block(position);
-            any_solid |= *block != self.air;
-        }
-        any_solid.then_some(blocks)
+        column
     }
 }
 

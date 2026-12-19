@@ -1,4 +1,4 @@
-use xo_world::{FLOOR_Y, MAX_EDITED_BLOCKS, MIN_Y, World, WorldError};
+use xo_world::{FLOOR_Y, MIN_Y, World, WorldError};
 
 const AIR: u32 = 0x1234_5678;
 const STONE: u32 = 0x8031_0e21;
@@ -167,7 +167,7 @@ fn restoring_a_generated_block_forgets_the_edit() {
 }
 
 #[test]
-fn rejects_blocks_outside_the_world_and_beyond_the_edit_budget() {
+fn rejects_blocks_outside_the_world_and_keeps_no_edit_limit() {
     let mut world = world();
     assert_eq!(
         world.set([0, 320, 0], STONE),
@@ -177,15 +177,11 @@ fn rejects_blocks_outside_the_world_and_beyond_the_edit_budget() {
         world.set([0, -65, 0], STONE),
         Err(WorldError::OutOfBounds([0, -65, 0]))
     );
-    let budget = i32::try_from(MAX_EDITED_BLOCKS).unwrap_or(i32::MAX);
-    for index in 0..budget {
-        assert_eq!(world.set([index % 256, 0, index / 256], STONE), Ok(()));
+    for index in 0..131_072_i32 {
+        let position = [index & 15, MIN_Y + (index >> 8) % 384, (index >> 4) & 15];
+        assert_eq!(world.set(position, 10 + index.unsigned_abs() % 12), Ok(()));
     }
-    assert_eq!(world.set([0, 1, 0], STONE), Err(WorldError::TooManyEdits));
-    assert_eq!(world.block([0, 1, 0]), AIR);
-    assert_eq!(world.set([0, 0, 0], 9), Ok(()));
-    assert_eq!(world.set([0, 0, 0], AIR), Ok(()));
-    assert_eq!(world.set([0, 1, 0], STONE), Ok(()));
+    assert_eq!(assert_column_matches(&world, 0, 0), 24);
 }
 
 #[test]
@@ -195,4 +191,45 @@ fn columns_beyond_the_coordinate_range_are_empty() {
         assert_eq!(world.column(x, z).sub_chunk_count, 0);
     }
     assert_eq!(world.column(134_217_727, -134_217_728).sub_chunk_count, 8);
+}
+
+#[test]
+fn every_palette_width_reads_back_what_was_written() {
+    for kinds in [1, 2, 3, 4, 5, 8, 9, 16, 17, 32, 33, 64, 65, 256, 257, 4_096] {
+        let mut world = world();
+        for slot in 0..4_096_i32 {
+            let position = [slot >> 8, slot & 15, (slot >> 4) & 15];
+            let block = 100 + slot.unsigned_abs() % kinds;
+            assert_eq!(world.set(position, block), Ok(()));
+        }
+        for slot in 0..4_096_i32 {
+            let position = [slot >> 8, slot & 15, (slot >> 4) & 15];
+            assert_eq!(world.block(position), 100 + slot.unsigned_abs() % kinds);
+        }
+        assert_eq!(assert_column_matches(&world, 0, 0), 8);
+    }
+}
+
+#[test]
+fn replacing_one_block_many_times_does_not_grow_the_column() {
+    let mut world = world();
+    assert_eq!(world.set([0, 0, 0], 1_000), Ok(()));
+    let size = world.column(0, 0).payload.len();
+    for block in 1_001..20_000 {
+        assert_eq!(world.set([0, 0, 0], block), Ok(()));
+    }
+    assert!(world.column(0, 0).payload.len() <= size + 8);
+    assert_eq!(assert_column_matches(&world, 0, 0), 8);
+}
+
+#[test]
+fn a_column_packet_is_reused_until_a_block_changes() {
+    let mut world = world();
+    assert_eq!(world.set([1, 64, 1], STONE), Ok(()));
+    let first = world.column(0, 0);
+    assert_eq!(first.payload.as_ptr(), world.column(0, 0).payload.as_ptr());
+    assert_eq!(world.set([1, 64, 1], STONE), Ok(()));
+    assert_eq!(first.payload.as_ptr(), world.column(0, 0).payload.as_ptr());
+    assert_eq!(world.set([1, 64, 1], GRASS), Ok(()));
+    assert_ne!(first, world.column(0, 0));
 }

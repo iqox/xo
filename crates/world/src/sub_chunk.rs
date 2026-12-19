@@ -4,47 +4,127 @@ pub(crate) const BLOCKS_PER_SUB_CHUNK: usize = 4_096;
 
 const SUB_CHUNK_VERSION: u8 = 9;
 const NETWORK_FLAG: u8 = 1;
-const PALETTE_BITS: [u32; 8] = [1, 2, 3, 4, 5, 6, 8, 16];
+const INDEX_WIDTHS: [u32; 9] = [0, 1, 2, 3, 4, 5, 6, 8, 16];
 
-pub(crate) fn write_sub_chunk(writer: &mut Writer<'_>, index: i8, blocks: &[u32]) {
-    writer.write_u8(SUB_CHUNK_VERSION);
-    writer.write_u8(1);
-    writer.write_u8(u8::from_ne_bytes(index.to_ne_bytes()));
-    let mut palette: Vec<u32> = Vec::new();
-    let mut indices: Vec<u32> = Vec::with_capacity(blocks.len());
-    for block in blocks {
-        let position = match palette.iter().position(|entry| entry == block) {
-            Some(position) => position,
-            None => {
-                palette.push(*block);
-                palette.len() - 1
-            }
-        };
-        indices.push(u32::try_from(position).unwrap_or(0));
+#[derive(Clone, Debug)]
+struct PaletteEntry {
+    block: u32,
+    uses: usize,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct SubChunk {
+    width: u32,
+    palette: Vec<PaletteEntry>,
+    words: Vec<u32>,
+}
+
+impl SubChunk {
+    pub(crate) fn filled(block: u32) -> Self {
+        Self {
+            width: 0,
+            palette: vec![PaletteEntry {
+                block,
+                uses: BLOCKS_PER_SUB_CHUNK,
+            }],
+            words: Vec::new(),
+        }
     }
-    if let [single] = palette.as_slice() {
-        writer.write_u8(NETWORK_FLAG);
-        writer.write_var_i32(as_signed(*single));
-        return;
+
+    pub(crate) fn block(&self, slot: usize) -> u32 {
+        self.palette[self.index(slot)].block
     }
-    let bits = PALETTE_BITS
-        .into_iter()
-        .find(|bits| palette.len() <= 1 << bits)
-        .unwrap_or(16);
-    let per_word = 32 / bits as usize;
-    writer.write_u8((u8::try_from(bits).unwrap_or(16) << 1) | NETWORK_FLAG);
-    for chunk in indices.chunks(per_word) {
-        let word = chunk.iter().enumerate().fold(0_u32, |word, (slot, index)| {
-            word | (index << (slot as u32 * bits))
-        });
-        writer.write_u32_le(word);
+
+    pub(crate) fn set(&mut self, slot: usize, block: u32) {
+        let previous = self.index(slot);
+        if self.palette[previous].block == block {
+            return;
+        }
+        self.palette[previous].uses -= 1;
+        let index = self.index_of(block);
+        self.palette[index].uses += 1;
+        self.set_index(slot, index);
     }
-    writer.write_var_i32(i32::try_from(palette.len()).unwrap_or(i32::MAX));
-    for entry in palette {
-        writer.write_var_i32(as_signed(entry));
+
+    pub(crate) fn is_filled_with(&self, block: u32) -> bool {
+        self.palette
+            .iter()
+            .all(|entry| entry.uses == 0 || entry.block == block)
+    }
+
+    pub(crate) fn write(&self, writer: &mut Writer<'_>, index: i8) {
+        writer.write_u8(SUB_CHUNK_VERSION);
+        writer.write_u8(1);
+        writer.write_u8(u8::from_ne_bytes(index.to_ne_bytes()));
+        writer.write_u8((u8::try_from(self.width).unwrap_or(0) << 1) | NETWORK_FLAG);
+        for word in &self.words {
+            writer.write_u32_le(*word);
+        }
+        if self.width != 0 {
+            writer.write_var_i32(i32::try_from(self.palette.len()).unwrap_or(i32::MAX));
+        }
+        for entry in &self.palette {
+            writer.write_var_i32(entry.block.cast_signed());
+        }
+    }
+
+    fn index_of(&mut self, block: u32) -> usize {
+        if let Some(index) = self.palette.iter().position(|entry| entry.block == block) {
+            return index;
+        }
+        let entry = PaletteEntry { block, uses: 0 };
+        if let Some(index) = self.palette.iter().position(|entry| entry.uses == 0) {
+            self.palette[index] = entry;
+            return index;
+        }
+        self.palette.push(entry);
+        if self.palette.len() > 1 << self.width {
+            self.widen();
+        }
+        self.palette.len() - 1
+    }
+
+    fn widen(&mut self) {
+        let width = INDEX_WIDTHS
+            .into_iter()
+            .find(|width| self.palette.len() <= 1 << width)
+            .unwrap_or(16);
+        let indices: Vec<usize> = (0..BLOCKS_PER_SUB_CHUNK)
+            .map(|slot| self.index(slot))
+            .collect();
+        self.width = width;
+        self.words = vec![0; BLOCKS_PER_SUB_CHUNK.div_ceil(per_word(width))];
+        for (slot, index) in indices.into_iter().enumerate() {
+            self.set_index(slot, index);
+        }
+    }
+
+    fn index(&self, slot: usize) -> usize {
+        if self.width == 0 {
+            return 0;
+        }
+        let per_word = per_word(self.width);
+        let word = self.words[slot / per_word] as usize;
+        (word >> ((slot % per_word) * self.width as usize)) & self.mask()
+    }
+
+    fn set_index(&mut self, slot: usize, index: usize) {
+        if self.width == 0 {
+            return;
+        }
+        let per_word = per_word(self.width);
+        let shift = (slot % per_word) * self.width as usize;
+        let mask = self.mask();
+        let word = &mut self.words[slot / per_word];
+        let cleared = *word as usize & !(mask << shift);
+        *word = u32::try_from(cleared | (index << shift)).unwrap_or(*word);
+    }
+
+    fn mask(&self) -> usize {
+        (1 << self.width) - 1
     }
 }
 
-fn as_signed(value: u32) -> i32 {
-    i32::from_ne_bytes(value.to_ne_bytes())
+fn per_word(width: u32) -> usize {
+    32 / width as usize
 }
