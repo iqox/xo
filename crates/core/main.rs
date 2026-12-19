@@ -160,7 +160,7 @@ async fn main() -> Result<(), io::Error> {
         port_v6: 19133,
     };
 
-    let (keys, refresher) = spawn_key_refresher(RefresherConfig::mojang(GAME_VERSION))
+    let (keys, mut refresher) = spawn_key_refresher(RefresherConfig::mojang(GAME_VERSION))
         .await
         .map_err(io::Error::other)?;
     let server_scalar = random_server_scalar()?;
@@ -184,7 +184,7 @@ async fn main() -> Result<(), io::Error> {
         [block_hash(FLOOR_BLOCKS[0])?, block_hash(FLOOR_BLOCKS[1])?],
     );
     let (level, level_commands) = mpsc::channel(LEVEL_COMMANDS);
-    let level_task = tokio::spawn(run_level(
+    let mut level_task = tokio::spawn(run_level(
         Level::new(
             world,
             catalog,
@@ -221,7 +221,7 @@ async fn main() -> Result<(), io::Error> {
     let (nethernet_tx, mut nethernet_rx) = mpsc::channel(MAX_PEERS);
     let signaling = xo_nethernet::bind(bind_addr).await?;
     tracing::info!(addr = %signaling.local_addr()?, "nethernet signaling listening");
-    let signaling_task = tokio::spawn(xo_nethernet::serve(
+    let mut signaling_task = tokio::spawn(xo_nethernet::serve(
         signaling,
         Signaling {
             status,
@@ -234,29 +234,67 @@ async fn main() -> Result<(), io::Error> {
 
     let mut sessions = JoinSet::new();
     let mut shutdown = pin!(tokio::signal::ctrl_c());
+    let mut raknet_open = true;
+    let mut nethernet_open = true;
+    let mut refreshing = true;
 
-    loop {
-        tokio::select! {
-            conn = listener.accept() => {
-                let Some(conn) = conn else {
-                    break;
-                };
-                let salt = random_salt()?;
-                next_id += 1;
-                sessions.spawn(serve_connection(Link::RakNet(conn), next_id, keys.clone(), server_scalar, salt, level.clone()));
-            }
-            Some(conn) = nethernet_rx.recv() => {
-                let salt = random_salt()?;
-                next_id += 1;
-                sessions.spawn(serve_connection(Link::NetherNet(conn), next_id, keys.clone(), server_scalar, salt, level.clone()));
-            }
-            Some(_) = sessions.join_next(), if !sessions.is_empty() => {}
-            signal = &mut shutdown => {
-                signal?;
-                tracing::info!("shutdown signal received");
-                break;
-            }
+    let outcome = loop {
+        if !raknet_open && !nethernet_open {
+            break Err(io::Error::other("every transport stopped"));
         }
+        let link = tokio::select! {
+            connection = listener.accept(), if raknet_open => {
+                let Some(connection) = connection else {
+                    tracing::error!("raknet stopped, accepting nethernet players only");
+                    raknet_open = false;
+                    continue;
+                };
+                Link::RakNet(connection)
+            }
+            Some(connection) = nethernet_rx.recv() => Link::NetherNet(connection),
+            ended = &mut signaling_task, if nethernet_open => {
+                tracing::error!(?ended, "nethernet signaling stopped, accepting raknet players only");
+                nethernet_open = false;
+                continue;
+            }
+            ended = &mut refresher, if refreshing => {
+                tracing::error!(?ended, "key refresher stopped, keeping the last keys");
+                refreshing = false;
+                continue;
+            }
+            ended = &mut level_task => {
+                break Err(io::Error::other(format!("the level stopped: {ended:?}")));
+            }
+            Some(ended) = sessions.join_next(), if !sessions.is_empty() => {
+                if let Err(err) = ended {
+                    tracing::error!(%err, "player session failed");
+                }
+                continue;
+            }
+            signal = &mut shutdown => {
+                tracing::info!("shutdown signal received");
+                break signal;
+            }
+        };
+        let salt = match random_salt() {
+            Ok(salt) => salt,
+            Err(err) => {
+                tracing::error!(peer = %link.peer(), %err, "refused a connection without randomness");
+                continue;
+            }
+        };
+        next_id += 1;
+        sessions.spawn(serve_connection(
+            link,
+            next_id,
+            keys.clone(),
+            server_scalar,
+            salt,
+            level.clone(),
+        ));
+    };
+    if let Err(err) = &outcome {
+        tracing::error!(%err, "server stopping");
     }
 
     signaling_task.abort();
@@ -265,7 +303,7 @@ async fn main() -> Result<(), io::Error> {
     refresher.abort();
     listener.close().await;
     tracing::info!("listener closed");
-    Ok(())
+    outcome
 }
 
 fn random_server_scalar() -> Result<[u8; 48], io::Error> {
