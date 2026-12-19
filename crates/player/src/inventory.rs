@@ -160,6 +160,39 @@ impl PlayerInventory {
         true
     }
 
+    pub fn return_cursor(&mut self) -> bool {
+        let Some(mut held) = self.contents.cursor.take() else {
+            return false;
+        };
+        self.last_requests.remove(&Location::Cursor);
+        let max = u16::from(self.stack_sizes.max(held.item.network_id));
+        for (index, slot) in self.contents.slots.iter_mut().enumerate() {
+            let Some(slot) = slot
+                .as_mut()
+                .filter(|slot| same_item(&slot.item, &held.item))
+            else {
+                continue;
+            };
+            let moved = held.item.count.min(max.saturating_sub(slot.item.count));
+            if moved > 0 {
+                slot.item.count += moved;
+                held.item.count -= moved;
+                self.last_requests.remove(&Location::Slot(index));
+            }
+        }
+        if held.item.count == 0 {
+            return true;
+        }
+        match self.contents.slots.iter().position(Option::is_none) {
+            Some(index) => {
+                self.contents.slots[index] = Some(held);
+                self.last_requests.remove(&Location::Slot(index));
+            }
+            None => self.contents.cursor = Some(held),
+        }
+        true
+    }
+
     fn wearable_index(&self, network_id: i32) -> Option<usize> {
         self.equipment
             .slot(network_id)

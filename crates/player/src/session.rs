@@ -40,6 +40,7 @@ pub const MAX_MOVE_DISTANCE: f32 = 15.0;
 pub const RESYNC_DISTANCE: f32 = 1.0;
 pub const MAX_AIR_SUPPLY: i16 = 300;
 pub const MAX_CLICK_DRIFT: f32 = 1.0;
+const WINDOW_NOT_OPENED: u8 = 0xff;
 const BODY_MARGIN: f32 = 1e-4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -220,8 +221,9 @@ impl PlaySession {
                 }));
             }
             GamePacket::ContainerClose(close) => {
-                if close.window == 0 {
+                if matches!(close.window, 0 | WINDOW_NOT_OPENED) {
                     self.inventory_open = false;
+                    self.inventory_outdated |= self.inventory.return_cursor();
                 }
                 out.push(GamePacket::ContainerClose(ContainerClose {
                     window: close.window,

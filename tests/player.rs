@@ -1512,3 +1512,79 @@ fn resends_the_inventory_once_after_rejected_requests() {
     );
     assert!(windows(&mut session).is_empty());
 }
+
+fn close(window: u8) -> GamePacket {
+    GamePacket::ContainerClose(ContainerClose {
+        window,
+        container_type: 0xff,
+        server_side: false,
+    })
+}
+
+#[test]
+fn closing_the_inventory_returns_the_cursor_item() {
+    for window in [0, 0xff] {
+        let mut session = session_at([0.5, 64.0, 0.5], GameMode::Creative);
+        let picked = pick_count(-1, 1, 60, slot(HOTBAR, 3, 0));
+        session.handle(GamePacket::ItemStackRequest(vec![picked]), &mut Vec::new());
+        hold_on_cursor(&mut session, -3, 1, 10);
+        session.handle(close(window), &mut Vec::new());
+        assert_eq!(session.inventory().cursor(), None);
+        let count = |index| session.inventory().slot(index).map(|item| item.count);
+        assert_eq!((count(3), count(0), count(1)), (Some(64), Some(6), None));
+        assert_eq!(windows(&mut session).len(), 5);
+        session.handle(close(window), &mut Vec::new());
+        assert!(windows(&mut session).is_empty());
+    }
+}
+
+#[test]
+fn closing_another_window_keeps_the_cursor_item() {
+    let mut session = session_at([0.5, 64.0, 0.5], GameMode::Creative);
+    hold_on_cursor(&mut session, -1, 1, 10);
+    session.handle(close(7), &mut Vec::new());
+    assert!(session.inventory().cursor().is_some());
+}
+
+#[test]
+fn the_inventory_opens_again_after_the_client_could_not_show_it() {
+    let mut session = session_at([0.5, 64.0, 0.5], GameMode::Creative);
+    let open = GamePacket::Interact(Interact {
+        action: 6,
+        target_runtime_id: 1,
+        position: None,
+    });
+    session.handle(open.clone(), &mut Vec::new());
+    session.handle(close(0xff), &mut Vec::new());
+    let mut out = Vec::new();
+    session.handle(open, &mut out);
+    assert!(matches!(out.as_slice(), [GamePacket::ContainerOpen(_)]));
+}
+
+#[test]
+fn a_cursor_item_without_room_is_not_lost() {
+    let mut inventory = PlayerInventory::new(&catalog(), GameMode::Creative);
+    for index in 0..36 {
+        let picked = pick(-1 - 2 * i32::from(index), 1, slot(12, index, 0));
+        accepted(&mut inventory, &picked);
+    }
+    accepted(&mut inventory, &pick_count(-101, 2, 7, slot(CURSOR, 0, 0)));
+    let before = inventory.instances();
+    assert!(inventory.return_cursor());
+    assert_eq!(inventory.instances(), before);
+    assert_eq!(inventory.cursor().map(|item| item.count), Some(7));
+}
+
+#[test]
+fn a_returned_cursor_item_follows_the_maximum_stack_size() {
+    let mut inventory = PlayerInventory::new(&catalog(), GameMode::Creative);
+    accepted(&mut inventory, &pick_count(-1, 3, 12, slot(HOTBAR, 0, 0)));
+    accepted(&mut inventory, &pick_count(-3, 3, 9, slot(CURSOR, 0, 0)));
+    assert!(inventory.return_cursor());
+    let count = |index| inventory.slot(index).map(|item| item.count);
+    assert_eq!((count(0), count(1), count(2)), (Some(16), Some(5), None));
+    let items = inventory.instances();
+    assert_ne!(items[0].stack_id, items[1].stack_id);
+    let stale = take(-5, slot(HOTBAR, 0, -1), slot(HOTBAR, 5, 0));
+    assert_eq!(inventory.handle(&stale).outcome, StackOutcome::Rejected);
+}
