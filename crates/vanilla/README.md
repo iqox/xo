@@ -15,6 +15,7 @@ Vanilla Minecraft: Bedrock Edition `1.26.70` (protocol `2259`) data for the spaw
 - **Collision shapes (`collision_shapes`)**: Reads `data/collision_shapes.nbt` (`COLLISION_SHAPES_NBT`), which assigns one of 287 lists of boxes to every block state. The table carries a hash of the palette it was made for, so one that does not match `block_states.nbt` is a `PaletteMismatch` instead of wrong shapes. Boxes can leave the cube of their block: a fence is 1.5 blocks tall. Blocks the game shifts by a position-dependent offset, such as bamboo, have the box without the offset.
 - **Biomes (`biome_definitions`)**: Decodes the name, climate, map colour, and tags of the 90 vanilla biomes the client is told about at spawn.
 - **Block upgrades (`BLOCK_UPGRADES_NBT`)**: The changes the game made to the names and properties of blocks in every version, for `xo-world` `BlockUpgrades::decode` to read.
+- **Item upgrades (`item_upgrades`)**: The items the game renamed or split in every version, so an item stored by an older game can be recognised.
 - **Catalog (`load`)**: Builds an immutable `SpawnCatalog` once at startup that connections share through `Arc` without locks.
 
 Every source is decoded with the depth, tag, and byte budgets of `xo-nbt`, and mistyped or out-of-range fields are reported as `VanillaError`.
@@ -39,3 +40,5 @@ Copied from Dragonfly (`https://github.com/df-mc/dragonfly`) at commit `c57ad881
 `data/biome_definitions.nbt` (SHA-256 `5965c0138a4d353f8f0e5b363b34bd6ecbbb351a4d0adb09f6fb154eed09fbc7`) is a conversion of `stripped_biome_definitions.json` from the same directory of Cloudburst, under the same license. The fields the packet does not carry were left out.
 
 `data/block_upgrades.nbt` (SHA-256 `ea0a51f11a7fc10eda265d803487b2e4855181d46edb9598b84805685c02fcac`) is a conversion of the 34 files in `nbt_upgrade_schema/` of BedrockBlockUpgradeSchema (`https://github.com/pmmp/BedrockBlockUpgradeSchema`), which the PocketMine-MP project releases under CC0 1.0. The rules are grouped by block and the shared lists of values are written in full; the order of the files is kept.
+
+`data/item_upgrades.nbt` (SHA-256 `f11a832f02a9dee04654271771824bfd836ee19487bc9711fc6d35433ba2812d`) is a conversion of the 27 files in `id_meta_upgrade_schema/` of BedrockItemUpgradeSchema (`https://github.com/pmmp/BedrockItemUpgradeSchema`), which the PocketMine-MP project releases under CC0 1.0. The order of the files is kept.

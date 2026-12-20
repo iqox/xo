@@ -16,6 +16,7 @@ mod header;
 mod interaction;
 mod inventory;
 mod item;
+mod item_upgrade;
 mod jwt;
 mod login;
 mod player;
@@ -112,6 +113,7 @@ pub use item::{
     CreativeItem, DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots, ItemEntry, ItemStack,
     ItemStackSizes, SpawnCatalog, VoxelCells, VoxelShape, VoxelShapes,
 };
+pub use item_upgrade::{ItemRenames, ItemUpgrades};
 pub use login::{
     DISCONNECT_REASON_NO_REASON, DISCONNECT_REASON_NOT_AUTHENTICATED, LoginAction, LoginRejection,
     LoginSequence, LoginSettings,

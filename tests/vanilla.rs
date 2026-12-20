@@ -532,3 +532,40 @@ fn seeds_place_their_crop_and_the_harvest_places_nothing() {
         assert_eq!(placed(harvest), Some(None), "{harvest}");
     }
 }
+
+#[test]
+fn items_of_older_games_get_their_current_name() {
+    let catalog = xo_vanilla::load().unwrap_or_default();
+    let upgrade = |name: &str, metadata| {
+        let (name, metadata) = catalog
+            .item_upgrades
+            .upgrade(&format!("minecraft:{name}"), metadata);
+        (name.replace("minecraft:", ""), metadata)
+    };
+    for ((name, metadata), current) in [
+        (("wool", 14), "red_wool"),
+        (("planks", 2), "birch_planks"),
+        (("log", 0), "oak_log"),
+        (("dye", 4), "lapis_lazuli"),
+        (("sign", 0), "oak_sign"),
+        (("stone", 1), "granite"),
+        (("muttonraw", 0), "mutton"),
+        (("diamond", 0), "diamond"),
+    ] {
+        assert_eq!(upgrade(name, metadata), (current.to_owned(), 0));
+    }
+    assert_eq!(upgrade("diamond_sword", 7), ("diamond_sword".to_owned(), 7));
+    assert_eq!(upgrade("bed", 14), ("bed".to_owned(), 14));
+    for stack in catalog.creative.items.iter().map(|entry| &entry.item) {
+        let mut entries = catalog.items.iter();
+        let name = entries
+            .find(|entry| i32::from(entry.runtime_id) == stack.network_id)
+            .map(|entry| entry.name.clone())
+            .unwrap_or_default();
+        let metadata = stack.metadata.cast_signed();
+        assert_eq!(
+            catalog.item_upgrades.upgrade(&name, metadata),
+            (name, metadata)
+        );
+    }
+}

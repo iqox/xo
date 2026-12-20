@@ -7,6 +7,7 @@ use xo_nbt::{NbtEncoding, NbtTag};
 
 use crate::biome::BiomeDefinition;
 use crate::error::ProtocolError;
+use crate::item_upgrade::ItemUpgrades;
 
 const USER_DATA_NBT_MARKER: i16 = -1;
 const USER_DATA_NBT_VERSION: u8 = 1;
@@ -139,6 +140,7 @@ pub struct SpawnCatalog {
     pub equipment: Arc<EquipmentSlots>,
     pub blocks: Arc<BlockPalette>,
     pub collision: Arc<CollisionShapes>,
+    pub item_upgrades: Arc<ItemUpgrades>,
 }
 
 pub const DEFAULT_MAX_STACK_SIZE: u8 = 64;
@@ -282,6 +284,7 @@ impl Default for SpawnCatalog {
             equipment: Arc::default(),
             blocks: Arc::default(),
             collision: Arc::default(),
+            item_upgrades: Arc::default(),
         }
     }
 }

@@ -11,7 +11,8 @@ use xo_nbt::{NbtEncoding, NbtError, NbtTag};
 use xo_protocol::{
     BiomeDefinition, BlockPalette, BlockState, CollisionBox, CollisionShapes, CreativeContent,
     CreativeGroup, CreativeItem, DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots, ItemEntry,
-    ItemStack, ItemStackSizes, SpawnCatalog, VoxelCells, VoxelShape, VoxelShapes,
+    ItemRenames, ItemStack, ItemStackSizes, ItemUpgrades, SpawnCatalog, VoxelCells, VoxelShape,
+    VoxelShapes,
 };
 
 pub const VANILLA_ITEMS_NBT: &[u8] = include_bytes!("../data/vanilla_items.nbt");
@@ -21,6 +22,7 @@ pub const BLOCK_STATES_NBT: &[u8] = include_bytes!("../data/block_states.nbt");
 pub const COLLISION_SHAPES_NBT: &[u8] = include_bytes!("../data/collision_shapes.nbt");
 pub const BLOCK_UPGRADES_NBT: &[u8] = include_bytes!("../data/block_upgrades.nbt");
 pub const BIOME_DEFINITIONS_NBT: &[u8] = include_bytes!("../data/biome_definitions.nbt");
+pub const ITEM_UPGRADES_NBT: &[u8] = include_bytes!("../data/item_upgrades.nbt");
 pub const MAX_STACK_SIZES: &str = include_str!("../data/max_stack_sizes.txt");
 
 pub const EQUIPMENT_SLOTS: &str = include_str!("../data/equipment_slots.txt");
@@ -64,6 +66,7 @@ pub fn load() -> Result<SpawnCatalog, VanillaError> {
     let equipment = equipment_slots(&items, EQUIPMENT_SLOTS)?;
     let blocks = block_palette(BLOCK_STATES_NBT)?;
     let collision = collision_shapes(COLLISION_SHAPES_NBT, &blocks)?;
+    let item_upgrades = item_upgrades(ITEM_UPGRADES_NBT)?;
     Ok(SpawnCatalog {
         items: Arc::from(items),
         creative: Arc::new(creative),
@@ -73,6 +76,7 @@ pub fn load() -> Result<SpawnCatalog, VanillaError> {
         equipment: Arc::new(equipment),
         blocks: Arc::new(blocks),
         collision: Arc::new(collision),
+        item_upgrades: Arc::new(item_upgrades),
     })
 }
 
@@ -248,6 +252,41 @@ pub fn biome_definitions(source: &[u8]) -> Result<Vec<BiomeDefinition>, VanillaE
             })
         })
         .collect()
+}
+
+pub fn item_upgrades(source: &[u8]) -> Result<ItemUpgrades, VanillaError> {
+    let mut reader = Reader::new(source);
+    let mut versions = Vec::new();
+    while reader.remaining() != 0 {
+        let (_, root) = xo_nbt::decode(&mut reader, NbtEncoding::NetworkLittleEndian)?;
+        let renamed = renames(&root, "renamed")?
+            .map(|(old, new)| Some((old.clone(), new.as_str()?.to_owned())))
+            .collect::<Option<_>>()
+            .ok_or(VanillaError::MissingField("renamed"))?;
+        let mut split = BTreeMap::new();
+        for (old, names) in renames(&root, "remapped")? {
+            let names = names
+                .as_compound()
+                .ok_or(VanillaError::MissingField("remapped"))?;
+            for (metadata, new) in names {
+                let metadata = metadata
+                    .parse()
+                    .map_err(|_| VanillaError::OutOfRange("remapped"))?;
+                let new = new.as_str().ok_or(VanillaError::MissingField("remapped"))?;
+                split.insert((old.clone(), metadata), new.to_owned());
+            }
+        }
+        versions.push(ItemRenames { renamed, split });
+    }
+    Ok(ItemUpgrades::new(versions))
+}
+
+fn renames<'a>(
+    root: &'a NbtTag,
+    field: &'static str,
+) -> Result<impl Iterator<Item = (&'a String, &'a NbtTag)>, VanillaError> {
+    let names = root.get(field).and_then(NbtTag::as_compound);
+    Ok(names.ok_or(VanillaError::MissingField(field))?.iter())
 }
 
 pub fn collision_shapes(
