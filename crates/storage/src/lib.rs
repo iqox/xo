@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use redb::{Database, ReadableDatabase, TableDefinition};
 use xo_protocol::BlockPalette;
-use xo_world::{Column, DiskError, SavedColumn, UnsavedColumn, column_prefix};
+use xo_world::{BlockUpgrades, Column, DiskError, SavedColumn, UnsavedColumn, column_prefix};
 
 const COLUMNS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("columns");
 const PLAYERS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("players");
@@ -42,10 +42,16 @@ pub struct Storage {
     database: Database,
     air: u32,
     blocks: Arc<BlockPalette>,
+    upgrades: BlockUpgrades,
 }
 
 impl Storage {
-    pub fn open(path: &Path, air: u32, blocks: Arc<BlockPalette>) -> Result<Self, StorageError> {
+    pub fn open(
+        path: &Path,
+        air: u32,
+        blocks: Arc<BlockPalette>,
+        upgrades: BlockUpgrades,
+    ) -> Result<Self, StorageError> {
         if !path.try_exists()? {
             create(path)?;
         }
@@ -55,6 +61,7 @@ impl Storage {
             database,
             air,
             blocks,
+            upgrades,
         })
     }
 
@@ -67,6 +74,7 @@ impl Storage {
             position,
             self.air,
             &self.blocks,
+            &self.upgrades,
             records,
         )?)
     }

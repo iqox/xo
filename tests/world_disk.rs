@@ -4,11 +4,15 @@ use xo_binary::Reader;
 use xo_nbt::{NbtEncoding, NbtTag};
 use xo_protocol::{BlockPalette, SUB_CHUNKS_PER_COLUMN};
 use xo_world::{
-    CHUNK_VERSION, Column, DiskError, DiskRecord, MAX_Y, MIN_Y, OLDEST_CHUNK_VERSION, column_prefix,
+    BLOCK_STATE_VERSION, BlockUpgrades, CHUNK_VERSION, Column, DiskError, DiskRecord, MAX_Y, MIN_Y,
+    OLDEST_CHUNK_VERSION, column_prefix,
 };
 
 static PALETTE: LazyLock<BlockPalette> =
     LazyLock::new(|| xo_vanilla::block_palette(xo_vanilla::BLOCK_STATES_NBT).unwrap_or_default());
+
+static UPGRADES: LazyLock<BlockUpgrades> =
+    LazyLock::new(|| BlockUpgrades::decode(xo_vanilla::BLOCK_UPGRADES_NBT).unwrap_or_default());
 
 const HERE: [i32; 2] = [-3, 70_000];
 
@@ -41,7 +45,7 @@ fn load(records: &[DiskRecord]) -> Result<Option<Column>, DiskError> {
     let stored = records
         .iter()
         .filter_map(|record| Some((record.key.as_slice(), record.value.as_deref()?)));
-    Column::from_disk(HERE, air(), &PALETTE, stored)
+    Column::from_disk(HERE, air(), &PALETTE, &UPGRADES, stored)
 }
 
 fn positions() -> impl Iterator<Item = [i32; 3]> {
@@ -373,6 +377,57 @@ fn blocks_outside_the_palette_are_errors() {
         }
     }
     assert_eq!(load(&records).err(), Some(DiskError::InvalidPaletteIndex));
+}
+
+#[test]
+fn blocks_stored_by_an_older_game_are_upgraded() {
+    let mut column = Column::empty(air());
+    column.set([1, 2, 3], block("minecraft:grass_block"));
+    let mut records = save(&column);
+    let replace = |bytes: &mut Vec<u8>, old: &[u8], new: &[u8]| {
+        let at = bytes.windows(old.len()).position(|part| part == old);
+        let Some(at) = at else {
+            unreachable!("the record has {old:?}");
+        };
+        bytes.splice(at..at + old.len(), new.iter().copied());
+    };
+    let mut rename = |version: i32| {
+        for record in &mut records {
+            if suffix(record) == [0x2f, 0]
+                && let Some(value) = &mut record.value
+            {
+                let mut bytes = save(&column)
+                    .into_iter()
+                    .find(|record| suffix(record) == [0x2f, 0])
+                    .and_then(|record| record.value)
+                    .unwrap_or_default()
+                    .to_vec();
+                replace(
+                    &mut bytes,
+                    b"\x15\0minecraft:grass_block",
+                    b"\x0f\0minecraft:grass",
+                );
+                for _ in 0..2 {
+                    replace(
+                        &mut bytes,
+                        &BLOCK_STATE_VERSION.to_le_bytes(),
+                        &version.to_le_bytes(),
+                    );
+                }
+                *value = bytes.into();
+            }
+        }
+        load(&records)
+    };
+    let old = rename(1 << 24 | 18 << 16 | 10 << 8 | 1);
+    let Ok(Some(old)) = old else {
+        unreachable!("{old:?}")
+    };
+    assert_eq!(old.block([1, 2, 3]), block("minecraft:grass_block"));
+    assert_eq!(
+        rename(BLOCK_STATE_VERSION).err(),
+        Some(DiskError::UnknownState("minecraft:grass".to_owned()))
+    );
 }
 
 #[test]

@@ -3,7 +3,7 @@ use std::sync::{Arc, LazyLock};
 
 use xo_protocol::BlockPalette;
 use xo_storage::{Storage, StorageError, StoredPlayer};
-use xo_world::{Column, DiskError, MIN_Y, SavedColumn, UnsavedColumn};
+use xo_world::{BlockUpgrades, Column, DiskError, MIN_Y, SavedColumn, UnsavedColumn};
 
 static PALETTE: LazyLock<Arc<BlockPalette>> = LazyLock::new(|| {
     Arc::new(xo_vanilla::block_palette(xo_vanilla::BLOCK_STATES_NBT).unwrap_or_default())
@@ -27,7 +27,12 @@ impl Folder {
     }
 
     fn open_with(&self, palette: Arc<BlockPalette>) -> Storage {
-        match Storage::open(&self.world(), block("minecraft:air"), palette) {
+        match Storage::open(
+            &self.world(),
+            block("minecraft:air"),
+            palette,
+            BlockUpgrades::default(),
+        ) {
             Ok(storage) => storage,
             Err(err) => unreachable!("{err}"),
         }
@@ -156,7 +161,12 @@ fn an_unfinished_creation_is_started_again() {
 fn a_file_that_is_not_a_world_is_refused_and_kept() {
     let folder = Folder::new("foreign");
     assert!(std::fs::write(folder.world(), b"not a world").is_ok());
-    let opened = Storage::open(&folder.world(), 0, Arc::clone(&PALETTE));
+    let opened = Storage::open(
+        &folder.world(),
+        0,
+        Arc::clone(&PALETTE),
+        BlockUpgrades::default(),
+    );
     assert!(matches!(opened, Err(StorageError::Database(_))));
     assert!(std::fs::read(folder.world()).is_ok_and(|bytes| bytes == b"not a world"));
 }

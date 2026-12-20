@@ -131,6 +131,16 @@ impl World {
         loaded.column.second_layer(position)
     }
 
+    pub fn take_unconnected(&mut self, [x, z]: [i32; 2]) -> Vec<[i32; 3]> {
+        self.columns
+            .get_mut(&[x, z])
+            .map(|loaded| loaded.column.take_unconnected())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|[local_x, y, local_z]| [x << 4 | local_x, y, z << 4 | local_z])
+            .collect()
+    }
+
     pub fn set(&mut self, position: [i32; 3], block: u32) -> Result<(), WorldError> {
         self.edit(position, |column| column.set(position, block))
     }

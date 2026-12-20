@@ -15,12 +15,13 @@ use xo_protocol::{
 };
 use xo_world::{Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 
+use crate::connection::connected_block;
 use crate::interaction::{pressed_ticks, released_button};
 use crate::inventory::ARMOUR_SLOTS;
 use crate::record::{AccountKey, PlayerRecord};
 use crate::session::{
     BlockEffect, MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PlaySession, PlaySettings, Pose,
-    WINDOW_OFFHAND, block_updates,
+    WINDOW_OFFHAND, block_updates, neighbour,
 };
 
 pub const TICKS_PER_SECOND: u32 = 20;
@@ -387,6 +388,7 @@ impl Level {
             return;
         }
         self.world.load(position, column);
+        self.connect_old_blocks(position);
         let waiting: Vec<PlayerId> = self
             .members
             .iter()
@@ -596,6 +598,35 @@ impl Level {
         }
         if self.ticks.is_multiple_of(SAVE_INTERVAL_TICKS) {
             self.save_due = true;
+        }
+    }
+
+    fn connect_old_blocks(&mut self, [x, z]: [i32; 2]) {
+        let beside = |[x, z]: [i32; 2]| {
+            [[-1, 0], [1, 0], [0, -1], [0, 1]]
+                .map(|[dx, dz]| [x.wrapping_add(dx), z.wrapping_add(dz)])
+        };
+        for chunk in [[x, z]].into_iter().chain(beside([x, z])) {
+            if !beside(chunk)
+                .into_iter()
+                .all(|chunk| self.world.is_loaded(chunk))
+            {
+                continue;
+            }
+            for position in self.world.take_unconnected(chunk) {
+                let Some(block) = self.world.block(position) else {
+                    continue;
+                };
+                let SpawnCatalog {
+                    blocks, collision, ..
+                } = &self.catalog;
+                let connected = connected_block(blocks, collision, block, &|face| {
+                    self.world.block(neighbour(position, face)?)
+                });
+                if connected != block && self.world.set(position, connected).is_ok() {
+                    self.record_change(position, None);
+                }
+            }
         }
     }
 

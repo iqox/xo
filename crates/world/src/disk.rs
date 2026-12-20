@@ -9,6 +9,7 @@ use xo_protocol::{BlockPalette, SUB_CHUNKS_PER_COLUMN};
 use crate::biomes::Biomes;
 use crate::column::Column;
 use crate::sub_chunk::{BLOCKS_PER_SUB_CHUNK, SUB_CHUNK_VERSION, SubChunk, word_count};
+use crate::upgrade::{BlockUpgrades, ResolvedBlock};
 use crate::world::MIN_Y;
 
 pub const CHUNK_VERSION: u8 = 42;
@@ -120,6 +121,7 @@ impl Column {
         position: [i32; 2],
         air: u32,
         blocks: &BlockPalette,
+        upgrades: &BlockUpgrades,
         records: impl IntoIterator<Item = (&'a [u8], &'a [u8])>,
     ) -> Result<Option<Self>, DiskError> {
         let prefix = column_prefix(position);
@@ -139,8 +141,13 @@ impl Column {
                         .ok()
                         .filter(|slot| *slot < SUB_CHUNKS_PER_COLUMN)
                         .ok_or(DiskError::InvalidSubChunkIndex(index))?;
-                    let layers = read_sub_chunk(value, index, blocks)?
-                        .map(|layer| layer.filter(|layer| !layer.is_filled_with(air)));
+                    let mut completed = Vec::new();
+                    let layers = read_sub_chunk(value, index, blocks, upgrades, &mut completed)?;
+                    if let Some(first) = &layers[0] {
+                        column.add_unconnected(first, i32::from(index) << 4, &completed);
+                    }
+                    let layers =
+                        layers.map(|layer| layer.filter(|layer| !layer.is_filled_with(air)));
                     let [first, second] = layers.map(|layer| layer.map(Arc::new));
                     column.sub_chunks[slot] = first;
                     column.second_layer[slot] = second;
@@ -207,6 +214,8 @@ fn read_sub_chunk(
     bytes: &[u8],
     index: i8,
     blocks: &BlockPalette,
+    upgrades: &BlockUpgrades,
+    completed: &mut Vec<bool>,
 ) -> Result<[Option<SubChunk>; 2], DiskError> {
     let mut reader = Reader::new(bytes);
     let version = reader.read_u8()?;
@@ -220,20 +229,36 @@ fn read_sub_chunk(
     if reader.read_i8()? != index {
         return Err(DiskError::InvalidSubChunkIndex(index));
     }
-    let mut read = |present: bool| present.then(|| read_layer(&mut reader, blocks)).transpose();
-    let layers = [read(layers > 0)?, read(layers > 1)?];
+    let mut read = |present: bool, completed: &mut Vec<bool>| {
+        present
+            .then(|| read_layer(&mut reader, blocks, upgrades, completed))
+            .transpose()
+    };
+    let layers = [
+        read(layers > 0, completed)?,
+        read(layers > 1, &mut Vec::new())?,
+    ];
     if reader.remaining() != 0 {
         return Err(DiskError::TrailingBytes(reader.remaining()));
     }
     Ok(layers)
 }
 
-fn read_layer(reader: &mut Reader<'_>, blocks: &BlockPalette) -> Result<SubChunk, DiskError> {
+fn read_layer(
+    reader: &mut Reader<'_>,
+    blocks: &BlockPalette,
+    upgrades: &BlockUpgrades,
+    completed: &mut Vec<bool>,
+) -> Result<SubChunk, DiskError> {
     let header = reader.read_u8()?;
     if header & RUNTIME_PALETTE_FLAG != 0 {
         return Err(DiskError::UnsupportedPalette(header));
     }
-    read_storage(reader, header, |reader| read_state(reader, blocks))
+    read_storage(reader, header, |reader| {
+        let state = read_state(reader, blocks, upgrades)?;
+        completed.push(state.is_completed);
+        Ok(state.block)
+    })
 }
 
 pub(crate) fn read_storage(
@@ -258,14 +283,19 @@ pub(crate) fn read_storage(
     SubChunk::from_indices(width, palette, words).ok_or(DiskError::InvalidPaletteIndex)
 }
 
-fn read_state(reader: &mut Reader<'_>, blocks: &BlockPalette) -> Result<u32, DiskError> {
+fn read_state(
+    reader: &mut Reader<'_>,
+    blocks: &BlockPalette,
+    upgrades: &BlockUpgrades,
+) -> Result<ResolvedBlock, DiskError> {
     let (_, state) = xo_nbt::decode(reader, NbtEncoding::LittleEndian)?;
     let name = state.get("name").and_then(NbtTag::as_str);
     let states = state.get("states").and_then(NbtTag::as_compound);
     let (Some(name), Some(states)) = (name, states) else {
         return Err(DiskError::InvalidState);
     };
-    blocks
-        .hash(name, states)
-        .ok_or_else(|| DiskError::UnknownState(name.to_owned()))
+    let version = state.get("version").and_then(NbtTag::as_i32).unwrap_or(0);
+    upgrades
+        .resolve(blocks, name, states, version)
+        .map_err(DiskError::UnknownState)
 }

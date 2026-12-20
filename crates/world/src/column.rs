@@ -14,6 +14,7 @@ pub struct Column {
     pub(crate) sub_chunks: [Option<Arc<SubChunk>>; SUB_CHUNKS_PER_COLUMN],
     pub(crate) second_layer: [Option<Arc<SubChunk>>; SUB_CHUNKS_PER_COLUMN],
     pub(crate) biomes: Biomes,
+    unconnected: Vec<[i32; 3]>,
     protected: bool,
     packet: OnceLock<LevelChunk>,
 }
@@ -26,6 +27,7 @@ impl Column {
             sub_chunks: [const { None }; SUB_CHUNKS_PER_COLUMN],
             second_layer: [const { None }; SUB_CHUNKS_PER_COLUMN],
             biomes: Biomes::plains(),
+            unconnected: Vec::new(),
             protected: false,
             packet: OnceLock::new(),
         }
@@ -78,6 +80,22 @@ impl Column {
         Arc::make_mut(self.second_layer[index].as_mut()?).set(slot, self.air);
         self.packet = OnceLock::new();
         Some(covered)
+    }
+
+    pub(crate) fn add_unconnected(&mut self, layer: &SubChunk, base: i32, completed: &[bool]) {
+        if !completed.contains(&true) {
+            return;
+        }
+        let blocks = (0..16).flat_map(|x| (0..256).map(move |rest| [x, rest & 15, rest >> 4]));
+        let found = blocks.enumerate().filter_map(|(slot, [x, y, z])| {
+            let is_completed = completed.get(layer.index(slot)).copied().unwrap_or(false);
+            is_completed.then_some([x, base + y, z])
+        });
+        self.unconnected.extend(found);
+    }
+
+    pub fn take_unconnected(&mut self) -> Vec<[i32; 3]> {
+        std::mem::take(&mut self.unconnected)
     }
 
     fn put(&mut self, position: [i32; 3], block: u32) -> bool {

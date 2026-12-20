@@ -32,7 +32,7 @@ use xo_protocol::{
 };
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
 use xo_storage::{Storage, StoredPlayer};
-use xo_world::{Column, MIN_Y, SavedColumn, World};
+use xo_world::{BlockUpgrades, Column, MIN_Y, SavedColumn, World};
 
 const SERVER_PORT: u16 = 19132;
 const SERVER_GUID: i64 = 0x424242424242;
@@ -225,7 +225,10 @@ async fn main() -> Result<(), io::Error> {
         .map(block_hash)
         .collect::<Result<Vec<u32>, io::Error>>()?;
     let world = World::flat(air, &layers);
-    let storage = Storage::open(Path::new(WORLD_PATH), air, Arc::clone(&catalog.blocks))
+    let upgrades =
+        BlockUpgrades::decode(xo_vanilla::BLOCK_UPGRADES_NBT).map_err(io::Error::other)?;
+    let blocks = Arc::clone(&catalog.blocks);
+    let storage = Storage::open(Path::new(WORLD_PATH), air, blocks, upgrades)
         .map_err(|err| io::Error::other(format!("cannot open {WORLD_PATH}: {err}")))?;
     tracing::info!(path = WORLD_PATH, "world opened");
     let (storage_requests, requests) = mpsc::channel(STORAGE_REQUESTS);

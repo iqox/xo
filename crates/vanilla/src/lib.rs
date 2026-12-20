@@ -19,6 +19,7 @@ pub const CREATIVE_ITEMS_NBT: &[u8] = include_bytes!("../data/creative_items.nbt
 pub const VOXEL_SHAPES_NBT: &[u8] = include_bytes!("../data/voxel_shapes.nbt");
 pub const BLOCK_STATES_NBT: &[u8] = include_bytes!("../data/block_states.nbt");
 pub const COLLISION_SHAPES_NBT: &[u8] = include_bytes!("../data/collision_shapes.nbt");
+pub const BLOCK_UPGRADES_NBT: &[u8] = include_bytes!("../data/block_upgrades.nbt");
 pub const BIOME_DEFINITIONS_NBT: &[u8] = include_bytes!("../data/biome_definitions.nbt");
 pub const MAX_STACK_SIZES: &str = include_str!("../data/max_stack_sizes.txt");
 

@@ -132,7 +132,7 @@ impl SubChunk {
         }
     }
 
-    fn index(&self, slot: usize) -> usize {
+    pub(crate) fn index(&self, slot: usize) -> usize {
         if self.width == 0 {
             return 0;
         }

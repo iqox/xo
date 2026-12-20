@@ -3,6 +3,7 @@ use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, LazyLock};
 
 use bytes::{Bytes, BytesMut};
+use xo_nbt::NbtTag;
 use xo_player::{
     AccountKey, CHUNKS_PER_TICK, COLUMNS_LOADED_AHEAD, LOW_POSE_HEIGHT, Level, LevelEvent,
     LevelSettings, LoadedPlayer, MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK,
@@ -23,7 +24,7 @@ use xo_protocol::{
     SpawnCatalog, StackAction, StackRequest, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UseItem,
     WORLD_EVENT_DESTROY_BLOCK, WorldEvent, WorldSound,
 };
-use xo_world::{SavedColumn, UnsavedColumn, World};
+use xo_world::{BlockUpgrades, Column, SavedColumn, UnsavedColumn, World};
 
 type Events = Vec<(PlayerId, LevelEvent)>;
 
@@ -2013,4 +2014,101 @@ fn a_pressed_button_keeps_its_saved_column_until_it_is_released() {
         level.tick(&mut out);
     }
     assert_eq!(level.block(BUTTON), up);
+}
+
+fn without_connections(column: &Column, position: [i32; 2]) -> Column {
+    let blocks = palette();
+    let records: Vec<(Vec<u8>, Vec<u8>)> = column
+        .to_disk(position, &blocks)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|record| {
+            let mut value = record.value?.to_vec();
+            for side in ["east", "north", "south", "west"] {
+                let name = format!("minecraft:connection_{side}");
+                let field = [&[1, 26 - u8::from(side.len() == 4), 0], name.as_bytes()].concat();
+                while let Some(at) = value.windows(field.len()).position(|part| part == field) {
+                    value.drain(at..=at + field.len());
+                }
+            }
+            Some((record.key, value))
+        })
+        .collect();
+    let stored = records
+        .iter()
+        .map(|(key, value)| (key.as_slice(), value.as_slice()));
+    let air = block("minecraft:air");
+    let old = Column::from_disk(position, air, &blocks, &BlockUpgrades::default(), stored);
+    let Ok(Some(old)) = old else {
+        unreachable!("{old:?}")
+    };
+    old
+}
+
+#[test]
+fn fences_of_an_older_game_connect_once_their_neighbours_are_loaded() {
+    let fence = block("minecraft:oak_fence");
+    let catalog = xo_vanilla::load().unwrap_or_default();
+    let mut level = Server::new(world(), catalog, settings());
+    let mut out = Vec::new();
+    level.0.join(1, profile(1), &mut out);
+    for (id, _) in level.take_player_requests() {
+        level.load_player(id, LoadedPlayer::New, &mut out);
+    }
+    for packet in [
+        pack(PackResponse::HaveAllPacks),
+        pack(PackResponse::Completed),
+        radius(),
+    ] {
+        level.0.handle(1, packet, &mut out);
+    }
+    let connections = |level: &Server, position| {
+        let blocks = palette();
+        let Some(state) = blocks.state(level.block(position)) else {
+            unreachable!("the block is known");
+        };
+        assert_eq!(state.name, "minecraft:oak_fence");
+        ["west", "east", "north", "south"].map(|side| {
+            state.states.get(&format!("minecraft:connection_{side}")) == Some(&NbtTag::Byte(1))
+        })
+    };
+    let mut held = Vec::new();
+    loop {
+        let requests = level.take_column_requests();
+        if requests.is_empty() {
+            break;
+        }
+        for position in requests {
+            let mut column = level.world().generate(position);
+            let edits: &[[i32; 3]] = match position {
+                [0, 0] => &[[14, 64, 3], [15, 64, 3]],
+                [1, 0] => &[[0, 64, 3]],
+                _ => &[],
+            };
+            for edit in edits {
+                column.set(*edit, fence);
+            }
+            if !edits.is_empty() {
+                column = without_connections(&column, position);
+            }
+            if position == [2, 0] {
+                held.push(column);
+            } else {
+                level.load(position, column, &mut out);
+            }
+        }
+    }
+    assert_eq!(
+        connections(&level, [14, 64, 3]),
+        [false, true, false, false]
+    );
+    assert_eq!(connections(&level, [15, 64, 3]), [true, true, false, false]);
+    assert_eq!(connections(&level, [16, 64, 3]), [false; 4]);
+    for column in held {
+        level.load([2, 0], column, &mut out);
+    }
+    assert_eq!(
+        connections(&level, [16, 64, 3]),
+        [true, false, false, false]
+    );
 }

@@ -999,7 +999,7 @@ fn send_block(world: &World, position: [i32; 3], out: &mut Vec<GamePacket>) {
     out.extend(block_updates(world, position));
 }
 
-fn neighbour([x, y, z]: [i32; 3], face: u8) -> Option<[i32; 3]> {
+pub(crate) fn neighbour([x, y, z]: [i32; 3], face: u8) -> Option<[i32; 3]> {
     let offset = match face {
         0 => [0, -1, 0],
         1 => [0, 1, 0],

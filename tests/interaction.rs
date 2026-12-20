@@ -9,7 +9,7 @@ use xo_protocol::{
     InventoryTransaction, ItemStack, PlayerAuthInput, SlotRef, SpawnCatalog, StackAction,
     StackRequest, TRIGGER_SIMULATION_TICK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UseItem,
 };
-use xo_world::{Column, World};
+use xo_world::{BlockUpgrades, Column, World};
 
 const AT: [i32; 3] = [3, 64, 3];
 const ABOVE: [i32; 3] = [3, 65, 3];
@@ -176,7 +176,13 @@ impl Player {
         let stored = records
             .iter()
             .map(|(key, value)| (key.as_slice(), value.as_slice()));
-        let column = Column::from_disk([0, 0], crate::block("air"), &blocks, stored);
+        let column = Column::from_disk(
+            [0, 0],
+            crate::block("air"),
+            &blocks,
+            &BlockUpgrades::default(),
+            stored,
+        );
         let Ok(Some(column)) = column else {
             unreachable!("{column:?}")
         };

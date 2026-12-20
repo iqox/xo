@@ -14,6 +14,7 @@ Vanilla Minecraft: Bedrock Edition `1.26.70` (protocol `2259`) data for the spaw
 - **Voxel shapes (`voxel_shapes`)**: Decodes the shapes the client receives at spawn and their name map. They are not tied to blocks.
 - **Collision shapes (`collision_shapes`)**: Reads `data/collision_shapes.nbt` (`COLLISION_SHAPES_NBT`), which assigns one of 287 lists of boxes to every block state. The table carries a hash of the palette it was made for, so one that does not match `block_states.nbt` is a `PaletteMismatch` instead of wrong shapes. Boxes can leave the cube of their block: a fence is 1.5 blocks tall. Blocks the game shifts by a position-dependent offset, such as bamboo, have the box without the offset.
 - **Biomes (`biome_definitions`)**: Decodes the name, climate, map colour, and tags of the 90 vanilla biomes the client is told about at spawn.
+- **Block upgrades (`BLOCK_UPGRADES_NBT`)**: The changes the game made to the names and properties of blocks in every version, for `xo-world` `BlockUpgrades::decode` to read.
 - **Catalog (`load`)**: Builds an immutable `SpawnCatalog` once at startup that connections share through `Arc` without locks.
 
 Every source is decoded with the depth, tag, and byte budgets of `xo-nbt`, and mistyped or out-of-range fields are reported as `VanillaError`.
@@ -36,3 +37,5 @@ Copied from Dragonfly (`https://github.com/df-mc/dragonfly`) at commit `c57ad881
 `data/collision_shapes.nbt` (SHA-256 `f67fb5f50c8998f2c065665de4ea59b551435aea232f9ad85c94a6e88434b7ad`) is a conversion of the `geometry.collision.boxes` field of `server/src/main/resources/data/blocks.json` in Cloudburst (`https://github.com/CloudburstMC/Cloudburst`, commit `07927599a7c4edf97ecd98be9a238233d244b012`). Equal shapes are stored once, the blocks are ordered by their network hash, and everything else in that file was left out. The directory of that file is distributed under the Apache License 2.0, included as `data/LICENSE-cloudburst`; the rest of Cloudburst uses another license and nothing was taken from it.
 
 `data/biome_definitions.nbt` (SHA-256 `5965c0138a4d353f8f0e5b363b34bd6ecbbb351a4d0adb09f6fb154eed09fbc7`) is a conversion of `stripped_biome_definitions.json` from the same directory of Cloudburst, under the same license. The fields the packet does not carry were left out.
+
+`data/block_upgrades.nbt` (SHA-256 `ea0a51f11a7fc10eda265d803487b2e4855181d46edb9598b84805685c02fcac`) is a conversion of the 34 files in `nbt_upgrade_schema/` of BedrockBlockUpgradeSchema (`https://github.com/pmmp/BedrockBlockUpgradeSchema`), which the PocketMine-MP project releases under CC0 1.0. The rules are grouped by block and the shared lists of values are written in full; the order of the files is kept.
