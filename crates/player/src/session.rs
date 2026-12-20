@@ -27,6 +27,7 @@ use crate::chunks::ChunkView;
 use crate::inventory::{ARMOUR_SLOTS, PlayerInventory};
 use crate::placement::{completed_slab, is_replaceable, merged_slab, oriented_block};
 use crate::record::PlayerRecord;
+use crate::support::{attached_torch, is_supported, is_torch};
 
 pub const WINDOW_INVENTORY: u32 = 0;
 pub const WINDOW_OFFHAND: u32 = 119;
@@ -644,11 +645,12 @@ impl PlaySession {
             && self.can_edit_blocks()
             && let Some((position, placed)) = self.placement(world, block, use_item, target)
             && self.within_reach(position)
+            && let Some(placed) = self.supported(world, position, placed, use_item.face)
             && let boxes = self.collision.boxes(placed)
             && !self.obstructs_player(position, boxes, use_item.player_position)
             && !occupied(position, boxes)
         {
-            self.set_block(world, position, placed);
+            self.set_block(world, position, placed, out);
         }
         send_block(world, target, out);
         send_block(world, use_item.position, out);
@@ -708,17 +710,54 @@ impl PlaySession {
             return;
         }
         if self.can_edit_blocks() && self.within_reach(position) {
-            self.set_block(world, position, air);
+            self.set_block(world, position, air, out);
         }
         send_block(world, position, out);
     }
 
-    fn set_block(&mut self, world: &mut World, position: [i32; 3], block: u32) {
-        let Some(previous) = world.block(position) else {
+    fn supported(&self, world: &World, position: [i32; 3], block: u32, face: u8) -> Option<u32> {
+        let around =
+            |side| neighbour(position, side).map(|side| world.block(side).unwrap_or(world.air()));
+        if is_torch(&self.blocks, block) {
+            return attached_torch(&self.blocks, &self.collision, block, face, &around);
+        }
+        is_supported(&self.blocks, &self.collision, block, &around).then_some(block)
+    }
+
+    fn set_block(
+        &mut self,
+        world: &mut World,
+        position: [i32; 3],
+        block: u32,
+        out: &mut Vec<GamePacket>,
+    ) {
+        if !self.replace_block(world, position, block) {
             return;
+        }
+        let air = world.air();
+        let mut replaced = vec![position];
+        while let Some(origin) = replaced.pop() {
+            for position in (0..6).filter_map(|face| neighbour(origin, face)) {
+                let around = |side| world.block(neighbour(position, side)?);
+                if world.block(position).is_none_or(|block| {
+                    block == air || is_supported(&self.blocks, &self.collision, block, &around)
+                }) {
+                    continue;
+                }
+                if self.replace_block(world, position, air) {
+                    send_block(world, position, out);
+                    replaced.push(position);
+                }
+            }
+        }
+    }
+
+    fn replace_block(&mut self, world: &mut World, position: [i32; 3], block: u32) -> bool {
+        let Some(previous) = world.block(position) else {
+            return false;
         };
         if previous == block || world.set(position, block).is_err() {
-            return;
+            return false;
         }
         self.changed.push(position);
         self.effects.push(if block == world.air() {
@@ -729,6 +768,7 @@ impl PlaySession {
         } else {
             BlockEffect::Placed { position, block }
         });
+        true
     }
 
     #[allow(clippy::cast_precision_loss)]

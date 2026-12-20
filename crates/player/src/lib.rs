@@ -7,6 +7,7 @@ mod level;
 mod placement;
 mod record;
 mod session;
+mod support;
 
 pub use chunks::{CHUNKS_PER_TICK, ChunkView};
 pub use inventory::{
@@ -29,3 +30,4 @@ pub use session::{
     SNEAKING_HEIGHT, WINDOW_ARMOUR, WINDOW_INTERFACE, WINDOW_INVENTORY, WINDOW_OFFHAND,
     block_update,
 };
+pub use support::{attached_torch, is_supported, is_torch};
