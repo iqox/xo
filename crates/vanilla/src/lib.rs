@@ -417,11 +417,12 @@ impl StackResolver<'_> {
             Some(_) => Some(compound(entry, "block_properties")?),
             None => None,
         };
+        let block = placed_by(name);
         let states = properties
             .filter(|states| !states.is_empty())
-            .or_else(|| self.defaults.get(name));
+            .or_else(|| self.defaults.get(block));
         let block_runtime_id = match states {
-            Some(states) => i32::from_ne_bytes(network_block_hash(name, states)?.to_ne_bytes()),
+            Some(states) => i32::from_ne_bytes(network_block_hash(block, states)?.to_ne_bytes()),
             None => 0,
         };
         let metadata = match entry.get("meta") {
@@ -436,6 +437,22 @@ impl StackResolver<'_> {
             block_runtime_id,
             nbt: entry.get("nbt").cloned().map(Arc::new),
         })
+    }
+}
+
+fn placed_by(item: &str) -> &str {
+    match item {
+        "minecraft:wheat" | "minecraft:beetroot" => "",
+        "minecraft:wheat_seeds" => "minecraft:wheat",
+        "minecraft:beetroot_seeds" => "minecraft:beetroot",
+        "minecraft:pumpkin_seeds" => "minecraft:pumpkin_stem",
+        "minecraft:melon_seeds" => "minecraft:melon_stem",
+        "minecraft:torchflower_seeds" => "minecraft:torchflower_crop",
+        "minecraft:pitcher_pod" => "minecraft:pitcher_crop",
+        "minecraft:carrot" => "minecraft:carrots",
+        "minecraft:potato" => "minecraft:potatoes",
+        "minecraft:sweet_berries" => "minecraft:sweet_berry_bush",
+        _ => item,
     }
 }
 

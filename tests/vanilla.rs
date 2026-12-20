@@ -95,7 +95,7 @@ fn packets_match_the_digests_verified_with_gophertunnel() {
     );
     assert_eq!(
         digest(GamePacket::CreativeContent(Arc::clone(&catalog.creative))),
-        "39272c0911dc49195460482d2f8d35bfe9301c39c5292ca2223877118d215ada"
+        "d206291031bc3c71f10eb8d0d0e60da568134b329e8555d25dcc14278f769ddd"
     );
     assert_eq!(
         digest(GamePacket::VoxelShapes(Arc::clone(&catalog.voxel_shapes))),
@@ -470,5 +470,47 @@ fn collision_shapes_of_another_palette_or_damaged_are_refused() {
     }
     for blocks in [vec![0], vec![0, 0]] {
         assert_eq!(read(Vec::new(), blocks), Err(VanillaError::PaletteMismatch));
+    }
+}
+
+#[test]
+fn seeds_place_their_crop_and_the_harvest_places_nothing() {
+    let Ok(catalog) = load() else {
+        unreachable!("embedded catalog loads");
+    };
+    let placed = |item: &str| {
+        let id = catalog
+            .items
+            .iter()
+            .find(|entry| entry.name == format!("minecraft:{item}"))
+            .map(|entry| i32::from(entry.runtime_id));
+        let stack = catalog
+            .creative
+            .items
+            .iter()
+            .find(|entry| Some(entry.item.network_id) == id)?;
+        let block = stack.item.block_runtime_id.cast_unsigned();
+        Some(
+            catalog
+                .blocks
+                .state(block)
+                .map(|state| state.name.replace("minecraft:", "")),
+        )
+    };
+    for (item, crop) in [
+        ("wheat_seeds", "wheat"),
+        ("beetroot_seeds", "beetroot"),
+        ("pumpkin_seeds", "pumpkin_stem"),
+        ("melon_seeds", "melon_stem"),
+        ("torchflower_seeds", "torchflower_crop"),
+        ("pitcher_pod", "pitcher_crop"),
+        ("carrot", "carrots"),
+        ("potato", "potatoes"),
+        ("sweet_berries", "sweet_berry_bush"),
+    ] {
+        assert_eq!(placed(item), Some(Some(crop.to_owned())), "{item}");
+    }
+    for harvest in ["wheat", "beetroot"] {
+        assert_eq!(placed(harvest), Some(None), "{harvest}");
     }
 }
