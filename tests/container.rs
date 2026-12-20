@@ -3,12 +3,13 @@ use std::sync::{Arc, LazyLock};
 
 use xo_nbt::NbtTag;
 use xo_player::{
-    CONTAINER_SLOTS, Level, LevelEvent, LevelSettings, LoadedPlayer, PlayerId, PlayerProfile,
+    CONTAINER_SLOTS, Containers, Level, LevelEvent, LevelSettings, LoadedPlayer, PlaySession,
+    PlaySettings, PlayerId, PlayerProfile,
 };
 use xo_protocol::{
     BLOCK_EVENT_LID, BlockEvent, CONTAINER_BARREL, CONTAINER_CREATED_OUTPUT, CONTAINER_CURSOR,
-    CONTAINER_HOTBAR, CONTAINER_LEVEL_ENTITY, CONTAINER_TYPE_CHEST, ContainerClose, Disconnect,
-    GameMode, GamePacket, HeldItem, INPUT_START_SNEAKING, INPUT_STOP_SNEAKING,
+    CONTAINER_HOTBAR, CONTAINER_LEVEL_ENTITY, CONTAINER_TYPE_CHEST, CollisionBox, ContainerClose,
+    Disconnect, GameMode, GamePacket, HeldItem, INPUT_START_SNEAKING, INPUT_STOP_SNEAKING,
     InventoryTransaction, ItemInstance, MobEquipment, PackResponse, PlayerAuthInput,
     RequestChunkRadius, ResourcePackClientResponse, SOUND_BARREL_OPEN, SOUND_CHEST_CLOSE,
     SOUND_CHEST_OPEN, SetLocalPlayerAsInitialised, Skin, SlotRef, SpawnCatalog, StackAction,
@@ -717,4 +718,190 @@ fn two_players_never_duplicate_or_lose_an_item() {
     }
     let counts: Vec<u8> = views[0].chest.iter().map(|(count, _)| *count).collect();
     assert_eq!(counts, expected);
+}
+
+fn chest_facing(name: &str, direction: &str) -> u32 {
+    let states = BTreeMap::from([(
+        "minecraft:cardinal_direction".to_owned(),
+        NbtTag::String(direction.to_owned()),
+    )]);
+    let name = format!("minecraft:{name}");
+    catalog().blocks.hash(&name, &states).unwrap_or_default()
+}
+
+fn half(partner: [i32; 3], leads: bool, items: Vec<NbtTag>) -> NbtTag {
+    let NbtTag::Compound(mut fields) = container_data("Chest", items) else {
+        unreachable!("the data is a compound");
+    };
+    fields.extend([
+        ("pairx".to_owned(), NbtTag::Int(partner[0])),
+        ("pairz".to_owned(), NbtTag::Int(partner[2])),
+        ("pairlead".to_owned(), NbtTag::Byte(i8::from(leads))),
+    ]);
+    NbtTag::Compound(fields)
+}
+
+fn pair(server: &Server, position: [i32; 3]) -> Option<(i32, i32, i8)> {
+    let data = server.level.world().block_data(position)?;
+    Some((
+        data.get("pairx")?.as_i32()?,
+        data.get("pairz")?.as_i32()?,
+        data.get("pairlead")?.as_i8()?,
+    ))
+}
+
+#[test]
+fn an_imported_double_chest_is_one_window_in_the_stored_order() {
+    let lead = [4, 64, 3];
+    let chest = chest_facing("chest", "north");
+    let data = [
+        (CHEST, half(lead, false, vec![stored(1, "diamond", 5, 0)])),
+        (lead, half(CHEST, true, vec![stored(0, "stone", 7, 0)])),
+    ];
+    let mut server = Server::new(&[(CHEST, chest), (lead, chest)], &data, 2);
+    server.click(1, CHEST);
+    server.click(2, lead);
+    let sent = server.take(1);
+    assert_eq!(lids(&sent), [(lead, 1), (CHEST, 1)]);
+    let [(_, items)] = &windows(&sent)[..] else {
+        unreachable!("one window opens");
+    };
+    assert_eq!(items.len(), 2 * CONTAINER_SLOTS);
+    assert_eq!((items[0].stack.count, items[28].stack.count), (7, 5));
+    let [(_, seen)] = &windows(&server.take(2))[..] else {
+        unreachable!("one window opens");
+    };
+    assert_eq!(seen, items);
+    let moved = server.request(
+        1,
+        take(
+            7,
+            slot(CONTAINER_LEVEL_ENTITY, 0, items[0].stack_id),
+            slot(CONTAINER_LEVEL_ENTITY, 53, 0),
+        ),
+    );
+    assert!(matches!(moved, StackOutcome::Accepted(_)));
+    assert!(server.items(lead).is_empty());
+    let slots: Vec<_> = server
+        .items(CHEST)
+        .iter()
+        .filter_map(|stored| stored.get("Slot")?.as_i8())
+        .collect();
+    assert_eq!(slots, [1, 26]);
+
+    server.sent.clear();
+    server.break_block(2, lead);
+    server.tick();
+    assert_eq!(server.block(lead), block("air"));
+    assert_eq!(pair(&server, CHEST), None);
+    assert_eq!(server.items(CHEST).len(), 2);
+    for id in [1, 2] {
+        let sent = server.take(id);
+        assert_eq!(closed(&sent), [(1, true)]);
+        assert_eq!(lids(&sent), [(CHEST, 0)]);
+        let told = sent.iter().any(|packet| {
+            matches!(packet, GamePacket::BlockActorData(data)
+                if data.position == CHEST && data.data.get("pairx").is_none())
+        });
+        assert!(told);
+    }
+}
+
+#[test]
+fn halves_that_do_not_match_stay_single() {
+    let beside = [4, 64, 3];
+    let far = [9, 64, 3];
+    let north = chest_facing("chest", "north");
+    let trapped = chest_facing("trapped_chest", "north");
+    for (other, blocks, data) in [
+        (beside, north, None),
+        (beside, north, Some(half(far, true, Vec::new()))),
+        (beside, trapped, Some(half(CHEST, true, Vec::new()))),
+        (far, north, Some(half(CHEST, true, Vec::new()))),
+    ] {
+        let mut stored = vec![(CHEST, half(other, true, Vec::new()))];
+        stored.extend(data.map(|data| (other, data)));
+        let mut server = Server::new(&[(CHEST, north), (other, blocks)], &stored, 1);
+        server.click(1, CHEST);
+        let opened = windows(&server.take(1));
+        assert_eq!(opened.len(), 1);
+        assert_eq!(opened[0].1.len(), CONTAINER_SLOTS);
+    }
+}
+
+#[test]
+fn a_chest_with_a_half_out_of_view_stays_shut() {
+    let edge = [15, 64, 3];
+    let beyond = [16, 64, 3];
+    let chest = chest_facing("chest", "north");
+    let mut world = World::flat(block("air"), &[]);
+    world.load([0, 0], world.generate([0, 0]));
+    assert!(world.set(edge, chest).is_ok());
+    let data = half(beyond, true, Vec::new());
+    assert!(world.set_block_data(edge, data).is_ok());
+    let settings = PlaySettings {
+        runtime_id: 1,
+        game_mode: GameMode::Creative,
+        position: [12.5, 64.0, 3.5],
+        chunk_radius: 4,
+        max_chunk_radius: 4,
+    };
+    let mut session = PlaySession::new(settings, catalog());
+    let mut containers = Containers::new(catalog().clone());
+    let empty = ItemInstance::empty().stack;
+    let click = GamePacket::InventoryTransaction(InventoryTransaction {
+        use_item: Some(UseItem {
+            action: USE_ITEM_CLICK_BLOCK,
+            trigger: 1,
+            position: edge,
+            face: 1,
+            hotbar_slot: 0,
+            hand: 0,
+            held: HeldItem {
+                network_id: empty.network_id,
+                count: 0,
+                metadata: 0,
+                block_runtime_id: 0,
+                stack_id: 0,
+            },
+            player_position: [12.5, 65.62, 3.5],
+            clicked_position: [0.5, 1.0, 0.5],
+            block_runtime_id: 0,
+            prediction: 1,
+        }),
+    });
+    let nobody = |_, _: &[CollisionBox]| false;
+    let mut out = Vec::new();
+    session.handle(&mut world, &mut containers, &nobody, click, &mut out);
+    assert!(windows(&out).is_empty());
+    assert_eq!(session.open_container(), None);
+}
+
+#[test]
+fn placed_chests_join_once_and_close_the_open_half() {
+    for (name, first_leads) in [("chest", 1), ("trapped_chest", 0)] {
+        let mut server = Server::new(&[], &[], 2);
+        let place = |server: &mut Server, x: i32| {
+            server.hold(1, name);
+            server.use_item(1, USE_ITEM_CLICK_BLOCK, [x, 63, 3], 1);
+            server.tick();
+        };
+        place(&mut server, 4);
+        server.click(2, [4, 64, 3]);
+        server.sent.clear();
+        place(&mut server, 3);
+        assert_eq!(pair(&server, [4, 64, 3]), Some((3, 3, first_leads)));
+        assert_eq!(pair(&server, [3, 64, 3]), Some((4, 3, 1 - first_leads)));
+        assert_eq!(closed(&server.take(2)), [(1, true)]);
+        place(&mut server, 2);
+        assert_eq!(pair(&server, [2, 64, 3]), None);
+        place(&mut server, 1);
+        assert!(pair(&server, [1, 64, 3]).is_some());
+        server.click(2, [3, 64, 3]);
+        let opened = windows(&server.take(2));
+        assert_eq!(
+            opened.first().map(|(_, items)| items.len()),
+            Some(2 * CONTAINER_SLOTS)
+        );
+    }
 }

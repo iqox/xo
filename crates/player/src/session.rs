@@ -27,7 +27,9 @@ use xo_world::{World, visible_block_data};
 
 use crate::chunks::ChunkView;
 use crate::connection::connected_block;
-use crate::container::{ContainerKind, Containers, new_block_data};
+use crate::container::{
+    ContainerKind, Containers, join_chest, new_block_data, partner, separate_chest,
+};
 use crate::interaction::{is_other_half, opened_like, used_block};
 use crate::inventory::{ARMOUR_SLOTS, PlayerInventory};
 use crate::placement::{
@@ -917,6 +919,12 @@ impl PlaySession {
             })
         {
             self.set_blocks(world, &parts, out);
+            for (position, _) in &parts {
+                if let Some(partner) = join_chest(&self.blocks, world, *position) {
+                    self.changed.push(partner);
+                    send_block(world, partner, out);
+                }
+            }
         }
         if block.is_some_and(|block| upper_half(&self.blocks, block).is_some()) {
             for half in [target, use_item.position] {
@@ -1025,7 +1033,14 @@ impl PlaySession {
                 .block_data(position)
                 .is_some_and(|data| holds_items(data));
         if !is_full && self.can_edit_blocks() && self.within_reach(position) {
+            let partner = partner(&self.blocks, world, position);
             self.set_blocks(world, &[(position, air)], out);
+            if let Some(partner) = partner
+                && separate_chest(world, partner)
+            {
+                self.changed.push(partner);
+                send_block(world, partner, out);
+            }
         }
         send_block(world, position, out);
     }

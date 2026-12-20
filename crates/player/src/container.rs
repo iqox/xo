@@ -5,7 +5,7 @@ use xo_protocol::{
     BlockPalette, CollisionBox, InventorySlot, ItemInstance, SOUND_BARREL_CLOSE, SOUND_BARREL_OPEN,
     SOUND_CHEST_CLOSE, SOUND_CHEST_OPEN, SpawnCatalog, StackOutcome, StackRequest, StackResponse,
 };
-use xo_world::World;
+use xo_world::{World, column_position};
 
 use crate::inventory::{ContainerItems, ContainerSlot, PlayerInventory};
 use crate::session::{BlockEffect, neighbour};
@@ -16,6 +16,9 @@ pub const CONTAINER_SLOTS: usize = 27;
 const FACE_UP: u8 = 1;
 const OPEN: &str = "open_bit";
 const ID: &str = "id";
+const PAIR: [&str; 3] = ["pairx", "pairz", "pairlead"];
+const FACING: &str = "minecraft:cardinal_direction";
+const TRAPPED_CHEST: &str = "minecraft:trapped_chest";
 const NO_SOUND_DATA: i32 = -1;
 const CLEAR_BLOCKS: [&str; 10] = [
     "minecraft:barrier",
@@ -276,8 +279,18 @@ impl Containers {
     }
 
     fn layout(&self, world: &World, position: [i32; 3]) -> Option<(ContainerKind, Vec<[i32; 3]>)> {
-        let kind = ContainerKind::at(&self.catalog.blocks, world, position)?;
-        Some((kind, vec![position]))
+        let palette = &self.catalog.blocks;
+        let kind = ContainerKind::at(palette, world, position)?;
+        let claimed = claimed_partner(world, position);
+        if claimed.is_some_and(|partner| !world.is_loaded(column_position(partner))) {
+            return None;
+        }
+        let halves = match partner(palette, world, position) {
+            Some(partner) if is_lead(world, position, partner) => vec![position, partner],
+            Some(partner) => vec![partner, position],
+            None => vec![position],
+        };
+        Some((kind, halves))
     }
 
     fn is_lid_blocked(&self, world: &World, position: [i32; 3]) -> bool {
@@ -366,6 +379,118 @@ impl Containers {
             });
         }
     }
+}
+
+fn claimed_partner(world: &World, position: [i32; 3]) -> Option<[i32; 3]> {
+    let data = world.block_data(position)?;
+    let [x, y, z] = position;
+    let [pair_x, pair_z] = [PAIR[0], PAIR[1]].map(|axis| data.get(axis).and_then(NbtTag::as_i32));
+    let (pair_x, pair_z) = (pair_x?, pair_z?);
+    let distance = u64::from(pair_x.abs_diff(x)) + u64::from(pair_z.abs_diff(z));
+    (distance == 1).then_some([pair_x, y, pair_z])
+}
+
+pub(crate) fn partner(
+    palette: &BlockPalette,
+    world: &World,
+    position: [i32; 3],
+) -> Option<[i32; 3]> {
+    let partner = claimed_partner(world, position)?;
+    let is_mutual = claimed_partner(world, partner) == Some(position)
+        && ContainerKind::at(palette, world, position) == Some(ContainerKind::Chest)
+        && facing(palette, world, position)?.0 == facing(palette, world, partner)?.0;
+    is_mutual.then_some(partner)
+}
+
+fn is_lead(world: &World, position: [i32; 3], partner: [i32; 3]) -> bool {
+    let leads = [position, partner].map(|half| {
+        let data = world.block_data(half);
+        data.and_then(|data| data.get(PAIR[2])?.as_i8())
+            .unwrap_or(0)
+            != 0
+    });
+    match leads {
+        [true, false] => true,
+        [false, true] => false,
+        _ => position < partner,
+    }
+}
+
+fn facing<'a>(
+    palette: &'a BlockPalette,
+    world: &World,
+    position: [i32; 3],
+) -> Option<(&'a str, &'a str)> {
+    let state = palette.state(world.block(position)?)?;
+    Some((&state.name, state.states.get(FACING)?.as_str()?))
+}
+
+pub(crate) fn join_chest(
+    palette: &BlockPalette,
+    world: &mut World,
+    position: [i32; 3],
+) -> Option<[i32; 3]> {
+    if ContainerKind::at(palette, world, position)? != ContainerKind::Chest {
+        return None;
+    }
+    let (name, direction) = facing(palette, world, position)?;
+    let sides = match direction {
+        "north" => [5, 4],
+        "south" => [4, 5],
+        "east" => [3, 2],
+        _ => [2, 3],
+    };
+    let partner = sides.into_iter().find_map(|side| {
+        let beside = neighbour(position, side)?;
+        let is_free = facing(palette, world, beside)? == (name, direction)
+            && claimed_partner(world, beside).is_none();
+        is_free.then_some(beside)
+    })?;
+    let partner_leads = name != TRAPPED_CHEST || partner < position;
+    let halves = [
+        (position, partner, !partner_leads),
+        (partner, position, partner_leads),
+    ];
+    let joined = halves.map(|(half, other, leads)| {
+        let NbtTag::Compound(mut fields) = chest_data(world, half)? else {
+            return None;
+        };
+        let values = [
+            NbtTag::Int(other[0]),
+            NbtTag::Int(other[2]),
+            NbtTag::Byte(i8::from(leads)),
+        ];
+        fields.extend(PAIR.map(str::to_owned).into_iter().zip(values));
+        Some((half, NbtTag::Compound(fields)))
+    });
+    let [Some(placed), Some(existing)] = joined else {
+        return None;
+    };
+    for (half, data) in [placed, existing] {
+        world.set_block_data(half, data).ok()?;
+    }
+    Some(partner)
+}
+
+fn chest_data(world: &World, position: [i32; 3]) -> Option<NbtTag> {
+    let chest = ContainerKind::Chest.id();
+    match world.block_data(position) {
+        Some(data) if data.get(ID).and_then(NbtTag::as_str) == Some(chest) => {
+            Some((**data).clone())
+        }
+        Some(_) => None,
+        None => Some(empty_data(chest)),
+    }
+}
+
+pub(crate) fn separate_chest(world: &mut World, position: [i32; 3]) -> bool {
+    let Some(NbtTag::Compound(mut fields)) = chest_data(world, position) else {
+        return false;
+    };
+    fields.retain(|name, _| !PAIR.contains(&name.as_str()));
+    world
+        .set_block_data(position, NbtTag::Compound(fields))
+        .is_ok()
 }
 
 pub(crate) fn new_block_data(name: &str) -> Option<NbtTag> {
