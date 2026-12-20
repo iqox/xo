@@ -17,14 +17,16 @@ use xo_protocol::{
     METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue,
     MovePlayer, NetworkChunkPublisherUpdate, PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput,
     RequestChunkRadius, SOUND_PLACE, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, StackOutcome,
-    StackRequest, StackResponse, UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR,
-    USE_ITEM_CLICK_BLOCK, UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem,
-    WORLD_EVENT_DESTROY_BLOCK, WorldEvent, WorldSound, clamp_chunk_radius,
+    StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, UPDATE_BLOCK_NETWORK,
+    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UpdateAbilities,
+    UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK, WorldEvent, WorldSound,
+    clamp_chunk_radius,
 };
 use xo_world::World;
 
 use crate::chunks::ChunkView;
 use crate::connection::connected_block;
+use crate::interaction::{is_other_half, opened_like, used_block};
 use crate::inventory::{ARMOUR_SLOTS, PlayerInventory};
 use crate::placement::{
     Placing, completed_slab, hinged_door, is_door, is_replaceable, merged_slab, oriented_block,
@@ -46,6 +48,7 @@ pub const LOW_POSE_HEIGHT: f32 = 0.6;
 pub const MAX_MOVE_DISTANCE: f32 = 15.0;
 pub const RESYNC_DISTANCE: f32 = 1.0;
 pub const MAX_AIR_SUPPLY: i16 = 300;
+pub const TICKS_BETWEEN_USES: u8 = 2;
 pub const MAX_CLICK_DRIFT: f32 = 1.0;
 const WINDOW_NOT_OPENED: u8 = 0xff;
 const BODY_MARGIN: f32 = 1e-4;
@@ -84,15 +87,28 @@ impl Pose {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BlockEffect {
-    Placed { position: [i32; 3], block: u32 },
-    Broken { position: [i32; 3], block: u32 },
+    Placed {
+        position: [i32; 3],
+        block: u32,
+    },
+    Broken {
+        position: [i32; 3],
+        block: u32,
+    },
+    Used {
+        position: [i32; 3],
+        sound: &'static str,
+        data: i32,
+    },
 }
 
 impl BlockEffect {
     #[must_use]
     pub const fn position(self) -> [i32; 3] {
         match self {
-            Self::Placed { position, .. } | Self::Broken { position, .. } => position,
+            Self::Placed { position, .. }
+            | Self::Broken { position, .. }
+            | Self::Used { position, .. } => position,
         }
     }
 
@@ -109,6 +125,15 @@ impl BlockEffect {
                 event: WORLD_EVENT_DESTROY_BLOCK,
                 position: position.map(|axis| axis as f32 + 0.5),
                 data: block.cast_signed(),
+            }),
+            Self::Used {
+                position,
+                sound,
+                data,
+            } => GamePacket::WorldSound(WorldSound {
+                sound,
+                position: position.map(|axis| axis as f32 + 0.5),
+                data,
             }),
         }
     }
@@ -140,6 +165,7 @@ pub struct PlaySession {
     chunks: ChunkView,
     changed: Vec<[i32; 3]>,
     effects: Vec<BlockEffect>,
+    last_use: Option<([i32; 3], u8)>,
 }
 
 impl PlaySession {
@@ -163,6 +189,7 @@ impl PlaySession {
             chunks: ChunkView::new([0, 0], 0, 0),
             changed: Vec::new(),
             effects: Vec::new(),
+            last_use: None,
         };
         session.chunks = ChunkView::new(
             session.chunk_position(),
@@ -345,6 +372,10 @@ impl PlaySession {
     }
 
     pub fn tick(&mut self, world: &World, out: &mut Vec<GamePacket>) {
+        self.last_use = self
+            .last_use
+            .and_then(|(position, ticks)| Some((position, ticks.checked_sub(1)?)))
+            .filter(|(_, ticks)| *ticks > 0);
         let batch = self.chunks.next_batch(|chunk| world.is_loaded(chunk));
         out.extend(
             batch
@@ -598,7 +629,12 @@ impl PlaySession {
         match use_item.action {
             USE_ITEM_CLICK_BLOCK => {
                 self.swung = true;
-                self.place_block(world, occupied, use_item, out);
+                if let Ok(hotbar_slot) = u8::try_from(use_item.hotbar_slot) {
+                    self.inventory.select(hotbar_slot);
+                }
+                if !self.use_block(world, use_item, out) {
+                    self.place_block(world, occupied, use_item, out);
+                }
             }
             USE_ITEM_BREAK_BLOCK => {
                 self.swung = true;
@@ -627,6 +663,59 @@ impl PlaySession {
         self.push_armour(out);
     }
 
+    fn use_block(
+        &mut self,
+        world: &mut World,
+        use_item: &UseItem,
+        out: &mut Vec<GamePacket>,
+    ) -> bool {
+        let position = use_item.position;
+        let places_instead = self.pose.sneaking && self.inventory.held().is_some();
+        let Some((clicked, used)) = world
+            .block(position)
+            .filter(|_| !places_instead && self.game_mode != GameMode::Spectator)
+            .and_then(|block| Some((block, used_block(&self.blocks, block, self.rotation[1])?)))
+        else {
+            return false;
+        };
+        let other = [0, 1]
+            .into_iter()
+            .filter_map(|face| neighbour(position, face))
+            .filter_map(|half| {
+                let block = world.block(half)?;
+                is_other_half(&self.blocks, clicked, block, half[1] > position[1])
+                    .then_some((half, opened_like(&self.blocks, block, used.block)?))
+            })
+            .next();
+        let is_repeated = use_item.trigger == TRIGGER_SIMULATION_TICK
+            || self.last_use.is_some_and(|(last, _)| last == position);
+        if !is_repeated && self.within_reach(position) {
+            self.last_use = Some((position, TICKS_BETWEEN_USES));
+            let mut changed = Vec::new();
+            for (position, block) in [(position, used.block)].into_iter().chain(other) {
+                if self.write_block(world, position, block).is_some() {
+                    changed.push(position);
+                }
+            }
+            if !changed.is_empty() {
+                self.effects.push(BlockEffect::Used {
+                    position,
+                    sound: used.sound,
+                    data: used.data,
+                });
+            }
+            self.settle(world, changed, out);
+        }
+        for position in [
+            Some(position),
+            other.map(|(half, _)| half),
+            neighbour(position, use_item.face),
+        ] {
+            out.extend(position.and_then(|position| block_update(world, position)));
+        }
+        true
+    }
+
     fn place_block(
         &mut self,
         world: &mut World,
@@ -637,9 +726,6 @@ impl PlaySession {
         let Some(target) = neighbour(use_item.position, use_item.face) else {
             return;
         };
-        if let Ok(hotbar_slot) = u8::try_from(use_item.hotbar_slot) {
-            self.inventory.select(hotbar_slot);
-        }
         let block = self
             .inventory
             .held()
@@ -783,6 +869,15 @@ impl PlaySession {
                 replaced.push(*position);
             }
         }
+        self.settle(world, replaced, out);
+    }
+
+    fn settle(
+        &mut self,
+        world: &mut World,
+        mut replaced: Vec<[i32; 3]>,
+        out: &mut Vec<GamePacket>,
+    ) {
         let air = world.air();
         while let Some(origin) = replaced.pop() {
             for position in (0..6).filter_map(|face| neighbour(origin, face)) {

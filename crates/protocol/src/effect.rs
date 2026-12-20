@@ -4,6 +4,14 @@ use crate::error::ProtocolError;
 
 pub const WORLD_EVENT_DESTROY_BLOCK: i32 = 2001;
 pub const SOUND_PLACE: &str = "place";
+pub const SOUND_DOOR_OPEN: &str = "door.open";
+pub const SOUND_DOOR_CLOSE: &str = "door.close";
+pub const SOUND_TRAPDOOR_OPEN: &str = "trapdoor.open";
+pub const SOUND_TRAPDOOR_CLOSE: &str = "trapdoor.close";
+pub const SOUND_FENCE_GATE_OPEN: &str = "fence_gate.open";
+pub const SOUND_FENCE_GATE_CLOSE: &str = "fence_gate.close";
+pub const SOUND_POWER_ON: &str = "power.on";
+pub const SOUND_POWER_OFF: &str = "power.off";
 
 const NO_ACTOR_TYPE: &str = ":";
 const NO_ACTOR_ID: i64 = -1;

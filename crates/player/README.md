@@ -59,6 +59,10 @@ Pure, deterministic player and level state for Minecraft: Bedrock Edition `1.26.
   - `attached_block` chooses the side that holds a torch, a ladder, a lantern, or a bell, trying the clicked one first, and refuses the block when no side does.
   - Beds, signs, banners, heads, and item frames keep their default state, because they also need data that this crate does not store.
   - Breaks blocks instantly from block actions and break-block use items. Placing and breaking are allowed only in creative mode; in any other mode, and for blocks out of reach, the client's change is undone.
+- **Interaction (`used_block`)**:
+  - A click on a door, a trapdoor, a fence gate, or a lever moves it instead of placing the held block, in every game mode except spectator. A door moves both halves, a gate opens away from the player, and a torch on a trapdoor that opens falls. Iron doors and trapdoors need a signal, so a click does not open them.
+  - A sneaking player that holds an item places it instead, and one with an empty hand still opens, as in Dragonfly and PocketMine-MP.
+  - A click that the client repeats on its own (`TRIGGER_SIMULATION_TICK`), or a second one on the same block within `TICKS_BETWEEN_USES` (2), does nothing, so holding the button never swings a door back and forth. PocketMine-MP and Cloudburst wait about 100 milliseconds for the same reason.
 - **Connections (`connected_block`)**:
   - Joins fences, panes, bars, and walls to what stands beside them, turns the corners of stairs, and lowers a fence gate between walls, from the six neighbours of the block. The result is a block state, which this game version needs in order to draw the connection, as in Dragonfly and Cloudburst; PocketMine-MP still leaves the tall sides of walls out.
   - A wall takes tall sides under a block that covers them, and keeps its post at corners, at ends, and under a block that rests on it.

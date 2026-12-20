@@ -3,10 +3,9 @@ use std::collections::BTreeMap;
 use xo_nbt::NbtTag;
 use xo_protocol::{BlockPalette, CollisionShapes};
 
-use crate::placement::{Direction, integer, text};
+use crate::placement::{CARDINAL_DIRECTION, Direction, integer, text};
 use crate::support::{Area, Base, covers, is_set};
 
-const CARDINAL_DIRECTION: &str = "minecraft:cardinal_direction";
 const STAIRS_DIRECTION: &str = "weirdo_direction";
 const STAIRS_CORNER: &str = "minecraft:corner";
 const UPSIDE_DOWN: &str = "upside_down_bit";

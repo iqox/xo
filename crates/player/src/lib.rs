@@ -3,6 +3,7 @@
 
 mod chunks;
 mod connection;
+mod interaction;
 mod inventory;
 mod level;
 mod placement;
@@ -12,6 +13,7 @@ mod support;
 
 pub use chunks::{CHUNKS_PER_TICK, ChunkView};
 pub use connection::connected_block;
+pub use interaction::{UsedBlock, used_block};
 pub use inventory::{
     ARMOUR_SLOTS, CREATED_OUTPUT_SLOT, HOTBAR_SLOTS, INVENTORY_SLOTS, InventoryItems,
     OFFHAND_PROTOCOL_SLOT, PlayerInventory,
@@ -30,7 +32,7 @@ pub use record::{AccountKey, PlayerRecord, RECORD_VERSION, RecordError};
 pub use session::{
     BlockEffect, INTERFACE_SLOTS, LOW_POSE_HEIGHT, MAX_AIR_SUPPLY, MAX_CLICK_DRIFT,
     MAX_MOVE_DISTANCE, PlayOutcome, PlaySession, PlaySettings, Pose, RESYNC_DISTANCE,
-    SNEAKING_HEIGHT, WINDOW_ARMOUR, WINDOW_INTERFACE, WINDOW_INVENTORY, WINDOW_OFFHAND,
-    block_update,
+    SNEAKING_HEIGHT, TICKS_BETWEEN_USES, WINDOW_ARMOUR, WINDOW_INTERFACE, WINDOW_INVENTORY,
+    WINDOW_OFFHAND, block_update,
 };
 pub use support::{attached_block, is_supported};
