@@ -3,7 +3,7 @@ use std::sync::{Arc, LazyLock};
 
 use xo_nbt::NbtTag;
 use xo_player::{
-    BlockEffect, PlayOutcome, PlaySession, PlaySettings, is_replaceable, merged_slab,
+    BlockEffect, Placing, PlayOutcome, PlaySession, PlaySettings, is_replaceable, merged_slab,
     oriented_block,
 };
 use xo_protocol::{
@@ -95,12 +95,23 @@ fn state_of(hash: u32, key: &str) -> Option<NbtTag> {
     palette().state(hash)?.states.get(key).cloned()
 }
 
+fn placing(face: u8, clicked: [f32; 3], yaw: f32) -> Placing {
+    Placing {
+        face,
+        clicked,
+        feet: [10.5, 64.0, 10.5],
+        pitch: 0.0,
+        yaw,
+        target: [0, 64, 0],
+    }
+}
+
 #[test]
 fn orients_logs_along_the_clicked_axis() {
     let palette = palette();
     let log = block("minecraft:oak_log");
     for (face, axis) in [(0, "y"), (1, "y"), (2, "z"), (3, "z"), (4, "x"), (5, "x")] {
-        let placed = oriented_block(&palette, log, face, [0.5; 3], 0.0);
+        let placed = oriented_block(&palette, log, &placing(face, [0.5; 3], 0.0));
         assert_eq!(
             state_of(placed, "pillar_axis"),
             Some(text(axis)),
@@ -121,7 +132,7 @@ fn turns_cardinal_blocks_towards_the_player() {
         (-180.0, "south"),
         (450.0, "east"),
     ] {
-        let placed = oriented_block(&palette, furnace, 1, [0.5; 3], yaw);
+        let placed = oriented_block(&palette, furnace, &placing(1, [0.5; 3], yaw));
         assert_eq!(
             state_of(placed, "minecraft:cardinal_direction"),
             Some(text(facing)),
@@ -134,13 +145,13 @@ fn turns_cardinal_blocks_towards_the_player() {
 fn places_stairs_facing_away_and_upside_down_from_above() {
     let palette = palette();
     let stairs = block("minecraft:oak_stairs");
-    let upright = oriented_block(&palette, stairs, 1, [0.5, 1.0, 0.5], 180.0);
+    let upright = oriented_block(&palette, stairs, &placing(1, [0.5, 1.0, 0.5], 180.0));
     assert_eq!(int_of(upright, "weirdo_direction"), Some(3));
     assert_eq!(int_of(upright, "upside_down_bit"), Some(0));
-    let flipped = oriented_block(&palette, stairs, 0, [0.5, 0.0, 0.5], 0.0);
+    let flipped = oriented_block(&palette, stairs, &placing(0, [0.5, 0.0, 0.5], 0.0));
     assert_eq!(int_of(flipped, "weirdo_direction"), Some(2));
     assert_eq!(int_of(flipped, "upside_down_bit"), Some(1));
-    let side_top = oriented_block(&palette, stairs, 4, [0.0, 0.9, 0.5], -90.0);
+    let side_top = oriented_block(&palette, stairs, &placing(4, [0.0, 0.9, 0.5], -90.0));
     assert_eq!(int_of(side_top, "weirdo_direction"), Some(0));
     assert_eq!(int_of(side_top, "upside_down_bit"), Some(1));
 }
@@ -151,7 +162,7 @@ fn chooses_the_slab_half_from_the_click() {
     let slab = block("minecraft:oak_slab");
     let half = |face: u8, y: f32| {
         state_of(
-            oriented_block(&palette, slab, face, [0.5, y, 0.5], 0.0),
+            oriented_block(&palette, slab, &placing(face, [0.5, y, 0.5], 0.0)),
             "minecraft:vertical_half",
         )
     };
@@ -160,7 +171,10 @@ fn chooses_the_slab_half_from_the_click() {
     assert_eq!(half(2, 0.7), Some(text("top")));
     assert_eq!(half(2, 0.3), Some(text("bottom")));
     let double = block("minecraft:oak_double_slab");
-    assert_eq!(oriented_block(&palette, double, 0, [0.5; 3], 0.0), double);
+    assert_eq!(
+        oriented_block(&palette, double, &placing(0, [0.5; 3], 0.0)),
+        double
+    );
 }
 
 #[test]
@@ -169,15 +183,16 @@ fn attaches_face_blocks_and_leaves_plain_blocks_alone() {
     let cluster = oriented_block(
         &palette,
         block("minecraft:amethyst_cluster"),
-        1,
-        [0.5; 3],
-        0.0,
+        &placing(1, [0.5; 3], 0.0),
     );
     assert_eq!(state_of(cluster, "minecraft:block_face"), Some(text("up")));
     let stone = block("minecraft:stone");
-    assert_eq!(oriented_block(&palette, stone, 4, [0.5; 3], 33.0), stone);
     assert_eq!(
-        oriented_block(&palette, 0xdead_beef, 4, [0.5; 3], 33.0),
+        oriented_block(&palette, stone, &placing(4, [0.5; 3], 33.0)),
+        stone
+    );
+    assert_eq!(
+        oriented_block(&palette, 0xdead_beef, &placing(4, [0.5; 3], 33.0)),
         0xdead_beef
     );
 }
@@ -398,4 +413,99 @@ fn does_not_complete_a_slab_under_the_player_standing_on_it() {
     let mut session = self::session(slab, &[([0, 64, 0], slab)]);
     session.handle(click([0, 64, 0], 1, 0.5, slab), &mut Vec::new());
     assert_eq!(session.block([0, 64, 0]), slab);
+}
+
+#[test]
+fn turns_each_family_its_own_way() {
+    let palette = palette();
+    let away = [0.5; 3];
+    let turned = |name: &str, face: u8, yaw: f32| {
+        oriented_block(
+            &palette,
+            block(&format!("minecraft:{name}")),
+            &placing(face, away, yaw),
+        )
+    };
+    for (index, yaw) in [180.0, 0.0, 90.0, -90.0].into_iter().enumerate() {
+        let number = |name, key| int_of(turned(name, 1, yaw), key);
+        let word = |name, key| state_of(turned(name, 1, yaw), key);
+        let cardinal = "minecraft:cardinal_direction";
+        let gate = ["north", "south", "west", "east"][index];
+        assert_eq!(word("fence_gate", cardinal), Some(text(gate)));
+        let anvil = ["east", "west", "north", "south"][index];
+        assert_eq!(word("anvil", cardinal), Some(text(anvil)));
+        assert_eq!(
+            number("trapdoor", "direction"),
+            Some([2, 3, 0, 1][index]),
+            "trapdoor {yaw}"
+        );
+        assert_eq!(number("loom", "direction"), Some([0, 2, 3, 1][index]));
+        for name in ["red_glazed_terracotta", "dispenser", "barrel"] {
+            assert_eq!(
+                number(name, "facing_direction"),
+                Some([3, 2, 5, 4][index]),
+                "{name} {yaw}"
+            );
+        }
+        assert_eq!(
+            number("piston", "facing_direction"),
+            Some([2, 3, 4, 5][index])
+        );
+        assert_eq!(
+            word("observer", "minecraft:facing_direction"),
+            Some(text(gate))
+        );
+        let along = ["north_south", "north_south", "east_west", "east_west"][index];
+        assert_eq!(
+            word("lever", "lever_direction"),
+            Some(text(&format!("up_{along}")))
+        );
+        assert_eq!(number("rail", "rail_direction"), Some([0, 0, 1, 1][index]));
+    }
+    for face in 0..6_u8 {
+        let side = i32::from(face);
+        let number = |name, key| int_of(turned(name, face, 0.0), key);
+        assert_eq!(number("stone_button", "facing_direction"), Some(side));
+        assert_eq!(number("lightning_rod", "facing_direction"), Some(side));
+        let hopper = if face < 2 { 0 } else { side ^ 1 };
+        assert_eq!(number("hopper", "facing_direction"), Some(hopper));
+        let rod = if face < 2 { side } else { side ^ 1 };
+        assert_eq!(number("end_rod", "facing_direction"), Some(rod));
+    }
+    let lever = |face| state_of(turned("lever", face, 0.0), "lever_direction");
+    assert_eq!(lever(0), Some(text("down_north_south")));
+    assert_eq!(lever(4), Some(text("west")));
+    let upside_down = |face, y| {
+        let placed = oriented_block(
+            &palette,
+            block("minecraft:trapdoor"),
+            &placing(face, [0.5, y, 0.5], 0.0),
+        );
+        int_of(placed, "upside_down_bit")
+    };
+    assert_eq!(upside_down(2, 0.8), Some(1));
+    assert_eq!(upside_down(2, 0.2), Some(0));
+    assert_eq!(upside_down(0, 0.0), Some(1));
+}
+
+#[test]
+fn looks_up_and_down_only_at_blocks_beside_the_player() {
+    let palette = palette();
+    let dispenser = block("minecraft:dispenser");
+    for (feet, facing) in [
+        ([0.5, 65.0, 0.5], 1),
+        ([0.5, 61.0, 0.5], 0),
+        ([0.5, 64.0, 1.4], 2),
+        ([3.5, 70.0, 0.5], 2),
+    ] {
+        let placed = oriented_block(
+            &palette,
+            dispenser,
+            &Placing {
+                feet,
+                ..placing(1, [0.5; 3], 0.0)
+            },
+        );
+        assert_eq!(int_of(placed, "facing_direction"), Some(facing), "{feet:?}");
+    }
 }

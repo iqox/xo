@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use xo_nbt::NbtTag;
-use xo_protocol::{BlockPalette, BlockState};
+use xo_protocol::{BlockPalette, BlockState, PLAYER_EYE_HEIGHT};
 
 pub const REPLACEABLE_BLOCKS: [&str; 12] = [
     "minecraft:air",
@@ -26,11 +26,58 @@ const STAIRS_DIRECTION: &str = "weirdo_direction";
 const UPSIDE_DOWN: &str = "upside_down_bit";
 const VERTICAL_HALF: &str = "minecraft:vertical_half";
 const BLOCK_FACE: &str = "minecraft:block_face";
+const FACING: &str = "facing_direction";
+const NAMED_FACING: &str = "minecraft:facing_direction";
+const DIRECTION: &str = "direction";
+const LEVER_DIRECTION: &str = "lever_direction";
+const RAIL_DIRECTION: &str = "rail_direction";
+const ATTACHMENT: &str = "attachment";
 const FACE_DOWN: u8 = 0;
 const FACE_UP: u8 = 1;
+const NEAR_DISTANCE: f32 = 1.5;
+const STANDING_MARGIN: f32 = 1e-3;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placing {
+    pub face: u8,
+    pub clicked: [f32; 3],
+    pub feet: [f32; 3],
+    pub pitch: f32,
+    pub yaw: f32,
+    pub target: [i32; 3],
+}
+
+impl Placing {
+    fn direction(&self) -> Direction {
+        Direction::from_yaw(self.yaw)
+    }
+
+    fn is_upper(&self) -> bool {
+        self.face == FACE_DOWN || (self.clicked[1] > 0.5 && self.face != FACE_UP)
+    }
+
+    fn wall_side(&self) -> Option<Direction> {
+        Direction::from_face(self.face)
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn face_to_player(&self) -> u8 {
+        let [x, y, z] = self.target.map(|axis| axis as f32);
+        let [feet_x, feet_y, feet_z] = self.feet;
+        let is_near =
+            (feet_x - x - 0.5).abs() < NEAR_DISTANCE && (feet_z - z - 0.5).abs() < NEAR_DISTANCE;
+        if is_near && feet_y - y > STANDING_MARGIN {
+            FACE_UP
+        } else if is_near && feet_y + PLAYER_EYE_HEIGHT < y {
+            FACE_DOWN
+        } else {
+            self.direction().opposite().face()
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Direction {
+pub(crate) enum Direction {
     North,
     South,
     West,
@@ -38,7 +85,7 @@ enum Direction {
 }
 
 impl Direction {
-    fn from_yaw(yaw: f32) -> Self {
+    pub(crate) fn from_yaw(yaw: f32) -> Self {
         let yaw = (yaw % 360.0 + 540.0) % 360.0 - 180.0;
         if yaw > 45.0 && yaw <= 135.0 {
             Self::West
@@ -51,7 +98,48 @@ impl Direction {
         }
     }
 
-    fn opposite(self) -> Self {
+    pub(crate) fn from_face(face: u8) -> Option<Self> {
+        match face {
+            2 => Some(Self::North),
+            3 => Some(Self::South),
+            4 => Some(Self::West),
+            5 => Some(Self::East),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn face(self) -> u8 {
+        match self {
+            Self::North => 2,
+            Self::South => 3,
+            Self::West => 4,
+            Self::East => 5,
+        }
+    }
+
+    pub(crate) fn clockwise(self) -> Self {
+        match self {
+            Self::North => Self::East,
+            Self::East => Self::South,
+            Self::South => Self::West,
+            Self::West => Self::North,
+        }
+    }
+
+    fn quarter(self) -> i32 {
+        match self {
+            Self::South => 0,
+            Self::West => 1,
+            Self::North => 2,
+            Self::East => 3,
+        }
+    }
+
+    fn is_east_west(self) -> bool {
+        matches!(self, Self::East | Self::West)
+    }
+
+    pub(crate) fn opposite(self) -> Self {
         match self {
             Self::North => Self::South,
             Self::South => Self::North,
@@ -89,29 +177,39 @@ pub fn is_replaceable(palette: &BlockPalette, block: u32) -> bool {
 }
 
 #[must_use]
-pub fn oriented_block(
-    palette: &BlockPalette,
-    block: u32,
-    face: u8,
-    clicked: [f32; 3],
-    yaw: f32,
-) -> u32 {
+pub fn oriented_block(palette: &BlockPalette, block: u32, placing: &Placing) -> u32 {
     let Some(state) = palette.state(block) else {
         return block;
     };
-    let top = face == FACE_DOWN || (clicked[1] > 0.5 && face != FACE_UP);
-    let direction = Direction::from_yaw(yaw);
+    let name = state.name.strip_prefix("minecraft:").unwrap_or_default();
+    let face = placing.face;
+    let top = placing.is_upper();
+    let direction = placing.direction();
+    let is_trapdoor = name.ends_with("trapdoor");
     let mut states = state.states.clone();
     for (key, value) in &mut states {
         let replacement = match key.as_str() {
             PILLAR_AXIS => face_axis(face).map(text),
-            CARDINAL_DIRECTION => Some(text(direction.opposite().name())),
+            CARDINAL_DIRECTION => Some(text(cardinal_direction(name, direction).name())),
             STAIRS_DIRECTION => Some(retyped(value, 3 - direction.index())),
-            UPSIDE_DOWN if state.states.contains_key(STAIRS_DIRECTION) => {
+            UPSIDE_DOWN if is_trapdoor || state.states.contains_key(STAIRS_DIRECTION) => {
                 Some(retyped(value, i32::from(top)))
             }
             VERTICAL_HALF if is_half_slab(state) => Some(text(if top { "top" } else { "bottom" })),
             BLOCK_FACE => face_name(face).map(text),
+            FACING => facing(name, placing).map(|facing| retyped(value, i32::from(facing))),
+            NAMED_FACING => face_name(opposite_face(placing.face_to_player())).map(text),
+            DIRECTION if is_trapdoor => Some(retyped(value, 3 - direction.opposite().index())),
+            DIRECTION => {
+                horizontal_facing(name, placing).map(|facing| retyped(value, facing.quarter()))
+            }
+            LEVER_DIRECTION => lever_direction(placing).map(text),
+            RAIL_DIRECTION => Some(retyped(value, i32::from(direction.is_east_west()))),
+            ATTACHMENT => Some(text(match face {
+                FACE_UP => "standing",
+                FACE_DOWN => "hanging",
+                _ => "side",
+            })),
             _ => None,
         };
         if let Some(replacement) = replacement {
@@ -144,6 +242,74 @@ fn stacked_slab(palette: &BlockPalette, existing: &BlockState, placed: &BlockSta
     palette
         .hash(&name, &existing.states)
         .or_else(|| palette.hash(&name, &bottom_half()))
+}
+
+fn cardinal_direction(name: &str, direction: Direction) -> Direction {
+    if name.ends_with("anvil") {
+        direction.clockwise()
+    } else if name.ends_with("fence_gate") {
+        direction
+    } else {
+        direction.opposite()
+    }
+}
+
+fn facing(name: &str, placing: &Placing) -> Option<u8> {
+    let face = placing.face;
+    if name.ends_with("_glazed_terracotta") {
+        return Some(placing.direction().opposite().face());
+    }
+    if name.ends_with("_button") || name.ends_with("lightning_rod") {
+        return (face <= 5).then_some(face);
+    }
+    match name {
+        "ladder" => placing.wall_side().map(Direction::face),
+        "end_rod" => (face <= 5).then(|| sideways_flipped(face)),
+        "hopper" => Some(
+            placing
+                .wall_side()
+                .map_or(FACE_DOWN, |side| side.opposite().face()),
+        ),
+        "piston" | "sticky_piston" => Some(sideways_flipped(placing.face_to_player())),
+        "barrel"
+        | "dispenser"
+        | "dropper"
+        | "command_block"
+        | "chain_command_block"
+        | "repeating_command_block" => Some(placing.face_to_player()),
+        _ => None,
+    }
+}
+
+fn horizontal_facing(name: &str, placing: &Placing) -> Option<Direction> {
+    let to_player = placing.direction().opposite();
+    match name {
+        "bell" | "grindstone" => Some(placing.wall_side().unwrap_or(to_player)),
+        "loom" | "decorated_pot" | "chiseled_bookshelf" | "bee_nest" | "beehive" => Some(to_player),
+        _ => None,
+    }
+}
+
+fn lever_direction(placing: &Placing) -> Option<&'static str> {
+    match (placing.face, placing.direction().is_east_west()) {
+        (FACE_DOWN, true) => Some("down_east_west"),
+        (FACE_DOWN, false) => Some("down_north_south"),
+        (FACE_UP, true) => Some("up_east_west"),
+        (FACE_UP, false) => Some("up_north_south"),
+        (face, _) => face_name(face),
+    }
+}
+
+fn sideways_flipped(face: u8) -> u8 {
+    if face > FACE_UP {
+        opposite_face(face)
+    } else {
+        face
+    }
+}
+
+pub(crate) fn opposite_face(face: u8) -> u8 {
+    face ^ 1
 }
 
 fn is_half_slab(state: &BlockState) -> bool {
@@ -188,11 +354,11 @@ fn face_name(face: u8) -> Option<&'static str> {
     }
 }
 
-fn text(value: &str) -> NbtTag {
+pub(crate) fn text(value: &str) -> NbtTag {
     NbtTag::String(value.to_owned())
 }
 
-fn retyped(original: &NbtTag, value: i32) -> NbtTag {
+pub(crate) fn retyped(original: &NbtTag, value: i32) -> NbtTag {
     match original {
         NbtTag::Byte(_) => NbtTag::Byte(i8::try_from(value).unwrap_or_default()),
         NbtTag::Short(_) => NbtTag::Short(i16::try_from(value).unwrap_or_default()),
@@ -200,7 +366,7 @@ fn retyped(original: &NbtTag, value: i32) -> NbtTag {
     }
 }
 
-fn integer(tag: &NbtTag) -> Option<i32> {
+pub(crate) fn integer(tag: &NbtTag) -> Option<i32> {
     match tag {
         NbtTag::Byte(value) => Some(i32::from(*value)),
         NbtTag::Short(value) => Some(i32::from(*value)),

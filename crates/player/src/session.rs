@@ -25,9 +25,9 @@ use xo_world::World;
 
 use crate::chunks::ChunkView;
 use crate::inventory::{ARMOUR_SLOTS, PlayerInventory};
-use crate::placement::{completed_slab, is_replaceable, merged_slab, oriented_block};
+use crate::placement::{Placing, completed_slab, is_replaceable, merged_slab, oriented_block};
 use crate::record::PlayerRecord;
-use crate::support::{attached_torch, is_supported, is_torch};
+use crate::support::{attached_block, is_supported};
 
 pub const WINDOW_INVENTORY: u32 = 0;
 pub const WINDOW_OFFHAND: u32 = 119;
@@ -645,7 +645,6 @@ impl PlaySession {
             && self.can_edit_blocks()
             && let Some((position, placed)) = self.placement(world, block, use_item, target)
             && self.within_reach(position)
-            && let Some(placed) = self.supported(world, position, placed, use_item.face)
             && let boxes = self.collision.boxes(placed)
             && !self.obstructs_player(position, boxes, use_item.player_position)
             && !occupied(position, boxes)
@@ -661,20 +660,27 @@ impl PlaySession {
         world: &World,
         block: u32,
         use_item: &UseItem,
-        neighbour: [i32; 3],
+        next: [i32; 3],
     ) -> Option<([i32; 3], u32)> {
         let clicked = use_item.position;
         let clicked_block = world.block(clicked)?;
         if clicked_block == world.air() {
             return None;
         }
-        let placed = oriented_block(
-            &self.blocks,
-            block,
-            use_item.face,
-            use_item.clicked_position,
-            self.rotation[1],
-        );
+        let target = if is_replaceable(&self.blocks, clicked_block) {
+            clicked
+        } else {
+            next
+        };
+        let placing = Placing {
+            face: use_item.face,
+            clicked: use_item.clicked_position,
+            feet: self.position,
+            pitch: self.rotation[0],
+            yaw: self.rotation[1],
+            target,
+        };
+        let placed = oriented_block(&self.blocks, block, &placing);
         let stacks_on_clicked = matches!(
             (use_item.face, self.half(clicked_block)),
             (1, Some("bottom")) | (0, Some("top"))
@@ -684,16 +690,17 @@ impl PlaySession {
         {
             return Some((clicked, double));
         }
-        let target = if is_replaceable(&self.blocks, clicked_block) {
-            clicked
-        } else {
-            neighbour
-        };
         let existing = world.block(target)?;
         if let Some(double) = merged_slab(&self.blocks, existing, placed) {
             return Some((target, double));
         }
-        is_replaceable(&self.blocks, existing).then_some((target, placed))
+        if !is_replaceable(&self.blocks, existing) {
+            return None;
+        }
+        let around =
+            |side| neighbour(target, side).map(|side| world.block(side).unwrap_or(world.air()));
+        let placed = attached_block(&self.blocks, &self.collision, placed, &placing, &around)?;
+        Some((target, placed))
     }
 
     fn half(&self, block: u32) -> Option<&str> {
@@ -713,15 +720,6 @@ impl PlaySession {
             self.set_block(world, position, air, out);
         }
         send_block(world, position, out);
-    }
-
-    fn supported(&self, world: &World, position: [i32; 3], block: u32, face: u8) -> Option<u32> {
-        let around =
-            |side| neighbour(position, side).map(|side| world.block(side).unwrap_or(world.air()));
-        if is_torch(&self.blocks, block) {
-            return attached_torch(&self.blocks, &self.collision, block, face, &around);
-        }
-        is_supported(&self.blocks, &self.collision, block, &around).then_some(block)
     }
 
     fn set_block(

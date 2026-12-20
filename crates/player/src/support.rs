@@ -1,12 +1,18 @@
 use std::collections::BTreeMap;
 
 use xo_nbt::NbtTag;
-use xo_protocol::{BlockPalette, CollisionBox, CollisionShapes};
+use xo_protocol::{BlockPalette, BlockState, CollisionBox, CollisionShapes};
+
+use crate::placement::{Direction, Placing, integer, opposite_face, retyped, text};
 
 const VANILLA_PREFIX: &str = "minecraft:";
 const TORCH_DIRECTION: &str = "torch_facing_direction";
 const UPPER_HALF: &str = "upper_block_bit";
 const HANGING: &str = "hanging";
+const FACING: &str = "facing_direction";
+const LEVER_DIRECTION: &str = "lever_direction";
+const ATTACHMENT: &str = "attachment";
+const DIRECTION: &str = "direction";
 const FULL_SNOW_HEIGHT: NbtTag = NbtTag::Int(7);
 const FACE_DOWN: u8 = 0;
 const FACE_UP: u8 = 1;
@@ -30,10 +36,11 @@ const RIM: [Area; 4] = [
 
 #[derive(Clone, Copy)]
 enum Need {
-    Torch,
     Anything,
+    Solid,
     Soil(fn(&str) -> bool),
     SoilOrSame(fn(&str) -> bool),
+    Cactus,
     Center,
     Rim,
     RimOrCenter,
@@ -58,7 +65,8 @@ impl<'a> Base<'a> {
     }
 
     fn holds(&self, face: u8, areas: &[Area]) -> bool {
-        if self.name.contains("leaves") {
+        if self.name.contains("leaves") || (face == FACE_DOWN && self.name.ends_with("fence_gate"))
+        {
             return false;
         }
         (face == FACE_UP && self.is_flat_on_top()) || covers(self.boxes, face, areas)
@@ -97,77 +105,179 @@ pub fn is_supported(
     let Some(name) = vanilla_name(&state.name) else {
         return true;
     };
-    let Some(need) = need_of(name) else {
+    let Some((side, need)) = need_of(name, &state.states) else {
         return true;
-    };
-    if is_set(&state.states, HANGING) {
-        return true;
-    }
-    let side = match need {
-        Need::Torch => torch_side(&state.states),
-        _ => FACE_DOWN,
     };
     let Some(base) = neighbour(side).and_then(|block| Base::of(palette, shapes, block)) else {
         return true;
     };
+    let touching = opposite_face(side);
     if is_set(&state.states, UPPER_HALF) {
         return base.name == name;
     }
     match need {
-        Need::Torch => holds_torch(&base, side),
         Need::Anything => base.name != "air",
+        Need::Solid => !base.boxes.is_empty(),
         Need::Soil(accepts) => accepts(base.name),
         Need::SoilOrSame(accepts) => base.name == name || accepts(base.name),
-        Need::Center => base.holds(FACE_UP, &CENTER),
-        Need::Rim => base.holds(FACE_UP, &RIM),
-        Need::RimOrCenter => base.holds(FACE_UP, &RIM) || base.holds(FACE_UP, &CENTER),
-        Need::Whole => base.holds(FACE_UP, &WHOLE),
+        Need::Cactus => {
+            (base.name == name || is_sand(base.name))
+                && (FACE_NORTH..=FACE_EAST)
+                    .filter_map(neighbour)
+                    .all(|block| shapes.boxes(block).is_empty())
+        }
+        Need::Center => base.holds(touching, &CENTER),
+        Need::Rim => base.holds(touching, &RIM),
+        Need::RimOrCenter => base.holds(touching, &RIM) || base.holds(touching, &CENTER),
+        Need::Whole => base.holds(touching, &WHOLE),
         Need::Snow => base.holds_snow(),
     }
 }
 
 #[must_use]
-pub fn attached_torch(
+pub fn attached_block(
     palette: &BlockPalette,
     shapes: &CollisionShapes,
-    torch: u32,
-    face: u8,
+    block: u32,
+    placing: &Placing,
     neighbour: &dyn Fn(u8) -> Option<u32>,
 ) -> Option<u32> {
-    let state = palette.state(torch)?;
-    let clicked = (face != FACE_DOWN).then(|| opposite(face));
-    let side = clicked.into_iter().chain(TORCH_FALLBACK).find(|side| {
-        neighbour(*side)
-            .and_then(|block| Base::of(palette, shapes, block))
-            .is_some_and(|base| holds_torch(&base, *side))
-    })?;
+    let Some(state) = palette.state(block) else {
+        return Some(block);
+    };
+    let name = vanilla_name(&state.name).unwrap_or_default();
+    let base = |side: u8| neighbour(side).and_then(|block| Base::of(palette, shapes, block));
+    let is_whole =
+        |side: u8| base(side).is_some_and(|base| base.holds(opposite_face(side), &WHOLE));
+    let (key, value) = if state.states.contains_key(TORCH_DIRECTION) {
+        let clicked = (placing.face != FACE_DOWN).then(|| opposite_face(placing.face));
+        let side = clicked
+            .into_iter()
+            .chain(TORCH_FALLBACK)
+            .find(|side| base(*side).is_some_and(|base| holds_torch(&base, *side)))?;
+        (TORCH_DIRECTION, text(torch_direction(side)))
+    } else if name.ends_with("lantern") && state.states.contains_key(HANGING) {
+        let prefers_ceiling = match placing.face {
+            FACE_DOWN => true,
+            FACE_UP => false,
+            _ => placing.pitch < 0.0,
+        };
+        let holds =
+            |side: u8| base(side).is_some_and(|base| base.holds(opposite_face(side), &CENTER));
+        let hangs = [prefers_ceiling, !prefers_ceiling]
+            .into_iter()
+            .find(|hangs| holds(if *hangs { FACE_UP } else { FACE_DOWN }))?;
+        (HANGING, NbtTag::Byte(i8::from(hangs)))
+    } else if name == "ladder" {
+        let facing = Direction::from_face(placing.face)
+            .into_iter()
+            .chain([Direction::from_yaw(placing.yaw).opposite()])
+            .chain([
+                Direction::North,
+                Direction::East,
+                Direction::South,
+                Direction::West,
+            ])
+            .find(|facing| is_whole(facing.opposite().face()))?;
+        let value = retyped(state.states.get(FACING)?, i32::from(facing.face()));
+        (FACING, value)
+    } else if name == "end_rod"
+        && joins_rod_tip(
+            state,
+            placing.face,
+            base(opposite_face(placing.face)).as_ref(),
+        )
+    {
+        let facing = state.states.get(FACING).and_then(integer)?;
+        (FACING, retyped(state.states.get(FACING)?, facing ^ 1))
+    } else if name == "bell" && placing.face > FACE_UP && is_whole(placing.face) {
+        (ATTACHMENT, text("multiple"))
+    } else {
+        return is_supported(palette, shapes, block, neighbour).then_some(block);
+    };
     let mut states = state.states.clone();
-    states.insert(
-        TORCH_DIRECTION.to_owned(),
-        NbtTag::String(torch_direction(side).to_owned()),
-    );
-    palette.hash(&state.name, &states)
-}
-
-#[must_use]
-pub fn is_torch(palette: &BlockPalette, block: u32) -> bool {
+    states.insert(key.to_owned(), value);
     palette
-        .state(block)
-        .is_some_and(|state| state.states.contains_key(TORCH_DIRECTION))
+        .hash(&state.name, &states)
+        .filter(|block| is_supported(palette, shapes, *block, neighbour))
 }
 
-fn need_of(name: &str) -> Option<Need> {
+fn joins_rod_tip(rod: &BlockState, face: u8, behind: Option<&Base<'_>>) -> bool {
+    face <= FACE_EAST
+        && behind.is_some_and(|behind| {
+            behind.name == "end_rod" && behind.states.get(FACING) == rod.states.get(FACING)
+        })
+}
+
+fn need_of(name: &str, states: &BTreeMap<String, NbtTag>) -> Option<(u8, Need)> {
+    if states.contains_key(TORCH_DIRECTION) {
+        let side = torch_side(states);
+        return Some((
+            side,
+            if side == FACE_DOWN {
+                Need::Center
+            } else {
+                Need::Whole
+            },
+        ));
+    }
+    if name == "ladder" || name.ends_with("_button") {
+        let facing = u8::try_from(states.get(FACING).and_then(integer)?).ok()?;
+        return Some((opposite_face(facing), Need::Whole));
+    }
+    if name == "lever" {
+        return Some((lever_side(states)?, Need::Whole));
+    }
+    if name.ends_with("lantern") && states.contains_key(HANGING) {
+        let side = if is_set(states, HANGING) {
+            FACE_UP
+        } else {
+            FACE_DOWN
+        };
+        return Some((side, Need::Center));
+    }
+    if matches!(name, "bell" | "grindstone") {
+        let side = match states.get(ATTACHMENT).and_then(NbtTag::as_str) {
+            Some("standing") => FACE_DOWN,
+            Some("hanging") => FACE_UP,
+            _ => opposite_face(quarter_face(states.get(DIRECTION).and_then(integer)?)?),
+        };
+        let need = match (name, side) {
+            ("grindstone", _) => Need::Solid,
+            (_, FACE_UP) => Need::Center,
+            _ => Need::Whole,
+        };
+        return Some((side, need));
+    }
+    if is_set(states, HANGING) {
+        return None;
+    }
+    floor_need(name).map(|need| (FACE_DOWN, need))
+}
+
+fn lever_side(states: &BTreeMap<String, NbtTag>) -> Option<u8> {
+    match states.get(LEVER_DIRECTION)?.as_str()? {
+        "north" => Some(FACE_SOUTH),
+        "south" => Some(FACE_NORTH),
+        "west" => Some(FACE_EAST),
+        "east" => Some(FACE_WEST),
+        direction if direction.starts_with("down") => Some(FACE_UP),
+        _ => Some(FACE_DOWN),
+    }
+}
+
+fn quarter_face(quarter: i32) -> Option<u8> {
+    match quarter {
+        0 => Some(FACE_SOUTH),
+        1 => Some(FACE_WEST),
+        2 => Some(FACE_NORTH),
+        3 => Some(FACE_EAST),
+        _ => None,
+    }
+}
+
+fn floor_need(name: &str) -> Option<Need> {
     Some(match name {
-        "torch"
-        | "soul_torch"
-        | "copper_torch"
-        | "redstone_torch"
-        | "unlit_redstone_torch"
-        | "underwater_torch"
-        | "colored_torch_red"
-        | "colored_torch_green"
-        | "colored_torch_blue"
-        | "colored_torch_purple" => Need::Torch,
         "short_grass" | "fern" | "bush" | "firefly_bush" | "red_shrub" | "dandelion"
         | "golden_dandelion" | "poppy" | "blue_orchid" | "allium" | "azure_bluet" | "red_tulip"
         | "orange_tulip" | "white_tulip" | "pink_tulip" | "oxeye_daisy" | "cornflower"
@@ -177,7 +287,13 @@ fn need_of(name: &str) -> Option<Need> {
         "azalea" | "flowering_azalea" | "mangrove_propagule" => {
             Need::Soil(|base| base == "clay" || is_soil(base))
         }
-        "bamboo_sapling" => return None,
+        "bamboo" | "bamboo_sapling" => Need::Soil(|base| {
+            matches!(
+                base,
+                "bamboo" | "bamboo_sapling" | "gravel" | "suspicious_gravel"
+            ) || is_soil(base)
+                || is_sand(base)
+        }),
         "deadbush" | "short_dry_grass" | "tall_dry_grass" => Need::Soil(is_dry_soil),
         "wither_rose" => Need::Soil(|base| {
             matches!(base, "netherrack" | "soul_sand" | "soul_soil") || is_soil(base)
@@ -190,7 +306,7 @@ fn need_of(name: &str) -> Option<Need> {
         | "melon_stem" | "pumpkin_stem" => Need::Soil(|base| base == "farmland"),
         "nether_wart" => Need::Soil(|base| base == "soul_sand"),
         "reeds" => Need::SoilOrSame(|base| base != "farmland" && (is_soil(base) || is_sand(base))),
-        "cactus" => Need::SoilOrSame(is_sand),
+        "cactus" => Need::Cactus,
         "brown_mushroom" | "red_mushroom" | "redstone_wire" | "cactus_flower" => Need::Center,
         "rail"
         | "golden_rail"
@@ -239,7 +355,7 @@ fn is_dry_soil(base: &str) -> bool {
 
 fn holds_torch(base: &Base<'_>, side: u8) -> bool {
     let areas: &[Area] = if side == FACE_DOWN { &CENTER } else { &WHOLE };
-    base.holds(opposite(side), areas)
+    base.holds(opposite_face(side), areas)
 }
 
 fn torch_side(states: &BTreeMap<String, NbtTag>) -> u8 {
@@ -260,10 +376,6 @@ fn torch_direction(side: u8) -> &'static str {
         FACE_EAST => "east",
         _ => "top",
     }
-}
-
-fn opposite(face: u8) -> u8 {
-    face ^ 1
 }
 
 fn vanilla_name(name: &str) -> Option<&str> {

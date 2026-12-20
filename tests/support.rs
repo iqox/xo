@@ -2,7 +2,8 @@ use std::sync::{Arc, LazyLock};
 
 use xo_nbt::NbtTag;
 use xo_player::{
-    BlockEffect, PlayOutcome, PlaySession, PlaySettings, attached_torch, is_supported,
+    BlockEffect, Placing, PlayOutcome, PlaySession, PlaySettings, attached_block, is_supported,
+    oriented_block,
 };
 use xo_protocol::{
     CreativeContent, CreativeItem, GameMode, GamePacket, HeldItem, InventoryTransaction, ItemStack,
@@ -51,6 +52,17 @@ fn torch(direction: &str) -> u32 {
     )
 }
 
+fn placing(face: u8, pitch: f32) -> Placing {
+    Placing {
+        face,
+        clicked: [0.5; 3],
+        feet: [10.5, 64.0, 10.5],
+        pitch,
+        yaw: 0.0,
+        target: [0, 64, 0],
+    }
+}
+
 fn stands_on(plant: u32, base: u32) -> bool {
     let vanilla = vanilla();
     is_supported(&vanilla.blocks, &vanilla.collision, plant, &|side| {
@@ -85,6 +97,11 @@ fn every_block_needs_its_own_base() {
         ("nether_wart", "soul_sand", "air soul_soil dirt"),
         ("reeds", "reeds sand dirt grass_block", "air stone farmland"),
         ("cactus", "cactus sand red_sand", "air dirt stone"),
+        (
+            "bamboo bamboo_sapling",
+            "bamboo dirt sand gravel",
+            "air stone",
+        ),
         (
             "brown_mushroom redstone_wire torch redstone_torch soul_torch",
             "stone glass oak_fence cobblestone_wall farmland hopper",
@@ -143,11 +160,11 @@ fn the_shape_of_the_base_decides() {
 fn torches_turn_to_the_side_that_holds_them() {
     let vanilla = vanilla();
     let place = |face: u8, solid: &[(u8, &str)]| {
-        attached_torch(
+        attached_block(
             &vanilla.blocks,
             &vanilla.collision,
             block("torch"),
-            face,
+            &placing(face, 0.0),
             &|side| {
                 let found = solid.iter().find(|(place, _)| *place == side);
                 Some(block(found.map_or("air", |(_, name)| name)))
@@ -363,4 +380,112 @@ fn keeps_blocks_whose_support_is_not_loaded() {
     let outcome = player.dig([47, 63, 3]);
     assert_eq!(outcome.changed, [[47, 63, 3]]);
     assert_eq!(player.block([47, 64, 3]), wall_torch);
+}
+
+fn attached(name: &str, at: &Placing, around: &[(u8, &str)]) -> Option<u32> {
+    let vanilla = vanilla();
+    let neighbour = |side| {
+        let found = around.iter().find(|(place, _)| *place == side);
+        Some(block(found.map_or("air", |(_, name)| name)))
+    };
+    let turned = oriented_block(&vanilla.blocks, block(name), at);
+    attached_block(&vanilla.blocks, &vanilla.collision, turned, at, &neighbour)
+}
+
+#[test]
+fn blocks_on_a_face_need_that_face() {
+    for name in ["stone_button", "lever"] {
+        for face in 0..6_u8 {
+            let at = placing(face, 0.0);
+            let base = face ^ 1;
+            assert!(attached(name, &at, &[(base, "stone")]).is_some(), "{name}");
+            for wrong in ["air", "oak_leaves", "oak_fence"] {
+                assert!(attached(name, &at, &[(base, wrong)]).is_none(), "{name}");
+            }
+            assert!(attached(name, &at, &[(face, "stone")]).is_none(), "{name}");
+        }
+    }
+}
+
+#[test]
+fn ladders_lanterns_and_bells_choose_their_side() {
+    let ladder = |face: i32| Some(variant("ladder", "facing_direction", NbtTag::Int(face)));
+    let at = |face| placing(face, 0.0);
+    assert_eq!(attached("ladder", &at(EAST), &[(4, "stone")]), ladder(5));
+    assert_eq!(attached("ladder", &at(UP), &[(3, "stone")]), ladder(2));
+    assert_eq!(attached("ladder", &at(UP), &[(DOWN, "stone")]), None);
+
+    let lantern = |hangs| Some(variant("lantern", "hanging", NbtTag::Byte(hangs)));
+    let between = [(UP, "stone"), (DOWN, "stone")];
+    assert_eq!(attached("lantern", &at(DOWN), &between), lantern(1));
+    assert_eq!(attached("lantern", &at(UP), &between), lantern(0));
+    assert_eq!(
+        attached("lantern", &placing(2, -20.0), &between),
+        lantern(1)
+    );
+    assert_eq!(attached("lantern", &placing(2, 20.0), &between), lantern(0));
+    for chain in ["iron_chain", "oak_fence"] {
+        assert_eq!(attached("lantern", &at(UP), &[(UP, chain)]), lantern(1));
+    }
+    assert_eq!(attached("lantern", &at(DOWN), &[(UP, "fence_gate")]), None);
+
+    let attachment = |around: &[(u8, &str)]| {
+        let bell = attached("bell", &at(NORTH), around)?;
+        let states = &vanilla().blocks.state(bell)?.states.clone();
+        states.get("attachment").cloned()
+    };
+    let named = |name: &str| Some(NbtTag::String(name.to_owned()));
+    assert_eq!(attachment(&[(3, "stone")]), named("side"));
+    assert_eq!(attachment(&[(3, "stone"), (2, "stone")]), named("multiple"));
+    assert_eq!(attachment(&[(2, "stone")]), None);
+}
+
+#[test]
+fn a_rod_on_the_tip_of_another_faces_it() {
+    let rod = |facing: i32| variant("end_rod", "facing_direction", NbtTag::Int(facing));
+    let vanilla = vanilla();
+    let place = |behind: u32| {
+        attached_block(
+            &vanilla.blocks,
+            &vanilla.collision,
+            rod(1),
+            &placing(UP, 0.0),
+            &|side| Some(if side == DOWN { behind } else { block("air") }),
+        )
+    };
+    assert_eq!(place(rod(1)), Some(rod(0)));
+    assert_eq!(place(rod(0)), Some(rod(1)));
+    assert_eq!(place(block("stone")), Some(rod(1)));
+}
+
+#[test]
+fn a_cactus_breaks_beside_a_solid_block() {
+    let cactus = block("cactus");
+    let sand = block("sand");
+    let mut player = Player::new("stone", 0.5, &[([3, 63, 3], sand), ([3, 64, 3], cactus)]);
+    player.place([4, 63, 3], UP);
+    assert_eq!(player.block([4, 64, 3]), block("stone"));
+    assert_eq!(player.block([3, 64, 3]), block("air"));
+}
+
+#[test]
+fn a_button_falls_with_its_wall_and_tall_bamboo_with_its_soil() {
+    let button = variant("stone_button", "facing_direction", NbtTag::Int(5));
+    let bamboo = block("bamboo");
+    let mut player = Player::new(
+        "stone",
+        0.5,
+        &[
+            ([3, 64, 3], block("stone")),
+            ([4, 64, 3], button),
+            ([2, 64, 1], bamboo),
+            ([2, 65, 1], bamboo),
+        ],
+    );
+    player.dig([4, 63, 3]);
+    assert_eq!(player.block([4, 64, 3]), button);
+    player.dig([3, 64, 3]);
+    assert_eq!(player.block([4, 64, 3]), block("air"));
+    player.dig([2, 63, 1]);
+    assert_eq!(player.block([2, 65, 1]), block("air"));
 }

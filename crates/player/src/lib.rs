@@ -21,7 +21,7 @@ pub use level::{
     TICKS_PER_SECOND, UNLOAD_INTERVAL_TICKS, UnsavedLevel, UnsavedPlayer, keep_last_movements,
 };
 pub use placement::{
-    REPLACEABLE_BLOCKS, completed_slab, is_replaceable, merged_slab, oriented_block,
+    Placing, REPLACEABLE_BLOCKS, completed_slab, is_replaceable, merged_slab, oriented_block,
 };
 pub use record::{AccountKey, PlayerRecord, RECORD_VERSION, RecordError};
 pub use session::{
@@ -30,4 +30,4 @@ pub use session::{
     SNEAKING_HEIGHT, WINDOW_ARMOUR, WINDOW_INTERFACE, WINDOW_INVENTORY, WINDOW_OFFHAND,
     block_update,
 };
-pub use support::{attached_torch, is_supported, is_torch};
+pub use support::{attached_block, is_supported};
