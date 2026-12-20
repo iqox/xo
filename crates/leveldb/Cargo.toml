@@ -1,0 +1,12 @@
+[package]
+name = "xo-leveldb"
+version = "0.0.1"
+license = "MIT"
+readme = "README.md"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+thiserror = "2"
+xo-binary = { path = "../binary" }
