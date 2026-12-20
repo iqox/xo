@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
 use xo_protocol::{
-    ChunkRadiusUpdated, GameMode, GamePacket, ID_START_GAME, LevelChunk,
+    BiomeDefinition, ChunkRadiusUpdated, GameMode, GamePacket, ID_START_GAME, LevelChunk,
     NetworkChunkPublisherUpdate, PackResponse, PlayStatus, PlayStatusKind, ProtocolError,
     RequestChunkRadius, ResourcePackClientResponse, ResourcePackStack, ResourcePacksInfo,
     SetLocalPlayerAsInitialised, StartGame,
@@ -28,6 +28,20 @@ fn encode(packet: &GamePacket) -> Vec<u8> {
     let mut out = BytesMut::new();
     assert_eq!(packet.encode(&mut out), Ok(()));
     out.to_vec()
+}
+
+fn biome(name: &str, map_water_color: i32) -> BiomeDefinition {
+    BiomeDefinition {
+        name: name.to_owned(),
+        temperature: 1.0,
+        downfall: 2.0,
+        foliage_snow: 0.0,
+        depth: 0.0,
+        scale: 0.25,
+        map_water_color,
+        rain: true,
+        tags: vec!["c".to_owned()],
+    }
 }
 
 fn fixture_start_game() -> StartGame {
@@ -115,6 +129,12 @@ fn server_packets_match_gophertunnel_bytes() {
         ),
         (GamePacket::VoxelShapes(Arc::default()), "d10200000000"),
         (GamePacket::ItemRegistry(Arc::from(Vec::new())), "a20100"),
+        (
+            GamePacket::BiomeDefinitionList(Arc::from([biome("a", -1), biome("b", 2)])),
+            "7a020000ffff0000803f0000004000000000000000000000803effffffff010101010000\
+             0200ffff0000803f0000004000000000000000000000803e020000000101010100000301610163\
+             0162",
+        ),
         (GamePacket::CreativeContent(Arc::default()), "91010000"),
         (
             GamePacket::PlayStatus(PlayStatus {

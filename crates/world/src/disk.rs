@@ -4,21 +4,23 @@ use std::sync::Arc;
 use bytes::{Bytes, BytesMut};
 use xo_binary::{DecodeError, Reader, Writer};
 use xo_nbt::{NbtEncoding, NbtError, NbtTag};
-use xo_protocol::{BlockPalette, PLAINS_BIOME, SUB_CHUNKS_PER_COLUMN};
+use xo_protocol::{BlockPalette, SUB_CHUNKS_PER_COLUMN};
 
-use crate::column::{Column, REPEAT_PREVIOUS_BIOMES};
+use crate::biomes::Biomes;
+use crate::column::Column;
 use crate::sub_chunk::{BLOCKS_PER_SUB_CHUNK, SUB_CHUNK_VERSION, SubChunk, word_count};
 use crate::world::MIN_Y;
 
 pub const CHUNK_VERSION: u8 = 42;
+pub const OLDEST_CHUNK_VERSION: u8 = 39;
 pub const BLOCK_STATE_VERSION: i32 = 18_168_865;
 
 const KEY_BIOMES: u8 = 0x2b;
 const KEY_VERSION: u8 = 0x2c;
 const KEY_SUB_CHUNK: u8 = 0x2f;
 const KEY_FINALISATION: u8 = 0x36;
+const KEY_OLD_VERSION: u8 = 0x76;
 const FINALISATION_DONE: i32 = 2;
-const HEIGHTMAP_BYTES: usize = 512;
 const MAX_LAYERS: u8 = 2;
 const RUNTIME_PALETTE_FLAG: u8 = 1;
 
@@ -50,6 +52,10 @@ pub enum DiskError {
     InvalidSubChunkIndex(i8),
     #[error("a block points outside the palette")]
     InvalidPaletteIndex,
+    #[error("the biomes repeat a sub-chunk that does not exist")]
+    MissingBiomes,
+    #[error("invalid biome {0}")]
+    InvalidBiome(i32),
     #[error("{0} bytes after the sub-chunk")]
     TrailingBytes(usize),
 }
@@ -80,7 +86,7 @@ impl Column {
         };
         let mut records = vec![
             record(&[KEY_VERSION], Some(Bytes::from_static(&[CHUNK_VERSION]))),
-            record(&[KEY_BIOMES], Some(biomes())),
+            record(&[KEY_BIOMES], Some(self.biomes.stored())),
             record(
                 &[KEY_FINALISATION],
                 Some(Bytes::copy_from_slice(&FINALISATION_DONE.to_le_bytes())),
@@ -122,12 +128,11 @@ impl Column {
         let mut stored = false;
         for (key, value) in records {
             match key.strip_prefix(prefix.as_slice()) {
-                Some([KEY_VERSION]) => {
-                    if value != [CHUNK_VERSION] {
-                        return Err(DiskError::UnsupportedChunkVersion(value.to_vec()));
-                    }
-                    versioned = true;
-                }
+                Some([KEY_VERSION | KEY_OLD_VERSION]) => match value {
+                    [OLDEST_CHUNK_VERSION..=CHUNK_VERSION] => versioned = true,
+                    _ => return Err(DiskError::UnsupportedChunkVersion(value.to_vec())),
+                },
+                Some([KEY_BIOMES]) => column.biomes = Biomes::from_disk(value)?,
                 Some([KEY_SUB_CHUNK, index]) => {
                     let index = i8::from_le_bytes([*index]);
                     let slot = usize::try_from(i32::from(index) - i32::from(first_index()))
@@ -153,17 +158,6 @@ impl Column {
 
 fn first_index() -> i8 {
     i8::try_from(MIN_Y >> 4).unwrap_or(0)
-}
-
-fn biomes() -> Bytes {
-    let mut bytes = BytesMut::zeroed(HEIGHTMAP_BYTES);
-    let mut writer = Writer::new(&mut bytes);
-    writer.write_u8(0);
-    writer.write_i32_le(PLAINS_BIOME);
-    for _ in 1..SUB_CHUNKS_PER_COLUMN {
-        writer.write_u8(REPEAT_PREVIOUS_BIOMES);
-    }
-    bytes.freeze()
 }
 
 fn write_sub_chunk(
@@ -236,10 +230,19 @@ fn read_sub_chunk(
 
 fn read_layer(reader: &mut Reader<'_>, blocks: &BlockPalette) -> Result<SubChunk, DiskError> {
     let header = reader.read_u8()?;
+    if header & RUNTIME_PALETTE_FLAG != 0 {
+        return Err(DiskError::UnsupportedPalette(header));
+    }
+    read_storage(reader, header, |reader| read_state(reader, blocks))
+}
+
+pub(crate) fn read_storage(
+    reader: &mut Reader<'_>,
+    header: u8,
+    mut read_entry: impl FnMut(&mut Reader<'_>) -> Result<u32, DiskError>,
+) -> Result<SubChunk, DiskError> {
     let width = u32::from(header >> 1);
-    let words = word_count(width)
-        .filter(|_| header & RUNTIME_PALETTE_FLAG == 0)
-        .ok_or(DiskError::UnsupportedPalette(header))?;
+    let words = word_count(width).ok_or(DiskError::UnsupportedPalette(header))?;
     let words = (0..words)
         .map(|_| reader.read_u32_le())
         .collect::<Result<Vec<u32>, DecodeError>>()?;
@@ -250,7 +253,7 @@ fn read_layer(reader: &mut Reader<'_>, blocks: &BlockPalette) -> Result<SubChunk
         .filter(|length| (1..=limit).contains(length))
         .ok_or(DiskError::InvalidPaletteLength(length))?;
     let palette = (0..length)
-        .map(|_| read_state(reader, blocks))
+        .map(|_| read_entry(reader))
         .collect::<Result<Vec<u32>, DiskError>>()?;
     SubChunk::from_indices(width, palette, words).ok_or(DiskError::InvalidPaletteIndex)
 }

@@ -93,6 +93,8 @@ pub enum ProtocolError {
     UnsupportedItemDescriptor(u32),
     #[error("collection of {len} entries exceeds limit of {limit}")]
     CollectionLimitExceeded { len: usize, limit: usize },
+    #[error("the biome names and tags do not fit a 16-bit index")]
+    TooManyBiomeTexts,
     #[error("unknown inventory transaction type {0}")]
     UnknownTransactionType(u32),
 }

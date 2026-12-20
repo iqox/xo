@@ -119,7 +119,7 @@ pub struct UnsavedLevel {
 enum MemberState {
     Loading,
     Spawning {
-        sequence: SpawnSequence,
+        sequence: Box<SpawnSequence>,
         actions: VecDeque<SpawnAction>,
         sent: BTreeSet<[i32; 2]>,
     },
@@ -460,7 +460,7 @@ impl Level {
             rotation: [pitch, yaw, _],
             ..
         } = self.starting_record(&member);
-        let mut sequence = SpawnSequence::new(SpawnSettings {
+        let mut sequence = Box::new(SpawnSequence::new(SpawnSettings {
             runtime_id: id,
             game_mode: self.settings.game_mode,
             position,
@@ -470,7 +470,7 @@ impl Level {
             world_name: self.settings.world_name.clone(),
             max_chunk_radius: self.settings.max_chunk_radius,
             catalog: self.catalog.clone(),
-        });
+        }));
         let mut actions = Vec::new();
         sequence.start(&mut actions);
         member.state = MemberState::Spawning {

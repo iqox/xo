@@ -80,7 +80,7 @@ fn walks_the_full_spawn_sequence_in_order() {
         spawn.handle(pack(PackResponse::Completed), &mut out),
         Ok(())
     );
-    assert_eq!(ids(&out), [313, 337, 11, 162]);
+    assert_eq!(ids(&out), [313, 337, 11, 162, 122]);
     let Some(SpawnAction::Send(GamePacket::StartGame(start))) = out.get(2) else {
         unreachable!("start game is the third packet");
     };

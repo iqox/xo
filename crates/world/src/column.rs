@@ -2,19 +2,18 @@ use std::sync::{Arc, OnceLock};
 
 use bytes::BytesMut;
 use xo_binary::Writer;
-use xo_protocol::{LevelChunk, PLAINS_BIOME, SUB_CHUNKS_PER_COLUMN};
+use xo_protocol::{LevelChunk, SUB_CHUNKS_PER_COLUMN};
 
+use crate::biomes::Biomes;
 use crate::sub_chunk::{SUB_CHUNK_VERSION, SubChunk};
 use crate::world::{MAX_Y, MIN_Y};
-
-pub(crate) const REPEAT_PREVIOUS_BIOMES: u8 = 0xff;
-const NETWORK_FLAG: u8 = 1;
 
 #[derive(Clone, Debug)]
 pub struct Column {
     pub(crate) air: u32,
     pub(crate) sub_chunks: [Option<Arc<SubChunk>>; SUB_CHUNKS_PER_COLUMN],
     pub(crate) second_layer: [Option<Arc<SubChunk>>; SUB_CHUNKS_PER_COLUMN],
+    pub(crate) biomes: Biomes,
     protected: bool,
     packet: OnceLock<LevelChunk>,
 }
@@ -26,6 +25,7 @@ impl Column {
             air,
             sub_chunks: [const { None }; SUB_CHUNKS_PER_COLUMN],
             second_layer: [const { None }; SUB_CHUNKS_PER_COLUMN],
+            biomes: Biomes::plains(),
             protected: false,
             packet: OnceLock::new(),
         }
@@ -132,11 +132,7 @@ impl Column {
                 second.write(&mut writer);
             }
         }
-        writer.write_u8(NETWORK_FLAG);
-        writer.write_var_i32(PLAINS_BIOME);
-        for _ in 1..SUB_CHUNKS_PER_COLUMN {
-            writer.write_u8(REPEAT_PREVIOUS_BIOMES);
-        }
+        writer.write_slice(self.biomes.encoded());
         writer.write_u8(0);
         LevelChunk {
             x: 0,

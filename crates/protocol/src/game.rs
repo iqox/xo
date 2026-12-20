@@ -9,6 +9,7 @@ use crate::actor::{
     SetActorData, UpdateAbilities, UpdateAttributes, write_ability_data, write_set_actor_data,
     write_update_attributes,
 };
+use crate::biome::{BiomeDefinition, write_biome_definitions};
 use crate::effect::{WorldEvent, WorldSound, write_world_event, write_world_sound};
 use crate::error::ProtocolError;
 use crate::handshake::{ID_PLAY_STATUS, PlayStatus};
@@ -56,6 +57,7 @@ pub const ID_CONTAINER_OPEN: u16 = 46;
 pub const ID_CONTAINER_CLOSE: u16 = 47;
 pub const ID_INVENTORY_CONTENT: u16 = 49;
 pub const ID_LEVEL_CHUNK: u16 = 58;
+pub const ID_BIOME_DEFINITION_LIST: u16 = 122;
 pub const ID_REQUEST_CHUNK_RADIUS: u16 = 69;
 pub const ID_CHUNK_RADIUS_UPDATED: u16 = 70;
 pub const ID_SET_LOCAL_PLAYER_AS_INITIALISED: u16 = 113;
@@ -223,6 +225,7 @@ pub enum GamePacket {
     ResourcePackClientResponse(ResourcePackClientResponse),
     JigsawStructureData,
     VoxelShapes(Arc<VoxelShapes>),
+    BiomeDefinitionList(Arc<[BiomeDefinition]>),
     StartGame(Box<StartGame>),
     ItemRegistry(Arc<[ItemEntry]>),
     RequestChunkRadius(RequestChunkRadius),
@@ -267,6 +270,7 @@ impl GamePacket {
             Self::ResourcePackClientResponse(_) => ID_RESOURCE_PACK_CLIENT_RESPONSE,
             Self::JigsawStructureData => ID_JIGSAW_STRUCTURE_DATA,
             Self::VoxelShapes(_) => ID_VOXEL_SHAPES,
+            Self::BiomeDefinitionList(_) => ID_BIOME_DEFINITION_LIST,
             Self::StartGame(_) => ID_START_GAME,
             Self::ItemRegistry(_) => ID_ITEM_REGISTRY,
             Self::RequestChunkRadius(_) => ID_REQUEST_CHUNK_RADIUS,
@@ -312,6 +316,7 @@ impl GamePacket {
             Self::ResourcePackStack(stack) => write_resource_pack_stack(&mut writer, stack)?,
             Self::JigsawStructureData => write_jigsaw_structure_data(&mut writer)?,
             Self::VoxelShapes(shapes) => write_voxel_shapes(&mut writer, shapes)?,
+            Self::BiomeDefinitionList(biomes) => write_biome_definitions(&mut writer, biomes)?,
             Self::StartGame(start) => write_start_game(&mut writer, start)?,
             Self::ItemRegistry(items) => write_item_registry(&mut writer, items)?,
             Self::ChunkRadiusUpdated(update) => writer.write_var_i32(update.radius),

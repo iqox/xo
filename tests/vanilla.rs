@@ -101,6 +101,24 @@ fn packets_match_the_digests_verified_with_gophertunnel() {
         digest(GamePacket::VoxelShapes(Arc::clone(&catalog.voxel_shapes))),
         "6b7a5a0c27b572655cc46e5a913496fb223d862f4ef1986b4d1b874e722db3e7"
     );
+    assert_eq!(
+        digest(GamePacket::BiomeDefinitionList(Arc::clone(&catalog.biomes))),
+        "c43226f1cf513c0053b293f58debb9be8f63a9cb85c1d0d4c4d08bc485c24562"
+    );
+}
+
+#[test]
+fn biomes_share_their_names_and_tags() {
+    let Ok(catalog) = load() else {
+        unreachable!("embedded catalog loads");
+    };
+    assert_eq!(catalog.biomes.len(), 90);
+    let plains = catalog
+        .biomes
+        .iter()
+        .find(|biome| biome.name == "minecraft:plains");
+    assert_eq!(plains.map(|biome| biome.rain), Some(true));
+    assert_eq!(plains.map(|biome| biome.temperature), Some(0.8));
 }
 
 #[test]

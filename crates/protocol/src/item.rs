@@ -5,6 +5,7 @@ use bytes::BytesMut;
 use xo_binary::Writer;
 use xo_nbt::{NbtEncoding, NbtTag};
 
+use crate::biome::BiomeDefinition;
 use crate::error::ProtocolError;
 
 const USER_DATA_NBT_MARKER: i16 = -1;
@@ -133,6 +134,7 @@ pub struct SpawnCatalog {
     pub items: Arc<[ItemEntry]>,
     pub creative: Arc<CreativeContent>,
     pub voxel_shapes: Arc<VoxelShapes>,
+    pub biomes: Arc<[BiomeDefinition]>,
     pub stack_sizes: Arc<ItemStackSizes>,
     pub equipment: Arc<EquipmentSlots>,
     pub blocks: Arc<BlockPalette>,
@@ -275,6 +277,7 @@ impl Default for SpawnCatalog {
             items: Arc::from(Vec::new()),
             creative: Arc::default(),
             voxel_shapes: Arc::default(),
+            biomes: Arc::from(Vec::new()),
             stack_sizes: Arc::default(),
             equipment: Arc::default(),
             blocks: Arc::default(),

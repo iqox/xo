@@ -145,6 +145,7 @@ impl SpawnSequence {
                         GamePacket::VoxelShapes(Arc::clone(&self.settings.catalog.voxel_shapes)),
                         GamePacket::StartGame(Box::new(self.start_game())),
                         GamePacket::ItemRegistry(Arc::clone(&self.settings.catalog.items)),
+                        GamePacket::BiomeDefinitionList(Arc::clone(&self.settings.catalog.biomes)),
                     ]
                     .map(SpawnAction::Send),
                 );

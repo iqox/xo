@@ -3,7 +3,9 @@ use std::sync::LazyLock;
 use xo_binary::Reader;
 use xo_nbt::{NbtEncoding, NbtTag};
 use xo_protocol::{BlockPalette, SUB_CHUNKS_PER_COLUMN};
-use xo_world::{CHUNK_VERSION, Column, DiskError, DiskRecord, MAX_Y, MIN_Y, column_prefix};
+use xo_world::{
+    CHUNK_VERSION, Column, DiskError, DiskRecord, MAX_Y, MIN_Y, OLDEST_CHUNK_VERSION, column_prefix,
+};
 
 static PALETTE: LazyLock<BlockPalette> =
     LazyLock::new(|| xo_vanilla::block_palette(xo_vanilla::BLOCK_STATES_NBT).unwrap_or_default());
@@ -301,6 +303,60 @@ fn a_sub_chunk_without_layers_is_air() {
     assert_eq!(column.block([1, 2, 3]), air());
 }
 
+fn with_biomes(biomes: &[u8]) -> Result<Option<Column>, DiskError> {
+    let mut records = one_stone();
+    for record in &mut records {
+        if suffix(record) == [0x2b] {
+            record.value = Some(biomes.to_vec().into());
+        }
+    }
+    load(&records)
+}
+
+#[test]
+fn biomes_survive_the_disk_and_reach_the_client() {
+    let mut stored = vec![7; 512];
+    stored.extend([1, 12, 0, 0, 0]);
+    stored.push(1 << 1 | 1);
+    stored.extend([0xaa; 512]);
+    stored.extend([2, 0, 0, 0, 12, 0, 0, 0, 0xb7, 0, 0, 0]);
+    stored.extend([0xff; 22]);
+    let loaded = with_biomes(&[stored.as_slice(), &[0xff; 8]].concat());
+    let Ok(Some(mut column)) = loaded else {
+        unreachable!("{loaded:?}")
+    };
+    column.set([1, 2, 3], block("minecraft:dirt"));
+    let biomes = save(&column)
+        .into_iter()
+        .find(|record| suffix(record) == [0x2b])
+        .and_then(|record| record.value);
+    assert_eq!(biomes.as_deref(), Some(stored.as_slice()));
+
+    let mut sent = vec![1, 24, 1 << 1 | 1];
+    sent.extend([0xaa; 512]);
+    sent.extend([4, 24, 0xee, 2]);
+    sent.extend([0xff; 22]);
+    sent.push(0);
+    assert!(column.packet(0, 0).payload.ends_with(&sent));
+}
+
+#[test]
+fn damaged_biomes_are_errors() {
+    let heights = vec![0; 512];
+    let with = |rest: &[u8]| with_biomes(&[heights.as_slice(), rest].concat()).err();
+    assert_eq!(with(&[0xff; 24]), Some(DiskError::MissingBiomes));
+    assert_eq!(
+        with(&[1, 0xff, 0xff, 0xff, 0xff]),
+        Some(DiskError::InvalidBiome(-1))
+    );
+    assert_eq!(with(&[14]), Some(DiskError::UnsupportedPalette(14)));
+    let valid = [[1, 1, 0, 0, 0].as_slice(), &[0xff; 23]].concat();
+    assert_eq!(with(&valid), None);
+    for end in 0..valid.len() {
+        assert!(with(&valid[..end]).is_some());
+    }
+}
+
 #[test]
 fn blocks_outside_the_palette_are_errors() {
     let mut column = Column::empty(air());
@@ -322,11 +378,20 @@ fn blocks_outside_the_palette_are_errors() {
 #[test]
 fn versions_are_checked() {
     let mut records = one_stone();
-    records[0].value = Some(vec![41].into());
-    assert_eq!(
-        load(&records).err(),
-        Some(DiskError::UnsupportedChunkVersion(vec![41]))
-    );
+    for version in OLDEST_CHUNK_VERSION..=CHUNK_VERSION {
+        records[0].value = Some(vec![version].into());
+        assert!(matches!(load(&records), Ok(Some(_))));
+    }
+    for version in [OLDEST_CHUNK_VERSION - 1, CHUNK_VERSION + 1] {
+        records[0].value = Some(vec![version].into());
+        assert_eq!(
+            load(&records).err(),
+            Some(DiskError::UnsupportedChunkVersion(vec![version]))
+        );
+    }
+    records[0].key[8] = 0x76;
+    records[0].value = Some(vec![10].into());
+    assert!(load(&records).is_err());
     records.remove(0);
     assert_eq!(load(&records).err(), Some(DiskError::MissingVersion));
 }

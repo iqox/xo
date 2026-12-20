@@ -9,9 +9,9 @@ use thiserror::Error;
 use xo_binary::{Reader, Writer};
 use xo_nbt::{NbtEncoding, NbtError, NbtTag};
 use xo_protocol::{
-    BlockPalette, BlockState, CollisionBox, CollisionShapes, CreativeContent, CreativeGroup,
-    CreativeItem, DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots, ItemEntry, ItemStack,
-    ItemStackSizes, SpawnCatalog, VoxelCells, VoxelShape, VoxelShapes,
+    BiomeDefinition, BlockPalette, BlockState, CollisionBox, CollisionShapes, CreativeContent,
+    CreativeGroup, CreativeItem, DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots, ItemEntry,
+    ItemStack, ItemStackSizes, SpawnCatalog, VoxelCells, VoxelShape, VoxelShapes,
 };
 
 pub const VANILLA_ITEMS_NBT: &[u8] = include_bytes!("../data/vanilla_items.nbt");
@@ -19,6 +19,7 @@ pub const CREATIVE_ITEMS_NBT: &[u8] = include_bytes!("../data/creative_items.nbt
 pub const VOXEL_SHAPES_NBT: &[u8] = include_bytes!("../data/voxel_shapes.nbt");
 pub const BLOCK_STATES_NBT: &[u8] = include_bytes!("../data/block_states.nbt");
 pub const COLLISION_SHAPES_NBT: &[u8] = include_bytes!("../data/collision_shapes.nbt");
+pub const BIOME_DEFINITIONS_NBT: &[u8] = include_bytes!("../data/biome_definitions.nbt");
 pub const MAX_STACK_SIZES: &str = include_str!("../data/max_stack_sizes.txt");
 
 pub const EQUIPMENT_SLOTS: &str = include_str!("../data/equipment_slots.txt");
@@ -57,6 +58,7 @@ pub fn load() -> Result<SpawnCatalog, VanillaError> {
     let defaults = default_block_states(BLOCK_STATES_NBT)?;
     let creative = creative_content(CREATIVE_ITEMS_NBT, &items, &defaults)?;
     let voxel_shapes = voxel_shapes(VOXEL_SHAPES_NBT)?;
+    let biomes = biome_definitions(BIOME_DEFINITIONS_NBT)?;
     let stack_sizes = stack_sizes(&items, MAX_STACK_SIZES)?;
     let equipment = equipment_slots(&items, EQUIPMENT_SLOTS)?;
     let blocks = block_palette(BLOCK_STATES_NBT)?;
@@ -65,6 +67,7 @@ pub fn load() -> Result<SpawnCatalog, VanillaError> {
         items: Arc::from(items),
         creative: Arc::new(creative),
         voxel_shapes: Arc::new(voxel_shapes),
+        biomes: Arc::from(biomes),
         stack_sizes: Arc::new(stack_sizes),
         equipment: Arc::new(equipment),
         blocks: Arc::new(blocks),
@@ -219,6 +222,31 @@ pub fn block_palette(source: &[u8]) -> Result<BlockPalette, VanillaError> {
         entries.push((hash, BlockState { name, states }));
     }
     Ok(BlockPalette::new(entries))
+}
+
+pub fn biome_definitions(source: &[u8]) -> Result<Vec<BiomeDefinition>, VanillaError> {
+    let root = decode_root(source)?;
+    list(&root, "biomes")?
+        .iter()
+        .map(|biome| {
+            let tags = list(biome, "tags")?
+                .iter()
+                .map(|tag| Some(tag.as_str()?.to_owned()))
+                .collect::<Option<Vec<String>>>()
+                .ok_or(VanillaError::MissingField("tags"))?;
+            Ok(BiomeDefinition {
+                name: string(biome, "name")?.to_owned(),
+                temperature: float(biome, "temperature")?,
+                downfall: float(biome, "downfall")?,
+                foliage_snow: float(biome, "foliage_snow")?,
+                depth: float(biome, "depth")?,
+                scale: float(biome, "scale")?,
+                map_water_color: int(biome, "map_water_color")?,
+                rain: byte(biome, "rain")? != 0,
+                tags,
+            })
+        })
+        .collect()
 }
 
 pub fn collision_shapes(
@@ -488,6 +516,12 @@ fn int(tag: &NbtTag, field: &'static str) -> Result<i32, VanillaError> {
         Some(NbtTag::Int(value)) => Ok(*value),
         _ => Err(VanillaError::MissingField(field)),
     }
+}
+
+fn float(tag: &NbtTag, field: &'static str) -> Result<f32, VanillaError> {
+    tag.get(field)
+        .and_then(NbtTag::as_f32)
+        .ok_or(VanillaError::MissingField(field))
 }
 
 fn byte(tag: &NbtTag, field: &'static str) -> Result<i8, VanillaError> {
