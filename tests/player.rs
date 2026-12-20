@@ -1237,6 +1237,7 @@ fn reports_arm_swings_once_per_packet() {
     );
     assert!(outcome.swung);
     assert_eq!(outcome.changed, vec![[3, 63, 3]]);
+    assert_eq!(outcome.effects.len(), 1);
 }
 
 fn equipment_catalog() -> SpawnCatalog {

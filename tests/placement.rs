@@ -3,7 +3,8 @@ use std::sync::{Arc, LazyLock};
 
 use xo_nbt::NbtTag;
 use xo_player::{
-    PlayOutcome, PlaySession, PlaySettings, is_replaceable, merged_slab, oriented_block,
+    BlockEffect, PlayOutcome, PlaySession, PlaySettings, is_replaceable, merged_slab,
+    oriented_block,
 };
 use xo_protocol::{
     BlockPalette, CreativeContent, CreativeItem, GameMode, GamePacket, HeldItem,
@@ -359,10 +360,17 @@ fn completes_slabs_into_double_slabs() {
         slab,
         &[([2, 64, 2], slab), ([3, 64, 1], stone), ([3, 64, 2], slab)],
     );
-    session.handle(click([2, 64, 2], 1, 0.5, slab), &mut Vec::new());
+    let outcome = session.handle(click([2, 64, 2], 1, 0.5, slab), &mut Vec::new());
     assert_eq!(
         name_at(&session, [2, 64, 2]).as_deref(),
         Some("minecraft:oak_double_slab")
+    );
+    assert_eq!(
+        outcome.effects,
+        [BlockEffect::Placed {
+            position: [2, 64, 2],
+            block: session.block([2, 64, 2]),
+        }]
     );
 
     session.handle(click([3, 64, 1], 3, 0.8, slab), &mut Vec::new());

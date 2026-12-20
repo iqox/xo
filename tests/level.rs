@@ -5,9 +5,9 @@ use std::sync::{Arc, LazyLock};
 use bytes::{Bytes, BytesMut};
 use xo_player::{
     AccountKey, CHUNKS_PER_TICK, COLUMNS_LOADED_AHEAD, LOW_POSE_HEIGHT, Level, LevelEvent,
-    LevelSettings, LoadedPlayer, MAX_BLOCK_UPDATES_PER_CHUNK, MAX_LOADING_PLAYERS, PlayerId,
-    PlayerProfile, PlayerRecord, SAVE_INTERVAL_TICKS, SNEAKING_HEIGHT, SavedPlayer,
-    UNLOAD_INTERVAL_TICKS, UnsavedPlayer, keep_last_movements,
+    LevelSettings, LoadedPlayer, MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK,
+    MAX_LOADING_PLAYERS, PlayerId, PlayerProfile, PlayerRecord, SAVE_INTERVAL_TICKS,
+    SNEAKING_HEIGHT, SavedPlayer, UNLOAD_INTERVAL_TICKS, UnsavedPlayer, keep_last_movements,
 };
 use xo_protocol::{
     ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, BLOCK_ACTION_PREDICT_DESTROY,
@@ -18,8 +18,9 @@ use xo_protocol::{
     INPUT_STOP_SNEAKING, InventoryTransaction, ItemStack, LevelChunk, MAX_SKIN_SIDE,
     METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS, METADATA_HEIGHT, MetadataValue, MobEquipment,
     MoveActorAbsolute, PackResponse, PlayerAuthInput, PlayerList, RemoveActor, RequestChunkRadius,
-    ResourcePackClientResponse, SetLocalPlayerAsInitialised, Skin, SkinImage, SlotRef,
+    ResourcePackClientResponse, SOUND_PLACE, SetLocalPlayerAsInitialised, Skin, SkinImage, SlotRef,
     SpawnCatalog, StackAction, StackRequest, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UseItem,
+    WORLD_EVENT_DESTROY_BLOCK, WorldEvent, WorldSound,
 };
 use xo_world::{SavedColumn, UnsavedColumn, World};
 
@@ -1760,4 +1761,110 @@ fn player_requests_are_bounded() {
     assert!(level.take_player_requests().is_empty());
     level.load_player(11, LoadedPlayer::New, &mut out);
     assert_eq!(level.take_player_requests().len(), 1);
+}
+
+fn effects(out: &Events, id: PlayerId) -> Vec<GamePacket> {
+    packets(out)
+        .filter(|(target, packet)| {
+            *target == id
+                && matches!(
+                    packet,
+                    GamePacket::WorldEvent(_) | GamePacket::WorldSound(_)
+                )
+        })
+        .map(|(_, packet)| packet.clone())
+        .collect()
+}
+
+#[test]
+fn plays_broken_blocks_at_once_for_their_author_and_on_the_tick_for_others() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    let expected = [GamePacket::WorldEvent(WorldEvent {
+        event: WORLD_EVENT_DESTROY_BLOCK,
+        position: [1.5, 63.5, -1.5],
+        data: block("minecraft:grass_block").cast_signed(),
+    })];
+
+    let mut out = Vec::new();
+    level.handle(1, break_block([1, 63, -2]), &mut out);
+    assert_eq!(effects(&out, 1), expected);
+    assert!(effects(&out, 2).is_empty());
+
+    out.clear();
+    level.tick(&mut out);
+    assert!(effects(&out, 1).is_empty());
+    assert_eq!(effects(&out, 2), expected);
+
+    out.clear();
+    level.tick(&mut out);
+    assert!(effects(&out, 2).is_empty());
+}
+
+#[test]
+fn plays_placed_blocks_and_stays_silent_for_rejected_edits() {
+    let mut level = building_level();
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    let mut out = Vec::new();
+    act(&mut level, 1, equip(-1, 1, 28, 0), &mut out);
+    act(&mut level, 1, break_block([4, 63, 3]), &mut out);
+    out.clear();
+
+    act(&mut level, 1, place_beside([3, 63, 3]), &mut out);
+    let stone = block("minecraft:stone");
+    assert_eq!(level.block([4, 63, 3]), stone);
+    let expected = [GamePacket::WorldSound(WorldSound {
+        sound: SOUND_PLACE,
+        position: [4.0, 63.0, 3.0],
+        data: stone.cast_signed(),
+    })];
+    assert_eq!(effects(&out, 1), expected);
+    assert_eq!(effects(&out, 2), expected);
+
+    out.clear();
+    act(&mut level, 1, place_beside([3, 63, 3]), &mut out);
+    act(&mut level, 1, break_block([60, 63, 3]), &mut out);
+    act(&mut level, 1, break_block([4, 70, 3]), &mut out);
+    assert!(effects(&out, 1).is_empty() && effects(&out, 2).is_empty());
+}
+
+#[test]
+fn keeps_effects_from_players_without_the_chunk_or_still_spawning() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    load(&mut level, 3);
+    let mut out = Vec::new();
+    act(&mut level, 1, break_block([1, 63, 1]), &mut out);
+    assert_eq!(effects(&out, 2).len(), 1);
+    assert!(effects(&out, 3).is_empty());
+    assert_eq!(updates(&out, 3).len(), 1);
+
+    for step in 1_u8..=16 {
+        let x = 0.5 + 10.0 * f32::from(step);
+        act(&mut level, 1, walk([x, 65.62, 0.5]), &mut out);
+    }
+    out.clear();
+    act(&mut level, 1, break_block([160, 63, 0]), &mut out);
+    assert_eq!(effects(&out, 1).len(), 1);
+    assert!(effects(&out, 2).is_empty());
+}
+
+#[test]
+fn limits_the_effects_of_others_but_never_the_blocks() {
+    let mut level = level();
+    spawn(&mut level, 1);
+    spawn(&mut level, 2);
+    let mut out = Vec::new();
+    for x in 0..10 {
+        for z in 0..10 {
+            level.handle(1, break_block([x - 5, 63, z - 5]), &mut out);
+        }
+    }
+    assert_eq!(effects(&out, 1).len(), 100);
+    level.tick(&mut out);
+    assert_eq!(effects(&out, 2).len(), MAX_BLOCK_EFFECTS_PER_TICK);
+    assert_eq!(updates(&out, 2).len(), 100);
 }

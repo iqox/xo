@@ -16,10 +16,10 @@ use xo_protocol::{
     ItemInstance, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT,
     METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue,
     MovePlayer, NetworkChunkPublisherUpdate, PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput,
-    RequestChunkRadius, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, StackOutcome, StackRequest,
-    StackResponse, UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR,
+    RequestChunkRadius, SOUND_PLACE, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, StackOutcome,
+    StackRequest, StackResponse, UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR,
     USE_ITEM_CLICK_BLOCK, UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem,
-    clamp_chunk_radius,
+    WORLD_EVENT_DESTROY_BLOCK, WorldEvent, WorldSound, clamp_chunk_radius,
 };
 use xo_world::World;
 
@@ -76,9 +76,42 @@ impl Pose {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BlockEffect {
+    Placed { position: [i32; 3], block: u32 },
+    Broken { position: [i32; 3], block: u32 },
+}
+
+impl BlockEffect {
+    #[must_use]
+    pub const fn position(self) -> [i32; 3] {
+        match self {
+            Self::Placed { position, .. } | Self::Broken { position, .. } => position,
+        }
+    }
+
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn packet(self) -> GamePacket {
+        match self {
+            Self::Placed { position, block } => GamePacket::WorldSound(WorldSound {
+                sound: SOUND_PLACE,
+                position: position.map(|axis| axis as f32),
+                data: block.cast_signed(),
+            }),
+            Self::Broken { position, block } => GamePacket::WorldEvent(WorldEvent {
+                event: WORLD_EVENT_DESTROY_BLOCK,
+                position: position.map(|axis| axis as f32 + 0.5),
+                data: block.cast_signed(),
+            }),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PlayOutcome {
     pub changed: Vec<[i32; 3]>,
+    pub effects: Vec<BlockEffect>,
     pub swung: bool,
 }
 
@@ -100,6 +133,7 @@ pub struct PlaySession {
     inventory_outdated: bool,
     chunks: ChunkView,
     changed: Vec<[i32; 3]>,
+    effects: Vec<BlockEffect>,
 }
 
 impl PlaySession {
@@ -122,6 +156,7 @@ impl PlaySession {
             inventory_outdated: false,
             chunks: ChunkView::new([0, 0], 0, 0),
             changed: Vec::new(),
+            effects: Vec::new(),
         };
         session.chunks = ChunkView::new(
             session.chunk_position(),
@@ -295,8 +330,10 @@ impl PlaySession {
             }
             _ => {}
         }
+        out.extend(self.effects.iter().map(|effect| effect.packet()));
         PlayOutcome {
             changed: std::mem::take(&mut self.changed),
+            effects: std::mem::take(&mut self.effects),
             swung: std::mem::take(&mut self.swung),
         }
     }
@@ -677,9 +714,21 @@ impl PlaySession {
     }
 
     fn set_block(&mut self, world: &mut World, position: [i32; 3], block: u32) {
-        if world.block(position) != Some(block) && world.set(position, block).is_ok() {
-            self.changed.push(position);
+        let Some(previous) = world.block(position) else {
+            return;
+        };
+        if previous == block || world.set(position, block).is_err() {
+            return;
         }
+        self.changed.push(position);
+        self.effects.push(if block == world.air() {
+            BlockEffect::Broken {
+                position,
+                block: previous,
+            }
+        } else {
+            BlockEffect::Placed { position, block }
+        });
     }
 
     #[allow(clippy::cast_precision_loss)]

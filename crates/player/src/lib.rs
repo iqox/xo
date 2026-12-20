@@ -15,16 +15,17 @@ pub use inventory::{
 };
 pub use level::{
     COLUMNS_LOADED_AHEAD, Level, LevelEvent, LevelSettings, LoadedPlayer,
-    MAX_BLOCK_UPDATES_PER_CHUNK, MAX_LOADING_COLUMNS, MAX_LOADING_PLAYERS, PlayerId, PlayerProfile,
-    SAVE_INTERVAL_TICKS, SavedPlayer, TICKS_PER_SECOND, UNLOAD_INTERVAL_TICKS, UnsavedLevel,
-    UnsavedPlayer, keep_last_movements,
+    MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK, MAX_LOADING_COLUMNS,
+    MAX_LOADING_PLAYERS, PlayerId, PlayerProfile, SAVE_INTERVAL_TICKS, SavedPlayer,
+    TICKS_PER_SECOND, UNLOAD_INTERVAL_TICKS, UnsavedLevel, UnsavedPlayer, keep_last_movements,
 };
 pub use placement::{
     REPLACEABLE_BLOCKS, completed_slab, is_replaceable, merged_slab, oriented_block,
 };
 pub use record::{AccountKey, PlayerRecord, RECORD_VERSION, RecordError};
 pub use session::{
-    INTERFACE_SLOTS, LOW_POSE_HEIGHT, MAX_AIR_SUPPLY, MAX_CLICK_DRIFT, MAX_MOVE_DISTANCE,
-    PlayOutcome, PlaySession, PlaySettings, Pose, RESYNC_DISTANCE, SNEAKING_HEIGHT, WINDOW_ARMOUR,
-    WINDOW_INTERFACE, WINDOW_INVENTORY, WINDOW_OFFHAND, block_update,
+    BlockEffect, INTERFACE_SLOTS, LOW_POSE_HEIGHT, MAX_AIR_SUPPLY, MAX_CLICK_DRIFT,
+    MAX_MOVE_DISTANCE, PlayOutcome, PlaySession, PlaySettings, Pose, RESYNC_DISTANCE,
+    SNEAKING_HEIGHT, WINDOW_ARMOUR, WINDOW_INTERFACE, WINDOW_INVENTORY, WINDOW_OFFHAND,
+    block_update,
 };

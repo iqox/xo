@@ -18,12 +18,13 @@ use xo_world::{Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 use crate::inventory::ARMOUR_SLOTS;
 use crate::record::{AccountKey, PlayerRecord};
 use crate::session::{
-    MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PlaySession, PlaySettings, Pose, WINDOW_OFFHAND,
-    block_update,
+    BlockEffect, MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PlaySession, PlaySettings, Pose,
+    WINDOW_OFFHAND, block_update,
 };
 
 pub const TICKS_PER_SECOND: u32 = 20;
 pub const MAX_BLOCK_UPDATES_PER_CHUNK: usize = 512;
+pub const MAX_BLOCK_EFFECTS_PER_TICK: usize = 64;
 pub const MAX_LOADING_COLUMNS: usize = 512;
 pub const MAX_LOADING_PLAYERS: usize = 64;
 pub const COLUMNS_LOADED_AHEAD: usize = 32;
@@ -207,6 +208,7 @@ pub struct Level {
     settings: LevelSettings,
     members: BTreeMap<PlayerId, Member>,
     changes: BTreeMap<[i32; 2], BTreeMap<[i32; 3], PlayerId>>,
+    effects: Vec<(PlayerId, BlockEffect)>,
     loading: BTreeSet<[i32; 2]>,
     requests: Vec<[i32; 2]>,
     waiting: VecDeque<PlayerId>,
@@ -227,6 +229,7 @@ impl Level {
             settings,
             members: BTreeMap::new(),
             changes: BTreeMap::new(),
+            effects: Vec::new(),
             loading: BTreeSet::new(),
             requests: Vec::new(),
             waiting: VecDeque::new(),
@@ -542,10 +545,12 @@ impl Level {
                 push_packets(id, packets, out);
                 for position in outcome.changed {
                     self.changes
-                        .entry([position[0] >> 4, position[2] >> 4])
+                        .entry(block_chunk(position))
                         .or_default()
                         .insert(position, id);
                 }
+                self.effects
+                    .extend(outcome.effects.into_iter().map(|effect| (id, effect)));
                 member.swung |= outcome.swung;
                 self.request_columns(&member);
                 self.members.insert(id, member);
@@ -576,6 +581,7 @@ impl Level {
             self.refresh_visibility(id, &mut views);
         }
         self.show_blocks(&mut views);
+        self.show_effects(&mut views);
         for (id, packets) in views {
             push_packets(id, packets, out);
         }
@@ -675,6 +681,29 @@ impl Level {
                         updates.filter_map(|(position, _)| block_update(&self.world, *position)),
                     );
                 }
+            }
+        }
+    }
+
+    fn show_effects(&mut self, views: &mut BTreeMap<PlayerId, Vec<GamePacket>>) {
+        let effects = std::mem::take(&mut self.effects);
+        if effects.is_empty() {
+            return;
+        }
+        for (&viewer, member) in &self.members {
+            let Some(session) = member.session() else {
+                continue;
+            };
+            let mut seen = effects
+                .iter()
+                .filter(|(author, effect)| {
+                    *author != viewer && session.chunks().is_sent(block_chunk(effect.position()))
+                })
+                .take(MAX_BLOCK_EFFECTS_PER_TICK)
+                .map(|(_, effect)| effect.packet())
+                .peekable();
+            if seen.peek().is_some() {
+                views.entry(viewer).or_default().extend(seen);
             }
         }
     }
@@ -1041,4 +1070,9 @@ fn add_player(id: PlayerId, profile: &PlayerProfile, session: &PlaySession) -> A
         metadata: player_metadata(&profile.name, session.pose()),
         abilities: session.abilities(),
     }
+}
+
+const fn block_chunk(position: [i32; 3]) -> [i32; 2] {
+    let [x, _, z] = position;
+    [x >> 4, z >> 4]
 }
