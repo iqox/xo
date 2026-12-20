@@ -3,8 +3,8 @@ use std::sync::{Arc, LazyLock};
 
 use xo_nbt::NbtTag;
 use xo_player::{
-    BlockEffect, Placing, PlayOutcome, PlaySession, PlaySettings, is_replaceable, merged_slab,
-    oriented_block,
+    BlockEffect, Containers, Placing, PlayOutcome, PlaySession, PlaySettings, is_replaceable,
+    merged_slab, oriented_block,
 };
 use xo_protocol::{
     BlockPalette, CreativeContent, CreativeItem, GameMode, GamePacket, HeldItem,
@@ -17,6 +17,7 @@ const CREATED: u8 = 60;
 
 struct Player {
     session: PlaySession,
+    containers: Containers,
     world: World,
 }
 
@@ -24,13 +25,19 @@ impl Player {
     fn new(settings: PlaySettings, catalog: &SpawnCatalog, world: World) -> Self {
         Self {
             session: PlaySession::new(settings, catalog),
+            containers: Containers::new(catalog.clone()),
             world,
         }
     }
 
     fn handle(&mut self, packet: GamePacket, out: &mut Vec<GamePacket>) -> PlayOutcome {
-        self.session
-            .handle(&mut self.world, &|_, _| false, packet, out)
+        self.session.handle(
+            &mut self.world,
+            &mut self.containers,
+            &|_, _| false,
+            packet,
+            out,
+        )
     }
 
     fn block(&self, position: [i32; 3]) -> u32 {

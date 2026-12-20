@@ -16,6 +16,7 @@ use xo_protocol::{
 use xo_world::{Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 
 use crate::connection::connected_block;
+use crate::container::Containers;
 use crate::interaction::{pressed_ticks, released_button};
 use crate::inventory::ARMOUR_SLOTS;
 use crate::record::{AccountKey, PlayerRecord};
@@ -206,6 +207,7 @@ impl Member {
 #[derive(Debug)]
 pub struct Level {
     world: World,
+    containers: Containers,
     catalog: SpawnCatalog,
     settings: LevelSettings,
     members: BTreeMap<PlayerId, Member>,
@@ -228,6 +230,7 @@ impl Level {
     pub fn new(world: World, catalog: SpawnCatalog, settings: LevelSettings) -> Self {
         Self {
             world,
+            containers: Containers::new(catalog.clone()),
             catalog,
             settings,
             members: BTreeMap::new(),
@@ -487,6 +490,7 @@ impl Level {
         let Some(mut member) = self.members.remove(&id) else {
             return false;
         };
+        self.leave_container(id, &member);
         self.keep_record(&mut member);
         let was_playing = member.session().is_some();
         for (&viewer, other) in &mut self.members {
@@ -506,12 +510,29 @@ impl Level {
     pub fn close(&mut self, reason: &Disconnect, out: &mut Vec<(PlayerId, LevelEvent)>) {
         self.save_due = true;
         self.release_buttons(u64::MAX);
-        self.changes.clear();
-        self.effects.clear();
         for (id, mut member) in std::mem::take(&mut self.members) {
+            self.leave_container(id, &member);
             self.keep_record(&mut member);
             out.push((id, LevelEvent::Kick(reason.clone())));
         }
+        self.changes.clear();
+        self.effects.clear();
+    }
+
+    fn leave_container(&mut self, id: PlayerId, member: &Member) {
+        if let Some(container) = member.session().and_then(PlaySession::open_container) {
+            self.containers.leave(&mut self.world, container, id);
+            self.show_containers();
+        }
+    }
+
+    fn show_containers(&mut self) {
+        for position in self.containers.take_changed() {
+            self.record_change(position, None);
+        }
+        let effects = self.containers.take_effects();
+        self.effects
+            .extend(effects.into_iter().map(|effect| (None, effect)));
     }
 
     pub fn handle(
@@ -549,11 +570,19 @@ impl Level {
                         .filter_map(Member::session)
                         .any(|other| other.occupies(block, boxes))
                 };
-                let outcome = session.handle(&mut self.world, &occupied, packet, &mut packets);
+                let outcome = session.handle(
+                    &mut self.world,
+                    &mut self.containers,
+                    &occupied,
+                    packet,
+                    &mut packets,
+                );
                 push_packets(id, packets, out);
                 for position in outcome.changed {
                     self.record_change(position, Some(id));
+                    self.containers.refresh(&mut self.world, position);
                 }
+                self.show_containers();
                 self.effects
                     .extend(outcome.effects.into_iter().map(|effect| (Some(id), effect)));
                 member.swung |= outcome.swung;
@@ -577,10 +606,18 @@ impl Level {
                     views.insert(id, chunks);
                 }
                 let mut windows = Vec::new();
-                session.resend_inventory(&mut windows);
+                session.check_container(&mut self.world, &mut self.containers, &mut windows);
+                session.resend_inventory(&self.containers, &mut windows);
                 if !windows.is_empty() {
                     views.entry(id).or_default().extend(windows);
                 }
+            }
+        }
+        self.show_containers();
+        for (viewer, container, update) in self.containers.take_updates() {
+            let session = self.members.get(&viewer).and_then(Member::session);
+            if let Some(packet) = session.and_then(|session| session.show_slot(container, update)) {
+                views.entry(viewer).or_default().push(packet);
             }
         }
         self.show_players(&mut relocated, &mut views);
@@ -695,6 +732,7 @@ impl Level {
         for member in self.members.values() {
             member.used_columns(&mut used);
         }
+        used.extend(self.containers.blocks().map(block_chunk));
         used.extend(self.pressed.keys().copied().map(block_chunk));
         self.world.unload_unused(&used);
     }

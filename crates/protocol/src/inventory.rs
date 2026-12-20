@@ -13,12 +13,15 @@ pub const MAX_ITEM_IDENTIFIER_BYTES: usize = 256;
 
 pub const INTERACT_OPEN_INVENTORY: u8 = 6;
 pub const CONTAINER_TYPE_INVENTORY: u8 = 0xff;
+pub const CONTAINER_TYPE_CHEST: u8 = 0;
 
 pub const CONTAINER_ARMOUR: u8 = 6;
+pub const CONTAINER_LEVEL_ENTITY: u8 = 7;
 pub const CONTAINER_COMBINED_HOTBAR_AND_INVENTORY: u8 = 12;
 pub const CONTAINER_HOTBAR: u8 = 28;
 pub const CONTAINER_INVENTORY: u8 = 29;
 pub const CONTAINER_OFFHAND: u8 = 34;
+pub const CONTAINER_BARREL: u8 = 58;
 pub const CONTAINER_CURSOR: u8 = 59;
 pub const CONTAINER_CREATED_OUTPUT: u8 = 60;
 
@@ -109,6 +112,14 @@ pub struct MobEquipment {
 pub struct InventoryContent {
     pub window: u32,
     pub items: Vec<ItemInstance>,
+    pub shield_runtime_id: i32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct InventorySlot {
+    pub window: u32,
+    pub slot: u32,
+    pub item: ItemInstance,
     pub shield_runtime_id: i32,
 }
 
@@ -282,6 +293,17 @@ pub(crate) fn write_inventory_content(
     writer.write_u8(0);
     writer.write_bool(false);
     write_item_instance(writer, &ItemInstance::empty(), content.shield_runtime_id)
+}
+
+pub(crate) fn write_inventory_slot(
+    writer: &mut Writer<'_>,
+    update: &InventorySlot,
+) -> Result<(), ProtocolError> {
+    writer.write_var_u32(update.window);
+    writer.write_var_u32(update.slot);
+    writer.write_bool(false);
+    writer.write_bool(false);
+    write_item_instance(writer, &update.item, update.shield_runtime_id)
 }
 
 pub(crate) fn write_item_instance(

@@ -1,12 +1,13 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use xo_protocol::{
-    CONTAINER_ARMOUR, CONTAINER_COMBINED_HOTBAR_AND_INVENTORY, CONTAINER_CREATED_OUTPUT,
-    CONTAINER_CURSOR, CONTAINER_HOTBAR, CONTAINER_INVENTORY, CONTAINER_OFFHAND, ContainerSlots,
-    CreativeContent, DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots, GameMode, ItemInstance,
-    ItemStack, ItemStackSizes, SlotInfo, SlotRef, SpawnCatalog, StackAction, StackOutcome,
-    StackRequest, StackResponse,
+    CONTAINER_ARMOUR, CONTAINER_BARREL, CONTAINER_COMBINED_HOTBAR_AND_INVENTORY,
+    CONTAINER_CREATED_OUTPUT, CONTAINER_CURSOR, CONTAINER_HOTBAR, CONTAINER_INVENTORY,
+    CONTAINER_LEVEL_ENTITY, CONTAINER_OFFHAND, ContainerSlots, CreativeContent,
+    DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots, GameMode, ItemInstance, ItemStack,
+    ItemStackSizes, SlotInfo, SlotRef, SpawnCatalog, StackAction, StackOutcome, StackRequest,
+    StackResponse,
 };
 
 pub const INVENTORY_SLOTS: usize = 36;
@@ -14,6 +15,7 @@ pub const HOTBAR_SLOTS: u8 = 9;
 pub const CREATED_OUTPUT_SLOT: u8 = 50;
 pub const ARMOUR_SLOTS: usize = 4;
 pub const OFFHAND_PROTOCOL_SLOT: u8 = 1;
+const FIRST_CONTAINER_STACK_ID: i32 = 1 << 30;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Slot {
@@ -28,6 +30,72 @@ enum Location {
     Offhand,
     Cursor,
     Created,
+    Container(usize),
+}
+
+impl Location {
+    const fn is_container(self) -> bool {
+        matches!(self, Self::Container(_))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum ContainerSlot {
+    Empty,
+    Holding(ItemStack),
+    Reserved,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ContainerItems {
+    slots: Vec<Option<Slot>>,
+    reserved: BTreeSet<usize>,
+    last_requests: BTreeMap<usize, (u64, i32)>,
+    next_stack_id: i32,
+}
+
+impl ContainerItems {
+    pub(crate) fn new(slots: Vec<ContainerSlot>) -> Self {
+        let mut items = Self {
+            slots: Vec::with_capacity(slots.len()),
+            reserved: BTreeSet::new(),
+            last_requests: BTreeMap::new(),
+            next_stack_id: FIRST_CONTAINER_STACK_ID,
+        };
+        for (index, slot) in slots.into_iter().enumerate() {
+            let stacked = match slot {
+                ContainerSlot::Holding(item) => Some(Slot {
+                    item,
+                    id: items.next_id(),
+                }),
+                ContainerSlot::Reserved => {
+                    items.reserved.insert(index);
+                    None
+                }
+                ContainerSlot::Empty => None,
+            };
+            items.slots.push(stacked);
+        }
+        items
+    }
+
+    pub(crate) fn instances(&self) -> Vec<ItemInstance> {
+        self.slots.iter().map(instance).collect()
+    }
+
+    pub(crate) fn instance(&self, index: usize) -> Option<ItemInstance> {
+        self.slots.get(index).map(instance)
+    }
+
+    pub(crate) fn stack(&self, index: usize) -> Option<&ItemStack> {
+        self.slots.get(index)?.as_ref().map(|slot| &slot.item)
+    }
+
+    fn next_id(&mut self) -> i32 {
+        let id = self.next_stack_id;
+        self.next_stack_id = id.checked_add(1).unwrap_or(FIRST_CONTAINER_STACK_ID);
+        id
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -74,6 +142,8 @@ pub struct PlayerInventory {
 
 struct Transaction<'a> {
     contents: Contents,
+    beside: ContainerItems,
+    viewer: u64,
     last_requests: &'a BTreeMap<Location, i32>,
     creative: &'a CreativeContent,
     stack_sizes: &'a ItemStackSizes,
@@ -267,8 +337,21 @@ impl PlayerInventory {
     }
 
     pub fn handle(&mut self, request: &StackRequest) -> StackResponse {
+        self.handle_beside(request, &mut ContainerItems::new(Vec::new()), 0)
+            .0
+    }
+
+    pub(crate) fn handle_beside(
+        &mut self,
+        request: &StackRequest,
+        beside: &mut ContainerItems,
+        viewer: u64,
+    ) -> (StackResponse, Vec<usize>) {
+        let mut touched = Vec::new();
         let mut transaction = Transaction {
             contents: self.contents.clone(),
+            beside: beside.clone(),
+            viewer,
             last_requests: &self.last_requests,
             creative: &self.creative,
             stack_sizes: &self.stack_sizes,
@@ -288,16 +371,24 @@ impl PlayerInventory {
                 let containers = transaction.report();
                 let changed = transaction.changed;
                 self.contents = transaction.contents;
-                self.last_requests
-                    .extend(changed.into_iter().map(|location| (location, request.id)));
+                *beside = transaction.beside;
+                for location in changed {
+                    if let Location::Container(index) = location {
+                        beside.last_requests.insert(index, (viewer, request.id));
+                        touched.push(index);
+                    } else {
+                        self.last_requests.insert(location, request.id);
+                    }
+                }
                 StackOutcome::Accepted(containers)
             }
             None => StackOutcome::Rejected,
         };
-        StackResponse {
+        let response = StackResponse {
             request_id: request.id,
             outcome,
-        }
+        };
+        (response, touched)
     }
 }
 
@@ -342,7 +433,7 @@ impl Transaction<'_> {
     fn craft_creative(&mut self, creative_id: u32) -> Option<()> {
         let mut item = self.creative.item(creative_id)?.clone();
         item.count = u16::from(self.stack_sizes.max(item.network_id));
-        let id = self.next_id();
+        let id = self.next_id(Location::Created);
         self.contents.created = Some(Slot { item, id });
         Some(())
     }
@@ -385,7 +476,11 @@ impl Transaction<'_> {
             }
             None => {
                 let whole = available == count && from != Location::Created;
-                let id = if whole { moved.id } else { self.next_id() };
+                let id = if whole && from.is_container() == to.is_container() {
+                    moved.id
+                } else {
+                    self.next_id(to)
+                };
                 let mut item = moved.item.clone();
                 item.count = u16::from(count);
                 Slot { item, id }
@@ -404,12 +499,19 @@ impl Transaction<'_> {
         if from == Location::Created || to == Location::Created {
             return None;
         }
-        let first = self.get(from).clone();
-        let second = self.get(to).clone();
+        let mut first = self.get(from).clone();
+        let mut second = self.get(to).clone();
         for (location, slot) in [(to, &first), (from, &second)] {
             if let Some(slot) = slot {
                 let count = u8::try_from(slot.item.count).ok()?;
                 self.fits(location, &slot.item, count).then_some(())?;
+            }
+        }
+        if from.is_container() != to.is_container() {
+            for (location, slot) in [(to, &mut first), (from, &mut second)] {
+                if let Some(slot) = slot {
+                    slot.id = self.next_id(location);
+                }
             }
         }
         *self.get_mut(from) = second;
@@ -439,17 +541,31 @@ impl Transaction<'_> {
             Location::Offhand => {
                 self.equipment.slot(item.network_id) == Some(EquipmentSlot::Offhand)
             }
-            Location::Slot(_) | Location::Cursor | Location::Created => true,
+            Location::Slot(_) | Location::Cursor | Location::Created | Location::Container(_) => {
+                true
+            }
         }
     }
 
     fn locate(&self, reference: SlotRef) -> Option<Location> {
         let location = location_of(&reference)?;
+        let last_request = match location {
+            Location::Container(index) => {
+                if index >= self.beside.slots.len() || self.beside.reserved.contains(&index) {
+                    return None;
+                }
+                let last_request = self.beside.last_requests.get(&index);
+                last_request
+                    .filter(|(viewer, _)| *viewer == self.viewer)
+                    .map(|(_, id)| *id)
+            }
+            _ => self.last_requests.get(&location).copied(),
+        };
         let expected = self.get(location).as_ref().map_or(0, |slot| slot.id);
         let matches = location == Location::Created
             || reference.stack_id == expected
             || (reference.stack_id < 0
-                && (self.last_requests.get(&location) == Some(&reference.stack_id)
+                && (last_request == Some(reference.stack_id)
                     || (reference.stack_id == self.request_id
                         && self.changed.contains(&location))));
         matches.then_some(location)
@@ -462,6 +578,7 @@ impl Transaction<'_> {
             Location::Offhand => &self.contents.offhand,
             Location::Cursor => &self.contents.cursor,
             Location::Created => &self.contents.created,
+            Location::Container(index) => &self.beside.slots[index],
         }
     }
 
@@ -472,12 +589,18 @@ impl Transaction<'_> {
             Location::Offhand => &mut self.contents.offhand,
             Location::Cursor => &mut self.contents.cursor,
             Location::Created => &mut self.contents.created,
+            Location::Container(index) => &mut self.beside.slots[index],
         }
     }
 
-    fn next_id(&mut self) -> i32 {
+    fn next_id(&mut self, owner: Location) -> i32 {
+        if owner.is_container() {
+            return self.beside.next_id();
+        }
         let id = self.contents.next_stack_id;
-        self.contents.next_stack_id = id.checked_add(1).unwrap_or(1);
+        self.contents.next_stack_id = Some(id + 1)
+            .filter(|next| *next < FIRST_CONTAINER_STACK_ID)
+            .unwrap_or(1);
         id
     }
 
@@ -538,6 +661,7 @@ fn location_of(reference: &SlotRef) -> Option<Location> {
         {
             Some(Location::Slot(index))
         }
+        CONTAINER_LEVEL_ENTITY | CONTAINER_BARREL => Some(Location::Container(index)),
         CONTAINER_ARMOUR if index < ARMOUR_SLOTS => Some(Location::Armour(index)),
         CONTAINER_OFFHAND if reference.slot <= OFFHAND_PROTOCOL_SLOT => Some(Location::Offhand),
         CONTAINER_CURSOR if index == 0 => Some(Location::Cursor),

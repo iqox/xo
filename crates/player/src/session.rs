@@ -7,13 +7,14 @@ use xo_protocol::{
     ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_GRAVITY, ATTRIBUTE_MOVEMENT,
     AbilityLayer, ActorMetadata, Attribute, BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED,
     BASE_WALK_SPEED, BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY,
-    BLOCK_ACTION_START_BREAK, BlockActorData, BlockPalette, COMMAND_PERMISSION_ANY,
-    CONTAINER_TYPE_INVENTORY, ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose,
-    ContainerOpen, GameMode, GamePacket, HeldItemUpdate, INPUT_MISSED_SWING, INPUT_START_CRAWLING,
-    INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_SNEAKING, INPUT_START_SPRINTING,
-    INPUT_START_SWIMMING, INPUT_STOP_CRAWLING, INPUT_STOP_FLYING, INPUT_STOP_GLIDING,
-    INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY,
-    InventoryContent, ItemInstance, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT,
+    BLOCK_ACTION_START_BREAK, BLOCK_EVENT_LID, BlockActorData, BlockEvent, BlockPalette,
+    COMMAND_PERMISSION_ANY, CONTAINER_TYPE_CHEST, CONTAINER_TYPE_INVENTORY, ChunkRadiusUpdated,
+    CollisionBox, CollisionShapes, ContainerClose, ContainerOpen, GameMode, GamePacket,
+    HeldItemUpdate, INPUT_MISSED_SWING, INPUT_START_CRAWLING, INPUT_START_FLYING,
+    INPUT_START_GLIDING, INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING,
+    INPUT_STOP_CRAWLING, INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING,
+    INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent,
+    InventorySlot, ItemInstance, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT,
     METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue,
     MovePlayer, NetworkChunkPublisherUpdate, PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput,
     RequestChunkRadius, SOUND_PLACE, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, StackOutcome,
@@ -26,6 +27,7 @@ use xo_world::{World, visible_block_data};
 
 use crate::chunks::ChunkView;
 use crate::connection::connected_block;
+use crate::container::{ContainerKind, Containers, new_block_data};
 use crate::interaction::{is_other_half, opened_like, used_block};
 use crate::inventory::{ARMOUR_SLOTS, PlayerInventory};
 use crate::placement::{
@@ -33,6 +35,7 @@ use crate::placement::{
     upper_half,
 };
 use crate::record::PlayerRecord;
+use crate::stored_item::holds_items;
 use crate::support::{attached_block, is_supported};
 
 pub const WINDOW_INVENTORY: u32 = 0;
@@ -51,6 +54,7 @@ pub const MAX_AIR_SUPPLY: i16 = 300;
 pub const TICKS_BETWEEN_USES: u8 = 2;
 pub const MAX_CLICK_DRIFT: f32 = 1.0;
 const WINDOW_NOT_OPENED: u8 = 0xff;
+const MAX_WINDOW: u8 = 99;
 const BODY_MARGIN: f32 = 1e-4;
 const FACE_UP: u8 = 1;
 
@@ -100,6 +104,10 @@ pub enum BlockEffect {
         sound: &'static str,
         data: i32,
     },
+    Lid {
+        position: [i32; 3],
+        is_open: bool,
+    },
 }
 
 impl BlockEffect {
@@ -108,7 +116,8 @@ impl BlockEffect {
         match self {
             Self::Placed { position, .. }
             | Self::Broken { position, .. }
-            | Self::Used { position, .. } => position,
+            | Self::Used { position, .. }
+            | Self::Lid { position, .. } => position,
         }
     }
 
@@ -135,6 +144,11 @@ impl BlockEffect {
                 position: position.map(|axis| axis as f32 + 0.5),
                 data,
             }),
+            Self::Lid { position, is_open } => GamePacket::BlockEvent(BlockEvent {
+                position,
+                event: BLOCK_EVENT_LID,
+                data: i32::from(is_open),
+            }),
         }
     }
 }
@@ -144,6 +158,12 @@ pub struct PlayOutcome {
     pub changed: Vec<[i32; 3]>,
     pub effects: Vec<BlockEffect>,
     pub swung: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct OpenWindow {
+    container: [i32; 3],
+    window: u8,
 }
 
 #[derive(Debug)]
@@ -162,6 +182,8 @@ pub struct PlaySession {
     inventory: PlayerInventory,
     inventory_open: bool,
     inventory_outdated: bool,
+    container: Option<OpenWindow>,
+    last_window: u8,
     chunks: ChunkView,
     changed: Vec<[i32; 3]>,
     effects: Vec<BlockEffect>,
@@ -186,6 +208,8 @@ impl PlaySession {
             inventory: PlayerInventory::new(catalog, settings.game_mode),
             inventory_open: false,
             inventory_outdated: false,
+            container: None,
+            last_window: 0,
             chunks: ChunkView::new([0, 0], 0, 0),
             changed: Vec::new(),
             effects: Vec::new(),
@@ -254,6 +278,11 @@ impl PlaySession {
     }
 
     #[must_use]
+    pub fn open_container(&self) -> Option<[i32; 3]> {
+        self.container.map(|open| open.container)
+    }
+
+    #[must_use]
     pub fn rotation(&self) -> [f32; 3] {
         self.rotation
     }
@@ -315,6 +344,7 @@ impl PlaySession {
     pub fn handle(
         &mut self,
         world: &mut World,
+        containers: &mut Containers,
         occupied: &dyn Fn([i32; 3], &[CollisionBox]) -> bool,
         packet: GamePacket,
         out: &mut Vec<GamePacket>,
@@ -332,7 +362,15 @@ impl PlaySession {
                 }));
             }
             GamePacket::ContainerClose(close) => {
-                if matches!(close.window, 0 | WINDOW_NOT_OPENED) {
+                let is_any = matches!(close.window, 0 | WINDOW_NOT_OPENED);
+                let open = self
+                    .container
+                    .take_if(|open| is_any || open.window == close.window);
+                if let Some(open) = open {
+                    containers.leave(world, open.container, self.runtime_id);
+                    self.show_containers(world, containers, out);
+                }
+                if is_any || open.is_some() {
                     self.inventory_open = false;
                     self.inventory_outdated |= self.inventory.return_cursor();
                 }
@@ -350,15 +388,15 @@ impl PlaySession {
             GamePacket::ItemStackRequest(requests) => {
                 let responses = requests
                     .iter()
-                    .map(|request| self.answer_stack_request(request))
+                    .map(|request| self.answer_stack_request(world, containers, request))
                     .collect();
                 out.push(GamePacket::ItemStackResponse(responses));
             }
-            GamePacket::PlayerAuthInput(input) => self.on_input(world, *input, out),
+            GamePacket::PlayerAuthInput(input) => self.on_input(world, containers, *input, out),
             GamePacket::RequestChunkRadius(request) => self.on_chunk_radius(request, out),
             GamePacket::InventoryTransaction(transaction) => {
                 if let Some(use_item) = transaction.use_item {
-                    self.on_use_item(world, occupied, &use_item, out);
+                    self.on_use_item(world, containers, occupied, &use_item, out);
                 }
             }
             _ => {}
@@ -385,7 +423,112 @@ impl PlaySession {
         );
     }
 
-    pub fn resend_inventory(&mut self, out: &mut Vec<GamePacket>) {
+    pub fn check_container(
+        &mut self,
+        world: &mut World,
+        containers: &mut Containers,
+        out: &mut Vec<GamePacket>,
+    ) {
+        let is_lost = self.container.is_some_and(|open| {
+            !containers.is_viewing(open.container, self.runtime_id)
+                || !self.within_reach(open.container)
+        });
+        if is_lost {
+            self.close_container(world, containers, out);
+        }
+    }
+
+    fn close_container(
+        &mut self,
+        world: &mut World,
+        containers: &mut Containers,
+        out: &mut Vec<GamePacket>,
+    ) {
+        if let Some(open) = self.container.take() {
+            containers.leave(world, open.container, self.runtime_id);
+            self.inventory_outdated |= self.inventory.return_cursor();
+            out.push(GamePacket::ContainerClose(ContainerClose {
+                window: open.window,
+                container_type: CONTAINER_TYPE_CHEST,
+                server_side: true,
+            }));
+        }
+    }
+
+    pub(crate) fn show_slot(
+        &self,
+        container: [i32; 3],
+        update: InventorySlot,
+    ) -> Option<GamePacket> {
+        let open = self.container.filter(|open| open.container == container)?;
+        Some(GamePacket::InventorySlot(Box::new(InventorySlot {
+            window: u32::from(open.window),
+            ..update
+        })))
+    }
+
+    fn show_containers(
+        &mut self,
+        world: &World,
+        containers: &mut Containers,
+        out: &mut Vec<GamePacket>,
+    ) {
+        self.effects.extend(containers.take_effects());
+        for position in containers.take_changed() {
+            send_block(world, position, out);
+            self.changed.push(position);
+        }
+    }
+
+    fn use_container(
+        &mut self,
+        world: &mut World,
+        containers: &mut Containers,
+        use_item: &UseItem,
+        out: &mut Vec<GamePacket>,
+    ) -> bool {
+        let position = use_item.position;
+        let places_instead = self.pose.sneaking && self.inventory.held().is_some();
+        let is_container = ContainerKind::at(&self.blocks, world, position).is_some();
+        if !is_container || places_instead || self.game_mode == GameMode::Spectator {
+            return false;
+        }
+        for position in [Some(position), neighbour(position, use_item.face)]
+            .into_iter()
+            .flatten()
+        {
+            send_block(world, position, out);
+        }
+        if self.is_repeated(use_item) || !self.within_reach(position) {
+            return true;
+        }
+        self.last_use = Some((position, TICKS_BETWEEN_USES));
+        self.close_container(world, containers, out);
+        let opened = containers.enter(world, position, self.runtime_id);
+        self.show_containers(world, containers, out);
+        if let Some(container) = opened {
+            let window = self.last_window % MAX_WINDOW + 1;
+            self.last_window = window;
+            self.container = Some(OpenWindow { container, window });
+            out.push(GamePacket::ContainerOpen(ContainerOpen {
+                window,
+                container_type: CONTAINER_TYPE_CHEST,
+                position,
+                entity_unique_id: -1,
+            }));
+            out.push(self.window(u32::from(window), containers.instances(container)));
+        }
+        true
+    }
+
+    fn is_repeated(&self, use_item: &UseItem) -> bool {
+        use_item.trigger == TRIGGER_SIMULATION_TICK
+            || self
+                .last_use
+                .is_some_and(|(last, _)| last == use_item.position)
+    }
+
+    pub fn resend_inventory(&mut self, containers: &Containers, out: &mut Vec<GamePacket>) {
         if !std::mem::take(&mut self.inventory_outdated) {
             return;
         }
@@ -395,6 +538,10 @@ impl PlaySession {
         self.push_armour(out);
         out.push(self.window(WINDOW_INTERFACE, interface));
         out.push(self.window(WINDOW_OFFHAND, vec![self.inventory.offhand()]));
+        if let Some(open) = self.container {
+            let items = containers.instances(open.container);
+            out.push(self.window(u32::from(open.window), items));
+        }
     }
 
     fn push_armour(&self, out: &mut Vec<GamePacket>) {
@@ -403,8 +550,22 @@ impl PlaySession {
         out.push(self.window(WINDOW_ARMOUR, self.inventory.armour().to_vec()));
     }
 
-    fn answer_stack_request(&mut self, request: &StackRequest) -> StackResponse {
-        let response = self.inventory.handle(request);
+    fn answer_stack_request(
+        &mut self,
+        world: &mut World,
+        containers: &mut Containers,
+        request: &StackRequest,
+    ) -> StackResponse {
+        let response = match self.container {
+            Some(open) => containers.answer(
+                world,
+                open.container,
+                self.runtime_id,
+                &mut self.inventory,
+                request,
+            ),
+            None => self.inventory.handle(request),
+        };
         self.inventory_outdated |= response.outcome == StackOutcome::Rejected;
         response
     }
@@ -528,7 +689,13 @@ impl PlaySession {
         }
     }
 
-    fn on_input(&mut self, world: &mut World, input: PlayerAuthInput, out: &mut Vec<GamePacket>) {
+    fn on_input(
+        &mut self,
+        world: &mut World,
+        containers: &mut Containers,
+        input: PlayerAuthInput,
+        out: &mut Vec<GamePacket>,
+    ) {
         self.on_flight(&input, out);
         self.on_pose(&input);
         let rotation = [input.pitch, input.yaw, input.head_yaw];
@@ -543,7 +710,7 @@ impl PlaySession {
             self.publish_chunks(out);
         }
         if let Some(request) = input.stack_request {
-            let response = self.answer_stack_request(&request);
+            let response = self.answer_stack_request(world, containers, &request);
             out.push(GamePacket::ItemStackResponse(vec![response]));
         }
         if let Some(use_item) = input.use_item
@@ -622,6 +789,7 @@ impl PlaySession {
     fn on_use_item(
         &mut self,
         world: &mut World,
+        containers: &mut Containers,
         occupied: &dyn Fn([i32; 3], &[CollisionBox]) -> bool,
         use_item: &UseItem,
         out: &mut Vec<GamePacket>,
@@ -632,7 +800,9 @@ impl PlaySession {
                 if let Ok(hotbar_slot) = u8::try_from(use_item.hotbar_slot) {
                     self.inventory.select(hotbar_slot);
                 }
-                if !self.use_block(world, use_item, out) {
+                if !self.use_container(world, containers, use_item, out)
+                    && !self.use_block(world, use_item, out)
+                {
                     self.place_block(world, occupied, use_item, out);
                 }
             }
@@ -687,9 +857,7 @@ impl PlaySession {
                     .then_some((half, opened_like(&self.blocks, block, used.block)?))
             })
             .next();
-        let is_repeated = use_item.trigger == TRIGGER_SIMULATION_TICK
-            || self.last_use.is_some_and(|(last, _)| last == position);
-        if !is_repeated && self.within_reach(position) {
+        if !self.is_repeated(use_item) && self.within_reach(position) {
             self.last_use = Some((position, TICKS_BETWEEN_USES));
             if used.block == clicked {
                 self.changed.push(position);
@@ -852,7 +1020,11 @@ impl PlaySession {
         if world.block(position).is_none_or(|block| block == air) {
             return;
         }
-        if self.can_edit_blocks() && self.within_reach(position) {
+        let is_full = ContainerKind::at(&self.blocks, world, position).is_some()
+            && world
+                .block_data(position)
+                .is_some_and(|data| holds_items(data));
+        if !is_full && self.can_edit_blocks() && self.within_reach(position) {
             self.set_blocks(world, &[(position, air)], out);
         }
         send_block(world, position, out);
@@ -941,6 +1113,12 @@ impl PlaySession {
             world.set(position, block)
         };
         written.ok()?;
+        if world.block_data(position).is_none()
+            && let Some(state) = self.blocks.state(block)
+            && let Some(data) = new_block_data(&state.name)
+        {
+            let _ = world.set_block_data(position, data);
+        }
         self.changed.push(position);
         Some(previous)
     }

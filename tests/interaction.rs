@@ -2,7 +2,7 @@ use std::sync::{Arc, LazyLock};
 
 use xo_nbt::NbtTag;
 use xo_player::{
-    BlockEffect, PlayOutcome, PlaySession, PlaySettings, TICKS_BETWEEN_USES, used_block,
+    BlockEffect, Containers, PlayOutcome, PlaySession, PlaySettings, TICKS_BETWEEN_USES, used_block,
 };
 use xo_protocol::{
     CreativeContent, CreativeItem, GameMode, GamePacket, HeldItem, INPUT_START_SNEAKING,
@@ -65,6 +65,7 @@ fn floor() -> Vec<u32> {
 
 struct Player {
     session: PlaySession,
+    containers: Containers,
     world: World,
     out: Vec<GamePacket>,
 }
@@ -104,6 +105,7 @@ impl Player {
         };
         Self {
             session: PlaySession::new(settings, &catalog),
+            containers: Containers::new(catalog.clone()),
             world,
             out: Vec::new(),
         }
@@ -111,8 +113,13 @@ impl Player {
 
     fn handle(&mut self, packet: GamePacket) -> PlayOutcome {
         self.out.clear();
-        self.session
-            .handle(&mut self.world, &|_, _| false, packet, &mut self.out)
+        self.session.handle(
+            &mut self.world,
+            &mut self.containers,
+            &|_, _| false,
+            packet,
+            &mut self.out,
+        )
     }
 
     fn hold_stone(&mut self) {

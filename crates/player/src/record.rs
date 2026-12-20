@@ -19,12 +19,12 @@ const INVENTORY: &str = "Inventory";
 const ARMOUR: &str = "Armor";
 const OFFHAND: &str = "Offhand";
 const CURSOR: &str = "Cursor";
-const SLOT: &str = "Slot";
-const NAME: &str = "Name";
-const COUNT: &str = "Count";
-const DAMAGE: &str = "Damage";
-const BLOCK: &str = "Block";
-const TAG: &str = "tag";
+pub(crate) const SLOT: &str = "Slot";
+pub(crate) const NAME: &str = "Name";
+pub(crate) const COUNT: &str = "Count";
+pub(crate) const DAMAGE: &str = "Damage";
+pub(crate) const BLOCK: &str = "Block";
+pub(crate) const TAG: &str = "tag";
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum RecordError {
@@ -188,7 +188,11 @@ fn write_stacks(
         .map(NbtTag::List)
 }
 
-fn write_stack(slot: i8, stack: &ItemStack, catalog: &SpawnCatalog) -> Result<NbtTag, RecordError> {
+pub(crate) fn write_stack(
+    slot: i8,
+    stack: &ItemStack,
+    catalog: &SpawnCatalog,
+) -> Result<NbtTag, RecordError> {
     let entry = catalog
         .items
         .iter()
@@ -274,7 +278,7 @@ fn read_stack<'a>(
     Ok((name, stack))
 }
 
-fn read_block(block: &NbtTag, catalog: &SpawnCatalog) -> Result<u32, RecordError> {
+pub(crate) fn read_block(block: &NbtTag, catalog: &SpawnCatalog) -> Result<u32, RecordError> {
     let name = block.get("name").and_then(NbtTag::as_str);
     let states = block.get("states").and_then(NbtTag::as_compound);
     let (Some(name), Some(states)) = (name, states) else {

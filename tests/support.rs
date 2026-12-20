@@ -2,8 +2,8 @@ use std::sync::{Arc, LazyLock};
 
 use xo_nbt::NbtTag;
 use xo_player::{
-    BlockEffect, Placing, PlayOutcome, PlaySession, PlaySettings, attached_block, hinged_door,
-    is_supported, oriented_block, upper_half,
+    BlockEffect, Containers, Placing, PlayOutcome, PlaySession, PlaySettings, attached_block,
+    hinged_door, is_supported, oriented_block, upper_half,
 };
 use xo_protocol::{
     CreativeContent, CreativeItem, GameMode, GamePacket, HeldItem, InventoryTransaction, ItemStack,
@@ -195,6 +195,7 @@ fn torches_turn_to_the_side_that_holds_them() {
 
 struct Player {
     session: PlaySession,
+    containers: Containers,
     world: World,
     out: Vec<GamePacket>,
 }
@@ -239,6 +240,7 @@ impl Player {
         };
         let mut player = Self {
             session: PlaySession::new(settings, &catalog),
+            containers: Containers::new(catalog.clone()),
             world,
             out: Vec::new(),
         };
@@ -268,8 +270,13 @@ impl Player {
 
     fn handle(&mut self, packet: GamePacket) -> PlayOutcome {
         self.out.clear();
-        self.session
-            .handle(&mut self.world, &|_, _| false, packet, &mut self.out)
+        self.session.handle(
+            &mut self.world,
+            &mut self.containers,
+            &|_, _| false,
+            packet,
+            &mut self.out,
+        )
     }
 
     fn use_item(&mut self, action: i32, position: [i32; 3], face: u8) -> PlayOutcome {

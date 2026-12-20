@@ -3,11 +3,11 @@ use std::sync::Arc;
 use bytes::BytesMut;
 use xo_protocol::{
     ABILITY_ALL, ABILITY_LAYER_BASE, ANIMATE_SWING_ARM, AbilityLayer, ActorMetadata, AddPlayer,
-    Animate, GameMode, GamePacket, HeldItemUpdate, ItemInstance, ItemStack, METADATA_FLAGS_TWO,
-    METADATA_NAME, METADATA_PLAYER_FLAGS, MOVE_FLAG_ON_GROUND, MetadataValue, MobArmourEquipment,
-    MoveActorAbsolute, PersonaPiece, PieceTint, PlayerList, PlayerListEntry, RemoveActor,
-    SOUND_PLACE, Skin, SkinAnimation, SkinImage, UpdateAbilities, WORLD_EVENT_DESTROY_BLOCK,
-    WorldEvent, WorldSound, rotation_byte,
+    Animate, BLOCK_EVENT_LID, BlockEvent, GameMode, GamePacket, HeldItemUpdate, InventorySlot,
+    ItemInstance, ItemStack, METADATA_FLAGS_TWO, METADATA_NAME, METADATA_PLAYER_FLAGS,
+    MOVE_FLAG_ON_GROUND, MetadataValue, MobArmourEquipment, MoveActorAbsolute, PersonaPiece,
+    PieceTint, PlayerList, PlayerListEntry, RemoveActor, SOUND_PLACE, Skin, SkinAnimation,
+    SkinImage, UpdateAbilities, WORLD_EVENT_DESTROY_BLOCK, WorldEvent, WorldSound, rotation_byte,
 };
 
 const PLAYER: [u8; 16] = [
@@ -250,6 +250,24 @@ fn encodes_armour_and_offhand_like_gophertunnel() {
         encoded(&offhand),
         hex("1f02590201000000000a00000000000000000000000077")
     );
+}
+
+#[test]
+fn encodes_lids_and_single_slots_like_gophertunnel() {
+    let lid = GamePacket::BlockEvent(BlockEvent {
+        position: [3, 64, -3],
+        event: BLOCK_EVENT_LID,
+        data: 1,
+    });
+    assert_eq!(encoded(&lid), hex("1a068001050202"));
+    let cleared = GamePacket::InventorySlot(Box::new(InventorySlot {
+        window: 1,
+        slot: 26,
+        item: ItemInstance::empty(),
+        shield_runtime_id: 0,
+    }));
+    let bytes = encoded(&cleared);
+    assert_eq!(bytes[..5], hex("32011a0000"));
 }
 
 #[test]

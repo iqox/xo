@@ -3,8 +3,8 @@ use std::ops::Deref;
 use std::sync::{Arc, LazyLock};
 
 use xo_player::{
-    CHUNKS_PER_TICK, ChunkView, INTERFACE_SLOTS, INVENTORY_SLOTS, MAX_MOVE_DISTANCE, PlayOutcome,
-    PlaySession, PlaySettings, PlayerInventory, Pose, WINDOW_ARMOUR, WINDOW_INTERFACE,
+    CHUNKS_PER_TICK, ChunkView, Containers, INTERFACE_SLOTS, INVENTORY_SLOTS, MAX_MOVE_DISTANCE,
+    PlayOutcome, PlaySession, PlaySettings, PlayerInventory, Pose, WINDOW_ARMOUR, WINDOW_INTERFACE,
     WINDOW_INVENTORY, WINDOW_OFFHAND,
 };
 use xo_protocol::{
@@ -31,6 +31,7 @@ const OFFHAND: u8 = 34;
 
 struct Player {
     session: PlaySession,
+    containers: Containers,
     world: World,
 }
 
@@ -38,13 +39,19 @@ impl Player {
     fn new(settings: PlaySettings, catalog: &SpawnCatalog, world: World) -> Self {
         Self {
             session: PlaySession::new(settings, catalog),
+            containers: Containers::new(catalog.clone()),
             world,
         }
     }
 
     fn handle(&mut self, packet: GamePacket, out: &mut Vec<GamePacket>) -> PlayOutcome {
-        self.session
-            .handle(&mut self.world, &|_, _| false, packet, out)
+        self.session.handle(
+            &mut self.world,
+            &mut self.containers,
+            &|_, _| false,
+            packet,
+            out,
+        )
     }
 
     fn tick(&mut self, out: &mut Vec<GamePacket>) {
@@ -1462,7 +1469,9 @@ fn chunks_that_are_not_loaded_wait_without_blocking_the_others() {
 
 fn windows(session: &mut Player) -> Vec<(u32, Vec<ItemInstance>)> {
     let mut out = Vec::new();
-    session.session.resend_inventory(&mut out);
+    session
+        .session
+        .resend_inventory(&session.containers, &mut out);
     out.into_iter()
         .filter_map(|packet| match packet {
             GamePacket::InventoryContent(content) => Some((content.window, content.items)),

@@ -14,6 +14,11 @@ pub const SOUND_BUTTON_PRESS: &str = "button.click_on";
 pub const SOUND_BUTTON_RELEASE: &str = "button.click_off";
 pub const SOUND_POWER_ON: &str = "power.on";
 pub const SOUND_POWER_OFF: &str = "power.off";
+pub const SOUND_CHEST_OPEN: &str = "chest.open";
+pub const SOUND_CHEST_CLOSE: &str = "chest.closed";
+pub const SOUND_BARREL_OPEN: &str = "block.barrel.open";
+pub const SOUND_BARREL_CLOSE: &str = "block.barrel.close";
+pub const BLOCK_EVENT_LID: i32 = 1;
 
 const NO_ACTOR_TYPE: &str = ":";
 const NO_ACTOR_ID: i64 = -1;
@@ -22,6 +27,13 @@ const NO_ACTOR_ID: i64 = -1;
 pub struct WorldEvent {
     pub event: i32,
     pub position: [f32; 3],
+    pub data: i32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BlockEvent {
+    pub position: [i32; 3],
+    pub event: i32,
     pub data: i32,
 }
 
@@ -38,6 +50,12 @@ pub(crate) fn write_world_event(writer: &mut Writer<'_>, event: &WorldEvent) {
         writer.write_f32_le(axis);
     }
     writer.write_var_i32(event.data);
+}
+
+pub(crate) fn write_block_event(writer: &mut Writer<'_>, event: &BlockEvent) {
+    for value in event.position.into_iter().chain([event.event, event.data]) {
+        writer.write_var_i32(value);
+    }
 }
 
 pub(crate) fn write_world_sound(

@@ -54,13 +54,14 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
   - Writes skins in the current codec: numeric persona piece types, pack UUIDs, the wire names of piece tints, and colours in the byte order gophertunnel uses.
   - Encodes `UpdateBlock`, `BlockActorData` (the NBT of a block), and `LevelChunk` columns with a caller-provided payload of at most 64 sub-chunks.
 - **World effects**:
+  - Encodes `BlockEvent`, with `BLOCK_EVENT_LID` for the lid of a chest.
   - Encodes `WorldEvent` (the protocol's `LevelEvent`), with `WORLD_EVENT_DESTROY_BLOCK` for the particles and the sound of a broken block, and `WorldSound` (the protocol's `LevelSoundEvent`), with `SOUND_PLACE` for a placed block and one name for each way a door, a trapdoor, a fence gate, a button, or a lever moves. Both carry the block network ID in `data`, and the client chooses the sound and the particle texture from it. Sounds have no source actor, and their volume falls with distance.
 - **Inbound limits (`PacketBudget`)**:
   - A token bucket that takes the current time in milliseconds from the caller, refills continuously up to its capacity, never refills when the clock goes backwards, and never spends tokens on a rejected request.
   - `BATCH_BUDGET_*` (200 batches, 40 per second) and `PACKET_BUDGET_*` (2,000 packets, 400 per second) are the recommended limits for a connected player.
 - **Inventory packets**:
   - Decodes `Interact`, `ContainerClose`, `MobEquipment`, and `ItemStackRequest` with explicit limits on requests, actions (per request and, at `256`, per packet), ingredients, filter strings, and item user data. Every action defined by protocol `2259` is decoded: take, place, swap, drop, destroy, consume, create, creative and deprecated craft results, and mine block are exposed in full, and the remaining actions (crafting recipes, beacon, grindstone, loom, disc press, lab table) are reported as `StackAction::Unsupported` so that the request can still be answered. Only an action identifier outside the protocol is a decode error.
-  - Encodes `ContainerOpen`, `ContainerClose`, `InventoryContent`, and `ItemStackResponse` byte for byte as gophertunnel does.
+  - Encodes `ContainerOpen`, `ContainerClose`, `InventoryContent`, `InventorySlot` (one changed slot of an open window), and `ItemStackResponse` byte for byte as gophertunnel does.
 - **Spawn sequence (`SpawnSequence`)**:
   - A pure state machine that takes an authenticated player from resource pack negotiation to `SetLocalPlayerAsInitialised`.
   - Places the player at its own position and rotation and announces the world spawn separately, so a compass keeps pointing at the spawn for a player that returns elsewhere.

@@ -10,7 +10,9 @@ use crate::actor::{
     write_update_attributes,
 };
 use crate::biome::{BiomeDefinition, write_biome_definitions};
-use crate::effect::{WorldEvent, WorldSound, write_world_event, write_world_sound};
+use crate::effect::{
+    BlockEvent, WorldEvent, WorldSound, write_block_event, write_world_event, write_world_sound,
+};
 use crate::error::ProtocolError;
 use crate::handshake::{ID_PLAY_STATUS, PlayStatus};
 use crate::header::PacketHeader;
@@ -20,10 +22,10 @@ use crate::interaction::{
     write_update_block,
 };
 use crate::inventory::{
-    ContainerClose, ContainerOpen, Interact, InventoryContent, MobEquipment, StackRequest,
-    StackResponse, read_container_close, read_interact, read_item_stack_request,
+    ContainerClose, ContainerOpen, Interact, InventoryContent, InventorySlot, MobEquipment,
+    StackRequest, StackResponse, read_container_close, read_interact, read_item_stack_request,
     read_mob_equipment, write_container_close, write_container_open, write_inventory_content,
-    write_item_stack_response,
+    write_inventory_slot, write_item_stack_response,
 };
 use crate::item::{
     CreativeContent, ItemEntry, VoxelShapes, write_creative_content, write_item_registry,
@@ -52,12 +54,14 @@ pub const ID_SET_ACTOR_DATA: u16 = 39;
 pub const ID_UPDATE_ABILITIES: u16 = 187;
 pub const ID_UPDATE_BLOCK: u16 = 21;
 pub const ID_WORLD_EVENT: u16 = 25;
+pub const ID_BLOCK_EVENT: u16 = 26;
 pub const ID_INVENTORY_TRANSACTION: u16 = 30;
 pub const ID_MOB_EQUIPMENT: u16 = 31;
 pub const ID_INTERACT: u16 = 33;
 pub const ID_CONTAINER_OPEN: u16 = 46;
 pub const ID_CONTAINER_CLOSE: u16 = 47;
 pub const ID_INVENTORY_CONTENT: u16 = 49;
+pub const ID_INVENTORY_SLOT: u16 = 50;
 pub const ID_LEVEL_CHUNK: u16 = 58;
 pub const ID_BIOME_DEFINITION_LIST: u16 = 122;
 pub const ID_REQUEST_CHUNK_RADIUS: u16 = 69;
@@ -261,6 +265,8 @@ pub enum GamePacket {
     MobArmourEquipment(Box<MobArmourEquipment>),
     WorldEvent(WorldEvent),
     WorldSound(WorldSound),
+    BlockEvent(BlockEvent),
+    InventorySlot(Box<InventorySlot>),
     Unhandled(u16),
 }
 
@@ -307,6 +313,8 @@ impl GamePacket {
             Self::MobArmourEquipment(_) => ID_MOB_ARMOUR_EQUIPMENT,
             Self::WorldEvent(_) => ID_WORLD_EVENT,
             Self::WorldSound(_) => ID_WORLD_SOUND,
+            Self::BlockEvent(_) => ID_BLOCK_EVENT,
+            Self::InventorySlot(_) => ID_INVENTORY_SLOT,
             Self::Unhandled(id) => *id,
         }
     }
@@ -350,6 +358,8 @@ impl GamePacket {
             }
             Self::WorldEvent(event) => write_world_event(&mut writer, event),
             Self::WorldSound(sound) => write_world_sound(&mut writer, sound)?,
+            Self::BlockEvent(event) => write_block_event(&mut writer, event),
+            Self::InventorySlot(slot) => write_inventory_slot(&mut writer, slot)?,
             Self::ContainerClose(close) => write_container_close(&mut writer, close),
             Self::InventoryContent(content) => write_inventory_content(&mut writer, content)?,
             Self::ItemStackResponse(responses) => {
