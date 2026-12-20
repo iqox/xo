@@ -7,6 +7,7 @@ use xo_nbt::{NbtEncoding, NbtError, NbtTag};
 use xo_protocol::{BlockPalette, SUB_CHUNKS_PER_COLUMN};
 
 use crate::biomes::Biomes;
+use crate::block_data::BlockData;
 use crate::column::Column;
 use crate::sub_chunk::{BLOCKS_PER_SUB_CHUNK, SUB_CHUNK_VERSION, SubChunk, word_count};
 use crate::upgrade::{BlockUpgrades, ResolvedBlock};
@@ -19,6 +20,7 @@ pub const BLOCK_STATE_VERSION: i32 = 18_168_865;
 const KEY_BIOMES: u8 = 0x2b;
 const KEY_VERSION: u8 = 0x2c;
 const KEY_SUB_CHUNK: u8 = 0x2f;
+const KEY_BLOCK_DATA: u8 = 0x31;
 const KEY_FINALISATION: u8 = 0x36;
 const KEY_OLD_VERSION: u8 = 0x76;
 const FINALISATION_DONE: i32 = 2;
@@ -88,6 +90,7 @@ impl Column {
         let mut records = vec![
             record(&[KEY_VERSION], Some(Bytes::from_static(&[CHUNK_VERSION]))),
             record(&[KEY_BIOMES], Some(self.biomes.stored())),
+            record(&[KEY_BLOCK_DATA], self.block_data.to_disk()?),
             record(
                 &[KEY_FINALISATION],
                 Some(Bytes::copy_from_slice(&FINALISATION_DONE.to_le_bytes())),
@@ -135,6 +138,9 @@ impl Column {
                     _ => return Err(DiskError::UnsupportedChunkVersion(value.to_vec())),
                 },
                 Some([KEY_BIOMES]) => column.biomes = Biomes::from_disk(value)?,
+                Some([KEY_BLOCK_DATA]) => {
+                    column.block_data = BlockData::from_disk(value, position)?;
+                }
                 Some([KEY_SUB_CHUNK, index]) => {
                     let index = i8::from_le_bytes([*index]);
                     let slot = usize::try_from(i32::from(index) - i32::from(first_index()))
@@ -159,6 +165,9 @@ impl Column {
         if stored && !versioned {
             return Err(DiskError::MissingVersion);
         }
+        let mut block_data = std::mem::take(&mut column.block_data);
+        block_data.retain(|position| column.block(position) != air);
+        column.block_data = block_data;
         Ok(versioned.then_some(column))
     }
 }

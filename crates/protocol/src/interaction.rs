@@ -1,4 +1,5 @@
 use xo_binary::{Reader, Writer};
+use xo_nbt::{NbtEncoding, NbtTag};
 
 use crate::error::ProtocolError;
 use crate::inventory::{
@@ -107,6 +108,12 @@ pub struct MovePlayer {
     pub mode: u8,
     pub on_ground: bool,
     pub tick: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockActorData {
+    pub position: [i32; 3],
+    pub data: NbtTag,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -240,6 +247,17 @@ pub(crate) fn write_move_player(writer: &mut Writer<'_>, movement: &MovePlayer) 
     writer.write_var_u64(0);
     writer.write_bool(false);
     writer.write_var_u64(movement.tick);
+}
+
+pub(crate) fn write_block_actor_data(
+    writer: &mut Writer<'_>,
+    block: &BlockActorData,
+) -> Result<(), ProtocolError> {
+    for axis in block.position {
+        writer.write_var_i32(axis);
+    }
+    xo_nbt::encode(writer, NbtEncoding::NetworkLittleEndian, "", &block.data)?;
+    Ok(())
 }
 
 pub(crate) fn write_update_block(writer: &mut Writer<'_>, update: &UpdateBlock) {

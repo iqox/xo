@@ -52,7 +52,7 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
 - **Skins (`Skin`)**:
   - `Skin::from_client_data` reads the skin from the verified `ClientData` JSON: image, resource patch, geometry, animations, cape, arm size, colour, persona pieces, and piece tints. Every image must hold exactly width x height x 4 bytes, at most `MAX_SKIN_SIDE` (512) pixels per side, with at most `MAX_SKIN_ANIMATIONS`, `MAX_PERSONA_PIECES`, and `MAX_PIECE_TINTS` (64 each) entries, known animation and expression types, and finite non-negative frame counts; anything else is `ProtocolError::InvalidSkin`. The whole document is already bounded by the 2 MiB `Login` limit.
   - Writes skins in the current codec: numeric persona piece types, pack UUIDs, the wire names of piece tints, and colours in the byte order gophertunnel uses.
-  - Encodes `UpdateBlock` and `LevelChunk` columns with a caller-provided payload of at most 64 sub-chunks.
+  - Encodes `UpdateBlock`, `BlockActorData` (the NBT of a block), and `LevelChunk` columns with a caller-provided payload of at most 64 sub-chunks.
 - **World effects**:
   - Encodes `WorldEvent` (the protocol's `LevelEvent`), with `WORLD_EVENT_DESTROY_BLOCK` for the particles and the sound of a broken block, and `WorldSound` (the protocol's `LevelSoundEvent`), with `SOUND_PLACE` for a placed block and one name for each way a door, a trapdoor, a fence gate, a button, or a lever moves. Both carry the block network ID in `data`, and the client chooses the sound and the particle texture from it. Sounds have no source actor, and their volume falls with distance.
 - **Inbound limits (`PacketBudget`)**:

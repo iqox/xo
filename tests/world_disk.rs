@@ -1,11 +1,12 @@
 use std::sync::LazyLock;
 
-use xo_binary::Reader;
+use bytes::BytesMut;
+use xo_binary::{Reader, Writer};
 use xo_nbt::{NbtEncoding, NbtTag};
 use xo_protocol::{BlockPalette, SUB_CHUNKS_PER_COLUMN};
 use xo_world::{
     BLOCK_STATE_VERSION, BlockUpgrades, CHUNK_VERSION, Column, DiskError, DiskRecord, MAX_Y, MIN_Y,
-    OLDEST_CHUNK_VERSION, column_prefix,
+    OLDEST_CHUNK_VERSION, World, WorldError, column_prefix, visible_block_data,
 };
 
 static PALETTE: LazyLock<BlockPalette> =
@@ -104,7 +105,12 @@ fn records_use_the_bedrock_keys_and_layout() {
         }
     }
     let records = save(&column);
-    assert_eq!(records.len(), 3 + SUB_CHUNKS_PER_COLUMN);
+    assert_eq!(records.len(), 4 + SUB_CHUNKS_PER_COLUMN);
+    assert!(
+        records
+            .iter()
+            .any(|record| suffix(record) == [0x31] && record.value.is_none())
+    );
     let prefix = [0xfd, 0xff, 0xff, 0xff, 0x70, 0x11, 0x01, 0x00];
     assert_eq!(column_prefix(HERE), prefix);
     assert!(records.iter().all(|record| record.key.starts_with(&prefix)));
@@ -156,7 +162,7 @@ fn emptied_sub_chunks_are_removed_from_the_disk() {
     column.set([1, 2, 3], air());
     let records = save(&column);
     let removed = records.iter().filter(|record| record.value.is_none());
-    assert_eq!(removed.count(), SUB_CHUNKS_PER_COLUMN);
+    assert_eq!(removed.count(), 1 + SUB_CHUNKS_PER_COLUMN);
     assert!(matches!(load(&records), Ok(Some(_))));
 }
 
@@ -449,4 +455,149 @@ fn versions_are_checked() {
     assert!(load(&records).is_err());
     records.remove(0);
     assert_eq!(load(&records).err(), Some(DiskError::MissingVersion));
+}
+
+fn data(id: &str, position: [i32; 3], fields: &[(&str, NbtTag)]) -> NbtTag {
+    let [x, y, z] = position.map(NbtTag::Int);
+    let fixed = [
+        ("id", NbtTag::String(id.to_owned())),
+        ("x", x),
+        ("y", y),
+        ("z", z),
+    ];
+    let fields = fixed.into_iter().chain(fields.iter().cloned());
+    NbtTag::Compound(
+        fields
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect(),
+    )
+}
+
+fn data_record(stored: &[NbtTag]) -> DiskRecord {
+    let mut bytes = BytesMut::new();
+    for data in stored {
+        let mut writer = Writer::new(&mut bytes);
+        assert!(xo_nbt::encode(&mut writer, NbtEncoding::LittleEndian, "", data).is_ok());
+    }
+    DiskRecord {
+        key: [&column_prefix(HERE)[..], &[0x31]].concat(),
+        value: Some(bytes.freeze()),
+    }
+}
+
+fn stored_data(column: &Column) -> Vec<NbtTag> {
+    let records = save(column);
+    let record = records.iter().find(|record| suffix(record) == [0x31]);
+    let bytes = record.and_then(|record| record.value.clone());
+    let bytes = bytes.unwrap_or_default();
+    let mut reader = Reader::new(&bytes);
+    let mut found = Vec::new();
+    while let Ok((_, data)) = xo_nbt::decode(&mut reader, NbtEncoding::LittleEndian) {
+        found.push(data);
+    }
+    found
+}
+
+#[test]
+fn block_data_survives_whatever_its_type() {
+    let [x, z] = HERE.map(|axis| axis << 4);
+    let stone = [x + 1, 2, z + 3];
+    let seed = ("LootTableSeed", NbtTag::Int(7));
+    let chest = data("Chest", stone, &[seed]);
+    let repeated = data("Chest", stone, &[]);
+    let outside = data("Sign", [0, 2, 0], &[]);
+    let in_air = data("Sign", [x, 2, z], &[]);
+    let mut records = one_stone();
+    records.retain(|record| suffix(record) != [0x31]);
+    records.push(data_record(&[
+        chest.clone(),
+        repeated.clone(),
+        outside.clone(),
+        in_air,
+    ]));
+    let Ok(Some(mut column)) = load(&records) else {
+        unreachable!("the column is valid");
+    };
+    let kept = column.block_data(stone).map(|data| (**data).clone());
+    assert_eq!(kept, Some(chest.clone()));
+    assert_eq!(column.block_data([x, 2, z]), None);
+    assert_eq!(
+        stored_data(&column),
+        [chest, repeated.clone(), outside.clone()]
+    );
+
+    column.set([1, 2, 3], block("minecraft:dirt"));
+    assert_eq!(column.block_data(stone), None);
+    assert_eq!(stored_data(&column), [repeated, outside]);
+
+    records.pop();
+    let mut damaged = data_record(&[data("Chest", stone, &[])]);
+    damaged.value = damaged.value.map(|value| value.slice(..value.len() - 1));
+    records.push(damaged);
+    assert!(load(&records).is_err());
+}
+
+#[test]
+fn clients_do_not_see_what_a_closed_chest_holds() {
+    let text = |value: &str| NbtTag::String(value.to_owned());
+    let side = |fields: &[(&str, &str)]| {
+        let fields = fields.iter();
+        NbtTag::Compound(
+            fields
+                .map(|(name, value)| ((*name).to_owned(), text(value)))
+                .collect(),
+        )
+    };
+    let mut world = World::flat(air(), &[block("minecraft:stone")]);
+    let generated = world.generate([0, 0]);
+    world.load([0, 0], generated);
+    let place = [5, MIN_Y, 6];
+    let secret = [
+        ("Items", NbtTag::List(vec![NbtTag::Compound([].into())])),
+        ("LootTable", text("loot")),
+        ("LootTableSeed", NbtTag::Int(5)),
+    ];
+    let shown = ("CustomName", text("Tools"));
+    let fields = [&secret[..], std::slice::from_ref(&shown)].concat();
+    let before = world.packet([0, 0]).map(|packet| packet.payload);
+    assert!(
+        world
+            .set_block_data(place, data("Chest", [9, 9, 9], &fields))
+            .is_ok()
+    );
+    let full = data("Chest", place, &fields);
+    let visible = data("Chest", place, &[shown]);
+    assert_eq!(
+        world.block_data(place).map(|data| (**data).clone()),
+        Some(full.clone())
+    );
+    assert_eq!(visible_block_data(&full), visible);
+    let after = world.packet([0, 0]).map(|packet| packet.payload);
+    let (Some(before), Some(after)) = (before, after) else {
+        unreachable!("the column is loaded");
+    };
+    let Some(tail) = after.strip_prefix(&before[..]) else {
+        unreachable!("the data follows the blocks");
+    };
+    let decoded = xo_nbt::decode(&mut Reader::new(tail), NbtEncoding::NetworkLittleEndian);
+    assert_eq!(decoded.ok(), Some((String::new(), visible)));
+
+    let sign = data(
+        "Sign",
+        place,
+        &[("FrontText", side(&[("Text", "Hi"), ("TextOwner", "1234")]))],
+    );
+    let seen = data("Sign", place, &[("FrontText", side(&[("Text", "Hi")]))]);
+    assert_eq!(visible_block_data(&sign), seen);
+    let shelf = data("Shelf", place, &secret[..1]);
+    assert_eq!(visible_block_data(&shelf), shelf);
+
+    assert!(world.set_state(place, block("minecraft:barrel")).is_ok());
+    assert!(world.block_data(place).is_some());
+    assert!(world.set(place, air()).is_ok());
+    assert_eq!(world.block_data(place), None);
+    assert_eq!(
+        world.set_block_data([99, 0, 0], sign),
+        Err(WorldError::NotLoaded([6, 0]))
+    );
 }

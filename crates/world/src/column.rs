@@ -2,9 +2,11 @@ use std::sync::{Arc, OnceLock};
 
 use bytes::BytesMut;
 use xo_binary::Writer;
+use xo_nbt::NbtTag;
 use xo_protocol::{LevelChunk, SUB_CHUNKS_PER_COLUMN};
 
 use crate::biomes::Biomes;
+use crate::block_data::{BlockData, placed_at, visible_block_data};
 use crate::sub_chunk::{SUB_CHUNK_VERSION, SubChunk};
 use crate::world::{MAX_Y, MIN_Y};
 
@@ -14,6 +16,7 @@ pub struct Column {
     pub(crate) sub_chunks: [Option<Arc<SubChunk>>; SUB_CHUNKS_PER_COLUMN],
     pub(crate) second_layer: [Option<Arc<SubChunk>>; SUB_CHUNKS_PER_COLUMN],
     pub(crate) biomes: Biomes,
+    pub(crate) block_data: BlockData,
     unconnected: Vec<[i32; 3]>,
     protected: bool,
     packet: OnceLock<LevelChunk>,
@@ -27,6 +30,7 @@ impl Column {
             sub_chunks: [const { None }; SUB_CHUNKS_PER_COLUMN],
             second_layer: [const { None }; SUB_CHUNKS_PER_COLUMN],
             biomes: Biomes::plains(),
+            block_data: BlockData::default(),
             unconnected: Vec::new(),
             protected: false,
             packet: OnceLock::new(),
@@ -66,7 +70,32 @@ impl Column {
             .find(|y| self.block([x, *y, z]) != self.air)
     }
 
+    #[must_use]
+    pub fn block_data(&self, position: [i32; 3]) -> Option<&Arc<NbtTag>> {
+        self.block_data.get(position)
+    }
+
+    pub(crate) fn set_block_data(&mut self, position: [i32; 3], data: NbtTag) -> bool {
+        let Some(data) = placed_at(data, position) else {
+            return false;
+        };
+        let visible = visible_block_data(&data);
+        let previous = self.block_data.insert(position, data);
+        if previous.is_none_or(|previous| visible_block_data(&previous) != visible) {
+            self.packet = OnceLock::new();
+        }
+        true
+    }
+
     pub fn set(&mut self, position: [i32; 3], block: u32) -> bool {
+        if self.block(position) == block {
+            return false;
+        }
+        self.block_data.remove(position);
+        self.set_state(position, block)
+    }
+
+    pub(crate) fn set_state(&mut self, position: [i32; 3], block: u32) -> bool {
         if self.block(position) == block {
             return false;
         }
@@ -159,6 +188,7 @@ impl Column {
         }
         writer.write_slice(self.biomes.encoded());
         writer.write_u8(0);
+        self.block_data.write_visible(&mut writer);
         LevelChunk {
             x: 0,
             z: 0,

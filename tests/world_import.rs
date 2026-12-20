@@ -165,7 +165,7 @@ fn a_world_keeps_everything_it_had() {
         .chain([vec![0x31]])
         .flatten()
         .collect::<Vec<u8>>();
-    records.insert(chest, b"block entities".to_vec());
+    records.insert(chest, b"\x0a\0\0\x08\x02\0id\x04\0Sign\0".to_vec());
     records.insert(b"~local_player".to_vec(), b"player".to_vec());
     records.insert(b"scoreboard".to_vec(), b"scores".to_vec());
     let mut nether = [0; 13];

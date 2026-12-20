@@ -15,8 +15,9 @@ use crate::error::ProtocolError;
 use crate::handshake::{ID_PLAY_STATUS, PlayStatus};
 use crate::header::PacketHeader;
 use crate::interaction::{
-    InventoryTransaction, MovePlayer, PlayerAuthInput, UpdateBlock, read_inventory_transaction,
-    read_player_auth_input, write_move_player, write_update_block,
+    BlockActorData, InventoryTransaction, MovePlayer, PlayerAuthInput, UpdateBlock,
+    read_inventory_transaction, read_player_auth_input, write_block_actor_data, write_move_player,
+    write_update_block,
 };
 use crate::inventory::{
     ContainerClose, ContainerOpen, Interact, InventoryContent, MobEquipment, StackRequest,
@@ -44,6 +45,7 @@ pub const ID_MOVE_ACTOR_ABSOLUTE: u16 = 18;
 pub const ID_MOVE_PLAYER: u16 = 19;
 pub const ID_MOB_ARMOUR_EQUIPMENT: u16 = 32;
 pub const ID_ANIMATE: u16 = 44;
+pub const ID_BLOCK_ACTOR_DATA: u16 = 56;
 pub const ID_PLAYER_LIST: u16 = 63;
 pub const ID_UPDATE_ATTRIBUTES: u16 = 29;
 pub const ID_SET_ACTOR_DATA: u16 = 39;
@@ -245,6 +247,7 @@ pub enum GamePacket {
     PlayerAuthInput(Box<PlayerAuthInput>),
     InventoryTransaction(InventoryTransaction),
     UpdateBlock(UpdateBlock),
+    BlockActorData(BlockActorData),
     MovePlayer(MovePlayer),
     SetActorData(SetActorData),
     UpdateAbilities(UpdateAbilities),
@@ -290,6 +293,7 @@ impl GamePacket {
             Self::PlayerAuthInput(_) => ID_PLAYER_AUTH_INPUT,
             Self::InventoryTransaction(_) => ID_INVENTORY_TRANSACTION,
             Self::UpdateBlock(_) => ID_UPDATE_BLOCK,
+            Self::BlockActorData(_) => ID_BLOCK_ACTOR_DATA,
             Self::MovePlayer(_) => ID_MOVE_PLAYER,
             Self::SetActorData(_) => ID_SET_ACTOR_DATA,
             Self::UpdateAbilities(_) => ID_UPDATE_ABILITIES,
@@ -330,6 +334,7 @@ impl GamePacket {
             Self::CreativeContent(creative) => write_creative_content(&mut writer, creative)?,
             Self::ContainerOpen(open) => write_container_open(&mut writer, open),
             Self::UpdateBlock(update) => write_update_block(&mut writer, update),
+            Self::BlockActorData(data) => write_block_actor_data(&mut writer, data)?,
             Self::MovePlayer(movement) => write_move_player(&mut writer, movement),
             Self::SetActorData(data) => write_set_actor_data(&mut writer, data)?,
             Self::UpdateAbilities(update) => write_ability_data(&mut writer, update)?,

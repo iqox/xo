@@ -7,13 +7,13 @@ use xo_protocol::{
     ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_GRAVITY, ATTRIBUTE_MOVEMENT,
     AbilityLayer, ActorMetadata, Attribute, BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED,
     BASE_WALK_SPEED, BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY,
-    BLOCK_ACTION_START_BREAK, BlockPalette, COMMAND_PERMISSION_ANY, CONTAINER_TYPE_INVENTORY,
-    ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose, ContainerOpen, GameMode,
-    GamePacket, HeldItemUpdate, INPUT_MISSED_SWING, INPUT_START_CRAWLING, INPUT_START_FLYING,
-    INPUT_START_GLIDING, INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING,
-    INPUT_STOP_CRAWLING, INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING,
-    INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent,
-    ItemInstance, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT,
+    BLOCK_ACTION_START_BREAK, BlockActorData, BlockPalette, COMMAND_PERMISSION_ANY,
+    CONTAINER_TYPE_INVENTORY, ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose,
+    ContainerOpen, GameMode, GamePacket, HeldItemUpdate, INPUT_MISSED_SWING, INPUT_START_CRAWLING,
+    INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_SNEAKING, INPUT_START_SPRINTING,
+    INPUT_START_SWIMMING, INPUT_STOP_CRAWLING, INPUT_STOP_FLYING, INPUT_STOP_GLIDING,
+    INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY,
+    InventoryContent, ItemInstance, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT,
     METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue,
     MovePlayer, NetworkChunkPublisherUpdate, PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput,
     RequestChunkRadius, SOUND_PLACE, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, StackOutcome,
@@ -22,7 +22,7 @@ use xo_protocol::{
     UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK, WorldEvent, WorldSound,
     clamp_chunk_radius,
 };
-use xo_world::World;
+use xo_world::{World, visible_block_data};
 
 use crate::chunks::ChunkView;
 use crate::connection::connected_block;
@@ -931,9 +931,16 @@ impl PlaySession {
 
     fn write_block(&mut self, world: &mut World, position: [i32; 3], block: u32) -> Option<u32> {
         let previous = world.block(position)?;
-        if previous == block || world.set(position, block).is_err() {
+        let name = |block| self.blocks.state(block).map(|state| &state.name);
+        if previous == block {
             return None;
         }
+        let written = if name(previous) == name(block) {
+            world.set_state(position, block)
+        } else {
+            world.set(position, block)
+        };
+        written.ok()?;
         self.changed.push(position);
         Some(previous)
     }
@@ -982,6 +989,12 @@ pub fn block_updates(
     world: &World,
     position: [i32; 3],
 ) -> impl Iterator<Item = GamePacket> + use<> {
+    let data = world.block_data(position).map(|data| {
+        GamePacket::BlockActorData(BlockActorData {
+            position,
+            data: visible_block_data(data),
+        })
+    });
     [world.block(position), world.second_layer(position)]
         .into_iter()
         .zip(0..)
@@ -993,6 +1006,7 @@ pub fn block_updates(
                 layer,
             }))
         })
+        .chain(data)
 }
 
 fn send_block(world: &World, position: [i32; 3], out: &mut Vec<GamePacket>) {

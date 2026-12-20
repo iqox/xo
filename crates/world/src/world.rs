@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
+use xo_nbt::NbtTag;
 use xo_protocol::LevelChunk;
 
 use crate::column::Column;
@@ -121,13 +123,13 @@ impl World {
 
     #[must_use]
     pub fn block(&self, position: [i32; 3]) -> Option<u32> {
-        let loaded = self.columns.get(&column_of(position))?;
+        let loaded = self.columns.get(&column_position(position))?;
         Some(loaded.column.block(position))
     }
 
     #[must_use]
     pub fn second_layer(&self, position: [i32; 3]) -> Option<u32> {
-        let loaded = self.columns.get(&column_of(position))?;
+        let loaded = self.columns.get(&column_position(position))?;
         loaded.column.second_layer(position)
     }
 
@@ -145,6 +147,20 @@ impl World {
         self.edit(position, |column| column.set(position, block))
     }
 
+    pub fn set_state(&mut self, position: [i32; 3], block: u32) -> Result<(), WorldError> {
+        self.edit(position, |column| column.set_state(position, block))
+    }
+
+    #[must_use]
+    pub fn block_data(&self, position: [i32; 3]) -> Option<&Arc<NbtTag>> {
+        let loaded = self.columns.get(&column_position(position))?;
+        loaded.column.block_data(position)
+    }
+
+    pub fn set_block_data(&mut self, position: [i32; 3], data: NbtTag) -> Result<(), WorldError> {
+        self.edit(position, |column| column.set_block_data(position, data))
+    }
+
     pub fn drain(&mut self, position: [i32; 3]) -> Result<(), WorldError> {
         self.edit(position, |column| column.drain(position).is_some())
     }
@@ -157,7 +173,7 @@ impl World {
         if !(MIN_Y..=MAX_Y).contains(&position[1]) {
             return Err(WorldError::OutOfBounds(position));
         }
-        let key = column_of(position);
+        let key = column_position(position);
         let loaded = self
             .columns
             .get_mut(&key)
@@ -185,6 +201,7 @@ impl World {
     }
 }
 
-fn column_of([x, _, z]: [i32; 3]) -> [i32; 2] {
+#[must_use]
+pub fn column_position([x, _, z]: [i32; 3]) -> [i32; 2] {
     [x >> 4, z >> 4]
 }
