@@ -5,8 +5,9 @@ use xo_protocol::{
     ABILITY_ALL, ABILITY_LAYER_BASE, ANIMATE_SWING_ARM, AbilityLayer, ActorMetadata, AddPlayer,
     Animate, GameMode, GamePacket, HeldItemUpdate, ItemInstance, ItemStack, METADATA_FLAGS_TWO,
     METADATA_NAME, METADATA_PLAYER_FLAGS, MOVE_FLAG_ON_GROUND, MetadataValue, MobArmourEquipment,
-    MoveActorAbsolute, PersonaPiece, PieceTint, PlayerList, PlayerListEntry, RemoveActor, Skin,
-    SkinAnimation, SkinImage, UpdateAbilities, rotation_byte,
+    MoveActorAbsolute, PersonaPiece, PieceTint, PlayerList, PlayerListEntry, RemoveActor,
+    SOUND_PLACE, Skin, SkinAnimation, SkinImage, UpdateAbilities, WORLD_EVENT_DESTROY_BLOCK,
+    WorldEvent, WorldSound, rotation_byte,
 };
 
 const PLAYER: [u8; 16] = [
@@ -248,5 +249,27 @@ fn encodes_armour_and_offhand_like_gophertunnel() {
     assert_eq!(
         encoded(&offhand),
         hex("1f02590201000000000a00000000000000000000000077")
+    );
+}
+
+#[test]
+fn encodes_block_effects_like_gophertunnel() {
+    let broken = GamePacket::WorldEvent(WorldEvent {
+        event: WORLD_EVENT_DESTROY_BLOCK,
+        position: [1.5, 64.5, -2.5],
+        data: -2_144_268_767,
+    });
+    assert_eq!(
+        encoded(&broken),
+        hex("19a21f0000c03f00008142000020c0bdc7f7fc0f")
+    );
+    let placed = GamePacket::WorldSound(WorldSound {
+        sound: SOUND_PLACE,
+        position: [1.0, 64.0, -3.0],
+        data: -2_144_268_767,
+    });
+    assert_eq!(
+        encoded(&placed),
+        hex("7b05706c6163650000803f00008042000040c0bdc7f7fc0f013a0000ffffffffffffffff00")
     );
 }

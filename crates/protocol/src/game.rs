@@ -9,6 +9,7 @@ use crate::actor::{
     SetActorData, UpdateAbilities, UpdateAttributes, write_ability_data, write_set_actor_data,
     write_update_attributes,
 };
+use crate::effect::{WorldEvent, WorldSound, write_world_event, write_world_sound};
 use crate::error::ProtocolError;
 use crate::handshake::{ID_PLAY_STATUS, PlayStatus};
 use crate::header::PacketHeader;
@@ -47,6 +48,7 @@ pub const ID_UPDATE_ATTRIBUTES: u16 = 29;
 pub const ID_SET_ACTOR_DATA: u16 = 39;
 pub const ID_UPDATE_ABILITIES: u16 = 187;
 pub const ID_UPDATE_BLOCK: u16 = 21;
+pub const ID_WORLD_EVENT: u16 = 25;
 pub const ID_INVENTORY_TRANSACTION: u16 = 30;
 pub const ID_MOB_EQUIPMENT: u16 = 31;
 pub const ID_INTERACT: u16 = 33;
@@ -58,6 +60,7 @@ pub const ID_REQUEST_CHUNK_RADIUS: u16 = 69;
 pub const ID_CHUNK_RADIUS_UPDATED: u16 = 70;
 pub const ID_SET_LOCAL_PLAYER_AS_INITIALISED: u16 = 113;
 pub const ID_NETWORK_CHUNK_PUBLISHER_UPDATE: u16 = 121;
+pub const ID_WORLD_SOUND: u16 = 123;
 pub const ID_CREATIVE_CONTENT: u16 = 145;
 pub const ID_PLAYER_AUTH_INPUT: u16 = 144;
 pub const ID_ITEM_STACK_REQUEST: u16 = 147;
@@ -250,6 +253,8 @@ pub enum GamePacket {
     Animate(Animate),
     HeldItemUpdate(Box<HeldItemUpdate>),
     MobArmourEquipment(Box<MobArmourEquipment>),
+    WorldEvent(WorldEvent),
+    WorldSound(WorldSound),
     Unhandled(u16),
 }
 
@@ -292,6 +297,8 @@ impl GamePacket {
             Self::Animate(_) => ID_ANIMATE,
             Self::HeldItemUpdate(_) => ID_MOB_EQUIPMENT,
             Self::MobArmourEquipment(_) => ID_MOB_ARMOUR_EQUIPMENT,
+            Self::WorldEvent(_) => ID_WORLD_EVENT,
+            Self::WorldSound(_) => ID_WORLD_SOUND,
             Self::Unhandled(id) => *id,
         }
     }
@@ -331,6 +338,8 @@ impl GamePacket {
             Self::MobArmourEquipment(equipment) => {
                 write_mob_armour_equipment(&mut writer, equipment)?;
             }
+            Self::WorldEvent(event) => write_world_event(&mut writer, event),
+            Self::WorldSound(sound) => write_world_sound(&mut writer, sound)?,
             Self::ContainerClose(close) => write_container_close(&mut writer, close),
             Self::InventoryContent(content) => write_inventory_content(&mut writer, content)?,
             Self::ItemStackResponse(responses) => {

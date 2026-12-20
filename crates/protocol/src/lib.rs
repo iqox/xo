@@ -7,6 +7,7 @@ mod batch;
 mod budget;
 mod compression;
 mod crypto;
+mod effect;
 mod error;
 mod game;
 mod handshake;
@@ -51,6 +52,7 @@ pub use crypto::{
     ENCRYPTION_KEY_LEN, ENCRYPTION_TRAILER_LEN, PacketCipher, derive_key_from_secret,
     derive_shared_key, derive_shared_key_from_scalar, public_key_spki_from_scalar,
 };
+pub use effect::{SOUND_PLACE, WORLD_EVENT_DESTROY_BLOCK, WorldEvent, WorldSound};
 pub use error::ProtocolError;
 pub use game::{
     ChunkRadiusUpdated, GameMode, GamePacket, ID_ADD_PLAYER, ID_ANIMATE, ID_CHUNK_RADIUS_UPDATED,
@@ -61,11 +63,11 @@ pub use game::{
     ID_PLAYER_AUTH_INPUT, ID_PLAYER_LIST, ID_REMOVE_ACTOR, ID_REQUEST_CHUNK_RADIUS,
     ID_RESOURCE_PACK_CLIENT_RESPONSE, ID_RESOURCE_PACK_STACK, ID_RESOURCE_PACKS_INFO,
     ID_SET_ACTOR_DATA, ID_SET_LOCAL_PLAYER_AS_INITIALISED, ID_START_GAME, ID_UPDATE_ABILITIES,
-    ID_UPDATE_ATTRIBUTES, ID_UPDATE_BLOCK, ID_VOXEL_SHAPES, LevelChunk, MAX_PACK_ID_BYTES,
-    MAX_PACK_RESPONSE_NAME_BYTES, MAX_PACKS_TO_DOWNLOAD, MAX_SUB_CHUNK_COUNT,
-    NetworkChunkPublisherUpdate, PLAINS_BIOME, PackResponse, RequestChunkRadius,
-    ResourcePackClientResponse, ResourcePackStack, ResourcePacksInfo, SUB_CHUNKS_PER_COLUMN,
-    SetLocalPlayerAsInitialised, StartGame,
+    ID_UPDATE_ATTRIBUTES, ID_UPDATE_BLOCK, ID_VOXEL_SHAPES, ID_WORLD_EVENT, ID_WORLD_SOUND,
+    LevelChunk, MAX_PACK_ID_BYTES, MAX_PACK_RESPONSE_NAME_BYTES, MAX_PACKS_TO_DOWNLOAD,
+    MAX_SUB_CHUNK_COUNT, NetworkChunkPublisherUpdate, PLAINS_BIOME, PackResponse,
+    RequestChunkRadius, ResourcePackClientResponse, ResourcePackStack, ResourcePacksInfo,
+    SUB_CHUNKS_PER_COLUMN, SetLocalPlayerAsInitialised, StartGame,
 };
 pub use handshake::{
     DISCONNECT_BAD_PACKET, DISCONNECT_LOGGED_IN_ELSEWHERE, DISCONNECT_SERVER_FULL,
