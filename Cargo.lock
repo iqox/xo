@@ -2677,7 +2677,11 @@ name = "xo-storage"
 version = "0.0.1"
 dependencies = [
  "redb",
+ "serde_json",
  "thiserror",
+ "xo-binary",
+ "xo-leveldb",
+ "xo-nbt",
  "xo-protocol",
  "xo-world",
 ]

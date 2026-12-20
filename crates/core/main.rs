@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -31,8 +31,8 @@ use xo_protocol::{
     SpawnCatalog, StackOutcome, VerifiedLogin, public_key_spki_from_scalar,
 };
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
-use xo_storage::{Storage, StoredPlayer};
-use xo_world::{BlockUpgrades, Column, MIN_Y, SavedColumn, World};
+use xo_storage::{LevelData, Storage, StoredPlayer};
+use xo_world::{BlockUpgrades, Column, MAX_Y, MIN_Y, SavedColumn, World};
 
 const SERVER_PORT: u16 = 19132;
 const SERVER_GUID: i64 = 0x424242424242;
@@ -53,12 +53,12 @@ const FLAT_LAYERS: [&str; 4] = [
     "minecraft:dirt",
     "minecraft:grass_block",
 ];
-const SPAWN_POSITION: [f32; 3] = [0.5, (MIN_Y + FLAT_LAYERS.len() as i32) as f32, 0.5];
 const GAME_MODE: GameMode = GameMode::Creative;
 const MAX_PLAYERS: u32 = 20;
 const WORLD_NAME: &str = "xo";
 const REQUIRE_XBOX_AUTH: bool = true;
 const WORLD_PATH: &str = "world.redb";
+const USAGE: &str = "usage: xo [import <world folder>]";
 const STORAGE_REQUESTS: usize = MAX_LOADING_COLUMNS + MAX_LOADING_PLAYERS + 1;
 const IDENTITY_KEY_PATH: &str = "nethernet_identity.key";
 const IDENTITY_DOMAIN: &str = "self";
@@ -188,6 +188,9 @@ async fn main() -> Result<(), io::Error> {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
+    if let Some(world) = world_to_import()? {
+        return import_world(&world);
+    }
     let mut advertisement = ServerAdvertisement {
         motd: "xo".to_owned(),
         protocol: PROTOCOL_VERSION.unsigned_abs(),
@@ -220,17 +223,32 @@ async fn main() -> Result<(), io::Error> {
             .ok_or_else(|| io::Error::other(format!("unknown block {name}")))
     };
     let air = block_hash(AIR_BLOCK)?;
-    let layers = FLAT_LAYERS
-        .into_iter()
-        .map(block_hash)
-        .collect::<Result<Vec<u32>, io::Error>>()?;
-    let world = World::flat(air, &layers);
     let upgrades =
         BlockUpgrades::decode(xo_vanilla::BLOCK_UPGRADES_NBT).map_err(io::Error::other)?;
     let blocks = Arc::clone(&catalog.blocks);
     let storage = Storage::open(Path::new(WORLD_PATH), air, blocks, upgrades)
         .map_err(|err| io::Error::other(format!("cannot open {WORLD_PATH}: {err}")))?;
-    tracing::info!(path = WORLD_PATH, "world opened");
+    let level_data = storage
+        .level()
+        .map_err(io::Error::other)?
+        .unwrap_or_else(|| LevelData {
+            name: WORLD_NAME.to_owned(),
+            spawn: [0, MIN_Y + FLAT_LAYERS.len() as i32, 0],
+            layers: FLAT_LAYERS.map(str::to_owned).to_vec(),
+        });
+    let layers = level_data
+        .layers
+        .iter()
+        .map(|name| block_hash(name))
+        .collect::<Result<Vec<u32>, io::Error>>()?;
+    let world = World::flat(air, &layers);
+    let spawn = spawn_position(&storage, &world, level_data.spawn)?;
+    tracing::info!(
+        path = WORLD_PATH,
+        name = level_data.name,
+        ?spawn,
+        "world opened"
+    );
     let (storage_requests, requests) = mpsc::channel(STORAGE_REQUESTS);
     let (replies, storage_replies) = mpsc::channel(STORAGE_REQUESTS);
     let storage_catalog = catalog.clone();
@@ -245,8 +263,8 @@ async fn main() -> Result<(), io::Error> {
             catalog,
             LevelSettings {
                 game_mode: GAME_MODE,
-                position: SPAWN_POSITION,
-                world_name: WORLD_NAME.to_owned(),
+                position: spawn,
+                world_name: level_data.name,
                 max_chunk_radius: DEFAULT_MAX_CHUNK_RADIUS,
                 max_players: usize::try_from(MAX_PLAYERS).unwrap_or(usize::MAX),
             },
@@ -386,6 +404,69 @@ async fn main() -> Result<(), io::Error> {
     listener.close().await;
     tracing::info!("listener closed");
     outcome
+}
+
+fn world_to_import() -> Result<Option<PathBuf>, io::Error> {
+    let mut arguments = std::env::args_os().skip(1);
+    let Some(command) = arguments.next() else {
+        return Ok(None);
+    };
+    match (command.to_str(), arguments.next(), arguments.next()) {
+        (Some("import"), Some(world), None) => Ok(Some(PathBuf::from(world))),
+        _ => Err(io::Error::new(io::ErrorKind::InvalidInput, USAGE)),
+    }
+}
+
+fn import_world(world: &Path) -> Result<(), io::Error> {
+    let blocks =
+        xo_vanilla::block_palette(xo_vanilla::BLOCK_STATES_NBT).map_err(io::Error::other)?;
+    let upgrades =
+        BlockUpgrades::decode(xo_vanilla::BLOCK_UPGRADES_NBT).map_err(io::Error::other)?;
+    tracing::info!(world = %world.display(), "importing, the original is only read");
+    let report = xo_storage::import(world, Path::new(WORLD_PATH), &blocks, &upgrades)
+        .map_err(|err| io::Error::other(err.to_string()))?;
+    tracing::info!(
+        name = report.level.name,
+        columns = report.columns,
+        other_records = report.other_records,
+        path = WORLD_PATH,
+        "world imported"
+    );
+    if report.outdated > 0 {
+        tracing::warn!(
+            columns = report.outdated,
+            "columns older than Minecraft 1.18 are kept but shown empty"
+        );
+    }
+    for (reason, columns) in &report.unreadable {
+        tracing::warn!(
+            columns,
+            reason,
+            "unreadable columns are kept but shown empty"
+        );
+    }
+    Ok(())
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn spawn_position(
+    storage: &Storage,
+    world: &World,
+    [x, y, z]: [i32; 3],
+) -> Result<[f32; 3], io::Error> {
+    let y = if (MIN_Y..=MAX_Y).contains(&y) {
+        y
+    } else {
+        let position = [x >> 4, z >> 4];
+        let column = storage
+            .load(position)
+            .unwrap_or_default()
+            .unwrap_or_else(|| world.generate(position));
+        column
+            .highest_block(x, z)
+            .map_or(MAX_Y, |highest| highest + 1)
+    };
+    Ok([x as f32 + 0.5, y as f32, z as f32 + 0.5])
 }
 
 fn random_server_scalar() -> Result<[u8; 48], io::Error> {

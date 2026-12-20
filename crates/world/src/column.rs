@@ -59,6 +59,13 @@ impl Column {
         Some(self.second_layer[index].as_ref()?.block(slot))
     }
 
+    #[must_use]
+    pub fn highest_block(&self, x: i32, z: i32) -> Option<i32> {
+        (MIN_Y..=MAX_Y)
+            .rev()
+            .find(|y| self.block([x, *y, z]) != self.air)
+    }
+
     pub fn set(&mut self, position: [i32; 3], block: u32) -> bool {
         if self.block(position) == block {
             return false;

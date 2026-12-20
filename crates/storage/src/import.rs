@@ -1,0 +1,147 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+use redb::{Database, ReadableDatabase, ReadableTable};
+use xo_leveldb::{LevelDbError, Snapshot};
+use xo_protocol::BlockPalette;
+use xo_world::{BlockUpgrades, Column, DiskError};
+
+use crate::level_data::{LevelData, LevelDataError, read_level_data};
+use crate::{COLUMNS, LEVEL_DATA, OTHER_RECORDS, StoredRecord, create_unfinished};
+
+const POSITION_BYTES: usize = 8;
+const KEY_SUB_CHUNK: u8 = 0x2f;
+const KEY_OLD_VERSION: u8 = 0x76;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ImportError {
+    #[error("{0} already exists and is not replaced")]
+    AlreadyExists(PathBuf),
+    #[error(transparent)]
+    LevelData(#[from] LevelDataError),
+    #[error(transparent)]
+    Source(#[from] LevelDbError),
+    #[error(transparent)]
+    File(#[from] io::Error),
+    #[error(transparent)]
+    Database(#[from] redb::Error),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ImportReport {
+    pub level: LevelData,
+    pub columns: usize,
+    pub outdated: usize,
+    pub unreadable: BTreeMap<String, usize>,
+    pub other_records: usize,
+}
+
+pub fn import(
+    world: &Path,
+    destination: &Path,
+    blocks: &BlockPalette,
+    upgrades: &BlockUpgrades,
+) -> Result<ImportReport, ImportError> {
+    if destination.try_exists()? {
+        return Err(ImportError::AlreadyExists(destination.to_owned()));
+    }
+    let level_data = read_level_data(world)?;
+    let level = LevelData::decode(&level_data)?;
+    let source = Snapshot::open(&world.join("db"))?;
+    let (mut database, unfinished) = create_unfinished(destination)?;
+    let other_records = copy(&source, &level_data, &database)?;
+    let mut report = ImportReport {
+        level,
+        columns: 0,
+        outdated: 0,
+        unreadable: BTreeMap::new(),
+        other_records,
+    };
+    database.compact().map_err(redb::Error::from)?;
+    check_columns(&database, blocks, upgrades, &mut report)?;
+    drop(database);
+    fs::rename(&unfinished, destination)?;
+    Ok(report)
+}
+
+fn copy(source: &Snapshot, level_data: &[u8], database: &Database) -> Result<usize, ImportError> {
+    let mut transaction = database.begin_write().map_err(redb::Error::from)?;
+    transaction.set_quick_repair(true);
+    let mut others = 0;
+    {
+        let mut columns = transaction.open_table(COLUMNS).map_err(redb::Error::from)?;
+        let mut other_records = transaction
+            .open_table(OTHER_RECORDS)
+            .map_err(redb::Error::from)?;
+        source.visit(|key, value| {
+            let table = if is_column_key(key) {
+                &mut columns
+            } else {
+                others += 1;
+                &mut other_records
+            };
+            table.insert(key, value).map_err(redb::Error::from)?;
+            Ok::<(), ImportError>(())
+        })?;
+        other_records
+            .insert(LEVEL_DATA, level_data)
+            .map_err(redb::Error::from)?;
+    }
+    transaction.commit().map_err(redb::Error::from)?;
+    Ok(others)
+}
+
+fn is_column_key(key: &[u8]) -> bool {
+    matches!(
+        key.get(POSITION_BYTES..),
+        Some([0x2b..=0x41 | KEY_OLD_VERSION] | [KEY_SUB_CHUNK, _])
+    )
+}
+
+fn check_columns(
+    database: &Database,
+    blocks: &BlockPalette,
+    upgrades: &BlockUpgrades,
+    report: &mut ImportReport,
+) -> Result<(), redb::Error> {
+    let table = database.begin_read()?.open_table(COLUMNS)?;
+    let mut current: Option<[u8; POSITION_BYTES]> = None;
+    let mut records: Vec<StoredRecord> = Vec::new();
+    for entry in table.iter()? {
+        let (key, value) = entry?;
+        let position = key.value().first_chunk().copied();
+        if position != current {
+            check_column(current, &records, blocks, upgrades, report);
+            records.clear();
+            current = position;
+        }
+        records.push((key.value().to_vec(), value.value().to_vec()));
+    }
+    check_column(current, &records, blocks, upgrades, report);
+    Ok(())
+}
+
+fn check_column(
+    position: Option<[u8; POSITION_BYTES]>,
+    records: &[StoredRecord],
+    blocks: &BlockPalette,
+    upgrades: &BlockUpgrades,
+    report: &mut ImportReport,
+) {
+    let Some([a, b, c, d, e, f, g, h]) = position else {
+        return;
+    };
+    let position = [[a, b, c, d], [e, f, g, h]].map(i32::from_le_bytes);
+    let records = records
+        .iter()
+        .map(|(key, value)| (key.as_slice(), value.as_slice()));
+    match Column::from_disk(position, 0, blocks, upgrades, records) {
+        Ok(Some(_)) => report.columns += 1,
+        Ok(None) => {}
+        Err(DiskError::UnsupportedChunkVersion(_) | DiskError::MissingVersion) => {
+            report.outdated += 1;
+        }
+        Err(err) => *report.unreadable.entry(err.to_string()).or_default() += 1,
+    }
+}
