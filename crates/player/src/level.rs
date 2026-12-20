@@ -20,7 +20,7 @@ use crate::inventory::ARMOUR_SLOTS;
 use crate::record::{AccountKey, PlayerRecord};
 use crate::session::{
     BlockEffect, MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PlaySession, PlaySettings, Pose,
-    WINDOW_OFFHAND, block_update,
+    WINDOW_OFFHAND, block_updates,
 };
 
 pub const TICKS_PER_SECOND: u32 = 20;
@@ -728,7 +728,7 @@ impl Level {
                 } else {
                     let updates = unseen();
                     view.extend(
-                        updates.filter_map(|(position, _)| block_update(&self.world, *position)),
+                        updates.flat_map(|(position, _)| block_updates(&self.world, *position)),
                     );
                 }
             }

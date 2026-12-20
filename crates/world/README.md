@@ -11,14 +11,15 @@ A pure, in-memory block world for a Minecraft: Bedrock Edition `1.26.70` (protoc
   - Works with block network IDs as hashes, so it holds no block registry of its own.
 - **Chunk columns (`Column`)**:
   - Stores up to 24 sub-chunks of 16×16×16 blocks. A sub-chunk with nothing but air takes no storage.
+  - Keeps the second block layer, where the game puts the water of a waterlogged fence or seagrass, only for the sub-chunks that have one. Setting air uncovers what was below, so breaking a waterlogged block leaves its water, as in the game; `drain` removes the second layer of a position, for a block that takes the whole place. Any other change keeps it.
   - Each sub-chunk holds a palette of its distinct blocks and packs one palette index per block into 32-bit words, using the smallest of 0, 1, 2, 3, 4, 5, 6, 8, or 16 bits that fits. This is the layout the client reads, so encoding copies the words instead of examining every block. Dragonfly, PocketMine-MP, and Cloudburst store blocks the same way.
   - Counts how many blocks use each palette entry. A new block takes the place of an entry nobody uses, so replacing the same block over and over does not grow the palette, and a sub-chunk returns to no storage when its last block becomes air. The index width never shrinks while the sub-chunk holds blocks.
 - **Chunk packets (`Column::packet`, `World::packet`)**:
-  - Encodes a `LevelChunk` payload in the network format: version 9 sub-chunks up to the highest one containing a block, followed by one plains biome for every sub-chunk and an empty border block list.
+  - Encodes a `LevelChunk` payload in the network format: version 9 sub-chunks, with their second layer if they have one, up to the highest one containing a block, followed by one plains biome for every sub-chunk and an empty border block list.
   - Keeps the encoded payload until a block of the column changes, so sending the same column to many players encodes it once.
   - Columns with nothing but air, including those beyond the 32-bit block coordinate range, carry only their biomes.
 - **Disk format (`Column::to_disk`, `Column::from_disk`)**:
   - Converts a column to and from the records a Bedrock world keeps in its LevelDB database: chunk version 42, one version 9 sub-chunk record for each sub-chunk with blocks, the biomes, and the finalisation state, under the same binary keys (`column_prefix` followed by the record tag). It only builds and reads records; storing them is up to the caller.
   - Writes every palette entry as NBT with the block name, its properties, and `BLOCK_STATE_VERSION`, as the game, Dragonfly, and PocketMine-MP do, so stored worlds do not depend on network IDs. A record without a value tells the caller to delete that key, which is how an emptied sub-chunk disappears.
-  - Refuses what it cannot represent instead of replacing it: an unknown block, a second block layer, another format version, or damaged data is a `DiskError`, never a partly loaded column. PocketMine-MP replaces unknown blocks when it loads them, so saving the column again loses them.
+  - Refuses what it cannot represent instead of replacing it: an unknown block, a third block layer, another format version, or damaged data is a `DiskError`, never a partly loaded column. PocketMine-MP replaces unknown blocks when it loads them, so saving the column again loses them.
   - Writes plains for every biome and an empty height map, and does not read either back. It neither reads nor writes block entities, entities, or scheduled ticks.

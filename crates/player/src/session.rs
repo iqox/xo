@@ -713,8 +713,11 @@ impl PlaySession {
             Some(position),
             other.map(|(half, _)| half),
             neighbour(position, use_item.face),
-        ] {
-            out.extend(position.and_then(|position| block_update(world, position)));
+        ]
+        .into_iter()
+        .flatten()
+        {
+            send_block(world, position, out);
         }
         true
     }
@@ -749,7 +752,9 @@ impl PlaySession {
         }
         if block.is_some_and(|block| upper_half(&self.blocks, block).is_some()) {
             for half in [target, use_item.position] {
-                out.extend(neighbour(half, FACE_UP).and_then(|above| block_update(world, above)));
+                if let Some(above) = neighbour(half, FACE_UP) {
+                    send_block(world, above, out);
+                }
             }
         }
         send_block(world, target, out);
@@ -868,9 +873,16 @@ impl PlaySession {
         let mut replaced = vec![position];
         for (position, block) in others {
             if self.write_block(world, *position, *block).is_some() {
-                send_block(world, *position, out);
                 replaced.push(*position);
             }
+        }
+        if block != world.air() {
+            for position in &replaced {
+                let _ = world.drain(*position);
+            }
+        }
+        for position in replaced.iter().skip(1) {
+            send_block(world, *position, out);
         }
         self.settle(world, replaced, out);
     }
@@ -966,18 +978,25 @@ impl PlaySession {
     }
 }
 
-#[must_use]
-pub fn block_update(world: &World, position: [i32; 3]) -> Option<GamePacket> {
-    Some(GamePacket::UpdateBlock(UpdateBlock {
-        position,
-        block: world.block(position)?,
-        flags: UPDATE_BLOCK_NETWORK,
-        layer: 0,
-    }))
+pub fn block_updates(
+    world: &World,
+    position: [i32; 3],
+) -> impl Iterator<Item = GamePacket> + use<> {
+    [world.block(position), world.second_layer(position)]
+        .into_iter()
+        .zip(0..)
+        .filter_map(move |(block, layer)| {
+            Some(GamePacket::UpdateBlock(UpdateBlock {
+                position,
+                block: block?,
+                flags: UPDATE_BLOCK_NETWORK,
+                layer,
+            }))
+        })
 }
 
 fn send_block(world: &World, position: [i32; 3], out: &mut Vec<GamePacket>) {
-    out.extend(block_update(world, position));
+    out.extend(block_updates(world, position));
 }
 
 fn neighbour([x, y, z]: [i32; 3], face: u8) -> Option<[i32; 3]> {

@@ -125,7 +125,25 @@ impl World {
         Some(loaded.column.block(position))
     }
 
+    #[must_use]
+    pub fn second_layer(&self, position: [i32; 3]) -> Option<u32> {
+        let loaded = self.columns.get(&column_of(position))?;
+        loaded.column.second_layer(position)
+    }
+
     pub fn set(&mut self, position: [i32; 3], block: u32) -> Result<(), WorldError> {
+        self.edit(position, |column| column.set(position, block))
+    }
+
+    pub fn drain(&mut self, position: [i32; 3]) -> Result<(), WorldError> {
+        self.edit(position, |column| column.drain(position).is_some())
+    }
+
+    fn edit(
+        &mut self,
+        position: [i32; 3],
+        change: impl FnOnce(&mut Column) -> bool,
+    ) -> Result<(), WorldError> {
         if !(MIN_Y..=MAX_Y).contains(&position[1]) {
             return Err(WorldError::OutOfBounds(position));
         }
@@ -137,7 +155,7 @@ impl World {
         if loaded.column.is_protected() {
             return Err(WorldError::Protected(key));
         }
-        if loaded.column.set(position, block) {
+        if change(&mut loaded.column) {
             loaded.revision += 1;
         }
         Ok(())

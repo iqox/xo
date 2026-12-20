@@ -19,6 +19,7 @@ const KEY_SUB_CHUNK: u8 = 0x2f;
 const KEY_FINALISATION: u8 = 0x36;
 const FINALISATION_DONE: i32 = 2;
 const HEIGHTMAP_BYTES: usize = 512;
+const MAX_LAYERS: u8 = 2;
 const RUNTIME_PALETTE_FLAG: u8 = 1;
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -85,10 +86,23 @@ impl Column {
                 Some(Bytes::copy_from_slice(&FINALISATION_DONE.to_le_bytes())),
             ),
         ];
-        for (sub_chunk, index) in self.sub_chunks.iter().zip(first_index()..) {
-            let value = match sub_chunk {
-                Some(sub_chunk) => Some(write_sub_chunk(sub_chunk, index, self.air, blocks)?),
-                None => None,
+        let empty = SubChunk::filled(self.air);
+        let layers = self.sub_chunks.iter().zip(&self.second_layer);
+        for ((first, second), index) in layers.zip(first_index()..) {
+            let second = second
+                .as_deref()
+                .filter(|layer| !layer.is_filled_with(self.air));
+            let layers: Vec<&SubChunk> = match (first.as_deref(), second) {
+                (None, None) => Vec::new(),
+                (first, second) => [first.unwrap_or(&empty)]
+                    .into_iter()
+                    .chain(second)
+                    .collect(),
+            };
+            let value = if layers.is_empty() {
+                None
+            } else {
+                Some(write_sub_chunk(&layers, index, self.air, blocks)?)
             };
             let [suffix] = index.to_le_bytes();
             records.push(record(&[KEY_SUB_CHUNK, suffix], value));
@@ -116,12 +130,15 @@ impl Column {
                 }
                 Some([KEY_SUB_CHUNK, index]) => {
                     let index = i8::from_le_bytes([*index]);
-                    let sub_chunk = read_sub_chunk(value, index, blocks)?;
                     let slot = usize::try_from(i32::from(index) - i32::from(first_index()))
                         .ok()
-                        .and_then(|slot| column.sub_chunks.get_mut(slot))
+                        .filter(|slot| *slot < SUB_CHUNKS_PER_COLUMN)
                         .ok_or(DiskError::InvalidSubChunkIndex(index))?;
-                    *slot = (!sub_chunk.is_filled_with(air)).then(|| Arc::new(sub_chunk));
+                    let layers = read_sub_chunk(value, index, blocks)?
+                        .map(|layer| layer.filter(|layer| !layer.is_filled_with(air)));
+                    let [first, second] = layers.map(|layer| layer.map(Arc::new));
+                    column.sub_chunks[slot] = first;
+                    column.second_layer[slot] = second;
                     stored = true;
                 }
                 _ => {}
@@ -150,7 +167,7 @@ fn biomes() -> Bytes {
 }
 
 fn write_sub_chunk(
-    sub_chunk: &SubChunk,
+    layers: &[&SubChunk],
     index: i8,
     air: u32,
     blocks: &BlockPalette,
@@ -158,8 +175,20 @@ fn write_sub_chunk(
     let mut bytes = BytesMut::new();
     let mut writer = Writer::new(&mut bytes);
     writer.write_u8(SUB_CHUNK_VERSION);
-    writer.write_u8(1);
+    writer.write_u8(u8::try_from(layers.len()).unwrap_or(0));
     writer.write_i8(index);
+    for layer in layers {
+        write_layer(&mut writer, layer, air, blocks)?;
+    }
+    Ok(bytes.freeze())
+}
+
+fn write_layer(
+    writer: &mut Writer<'_>,
+    sub_chunk: &SubChunk,
+    air: u32,
+    blocks: &BlockPalette,
+) -> Result<(), DiskError> {
     writer.write_u8(u8::try_from(sub_chunk.width()).unwrap_or(0) << 1);
     for word in sub_chunk.words() {
         writer.write_u32_le(*word);
@@ -175,24 +204,37 @@ fn write_sub_chunk(
             ("states".to_owned(), NbtTag::Compound(state.states.clone())),
             ("version".to_owned(), NbtTag::Int(BLOCK_STATE_VERSION)),
         ]));
-        xo_nbt::encode(&mut writer, NbtEncoding::LittleEndian, "", &root)?;
+        xo_nbt::encode(writer, NbtEncoding::LittleEndian, "", &root)?;
     }
-    Ok(bytes.freeze())
+    Ok(())
 }
 
-fn read_sub_chunk(bytes: &[u8], index: i8, blocks: &BlockPalette) -> Result<SubChunk, DiskError> {
+fn read_sub_chunk(
+    bytes: &[u8],
+    index: i8,
+    blocks: &BlockPalette,
+) -> Result<[Option<SubChunk>; 2], DiskError> {
     let mut reader = Reader::new(bytes);
     let version = reader.read_u8()?;
     if version != SUB_CHUNK_VERSION {
         return Err(DiskError::UnsupportedSubChunkVersion(version));
     }
     let layers = reader.read_u8()?;
-    if layers != 1 {
+    if layers > MAX_LAYERS {
         return Err(DiskError::UnsupportedLayers(layers));
     }
     if reader.read_i8()? != index {
         return Err(DiskError::InvalidSubChunkIndex(index));
     }
+    let mut read = |present: bool| present.then(|| read_layer(&mut reader, blocks)).transpose();
+    let layers = [read(layers > 0)?, read(layers > 1)?];
+    if reader.remaining() != 0 {
+        return Err(DiskError::TrailingBytes(reader.remaining()));
+    }
+    Ok(layers)
+}
+
+fn read_layer(reader: &mut Reader<'_>, blocks: &BlockPalette) -> Result<SubChunk, DiskError> {
     let header = reader.read_u8()?;
     let width = u32::from(header >> 1);
     let words = word_count(width)
@@ -208,11 +250,8 @@ fn read_sub_chunk(bytes: &[u8], index: i8, blocks: &BlockPalette) -> Result<SubC
         .filter(|length| (1..=limit).contains(length))
         .ok_or(DiskError::InvalidPaletteLength(length))?;
     let palette = (0..length)
-        .map(|_| read_state(&mut reader, blocks))
+        .map(|_| read_state(reader, blocks))
         .collect::<Result<Vec<u32>, DiskError>>()?;
-    if reader.remaining() != 0 {
-        return Err(DiskError::TrailingBytes(reader.remaining()));
-    }
     SubChunk::from_indices(width, palette, words).ok_or(DiskError::InvalidPaletteIndex)
 }
 

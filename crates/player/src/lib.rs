@@ -33,6 +33,6 @@ pub use session::{
     BlockEffect, INTERFACE_SLOTS, LOW_POSE_HEIGHT, MAX_AIR_SUPPLY, MAX_CLICK_DRIFT,
     MAX_MOVE_DISTANCE, PlayOutcome, PlaySession, PlaySettings, Pose, RESYNC_DISTANCE,
     SNEAKING_HEIGHT, TICKS_BETWEEN_USES, WINDOW_ARMOUR, WINDOW_INTERFACE, WINDOW_INVENTORY,
-    WINDOW_OFFHAND, block_update,
+    WINDOW_OFFHAND, block_updates,
 };
 pub use support::{attached_block, is_supported};

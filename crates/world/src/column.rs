@@ -4,7 +4,7 @@ use bytes::BytesMut;
 use xo_binary::Writer;
 use xo_protocol::{LevelChunk, PLAINS_BIOME, SUB_CHUNKS_PER_COLUMN};
 
-use crate::sub_chunk::SubChunk;
+use crate::sub_chunk::{SUB_CHUNK_VERSION, SubChunk};
 use crate::world::{MAX_Y, MIN_Y};
 
 pub(crate) const REPEAT_PREVIOUS_BIOMES: u8 = 0xff;
@@ -14,6 +14,7 @@ const NETWORK_FLAG: u8 = 1;
 pub struct Column {
     pub(crate) air: u32,
     pub(crate) sub_chunks: [Option<Arc<SubChunk>>; SUB_CHUNKS_PER_COLUMN],
+    pub(crate) second_layer: [Option<Arc<SubChunk>>; SUB_CHUNKS_PER_COLUMN],
     protected: bool,
     packet: OnceLock<LevelChunk>,
 }
@@ -24,6 +25,7 @@ impl Column {
         Self {
             air,
             sub_chunks: [const { None }; SUB_CHUNKS_PER_COLUMN],
+            second_layer: [const { None }; SUB_CHUNKS_PER_COLUMN],
             protected: false,
             packet: OnceLock::new(),
         }
@@ -49,13 +51,39 @@ impl Column {
             .unwrap_or(self.air)
     }
 
+    #[must_use]
+    pub fn second_layer(&self, position: [i32; 3]) -> Option<u32> {
+        let (index, slot) = locate(position)?;
+        Some(self.second_layer[index].as_ref()?.block(slot))
+    }
+
     pub fn set(&mut self, position: [i32; 3], block: u32) -> bool {
-        let Some((index, slot)) = locate(position) else {
-            return false;
-        };
         if self.block(position) == block {
             return false;
         }
+        let block = if block == self.air {
+            self.drain(position).unwrap_or(block)
+        } else {
+            block
+        };
+        self.put(position, block)
+    }
+
+    pub fn drain(&mut self, position: [i32; 3]) -> Option<u32> {
+        let covered = self.second_layer(position)?;
+        if covered == self.air {
+            return None;
+        }
+        let (index, slot) = locate(position)?;
+        Arc::make_mut(self.second_layer[index].as_mut()?).set(slot, self.air);
+        self.packet = OnceLock::new();
+        Some(covered)
+    }
+
+    fn put(&mut self, position: [i32; 3], block: u32) -> bool {
+        let Some((index, slot)) = locate(position) else {
+            return false;
+        };
         let sub_chunk = Arc::make_mut(
             self.sub_chunks[index].get_or_insert_with(|| Arc::new(SubChunk::filled(self.air))),
         );
@@ -88,14 +116,21 @@ impl Column {
         let count = self
             .sub_chunks
             .iter()
-            .rposition(Option::is_some)
+            .zip(&self.second_layer)
+            .rposition(|(first, second)| first.is_some() || second.is_some())
             .map_or(0, |index| index + 1);
         let mut payload = BytesMut::new();
         let mut writer = Writer::new(&mut payload);
         let empty = Arc::new(SubChunk::filled(self.air));
-        for (sub_chunk, index) in self.sub_chunks.iter().take(count).zip(MIN_Y >> 4..) {
-            let sub_chunk = sub_chunk.as_ref().unwrap_or(&empty);
-            sub_chunk.write(&mut writer, i8::try_from(index).unwrap_or(0));
+        let layers = self.sub_chunks.iter().zip(&self.second_layer);
+        for ((first, second), index) in layers.take(count).zip(MIN_Y >> 4..) {
+            writer.write_u8(SUB_CHUNK_VERSION);
+            writer.write_u8(1 + u8::from(second.is_some()));
+            writer.write_i8(i8::try_from(index).unwrap_or(0));
+            first.as_ref().unwrap_or(&empty).write(&mut writer);
+            if let Some(second) = second {
+                second.write(&mut writer);
+            }
         }
         writer.write_u8(NETWORK_FLAG);
         writer.write_var_i32(PLAINS_BIOME);

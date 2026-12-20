@@ -88,10 +88,7 @@ impl SubChunk {
             .all(|entry| entry.uses == 0 || entry.block == block)
     }
 
-    pub(crate) fn write(&self, writer: &mut Writer<'_>, index: i8) {
-        writer.write_u8(SUB_CHUNK_VERSION);
-        writer.write_u8(1);
-        writer.write_u8(u8::from_ne_bytes(index.to_ne_bytes()));
+    pub(crate) fn write(&self, writer: &mut Writer<'_>) {
         writer.write_u8((u8::try_from(self.width).unwrap_or(0) << 1) | NETWORK_FLAG);
         for word in &self.words {
             writer.write_u32_le(*word);

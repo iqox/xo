@@ -3,8 +3,13 @@ use std::collections::BTreeMap;
 use xo_nbt::NbtTag;
 use xo_protocol::{BlockPalette, BlockState, CollisionBox, CollisionShapes, PLAYER_EYE_HEIGHT};
 
-pub const REPLACEABLE_BLOCKS: [&str; 12] = [
+pub const REPLACEABLE_BLOCKS: [&str; 17] = [
     "minecraft:air",
+    "minecraft:water",
+    "minecraft:flowing_water",
+    "minecraft:lava",
+    "minecraft:flowing_lava",
+    "minecraft:seagrass",
     "minecraft:short_grass",
     "minecraft:tall_grass",
     "minecraft:fern",

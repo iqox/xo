@@ -185,8 +185,8 @@ fn damaged_sub_chunks_are_errors() {
         Some(DiskError::UnsupportedSubChunkVersion(8))
     );
     assert_eq!(
-        error(|bytes| bytes[1] = 2),
-        Some(DiskError::UnsupportedLayers(2))
+        error(|bytes| bytes[1] = 3),
+        Some(DiskError::UnsupportedLayers(3))
     );
     assert_eq!(
         error(|bytes| bytes[2] = 1),
@@ -213,6 +213,92 @@ fn damaged_sub_chunks_are_errors() {
     for end in 0..size {
         assert!(with_sub_chunk(|bytes| bytes.truncate(end)).is_err());
     }
+}
+
+fn waterlogged() -> Vec<DiskRecord> {
+    let mut first = Column::empty(air());
+    first.set([1, 2, 3], block("minecraft:oak_fence"));
+    let mut second = Column::empty(air());
+    second.set([1, 2, 3], block("minecraft:water"));
+    second.set([4, 5, 6], block("minecraft:water"));
+    let mut records = save(&first);
+    for (record, other) in records.iter_mut().zip(save(&second)) {
+        if suffix(record) == [0x2f, 0]
+            && let (Some(value), Some(other)) = (&mut record.value, other.value)
+        {
+            let mut layers = value.to_vec();
+            layers[1] = 2;
+            layers.extend(&other[3..]);
+            *value = layers.into();
+        }
+    }
+    records
+}
+
+#[test]
+fn a_second_layer_survives_the_disk_and_reaches_the_client() {
+    let records = waterlogged();
+    let Ok(Some(column)) = load(&records) else {
+        unreachable!("the column is valid");
+    };
+    assert_eq!(column.block([1, 2, 3]), block("minecraft:oak_fence"));
+    assert_eq!(
+        column.second_layer([1, 2, 3]),
+        Some(block("minecraft:water"))
+    );
+    assert_eq!(column.block([4, 5, 6]), air());
+    assert_eq!(
+        column.second_layer([4, 5, 6]),
+        Some(block("minecraft:water"))
+    );
+    assert_eq!(column.second_layer([1, 3, 3]), Some(air()));
+    assert_eq!(column.second_layer([1, 18, 3]), None);
+    assert_eq!(column.second_layer([1, -65, 3]), None);
+    assert_eq!(save(&column), records);
+
+    let packet = column.packet(0, 0);
+    assert_eq!(packet.sub_chunk_count, 5);
+    let single = 1 + 1 + 1 + 1 + 5;
+    let last = &packet.payload[4 * single..];
+    assert_eq!(&last[..4], [9, 2, 0, 1 << 1 | 1]);
+    let layer = 1 + 512 + 1 + 5 + 5;
+    assert_eq!(last[3 + layer], 1 << 1 | 1);
+    assert_eq!(last.len(), 3 + 2 * layer + 1 + 1 + 23 + 1);
+}
+
+#[test]
+fn breaking_a_waterlogged_block_leaves_the_water() {
+    let Ok(Some(mut column)) = load(&waterlogged()) else {
+        unreachable!("the column is valid");
+    };
+    let at = [1, 2, 3];
+    assert!(column.set(at, block("minecraft:birch_fence")));
+    assert_eq!(column.second_layer(at), Some(block("minecraft:water")));
+    assert!(column.set(at, air()));
+    assert_eq!(column.block(at), block("minecraft:water"));
+    assert_eq!(column.second_layer(at), Some(air()));
+    assert!(column.set(at, air()));
+    assert_eq!(column.block(at), air());
+    assert_eq!(column.drain(at), None);
+    assert_eq!(column.drain([4, 5, 6]), Some(block("minecraft:water")));
+    assert!(
+        save(&column)
+            .iter()
+            .filter(|record| suffix(record)[0] == 0x2f)
+            .all(|record| record.value.is_none())
+    );
+}
+
+#[test]
+fn a_sub_chunk_without_layers_is_air() {
+    let loaded = with_sub_chunk(|bytes| {
+        bytes.truncate(3);
+        bytes[1] = 0;
+    });
+    let Ok(Some(column)) = loaded else {
+        unreachable!("{loaded:?}")
+    };
+    assert_eq!(column.block([1, 2, 3]), air());
 }
 
 #[test]

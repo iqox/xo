@@ -7,9 +7,9 @@ use xo_player::{
 use xo_protocol::{
     CreativeContent, CreativeItem, GameMode, GamePacket, HeldItem, INPUT_START_SNEAKING,
     InventoryTransaction, ItemStack, PlayerAuthInput, SlotRef, SpawnCatalog, StackAction,
-    StackRequest, TRIGGER_SIMULATION_TICK, USE_ITEM_CLICK_BLOCK, UseItem,
+    StackRequest, TRIGGER_SIMULATION_TICK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UseItem,
 };
-use xo_world::World;
+use xo_world::{Column, World};
 
 const AT: [i32; 3] = [3, 64, 3];
 const ABOVE: [i32; 3] = [3, 65, 3];
@@ -154,7 +154,55 @@ impl Player {
         assert!(self.session.pose().sneaking);
     }
 
+    fn flooded(first: u32) -> Self {
+        let blocks = vanilla().blocks;
+        let layer = |block| {
+            let mut column = Column::empty(crate::block("air"));
+            column.set(AT, block);
+            column.to_disk([0, 0], &blocks).unwrap_or_default()
+        };
+        let records: Vec<(Vec<u8>, Vec<u8>)> = layer(first)
+            .into_iter()
+            .zip(layer(crate::block("water")))
+            .filter_map(|(first, second)| {
+                let mut value = first.value?.to_vec();
+                if first.key.get(8) == Some(&0x2f) {
+                    value[1] = 2;
+                    value.extend(&second.value?[3..]);
+                }
+                Some((first.key, value))
+            })
+            .collect();
+        let stored = records
+            .iter()
+            .map(|(key, value)| (key.as_slice(), value.as_slice()));
+        let column = Column::from_disk([0, 0], crate::block("air"), &blocks, stored);
+        let Ok(Some(column)) = column else {
+            unreachable!("{column:?}")
+        };
+        let mut player = Self::new(GameMode::Creative, &[]);
+        player.world = World::flat(crate::block("air"), &[]);
+        player.world.load([0, 0], column);
+        player
+    }
+
+    fn told(&self) -> Vec<(u32, u32)> {
+        self.out
+            .iter()
+            .filter_map(|packet| match packet {
+                GamePacket::UpdateBlock(update) if update.position == AT => {
+                    Some((update.layer, update.block))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     fn click_with(&mut self, position: [i32; 3], trigger: u8) -> PlayOutcome {
+        self.act(USE_ITEM_CLICK_BLOCK, position, trigger)
+    }
+
+    fn act(&mut self, action: i32, position: [i32; 3], trigger: u8) -> PlayOutcome {
         let network_id = self
             .session
             .inventory()
@@ -162,7 +210,7 @@ impl Player {
             .map_or(0, |held| held.network_id);
         self.handle(GamePacket::InventoryTransaction(InventoryTransaction {
             use_item: Some(UseItem {
-                action: USE_ITEM_CLICK_BLOCK,
+                action,
                 trigger,
                 position,
                 face: EAST,
@@ -379,4 +427,21 @@ fn iron_does_not_open_by_hand_and_takes_a_block_beside_it() {
     player.click(AT);
     assert_eq!(player.block(AT), shut);
     assert_eq!(player.block(BESIDE), block("stone"));
+}
+
+#[test]
+fn a_waterlogged_block_keeps_its_water_until_another_takes_its_place() {
+    let [shut, opened] = [open("trapdoor", 0), open("trapdoor", 1)];
+    let mut player = Player::flooded(shut);
+    player.click(AT);
+    assert_eq!(player.told(), [(0, opened), (1, block("water"))]);
+    let outcome = player.act(USE_ITEM_BREAK_BLOCK, AT, 1);
+    assert_eq!(outcome.changed, [AT]);
+    assert_eq!(player.told(), [(0, block("water")), (1, block("air"))]);
+
+    let mut player = Player::flooded(block("seagrass"));
+    player.hold_stone();
+    player.click(AT);
+    assert_eq!(player.block(AT), block("stone"));
+    assert_eq!(player.told().last(), Some(&(1, block("air"))));
 }
