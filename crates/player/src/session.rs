@@ -24,6 +24,7 @@ use xo_protocol::{
 use xo_world::World;
 
 use crate::chunks::ChunkView;
+use crate::connection::connected_block;
 use crate::inventory::{ARMOUR_SLOTS, PlayerInventory};
 use crate::placement::{
     Placing, completed_slab, hinged_door, is_door, is_replaceable, merged_slab, oriented_block,
@@ -732,6 +733,9 @@ impl PlaySession {
             _ => block_at(neighbour(target, side)?),
         };
         let placed = attached_block(&self.blocks, &self.collision, placed, &placing, &around)?;
+        let placed = connected_block(&self.blocks, &self.collision, placed, &|side| {
+            world.block(neighbour(target, side)?)
+        });
         Some([(target, placed)].into_iter().chain(upper).collect())
     }
 
@@ -783,12 +787,16 @@ impl PlaySession {
         while let Some(origin) = replaced.pop() {
             for position in (0..6).filter_map(|face| neighbour(origin, face)) {
                 let around = |side| world.block(neighbour(position, side)?);
-                if world.block(position).is_none_or(|block| {
-                    block == air || is_supported(&self.blocks, &self.collision, block, &around)
-                }) {
+                let Some(block) = world.block(position).filter(|block| *block != air) else {
                     continue;
-                }
-                if self.replace_block(world, position, air) {
+                };
+                let is_changed = if is_supported(&self.blocks, &self.collision, block, &around) {
+                    let connected = connected_block(&self.blocks, &self.collision, block, &around);
+                    self.write_block(world, position, connected).is_some()
+                } else {
+                    self.replace_block(world, position, air)
+                };
+                if is_changed {
                     send_block(world, position, out);
                     replaced.push(position);
                 }

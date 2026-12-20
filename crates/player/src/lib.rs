@@ -2,6 +2,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod chunks;
+mod connection;
 mod inventory;
 mod level;
 mod placement;
@@ -10,6 +11,7 @@ mod session;
 mod support;
 
 pub use chunks::{CHUNKS_PER_TICK, ChunkView};
+pub use connection::connected_block;
 pub use inventory::{
     ARMOUR_SLOTS, CREATED_OUTPUT_SLOT, HOTBAR_SLOTS, INVENTORY_SLOTS, InventoryItems,
     OFFHAND_PROTOCOL_SLOT, PlayerInventory,

@@ -59,6 +59,10 @@ Pure, deterministic player and level state for Minecraft: Bedrock Edition `1.26.
   - `attached_block` chooses the side that holds a torch, a ladder, a lantern, or a bell, trying the clicked one first, and refuses the block when no side does.
   - Beds, signs, banners, heads, and item frames keep their default state, because they also need data that this crate does not store.
   - Breaks blocks instantly from block actions and break-block use items. Placing and breaking are allowed only in creative mode; in any other mode, and for blocks out of reach, the client's change is undone.
+- **Connections (`connected_block`)**:
+  - Joins fences, panes, bars, and walls to what stands beside them, turns the corners of stairs, and lowers a fence gate between walls, from the six neighbours of the block. The result is a block state, which this game version needs in order to draw the connection, as in Dragonfly and Cloudburst; PocketMine-MP still leaves the tall sides of walls out.
+  - A wall takes tall sides under a block that covers them, and keeps its post at corners, at ends, and under a block that rests on it.
+  - Every placement and break checks the neighbours again in the same action, without sound or particles. A side whose neighbour lies in a column that is not loaded stays as it was.
 - **Chunk streaming (`ChunkView`)**:
   - Marks only the columns sent during spawn (radius `SPAWN_CHUNK_RADIUS`, 4) as sent and queues the rest of the view; it then sends `NetworkChunkPublisherUpdate` whenever the player enters another chunk, forgets columns that leave the radius, and queues the new ones nearest first.
   - Sends at most `CHUNKS_PER_TICK` (4) columns for each `PlaySession::tick`, as PocketMine-MP does by default.

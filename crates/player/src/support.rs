@@ -24,7 +24,7 @@ const FACE_EAST: u8 = 5;
 const TORCH_FALLBACK: [u8; 5] = [FACE_SOUTH, FACE_WEST, FACE_NORTH, FACE_EAST, FACE_DOWN];
 const FACE_MARGIN: f32 = 1e-4;
 
-type Area = ([f32; 2], [f32; 2]);
+pub(crate) type Area = ([f32; 2], [f32; 2]);
 
 const WHOLE: [Area; 1] = [([0.0, 0.0], [1.0, 1.0])];
 const CENTER: [Area; 1] = [([0.4375, 0.4375], [0.5625, 0.5625])];
@@ -49,20 +49,28 @@ enum Need {
     Snow,
 }
 
-struct Base<'a> {
-    name: &'a str,
-    states: &'a BTreeMap<String, NbtTag>,
-    boxes: &'a [CollisionBox],
+pub(crate) struct Base<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) states: &'a BTreeMap<String, NbtTag>,
+    pub(crate) boxes: &'a [CollisionBox],
 }
 
 impl<'a> Base<'a> {
-    fn of(palette: &'a BlockPalette, shapes: &'a CollisionShapes, block: u32) -> Option<Self> {
+    pub(crate) fn of(
+        palette: &'a BlockPalette,
+        shapes: &'a CollisionShapes,
+        block: u32,
+    ) -> Option<Self> {
         let state = palette.state(block)?;
         Some(Self {
             name: vanilla_name(&state.name)?,
             states: &state.states,
             boxes: shapes.boxes(block),
         })
+    }
+
+    pub(crate) fn is_whole(&self, face: u8) -> bool {
+        self.holds(face, &WHOLE)
     }
 
     fn holds(&self, face: u8, areas: &[Area]) -> bool {
@@ -138,7 +146,7 @@ pub fn is_supported(
         Need::Center => base.holds(touching, &CENTER),
         Need::Rim => base.holds(touching, &RIM),
         Need::RimOrCenter => base.holds(touching, &RIM) || base.holds(touching, &CENTER),
-        Need::Whole => base.holds(touching, &WHOLE),
+        Need::Whole => base.is_whole(touching),
         Need::Snow => base.holds_snow(),
     }
 }
@@ -156,8 +164,7 @@ pub fn attached_block(
     };
     let name = vanilla_name(&state.name).unwrap_or_default();
     let base = |side: u8| neighbour(side).and_then(|block| Base::of(palette, shapes, block));
-    let is_whole =
-        |side: u8| base(side).is_some_and(|base| base.holds(opposite_face(side), &WHOLE));
+    let is_whole = |side: u8| base(side).is_some_and(|base| base.is_whole(opposite_face(side)));
     let (key, value) = if state.states.contains_key(TORCH_DIRECTION) {
         let clicked = (placing.face != FACE_DOWN).then(|| opposite_face(placing.face));
         let side = clicked
@@ -394,11 +401,11 @@ fn vanilla_name(name: &str) -> Option<&str> {
     name.strip_prefix(VANILLA_PREFIX)
 }
 
-fn is_set(states: &BTreeMap<String, NbtTag>, key: &str) -> bool {
+pub(crate) fn is_set(states: &BTreeMap<String, NbtTag>, key: &str) -> bool {
     matches!(states.get(key), Some(NbtTag::Byte(value)) if *value != 0)
 }
 
-fn covers(boxes: &[CollisionBox], face: u8, areas: &[Area]) -> bool {
+pub(crate) fn covers(boxes: &[CollisionBox], face: u8, areas: &[Area]) -> bool {
     let surface: Vec<Area> = boxes
         .iter()
         .filter_map(|shape| area_on_face(shape, face))

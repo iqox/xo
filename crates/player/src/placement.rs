@@ -168,7 +168,7 @@ impl Direction {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::North => "north",
             Self::South => "south",

@@ -612,3 +612,84 @@ fn a_plant_over_half_of_another_removes_its_other_half() {
     assert_eq!(player.block([3, 64, 3]), block("stone"));
     assert_eq!(player.block([3, 65, 3]), block("air"));
 }
+
+#[test]
+fn fences_join_when_placed_and_part_when_broken() {
+    let mut player = Player::new("oak_fence", 0.5, &[]);
+    let alone = connected(&[]);
+    player.place([3, 63, 3], UP);
+    let placed = player.place([4, 63, 3], UP);
+    assert_eq!(player.block([3, 64, 3]), connected(&["east"]));
+    assert_eq!(player.block([4, 64, 3]), connected(&["west"]));
+    assert!(player.was_told([3, 64, 3], connected(&["east"])));
+    assert_eq!(placed.changed, [[4, 64, 3], [3, 64, 3]]);
+    assert_eq!(placed.effects.len(), 1);
+
+    let broken = player.dig([4, 64, 3]);
+    assert_eq!(player.block([3, 64, 3]), alone);
+    assert_eq!(broken.effects.len(), 1);
+}
+
+fn connected(sides: &[&str]) -> u32 {
+    let blocks = vanilla().blocks;
+    let mut states = blocks
+        .state(block("oak_fence"))
+        .map(|state| state.states.clone())
+        .unwrap_or_default();
+    for side in ["north", "south", "west", "east"] {
+        states.insert(
+            format!("minecraft:connection_{side}"),
+            NbtTag::Byte(i8::from(sides.contains(&side))),
+        );
+    }
+    blocks
+        .hash("minecraft:oak_fence", &states)
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_post_runs_down_a_whole_column_of_walls_and_back() {
+    let straight = |height: &str, post| {
+        let blocks = vanilla().blocks;
+        let mut states = blocks
+            .state(block("cobblestone_wall"))
+            .map(|state| state.states.clone())
+            .unwrap_or_default();
+        for (side, height) in [
+            ("north", height),
+            ("south", height),
+            ("west", "none"),
+            ("east", "none"),
+        ] {
+            states.insert(
+                format!("wall_connection_type_{side}"),
+                NbtTag::String(height.to_owned()),
+            );
+        }
+        states.insert("wall_post_bit".to_owned(), NbtTag::Byte(post));
+        let found = blocks.hash("minecraft:cobblestone_wall", &states);
+        assert!(found.is_some());
+        found.unwrap_or_default()
+    };
+    let column = -60..64;
+    let mut edits = Vec::new();
+    for y in column.clone() {
+        let height = if y == 63 { "short" } else { "tall" };
+        edits.push(([3, y, 3], straight(height, 0)));
+        edits.push(([3, y, 2], block("stone")));
+        edits.push(([3, y, 4], block("stone")));
+        edits.push(([2, y, 3], block("air")));
+        edits.push(([4, y, 3], block("air")));
+    }
+    let mut player = Player::new("torch", 0.5, &edits);
+    let placed = player.place([3, 63, 3], UP);
+    assert_eq!(player.block([3, 64, 3]), torch("top"));
+    assert_eq!(placed.changed.len(), column.len() + 1);
+    for y in column.clone() {
+        let height = if y == 63 { "short" } else { "tall" };
+        assert_eq!(player.block([3, y, 3]), straight(height, 1), "{y}");
+    }
+    let broken = player.dig([3, 64, 3]);
+    assert_eq!(broken.changed.len(), column.len() + 1);
+    assert_eq!(player.block([3, -60, 3]), straight("tall", 0));
+}
