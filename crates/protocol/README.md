@@ -54,6 +54,7 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
   - Writes skins in the current codec: numeric persona piece types, pack UUIDs, the wire names of piece tints, and colours in the byte order gophertunnel uses.
   - Encodes `UpdateBlock`, `BlockActorData` (the NBT of a block), and `LevelChunk` columns with a caller-provided payload of at most 64 sub-chunks.
 - **World effects**:
+  - Encodes `OpenSign`, and decodes the `BlockActorData` a client answers with, at most `MAX_BLOCK_ACTOR_DATA_BYTES` (65,536).
   - Encodes `BlockEvent`, with `BLOCK_EVENT_LID` for the lid of a chest.
   - Encodes `WorldEvent` (the protocol's `LevelEvent`), with `WORLD_EVENT_DESTROY_BLOCK` for the particles and the sound of a broken block, and `WorldSound` (the protocol's `LevelSoundEvent`), with `SOUND_PLACE` for a placed block and one name for each way a door, a trapdoor, a fence gate, a button, or a lever moves. Both carry the block network ID in `data`, and the client chooses the sound and the particle texture from it. Sounds have no source actor, and their volume falls with distance.
 - **Inbound limits (`PacketBudget`)**:

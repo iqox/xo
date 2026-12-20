@@ -5,9 +5,10 @@ use xo_protocol::{
     ABILITY_ALL, ABILITY_LAYER_BASE, ANIMATE_SWING_ARM, AbilityLayer, ActorMetadata, AddPlayer,
     Animate, BLOCK_EVENT_LID, BlockEvent, GameMode, GamePacket, HeldItemUpdate, InventorySlot,
     ItemInstance, ItemStack, METADATA_FLAGS_TWO, METADATA_NAME, METADATA_PLAYER_FLAGS,
-    MOVE_FLAG_ON_GROUND, MetadataValue, MobArmourEquipment, MoveActorAbsolute, PersonaPiece,
-    PieceTint, PlayerList, PlayerListEntry, RemoveActor, SOUND_PLACE, Skin, SkinAnimation,
-    SkinImage, UpdateAbilities, WORLD_EVENT_DESTROY_BLOCK, WorldEvent, WorldSound, rotation_byte,
+    MOVE_FLAG_ON_GROUND, MetadataValue, MobArmourEquipment, MoveActorAbsolute, OpenSign,
+    PersonaPiece, PieceTint, PlayerList, PlayerListEntry, RemoveActor, SOUND_PLACE, Skin,
+    SkinAnimation, SkinImage, UpdateAbilities, WORLD_EVENT_DESTROY_BLOCK, WorldEvent, WorldSound,
+    rotation_byte,
 };
 
 const PLAYER: [u8; 16] = [
@@ -260,6 +261,11 @@ fn encodes_lids_and_single_slots_like_gophertunnel() {
         data: 1,
     });
     assert_eq!(encoded(&lid), hex("1a068001050202"));
+    let editor = GamePacket::OpenSign(OpenSign {
+        position: [3, 64, -3],
+        is_front: true,
+    });
+    assert_eq!(encoded(&editor), hex("af020680010501"));
     let cleared = GamePacket::InventorySlot(Box::new(InventorySlot {
         window: 1,
         slot: 26,

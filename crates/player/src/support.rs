@@ -6,11 +6,10 @@ use xo_protocol::{BlockPalette, BlockState, CollisionBox, CollisionShapes};
 use crate::placement::{
     Direction, Placing, UPPER_HALF, integer, is_door, is_two_high, opposite_face, retyped, text,
 };
+use crate::sign::{ATTACHED, FACING, HANGING, hanging_sign, holds_edges, is_hanging_sign};
 
 const VANILLA_PREFIX: &str = "minecraft:";
 const TORCH_DIRECTION: &str = "torch_facing_direction";
-const HANGING: &str = "hanging";
-const FACING: &str = "facing_direction";
 const LEVER_DIRECTION: &str = "lever_direction";
 const ATTACHMENT: &str = "attachment";
 const DIRECTION: &str = "direction";
@@ -47,6 +46,7 @@ enum Need {
     RimOrCenter,
     Whole,
     Snow,
+    HangingSign(Option<i32>),
 }
 
 pub(crate) struct Base<'a> {
@@ -148,6 +148,8 @@ pub fn is_supported(
         Need::RimOrCenter => base.holds(touching, &RIM) || base.holds(touching, &CENTER),
         Need::Whole => base.is_whole(touching),
         Need::Snow => base.holds_snow(),
+        Need::HangingSign(Some(facing)) => holds_edges(&base, side, facing),
+        Need::HangingSign(None) => is_hanging_sign(base.name) || base.holds(touching, &CENTER),
     }
 }
 
@@ -165,7 +167,10 @@ pub fn attached_block(
     let name = vanilla_name(&state.name).unwrap_or_default();
     let base = |side: u8| neighbour(side).and_then(|block| Base::of(palette, shapes, block));
     let is_whole = |side: u8| base(side).is_some_and(|base| base.is_whole(opposite_face(side)));
-    let (key, value) = if state.states.contains_key(TORCH_DIRECTION) {
+    let (key, value) = if is_hanging_sign(name) {
+        return hanging_sign(palette, shapes, block, placing, neighbour)
+            .filter(|block| is_supported(palette, shapes, *block, neighbour));
+    } else if state.states.contains_key(TORCH_DIRECTION) {
         let clicked = (placing.face != FACE_DOWN).then(|| opposite_face(placing.face));
         let side = clicked
             .into_iter()
@@ -265,6 +270,15 @@ fn need_of(name: &str, states: &BTreeMap<String, NbtTag>) -> Option<(u8, Need)> 
         };
         return Some((side, need));
     }
+    if is_hanging_sign(name) {
+        let facing = states.get(FACING).and_then(integer);
+        let facing = facing.filter(|_| !is_set(states, ATTACHED));
+        return is_set(states, HANGING).then_some((FACE_UP, Need::HangingSign(facing)));
+    }
+    if name.ends_with("wall_sign") {
+        let facing = u8::try_from(states.get(FACING).and_then(integer)?).ok()?;
+        return Some((opposite_face(facing), Need::Anything));
+    }
     if is_set(states, HANGING) {
         return None;
     }
@@ -338,7 +352,7 @@ fn floor_need(name: &str) -> Option<Need> {
         "leaf_litter" => Need::Whole,
         "snow_layer" => Need::Snow,
         _ if name.ends_with("_sapling") => Need::Soil(is_soil),
-        _ if name.ends_with("_carpet") => Need::Anything,
+        _ if name.ends_with("_carpet") || name.ends_with("standing_sign") => Need::Anything,
         _ if name.ends_with("_pressure_plate") => Need::RimOrCenter,
         _ => return None,
     })

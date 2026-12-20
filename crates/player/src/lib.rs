@@ -10,6 +10,7 @@ mod level;
 mod placement;
 mod record;
 mod session;
+mod sign;
 mod stored_item;
 mod support;
 
@@ -38,4 +39,5 @@ pub use session::{
     SNEAKING_HEIGHT, TICKS_BETWEEN_USES, WINDOW_ARMOUR, WINDOW_INTERFACE, WINDOW_INVENTORY,
     WINDOW_OFFHAND, block_updates,
 };
+pub use sign::{MAX_SIGN_CHARACTERS, sign_block};
 pub use support::{attached_block, is_supported};

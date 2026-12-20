@@ -58,7 +58,7 @@ Pure, deterministic player and level state for Minecraft: Bedrock Edition `1.26.
   - States whose meaning changes from block to block (`facing_direction`, `direction`, `lever_direction`, `attachment`) have one rule for each family, taken from `Placing`: buttons, levers, end rods, lightning rods, hoppers, bells, and grindstones follow the clicked face; trapdoors, glazed terracotta, anvils, and fence gates follow the direction of the player; and barrels, dispensers, droppers, pistons, observers, and command blocks also turn up or down for a player standing over or under them.
   - Doors and tall plants are placed and broken as a whole: nothing is written unless both halves fit, and either half falls with the other. `hinged_door` hangs a door beside a solid wall, then away from a door that is already there, and then on the clicked side, as Cloudburst does; PocketMine-MP and Dragonfly ignore the click.
   - `attached_block` chooses the side that holds a torch, a ladder, a lantern, or a bell, trying the clicked one first, and refuses the block when no side does.
-  - Beds, signs, banners, heads, and item frames keep their default state, because they also need data that this crate does not store.
+  - Beds, banners, heads, and item frames keep their default state, because they also need data that this crate does not store.
   - Breaks blocks instantly from block actions and break-block use items. Placing and breaking are allowed only in creative mode; in any other mode, and for blocks out of reach, the client's change is undone.
 - **Containers (`Containers`, owned by `Level`)**:
   - Opens chests, trapped chests, copper chests, and barrels with `CONTAINER_SLOTS` (27) slots in every game mode except spectator. `Level` owns the open ones and lends them to `PlaySession::handle`; a request that moves items between the player and the container either changes both or neither.
@@ -69,6 +69,11 @@ Pure, deterministic player and level state for Minecraft: Bedrock Edition `1.26.
   - Shows the lid and plays the sound when the first viewer opens it and the last one leaves. A chest under a full opaque block stays shut; a barrel does not.
   - Closes the window when the player moves out of reach, the container is gone, or the player leaves.
   - A container that holds items cannot be broken, because this crate has no dropped items to give them back. The chests of a generated structure open empty, because there are no loot tables; their `LootTable` is kept.
+- **Signs (`sign_block`)**:
+  - A sign item becomes a standing sign in one of 16 directions on the top of a block, or a wall sign on its side. A hanging sign hangs from a wall, from the edges of a whole block or another hanging sign above, or from its center, which a sneaking player chooses, with the rules of PocketMine-MP. A sign breaks when what holds it is gone, except a hanging sign on a wall.
+  - Opens the editor with `OpenSign` after placing a sign and when a player clicks one, for the side the player stands on.
+  - Accepts the text of a `BlockActorData` only for the sign and side the server opened for that player, once, within reach, and where the player may build. It takes nothing but the text, at most `MAX_SIGN_CHARACTERS` (256), and removes control characters; any other change is undone. PocketMine-MP accepts either side from the player that placed the sign.
+  - A waxed sign cannot be edited. Dyes, ink sacs, and honeycombs do nothing to a sign.
 - **Interaction (`used_block`)**:
   - A click on a door, a trapdoor, a fence gate, or a lever moves it instead of placing the held block, in every game mode except spectator. A door moves both halves, a gate opens away from the player, and a torch on a trapdoor that opens falls. Iron doors and trapdoors need a signal, so a click does not open them.
   - A sneaking player that holds an item places it instead, and one with an empty hand still opens, as in Dragonfly and PocketMine-MP.

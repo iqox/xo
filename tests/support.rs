@@ -59,6 +59,7 @@ fn placing(face: u8, pitch: f32) -> Placing {
         feet: [10.5, 64.0, 10.5],
         pitch,
         yaw: 0.0,
+        sneaking: false,
         target: [0, 64, 0],
     }
 }
@@ -539,6 +540,7 @@ fn a_door_is_hung_beside_the_wall_or_away_from_the_other_door() {
             &Placing {
                 clicked,
                 yaw,
+                sneaking: false,
                 ..placing(UP, 0.0)
             },
             &|position| {

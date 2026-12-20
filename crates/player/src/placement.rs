@@ -51,6 +51,7 @@ pub struct Placing {
     pub feet: [f32; 3],
     pub pitch: f32,
     pub yaw: f32,
+    pub sneaking: bool,
     pub target: [i32; 3],
 }
 

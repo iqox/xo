@@ -110,6 +110,14 @@ pub struct MovePlayer {
     pub tick: u64,
 }
 
+pub const MAX_BLOCK_ACTOR_DATA_BYTES: usize = 65_536;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OpenSign {
+    pub position: [i32; 3],
+    pub is_front: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlockActorData {
     pub position: [i32; 3],
@@ -247,6 +255,31 @@ pub(crate) fn write_move_player(writer: &mut Writer<'_>, movement: &MovePlayer) 
     writer.write_var_u64(0);
     writer.write_bool(false);
     writer.write_var_u64(movement.tick);
+}
+
+pub(crate) fn read_block_actor_data(
+    reader: &mut Reader<'_>,
+) -> Result<BlockActorData, ProtocolError> {
+    if reader.remaining() > MAX_BLOCK_ACTOR_DATA_BYTES {
+        return Err(ProtocolError::PacketTooLarge {
+            length: reader.remaining(),
+            limit: MAX_BLOCK_ACTOR_DATA_BYTES,
+        });
+    }
+    let position = [
+        reader.read_var_i32()?,
+        reader.read_var_i32()?,
+        reader.read_var_i32()?,
+    ];
+    let (_, data) = xo_nbt::decode(reader, NbtEncoding::NetworkLittleEndian)?;
+    Ok(BlockActorData { position, data })
+}
+
+pub(crate) fn write_open_sign(writer: &mut Writer<'_>, sign: &OpenSign) {
+    for axis in sign.position {
+        writer.write_var_i32(axis);
+    }
+    writer.write_bool(sign.is_front);
 }
 
 pub(crate) fn write_block_actor_data(

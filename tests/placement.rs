@@ -109,6 +109,7 @@ fn placing(face: u8, clicked: [f32; 3], yaw: f32) -> Placing {
         feet: [10.5, 64.0, 10.5],
         pitch: 0.0,
         yaw,
+        sneaking: false,
         target: [0, 64, 0],
     }
 }

@@ -17,9 +17,9 @@ use crate::error::ProtocolError;
 use crate::handshake::{ID_PLAY_STATUS, PlayStatus};
 use crate::header::PacketHeader;
 use crate::interaction::{
-    BlockActorData, InventoryTransaction, MovePlayer, PlayerAuthInput, UpdateBlock,
-    read_inventory_transaction, read_player_auth_input, write_block_actor_data, write_move_player,
-    write_update_block,
+    BlockActorData, InventoryTransaction, MovePlayer, OpenSign, PlayerAuthInput, UpdateBlock,
+    read_block_actor_data, read_inventory_transaction, read_player_auth_input,
+    write_block_actor_data, write_move_player, write_open_sign, write_update_block,
 };
 use crate::inventory::{
     ContainerClose, ContainerOpen, Interact, InventoryContent, InventorySlot, MobEquipment,
@@ -55,6 +55,7 @@ pub const ID_UPDATE_ABILITIES: u16 = 187;
 pub const ID_UPDATE_BLOCK: u16 = 21;
 pub const ID_WORLD_EVENT: u16 = 25;
 pub const ID_BLOCK_EVENT: u16 = 26;
+pub const ID_OPEN_SIGN: u16 = 303;
 pub const ID_INVENTORY_TRANSACTION: u16 = 30;
 pub const ID_MOB_EQUIPMENT: u16 = 31;
 pub const ID_INTERACT: u16 = 33;
@@ -266,6 +267,7 @@ pub enum GamePacket {
     WorldEvent(WorldEvent),
     WorldSound(WorldSound),
     BlockEvent(BlockEvent),
+    OpenSign(OpenSign),
     InventorySlot(Box<InventorySlot>),
     Unhandled(u16),
 }
@@ -314,6 +316,7 @@ impl GamePacket {
             Self::WorldEvent(_) => ID_WORLD_EVENT,
             Self::WorldSound(_) => ID_WORLD_SOUND,
             Self::BlockEvent(_) => ID_BLOCK_EVENT,
+            Self::OpenSign(_) => ID_OPEN_SIGN,
             Self::InventorySlot(_) => ID_INVENTORY_SLOT,
             Self::Unhandled(id) => *id,
         }
@@ -358,6 +361,7 @@ impl GamePacket {
             }
             Self::WorldEvent(event) => write_world_event(&mut writer, event),
             Self::WorldSound(sound) => write_world_sound(&mut writer, sound)?,
+            Self::OpenSign(sign) => write_open_sign(&mut writer, sign),
             Self::BlockEvent(event) => write_block_event(&mut writer, event),
             Self::InventorySlot(slot) => write_inventory_slot(&mut writer, slot)?,
             Self::ContainerClose(close) => write_container_close(&mut writer, close),
@@ -401,6 +405,7 @@ impl GamePacket {
             ID_MOB_EQUIPMENT => Self::MobEquipment(read_mob_equipment(&mut reader)?),
             ID_CONTAINER_CLOSE => Self::ContainerClose(read_container_close(&mut reader)?),
             ID_ITEM_STACK_REQUEST => Self::ItemStackRequest(read_item_stack_request(&mut reader)?),
+            ID_BLOCK_ACTOR_DATA => Self::BlockActorData(read_block_actor_data(&mut reader)?),
             ID_PLAYER_AUTH_INPUT => {
                 Self::PlayerAuthInput(Box::new(read_player_auth_input(&mut reader)?))
             }

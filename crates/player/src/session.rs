@@ -14,14 +14,14 @@ use xo_protocol::{
     INPUT_START_GLIDING, INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING,
     INPUT_STOP_CRAWLING, INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING,
     INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent,
-    InventorySlot, ItemInstance, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT,
-    METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue,
-    MovePlayer, NetworkChunkPublisherUpdate, PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput,
-    RequestChunkRadius, SOUND_PLACE, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, StackOutcome,
-    StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, UPDATE_BLOCK_NETWORK,
-    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UpdateAbilities,
-    UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK, WorldEvent, WorldSound,
-    clamp_chunk_radius,
+    InventorySlot, ItemEntry, ItemInstance, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO,
+    METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH,
+    MOVE_MODE_RESET, MetadataValue, MovePlayer, NetworkChunkPublisherUpdate, OpenSign,
+    PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius, SOUND_PLACE,
+    SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, StackOutcome, StackRequest, StackResponse,
+    TRIGGER_SIMULATION_TICK, UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR,
+    USE_ITEM_CLICK_BLOCK, UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem,
+    WORLD_EVENT_DESTROY_BLOCK, WorldEvent, WorldSound, clamp_chunk_radius,
 };
 use xo_world::{World, visible_block_data};
 
@@ -37,6 +37,7 @@ use crate::placement::{
     upper_half,
 };
 use crate::record::PlayerRecord;
+use crate::sign::{faces_front, is_sign, is_waxed, sign_block, with_text, written_text};
 use crate::stored_item::holds_items;
 use crate::support::{attached_block, is_supported};
 
@@ -190,6 +191,8 @@ pub struct PlaySession {
     changed: Vec<[i32; 3]>,
     effects: Vec<BlockEffect>,
     last_use: Option<([i32; 3], u8)>,
+    items: Arc<[ItemEntry]>,
+    written_sign: Option<OpenSign>,
 }
 
 impl PlaySession {
@@ -216,6 +219,8 @@ impl PlaySession {
             changed: Vec::new(),
             effects: Vec::new(),
             last_use: None,
+            items: Arc::clone(&catalog.items),
+            written_sign: None,
         };
         session.chunks = ChunkView::new(
             session.chunk_position(),
@@ -395,6 +400,7 @@ impl PlaySession {
                 out.push(GamePacket::ItemStackResponse(responses));
             }
             GamePacket::PlayerAuthInput(input) => self.on_input(world, containers, *input, out),
+            GamePacket::BlockActorData(written) => self.write_sign(world, &written, out),
             GamePacket::RequestChunkRadius(request) => self.on_chunk_radius(request, out),
             GamePacket::InventoryTransaction(transaction) => {
                 if let Some(use_item) = transaction.use_item {
@@ -521,6 +527,100 @@ impl PlaySession {
             out.push(self.window(u32::from(window), containers.instances(container)));
         }
         true
+    }
+
+    fn use_sign(
+        &mut self,
+        world: &mut World,
+        use_item: &UseItem,
+        out: &mut Vec<GamePacket>,
+    ) -> bool {
+        let position = use_item.position;
+        let places_instead = self.pose.sneaking && self.inventory.held().is_some();
+        let Some(block) = world
+            .block(position)
+            .filter(|block| is_sign(&self.blocks, *block))
+            .filter(|_| !places_instead && self.game_mode != GameMode::Spectator)
+        else {
+            return false;
+        };
+        if world.block_data(position).is_none() {
+            self.add_block_data(world, position, block);
+            self.changed.push(position);
+        }
+        for position in [Some(position), neighbour(position, use_item.face)]
+            .into_iter()
+            .flatten()
+        {
+            send_block(world, position, out);
+        }
+        if !self.is_repeated(use_item)
+            && let Some(is_front) = faces_front(&self.blocks, block, position, self.position)
+        {
+            self.last_use = Some((position, TICKS_BETWEEN_USES));
+            self.open_sign(world, position, is_front, out);
+        }
+        true
+    }
+
+    fn open_sign(
+        &mut self,
+        world: &World,
+        position: [i32; 3],
+        is_front: bool,
+        out: &mut Vec<GamePacket>,
+    ) {
+        if self.can_write(world, position) {
+            let sign = OpenSign { position, is_front };
+            self.written_sign = Some(sign);
+            out.push(GamePacket::OpenSign(sign));
+        }
+    }
+
+    fn can_write(&self, world: &World, position: [i32; 3]) -> bool {
+        self.can_edit_blocks()
+            && self.within_reach(position)
+            && world
+                .block(position)
+                .is_some_and(|block| is_sign(&self.blocks, block))
+            && world
+                .block_data(position)
+                .is_some_and(|data| !is_waxed(data))
+    }
+
+    fn write_sign(
+        &mut self,
+        world: &mut World,
+        written: &BlockActorData,
+        out: &mut Vec<GamePacket>,
+    ) {
+        let position = written.position;
+        let Some(sign) = self.written_sign.filter(|sign| sign.position == position) else {
+            if self.within_reach(position) {
+                send_block(world, position, out);
+            }
+            return;
+        };
+        let next = world
+            .block_data(position)
+            .filter(|_| self.can_write(world, position))
+            .zip(written_text(&written.data, sign.is_front))
+            .and_then(|(data, text)| with_text(data, sign.is_front, text));
+        if let Some(next) = next
+            && world.set_block_data(position, next).is_ok()
+        {
+            self.written_sign = None;
+            self.changed.push(position);
+        }
+        send_block(world, position, out);
+    }
+
+    fn add_block_data(&self, world: &mut World, position: [i32; 3], block: u32) {
+        if let Some(state) = self.blocks.state(block)
+            && let Some(data) = new_block_data(&state.name)
+        {
+            let _ = world.set_block_data(position, data);
+        }
     }
 
     fn is_repeated(&self, use_item: &UseItem) -> bool {
@@ -803,6 +903,7 @@ impl PlaySession {
                     self.inventory.select(hotbar_slot);
                 }
                 if !self.use_container(world, containers, use_item, out)
+                    && !self.use_sign(world, use_item, out)
                     && !self.use_block(world, use_item, out)
                 {
                     self.place_block(world, occupied, use_item, out);
@@ -906,8 +1007,11 @@ impl PlaySession {
             .inventory
             .held()
             .filter(|held| held.network_id == use_item.held.network_id)
-            .map(|held| held.block_runtime_id.cast_unsigned())
-            .filter(|block| *block != 0);
+            .and_then(|held| match held.block_runtime_id.cast_unsigned() {
+                0 => self.sign_of(held.network_id, use_item),
+                block => Some(block),
+            });
+        let mut placed_sign = None;
         if let Some(block) = block
             && self.can_edit_blocks()
             && let Some(parts) = self.placement(world, block, use_item, target)
@@ -919,6 +1023,10 @@ impl PlaySession {
             })
         {
             self.set_blocks(world, &parts, out);
+            placed_sign = parts
+                .iter()
+                .find(|(_, part)| is_sign(&self.blocks, *part))
+                .map(|(position, _)| *position);
             for (position, _) in &parts {
                 if let Some(partner) = join_chest(&self.blocks, world, *position) {
                     self.changed.push(partner);
@@ -935,6 +1043,28 @@ impl PlaySession {
         }
         send_block(world, target, out);
         send_block(world, use_item.position, out);
+        if let Some(sign) = placed_sign {
+            self.open_sign(world, sign, true, out);
+        }
+    }
+
+    fn sign_of(&self, network_id: i32, use_item: &UseItem) -> Option<u32> {
+        let mut items = self.items.iter();
+        let item = items.find(|item| i32::from(item.runtime_id) == network_id)?;
+        let placing = self.placing(use_item, use_item.position);
+        sign_block(&self.blocks, &item.name, &placing)
+    }
+
+    fn placing(&self, use_item: &UseItem, target: [i32; 3]) -> Placing {
+        Placing {
+            face: use_item.face,
+            clicked: use_item.clicked_position,
+            feet: self.position,
+            pitch: self.rotation[0],
+            yaw: self.rotation[1],
+            sneaking: self.pose.sneaking,
+            target,
+        }
     }
 
     fn placement(
@@ -954,15 +1084,12 @@ impl PlaySession {
         } else {
             next
         };
-        let placing = Placing {
-            face: use_item.face,
-            clicked: use_item.clicked_position,
-            feet: self.position,
-            pitch: self.rotation[0],
-            yaw: self.rotation[1],
-            target,
+        let placing = self.placing(use_item, target);
+        let placed = if is_sign(&self.blocks, block) {
+            block
+        } else {
+            oriented_block(&self.blocks, block, &placing)
         };
-        let placed = oriented_block(&self.blocks, block, &placing);
         let stacks_on_clicked = matches!(
             (use_item.face, self.half(clicked_block)),
             (1, Some("bottom")) | (0, Some("top"))
@@ -1128,11 +1255,8 @@ impl PlaySession {
             world.set(position, block)
         };
         written.ok()?;
-        if world.block_data(position).is_none()
-            && let Some(state) = self.blocks.state(block)
-            && let Some(data) = new_block_data(&state.name)
-        {
-            let _ = world.set_block_data(position, data);
+        if world.block_data(position).is_none() {
+            self.add_block_data(world, position, block);
         }
         self.changed.push(position);
         Some(previous)

@@ -9,6 +9,7 @@ use xo_world::{World, column_position};
 
 use crate::inventory::{ContainerItems, ContainerSlot, PlayerInventory};
 use crate::session::{BlockEffect, neighbour};
+use crate::sign::new_sign_data;
 use crate::stored_item::{StoredStack, read_stored, slot_of, stored_items, with_stored};
 
 pub const CONTAINER_SLOTS: usize = 27;
@@ -497,6 +498,7 @@ pub(crate) fn new_block_data(name: &str) -> Option<NbtTag> {
     let kind = ContainerKind::named(name).map(ContainerKind::id);
     kind.or((name == "minecraft:ender_chest").then_some("EnderChest"))
         .map(empty_data)
+        .or_else(|| new_sign_data(name))
 }
 
 fn empty_data(id: &str) -> NbtTag {
