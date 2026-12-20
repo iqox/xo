@@ -691,6 +691,9 @@ impl PlaySession {
             || self.last_use.is_some_and(|(last, _)| last == position);
         if !is_repeated && self.within_reach(position) {
             self.last_use = Some((position, TICKS_BETWEEN_USES));
+            if used.block == clicked {
+                self.changed.push(position);
+            }
             let mut changed = Vec::new();
             for (position, block) in [(position, used.block)].into_iter().chain(other) {
                 if self.write_block(world, position, block).is_some() {

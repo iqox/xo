@@ -63,6 +63,8 @@ Pure, deterministic player and level state for Minecraft: Bedrock Edition `1.26.
   - A click on a door, a trapdoor, a fence gate, or a lever moves it instead of placing the held block, in every game mode except spectator. A door moves both halves, a gate opens away from the player, and a torch on a trapdoor that opens falls. Iron doors and trapdoors need a signal, so a click does not open them.
   - A sneaking player that holds an item places it instead, and one with an empty hand still opens, as in Dragonfly and PocketMine-MP.
   - A click that the client repeats on its own (`TRIGGER_SIMULATION_TICK`), or a second one on the same block within `TICKS_BETWEEN_USES` (2), does nothing, so holding the button never swings a door back and forth. PocketMine-MP and Cloudburst wait about 100 milliseconds for the same reason.
+  - A button goes down and comes back up by itself after `WOODEN_BUTTON_TICKS` (30) or `STONE_BUTTON_TICKS` (20). `Level` keeps the tick of each release, keeps the column loaded until then, and releases every button before the last save. A button that a crash left down is released after the next click on it.
+  - Nothing here carries a redstone signal.
 - **Connections (`connected_block`)**:
   - Joins fences, panes, bars, and walls to what stands beside them, turns the corners of stairs, and lowers a fence gate between walls, from the six neighbours of the block. The result is a block state, which this game version needs in order to draw the connection, as in Dragonfly and Cloudburst; PocketMine-MP still leaves the tall sides of walls out.
   - A wall takes tall sides under a block that covers them, and keeps its post at corners, at ends, and under a block that rests on it.

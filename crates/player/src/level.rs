@@ -15,6 +15,7 @@ use xo_protocol::{
 };
 use xo_world::{Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 
+use crate::interaction::{pressed_ticks, released_button};
 use crate::inventory::ARMOUR_SLOTS;
 use crate::record::{AccountKey, PlayerRecord};
 use crate::session::{
@@ -207,8 +208,9 @@ pub struct Level {
     catalog: SpawnCatalog,
     settings: LevelSettings,
     members: BTreeMap<PlayerId, Member>,
-    changes: BTreeMap<[i32; 2], BTreeMap<[i32; 3], PlayerId>>,
-    effects: Vec<(PlayerId, BlockEffect)>,
+    changes: BTreeMap<[i32; 2], BTreeMap<[i32; 3], Option<PlayerId>>>,
+    effects: Vec<(Option<PlayerId>, BlockEffect)>,
+    pressed: BTreeMap<[i32; 3], u64>,
     loading: BTreeSet<[i32; 2]>,
     requests: Vec<[i32; 2]>,
     waiting: VecDeque<PlayerId>,
@@ -230,6 +232,7 @@ impl Level {
             members: BTreeMap::new(),
             changes: BTreeMap::new(),
             effects: Vec::new(),
+            pressed: BTreeMap::new(),
             loading: BTreeSet::new(),
             requests: Vec::new(),
             waiting: VecDeque::new(),
@@ -500,6 +503,9 @@ impl Level {
 
     pub fn close(&mut self, reason: &Disconnect, out: &mut Vec<(PlayerId, LevelEvent)>) {
         self.save_due = true;
+        self.release_buttons(u64::MAX);
+        self.changes.clear();
+        self.effects.clear();
         for (id, mut member) in std::mem::take(&mut self.members) {
             self.keep_record(&mut member);
             out.push((id, LevelEvent::Kick(reason.clone())));
@@ -544,13 +550,10 @@ impl Level {
                 let outcome = session.handle(&mut self.world, &occupied, packet, &mut packets);
                 push_packets(id, packets, out);
                 for position in outcome.changed {
-                    self.changes
-                        .entry(block_chunk(position))
-                        .or_default()
-                        .insert(position, id);
+                    self.record_change(position, Some(id));
                 }
                 self.effects
-                    .extend(outcome.effects.into_iter().map(|effect| (id, effect)));
+                    .extend(outcome.effects.into_iter().map(|effect| (Some(id), effect)));
                 member.swung |= outcome.swung;
                 self.request_columns(&member);
                 self.members.insert(id, member);
@@ -561,6 +564,8 @@ impl Level {
     pub fn tick(&mut self, out: &mut Vec<(PlayerId, LevelEvent)>) {
         let mut views: BTreeMap<PlayerId, Vec<GamePacket>> = BTreeMap::new();
         let mut relocated = BTreeSet::new();
+        self.ticks += 1;
+        self.release_buttons(self.ticks);
         for (&id, member) in &mut self.members {
             if let MemberState::Playing(session) = &mut member.state {
                 let mut chunks = Vec::new();
@@ -586,12 +591,52 @@ impl Level {
             push_packets(id, packets, out);
         }
         self.request_missing_columns();
-        self.ticks += 1;
         if self.ticks.is_multiple_of(UNLOAD_INTERVAL_TICKS) {
             self.unload_columns();
         }
         if self.ticks.is_multiple_of(SAVE_INTERVAL_TICKS) {
             self.save_due = true;
+        }
+    }
+
+    fn record_change(&mut self, position: [i32; 3], author: Option<PlayerId>) {
+        self.changes
+            .entry(block_chunk(position))
+            .or_default()
+            .insert(position, author);
+        let block = self.world.block(position);
+        match block.and_then(|block| pressed_ticks(&self.catalog.blocks, block)) {
+            Some(ticks) => {
+                self.pressed.entry(position).or_insert(self.ticks + ticks);
+            }
+            None => {
+                self.pressed.remove(&position);
+            }
+        }
+    }
+
+    fn release_buttons(&mut self, now: u64) {
+        let due: Vec<[i32; 3]> = self
+            .pressed
+            .extract_if(.., |_, release| *release <= now)
+            .map(|(position, _)| position)
+            .collect();
+        for position in due {
+            let block = self.world.block(position);
+            if let Some(released) =
+                block.and_then(|block| released_button(&self.catalog.blocks, block))
+                && self.world.set(position, released.block).is_ok()
+            {
+                self.record_change(position, None);
+                self.effects.push((
+                    None,
+                    BlockEffect::Used {
+                        position,
+                        sound: released.sound,
+                        data: released.data,
+                    },
+                ));
+            }
         }
     }
 
@@ -619,6 +664,7 @@ impl Level {
         for member in self.members.values() {
             member.used_columns(&mut used);
         }
+        used.extend(self.pressed.keys().copied().map(block_chunk));
         self.world.unload_unused(&used);
     }
 
@@ -667,7 +713,11 @@ impl Level {
                 if !member.has_chunk(chunk) {
                     continue;
                 }
-                let unseen = || positions.iter().filter(|(_, author)| **author != viewer);
+                let unseen = || {
+                    positions
+                        .iter()
+                        .filter(|(_, author)| **author != Some(viewer))
+                };
                 let count = unseen().count();
                 if count == 0 {
                     continue;
@@ -697,7 +747,8 @@ impl Level {
             let mut seen = effects
                 .iter()
                 .filter(|(author, effect)| {
-                    *author != viewer && session.chunks().is_sent(block_chunk(effect.position()))
+                    *author != Some(viewer)
+                        && session.chunks().is_sent(block_chunk(effect.position()))
                 })
                 .take(MAX_BLOCK_EFFECTS_PER_TICK)
                 .map(|(_, effect)| effect.packet())

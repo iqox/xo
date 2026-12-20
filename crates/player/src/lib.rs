@@ -13,7 +13,7 @@ mod support;
 
 pub use chunks::{CHUNKS_PER_TICK, ChunkView};
 pub use connection::connected_block;
-pub use interaction::{UsedBlock, used_block};
+pub use interaction::{STONE_BUTTON_TICKS, UsedBlock, WOODEN_BUTTON_TICKS, used_block};
 pub use inventory::{
     ARMOUR_SLOTS, CREATED_OUTPUT_SLOT, HOTBAR_SLOTS, INVENTORY_SLOTS, InventoryItems,
     OFFHAND_PROTOCOL_SLOT, PlayerInventory,

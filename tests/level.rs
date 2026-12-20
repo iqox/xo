@@ -7,7 +7,8 @@ use xo_player::{
     AccountKey, CHUNKS_PER_TICK, COLUMNS_LOADED_AHEAD, LOW_POSE_HEIGHT, Level, LevelEvent,
     LevelSettings, LoadedPlayer, MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK,
     MAX_LOADING_PLAYERS, PlayerId, PlayerProfile, PlayerRecord, SAVE_INTERVAL_TICKS,
-    SNEAKING_HEIGHT, SavedPlayer, UNLOAD_INTERVAL_TICKS, UnsavedPlayer, keep_last_movements,
+    SNEAKING_HEIGHT, STONE_BUTTON_TICKS, SavedPlayer, UNLOAD_INTERVAL_TICKS, UnsavedPlayer,
+    WOODEN_BUTTON_TICKS, keep_last_movements,
 };
 use xo_protocol::{
     ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, BLOCK_ACTION_PREDICT_DESTROY,
@@ -1867,4 +1868,149 @@ fn limits_the_effects_of_others_but_never_the_blocks() {
     level.tick(&mut out);
     assert_eq!(effects(&out, 2).len(), MAX_BLOCK_EFFECTS_PER_TICK);
     assert_eq!(updates(&out, 2).len(), 100);
+}
+
+fn button(name: &str, is_pressed: i8) -> u32 {
+    let blocks = palette();
+    let name = format!("minecraft:{name}");
+    let mut states = blocks
+        .default_state(&name)
+        .and_then(|block| blocks.state(block))
+        .map(|state| state.states.clone())
+        .unwrap_or_default();
+    let pressed = xo_nbt::NbtTag::Byte(is_pressed);
+    states.insert("button_pressed_bit".to_owned(), pressed);
+    let found = blocks.hash(&name, &states);
+    assert!(found.is_some(), "{name} is not in the palette");
+    found.unwrap_or_default()
+}
+
+const BUTTON: [i32; 3] = [3, 64, 3];
+
+fn button_level(block: u32) -> Server {
+    let mut world = world();
+    world.load([0, 0], world.generate([0, 0]));
+    assert!(world.set(BUTTON, block).is_ok());
+    Server::new(
+        world,
+        SpawnCatalog {
+            blocks: palette(),
+            ..SpawnCatalog::default()
+        },
+        settings(),
+    )
+}
+
+fn sounds(out: &Events, id: PlayerId) -> Vec<(&'static str, i32)> {
+    effects(out, id)
+        .into_iter()
+        .filter_map(|packet| match packet {
+            GamePacket::WorldSound(sound) => Some((sound.sound, sound.data)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn buttons_come_back_up_on_time_for_everyone() {
+    for (name, ticks) in [
+        ("wooden_button", WOODEN_BUTTON_TICKS),
+        ("cherry_button", WOODEN_BUTTON_TICKS),
+        ("stone_button", STONE_BUTTON_TICKS),
+        ("polished_blackstone_button", STONE_BUTTON_TICKS),
+    ] {
+        let [up, down] = [0, 1].map(|is_pressed| button(name, is_pressed));
+        let mut level = button_level(up);
+        spawn(&mut level, 1);
+        spawn(&mut level, 2);
+        let mut out = Vec::new();
+        level.handle(1, place_beside(BUTTON), &mut out);
+        assert_eq!(level.block(BUTTON), down);
+        assert_eq!(sounds(&out, 1), [("button.click_on", down.cast_signed())]);
+        for tick in 1..ticks {
+            level.tick(&mut out);
+            if tick == 5 {
+                level.handle(2, place_beside(BUTTON), &mut out);
+            }
+        }
+        assert_eq!(level.block(BUTTON), down, "{name}");
+        assert_eq!(sounds(&out, 1).len(), 1);
+        assert_eq!(sounds(&out, 2), [("button.click_on", down.cast_signed())]);
+        out.clear();
+        level.tick(&mut out);
+        assert_eq!(level.block(BUTTON), up, "{name}");
+        for id in [1, 2] {
+            assert_eq!(updates(&out, id), [(BUTTON, up)]);
+            assert_eq!(sounds(&out, id), [("button.click_off", up.cast_signed())]);
+        }
+    }
+}
+
+#[test]
+fn a_broken_button_does_not_come_back() {
+    let mut level = button_level(button("stone_button", 0));
+    spawn(&mut level, 1);
+    let mut out = Vec::new();
+    level.handle(1, place_beside(BUTTON), &mut out);
+    level.handle(1, break_block(BUTTON), &mut out);
+    level.tick(&mut out);
+    out.clear();
+    for _ in 0..STONE_BUTTON_TICKS {
+        level.tick(&mut out);
+    }
+    assert_eq!(level.block(BUTTON), block("minecraft:air"));
+    assert!(out.is_empty());
+}
+
+#[test]
+fn a_button_left_down_by_a_crash_is_released_after_a_click() {
+    let mut level = button_level(button("stone_button", 1));
+    spawn(&mut level, 1);
+    let mut out = Vec::new();
+    level.handle(1, place_beside(BUTTON), &mut out);
+    assert!(sounds(&out, 1).is_empty());
+    for _ in 0..STONE_BUTTON_TICKS {
+        level.tick(&mut out);
+    }
+    assert_eq!(level.block(BUTTON), button("stone_button", 0));
+}
+
+#[test]
+fn closing_releases_the_buttons_before_the_last_save() {
+    let up = button("wooden_button", 0);
+    let mut level = button_level(up);
+    spawn(&mut level, 1);
+    let mut out = Vec::new();
+    level.handle(1, place_beside(BUTTON), &mut out);
+    level.close(&Disconnect::new(DISCONNECT_SHUTDOWN, "bye"), &mut out);
+    let saved = level.take_unsaved_columns();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].column.block(BUTTON), up);
+}
+
+#[test]
+fn a_pressed_button_keeps_its_saved_column_until_it_is_released() {
+    let [up, down] = [0, 1].map(|is_pressed| button("wooden_button", is_pressed));
+    let mut level = button_level(up);
+    let mut out = Vec::new();
+    let unload = SAVE_INTERVAL_TICKS + UNLOAD_INTERVAL_TICKS;
+    for _ in 0..unload - 20 {
+        level.tick(&mut out);
+    }
+    spawn(&mut level, 1);
+    level.handle(1, place_beside(BUTTON), &mut out);
+    level.leave(1, &mut out);
+    let unsaved = level.take_unsaved_columns();
+    let saved: Vec<SavedColumn> = unsaved.iter().map(UnsavedColumn::saved).collect();
+    assert_eq!(saved.len(), 1);
+    level.finish_save(&saved);
+    for _ in 0..20 {
+        level.tick(&mut out);
+    }
+    assert_eq!(level.world().loaded_columns(), 1);
+    assert_eq!(level.block(BUTTON), down);
+    for _ in 0..WOODEN_BUTTON_TICKS {
+        level.tick(&mut out);
+    }
+    assert_eq!(level.block(BUTTON), up);
 }

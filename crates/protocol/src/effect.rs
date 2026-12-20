@@ -10,6 +10,8 @@ pub const SOUND_TRAPDOOR_OPEN: &str = "trapdoor.open";
 pub const SOUND_TRAPDOOR_CLOSE: &str = "trapdoor.close";
 pub const SOUND_FENCE_GATE_OPEN: &str = "fence_gate.open";
 pub const SOUND_FENCE_GATE_CLOSE: &str = "fence_gate.close";
+pub const SOUND_BUTTON_PRESS: &str = "button.click_on";
+pub const SOUND_BUTTON_RELEASE: &str = "button.click_off";
 pub const SOUND_POWER_ON: &str = "power.on";
 pub const SOUND_POWER_OFF: &str = "power.off";
 

@@ -2,14 +2,19 @@ use std::collections::BTreeMap;
 
 use xo_nbt::NbtTag;
 use xo_protocol::{
-    BlockPalette, SOUND_DOOR_CLOSE, SOUND_DOOR_OPEN, SOUND_FENCE_GATE_CLOSE, SOUND_FENCE_GATE_OPEN,
-    SOUND_POWER_OFF, SOUND_POWER_ON, SOUND_TRAPDOOR_CLOSE, SOUND_TRAPDOOR_OPEN,
+    BlockPalette, BlockState, SOUND_BUTTON_PRESS, SOUND_BUTTON_RELEASE, SOUND_DOOR_CLOSE,
+    SOUND_DOOR_OPEN, SOUND_FENCE_GATE_CLOSE, SOUND_FENCE_GATE_OPEN, SOUND_POWER_OFF,
+    SOUND_POWER_ON, SOUND_TRAPDOOR_CLOSE, SOUND_TRAPDOOR_OPEN,
 };
 
 use crate::placement::{CARDINAL_DIRECTION, Direction, UPPER_HALF, is_door, text};
 use crate::support::is_set;
 
+pub const WOODEN_BUTTON_TICKS: u64 = 30;
+pub const STONE_BUTTON_TICKS: u64 = 20;
+
 const OPEN: &str = "open_bit";
+const PRESSED: &str = "button_pressed_bit";
 const NO_SOUND_DATA: i32 = -1;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,6 +28,9 @@ pub struct UsedBlock {
 pub fn used_block(palette: &BlockPalette, block: u32, yaw: f32) -> Option<UsedBlock> {
     let state = palette.state(block)?;
     let name = state.name.strip_prefix("minecraft:")?;
+    if name.ends_with("_button") {
+        return with_pressed(palette, state, true);
+    }
     let (opening, closing) = match name {
         "iron_door" | "iron_trapdoor" => return None,
         "lever" => (SOUND_POWER_ON, SOUND_POWER_OFF),
@@ -45,6 +53,39 @@ pub fn used_block(palette: &BlockPalette, block: u32, yaw: f32) -> Option<UsedBl
         } else {
             block.cast_signed()
         },
+    })
+}
+
+pub(crate) fn pressed_ticks(palette: &BlockPalette, block: u32) -> Option<u64> {
+    let state = palette.state(block)?;
+    let is_pressed = state.name.ends_with("_button") && is_set(&state.states, PRESSED);
+    is_pressed.then_some(match state.name.as_str() {
+        "minecraft:stone_button" | "minecraft:polished_blackstone_button" => STONE_BUTTON_TICKS,
+        _ => WOODEN_BUTTON_TICKS,
+    })
+}
+
+pub(crate) fn released_button(palette: &BlockPalette, block: u32) -> Option<UsedBlock> {
+    pressed_ticks(palette, block)?;
+    with_pressed(palette, palette.state(block)?, false)
+}
+
+fn with_pressed(
+    palette: &BlockPalette,
+    button: &BlockState,
+    is_pressed: bool,
+) -> Option<UsedBlock> {
+    let mut states = button.states.clone();
+    states.insert(PRESSED.to_owned(), NbtTag::Byte(i8::from(is_pressed)));
+    let block = palette.hash(&button.name, &states)?;
+    Some(UsedBlock {
+        block,
+        sound: if is_pressed {
+            SOUND_BUTTON_PRESS
+        } else {
+            SOUND_BUTTON_RELEASE
+        },
+        data: block.cast_signed(),
     })
 }
 
