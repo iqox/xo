@@ -109,7 +109,9 @@ fn creative() -> Arc<CreativeContent> {
 }
 
 fn world() -> World {
-    let mut world = World::flat(air(), [STONE_HASH, STONE_HASH]);
+    let mut layers = vec![air(); 127];
+    layers.push(STONE_HASH);
+    let mut world = World::flat(air(), &layers);
     for x in -20..=20 {
         for z in -10..=10 {
             world.load([x, z], world.generate([x, z]));

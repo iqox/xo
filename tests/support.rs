@@ -201,7 +201,9 @@ struct Player {
 
 impl Player {
     fn new(held: &str, x: f32, edits: &[([i32; 3], u32)]) -> Self {
-        let mut world = World::flat(block("air"), [block("dirt"), block("grass_block")]);
+        let mut layers = vec![block("air"); 127];
+        layers.push(block("dirt"));
+        let mut world = World::flat(block("air"), &layers);
         for x in -2..=2 {
             for z in -2..=2 {
                 world.load([x, z], world.generate([x, z]));

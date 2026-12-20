@@ -5,7 +5,7 @@ A pure, in-memory block world for a Minecraft: Bedrock Edition `1.26.70` (protoc
 ## What this crate does
 
 - **Flat world (`World`)**:
-  - Generates an endless one-block-thick floor at `y = 63` that alternates between two blocks from chunk to chunk like a checkerboard, so chunk borders are visible, with air everywhere else between `y = -64` and `y = 319`.
+  - Generates an endless flat world from a list of layers, the first one at `y = -64`, with air above up to `y = 319`. The columns are built once: every generated column shares the same blocks and the same encoded packet until it is edited, so a column nobody changed costs no block storage of its own. PocketMine-MP copies a prepared chunk in the same way, while Dragonfly and Cloudburst fill each one.
   - Holds only the columns its owner loads: `generate` builds a column, `load` adds it without replacing one already present, and `unload_unused` drops those nobody uses. Edited columns are never dropped until their latest revision is saved: `unsaved_columns` returns a copy of each one with its revision, and `mark_saved` records the revisions that reached the disk, so an edit made during a save is saved by the next one.
   - Answers `block` and `packet` with `None` for a column that is not loaded, and `set` with `WorldError::NotLoaded`, so a missing column is never mistaken for air. A column marked with `Column::protect` is shown but rejects every change, for data that could not be read and must not be overwritten. Edits have no limit other than the world height.
   - Works with block network IDs as hashes, so it holds no block registry of its own.

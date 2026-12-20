@@ -273,10 +273,10 @@ fn catalog(held: u32) -> SpawnCatalog {
 }
 
 fn session(held: u32, edits: &[([i32; 3], u32)]) -> Player {
-    let mut world = World::flat(
-        block("minecraft:air"),
-        [block("minecraft:stone"), block("minecraft:stone")],
-    );
+    let air = block("minecraft:air");
+    let mut layers = vec![air; 127];
+    layers.push(block("minecraft:stone"));
+    let mut world = World::flat(air, &layers);
     for x in -2..=2 {
         for z in -2..=2 {
             world.load([x, z], world.generate([x, z]));

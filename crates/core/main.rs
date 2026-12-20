@@ -32,7 +32,7 @@ use xo_protocol::{
 };
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
 use xo_storage::{Storage, StoredPlayer};
-use xo_world::{Column, SavedColumn, World};
+use xo_world::{Column, MIN_Y, SavedColumn, World};
 
 const SERVER_PORT: u16 = 19132;
 const SERVER_GUID: i64 = 0x424242424242;
@@ -46,9 +46,14 @@ const BATCH_BYTES: usize = 1024 * 1024;
 const LEVEL_COMMANDS: usize = 4_096;
 const PLAYER_EVENTS: usize = 256;
 const TICK_INTERVAL: Duration = Duration::from_millis(1_000 / TICKS_PER_SECOND as u64);
-const SPAWN_POSITION: [f32; 3] = [0.5, 64.0, 0.5];
 const AIR_BLOCK: &str = "minecraft:air";
-const FLOOR_BLOCKS: [&str; 2] = ["minecraft:stone", "minecraft:grass_block"];
+const FLAT_LAYERS: [&str; 4] = [
+    "minecraft:bedrock",
+    "minecraft:dirt",
+    "minecraft:dirt",
+    "minecraft:grass_block",
+];
+const SPAWN_POSITION: [f32; 3] = [0.5, (MIN_Y + FLAT_LAYERS.len() as i32) as f32, 0.5];
 const GAME_MODE: GameMode = GameMode::Creative;
 const MAX_PLAYERS: u32 = 20;
 const WORLD_NAME: &str = "xo";
@@ -215,10 +220,11 @@ async fn main() -> Result<(), io::Error> {
             .ok_or_else(|| io::Error::other(format!("unknown block {name}")))
     };
     let air = block_hash(AIR_BLOCK)?;
-    let world = World::flat(
-        air,
-        [block_hash(FLOOR_BLOCKS[0])?, block_hash(FLOOR_BLOCKS[1])?],
-    );
+    let layers = FLAT_LAYERS
+        .into_iter()
+        .map(block_hash)
+        .collect::<Result<Vec<u32>, io::Error>>()?;
+    let world = World::flat(air, &layers);
     let storage = Storage::open(Path::new(WORLD_PATH), air, Arc::clone(&catalog.blocks))
         .map_err(|err| io::Error::other(format!("cannot open {WORLD_PATH}: {err}")))?;
     tracing::info!(path = WORLD_PATH, "world opened");

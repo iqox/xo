@@ -2,14 +2,20 @@ use std::collections::BTreeSet;
 
 use bytes::Bytes;
 use xo_protocol::LevelChunk;
-use xo_world::{FLOOR_Y, MIN_Y, World, WorldError};
+use xo_world::{MAX_Y, MIN_Y, World, WorldError};
 
 const AIR: u32 = 0x1234_5678;
 const STONE: u32 = 0x8031_0e21;
 const GRASS: u32 = 0x0abc_def0;
 
+fn floor(block: u32) -> Vec<u32> {
+    let mut layers = vec![AIR; 127];
+    layers.push(block);
+    layers
+}
+
 fn world() -> Flat {
-    Flat(World::flat(AIR, [STONE, GRASS]))
+    Flat(World::flat(AIR, &floor(STONE)))
 }
 
 struct Flat(World);
@@ -129,24 +135,36 @@ fn assert_column_matches(world: &mut Flat, x: i32, z: i32) -> u32 {
 }
 
 #[test]
-fn generates_an_endless_checkerboard_floor() {
-    let mut world = world();
-    for (position, expected) in [
-        ([0, 63, 0], STONE),
-        ([15, 63, 15], STONE),
-        ([16, 63, 0], GRASS),
-        ([-1, 63, 0], GRASS),
-        ([-16, 63, -16], STONE),
-        ([160_000, 63, -320_016], GRASS),
-        ([-2_147_483_648, 63, 2_147_483_647], GRASS),
-    ] {
-        assert_eq!(world.block(position), expected, "{position:?}");
+fn generates_the_same_layers_everywhere() {
+    let mut world = Flat(World::flat(AIR, &[1, 2, 2, 3]));
+    for [x, z] in [[0, 0], [-1, 15], [160_000, -320_016], [i32::MIN, i32::MAX]] {
+        for (y, expected) in (MIN_Y..).zip([1, 2, 2, 3, AIR]) {
+            assert_eq!(world.block([x, y, z]), expected, "{x} {y} {z}");
+        }
     }
-    assert_eq!(world.0.floor(3, 5), STONE);
-    assert_eq!(world.0.floor(-3, 4), GRASS);
-    assert_eq!(world.block([0, 64, 0]), AIR);
-    assert_eq!(world.block([0, 62, 0]), AIR);
-    assert_eq!(FLOOR_Y, 63);
+    assert_eq!(assert_column_matches(&mut world, 3, -5), 1);
+}
+
+#[test]
+fn layers_stop_at_the_world_height() {
+    let mut world = Flat(World::flat(AIR, &[STONE; 400]));
+    assert_eq!(world.block([0, MAX_Y, 0]), STONE);
+    assert_eq!(world.block([0, MAX_Y + 1, 0]), AIR);
+    let mut empty = Flat(World::flat(AIR, &[]));
+    assert_eq!(empty.column(0, 0).sub_chunk_count, 0);
+}
+
+#[test]
+fn generated_columns_share_their_packet_until_one_is_edited() {
+    let mut world = world();
+    let first = world.column(0, 0);
+    let second = world.column(7, -7);
+    assert_eq!((second.x, second.z), (7, -7));
+    assert_eq!(first.payload.as_ptr(), second.payload.as_ptr());
+    assert_eq!(world.set([0, 63, 0], GRASS), Ok(()));
+    assert_ne!(world.column(0, 0).payload, second.payload);
+    assert_eq!(world.block([7 * 16, 63, -7 * 16]), STONE);
+    assert_eq!(world.column(8, 8).payload, second.payload);
 }
 
 #[test]
@@ -174,7 +192,7 @@ fn removing_the_floor_leaves_only_biomes() {
     let mut world = world();
     for x in 144..160 {
         for z in -144..-128 {
-            assert_eq!(world.set([x, FLOOR_Y, z], AIR), Ok(()));
+            assert_eq!(world.set([x, 63, z], AIR), Ok(()));
         }
     }
     let chunk = world.column(9, -9);
@@ -268,7 +286,7 @@ fn a_column_packet_is_reused_until_a_block_changes() {
 
 #[test]
 fn only_loaded_columns_can_be_read_or_changed() {
-    let mut world = World::flat(AIR, [STONE, GRASS]);
+    let mut world = World::flat(AIR, &floor(STONE));
     assert_eq!(world.block([0, 63, 0]), None);
     assert_eq!(world.packet([0, 0]), None);
     assert_eq!(
@@ -286,7 +304,7 @@ fn only_loaded_columns_can_be_read_or_changed() {
 
 #[test]
 fn unloading_keeps_used_and_edited_columns() {
-    let mut world = World::flat(AIR, [STONE, GRASS]);
+    let mut world = World::flat(AIR, &floor(STONE));
     for x in 0..10 {
         world.load([x, 0], world.generate([x, 0]));
     }
@@ -299,7 +317,7 @@ fn unloading_keeps_used_and_edited_columns() {
 
 #[test]
 fn a_column_is_unsaved_until_its_latest_revision_is_saved() {
-    let mut world = World::flat(AIR, [STONE, GRASS]);
+    let mut world = World::flat(AIR, &floor(STONE));
     world.load([0, 0], world.generate([0, 0]));
     world.load([1, 0], world.generate([1, 0]));
     assert!(world.unsaved_columns().is_empty());
@@ -325,7 +343,7 @@ fn a_column_is_unsaved_until_its_latest_revision_is_saved() {
 
 #[test]
 fn protected_columns_are_shown_but_never_changed() {
-    let mut world = World::flat(AIR, [STONE, GRASS]);
+    let mut world = World::flat(AIR, &floor(STONE));
     world.load([0, 0], world.generate([0, 0]).protect());
     assert_eq!(
         world.set([0, 63, 0], AIR),

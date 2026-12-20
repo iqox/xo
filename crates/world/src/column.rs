@@ -77,6 +77,13 @@ impl Column {
         }
     }
 
+    pub(crate) fn encoded(self) -> Self {
+        Self {
+            packet: OnceLock::from(self.encode()),
+            ..self
+        }
+    }
+
     fn encode(&self) -> LevelChunk {
         let count = self
             .sub_chunks

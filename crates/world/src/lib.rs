@@ -8,4 +8,4 @@ mod world;
 
 pub use column::Column;
 pub use disk::{BLOCK_STATE_VERSION, CHUNK_VERSION, DiskError, DiskRecord, column_prefix};
-pub use world::{FLOOR_Y, MAX_Y, MIN_Y, SavedColumn, UnsavedColumn, World, WorldError};
+pub use world::{MAX_Y, MIN_Y, SavedColumn, UnsavedColumn, World, WorldError};

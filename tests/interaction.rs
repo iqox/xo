@@ -57,6 +57,12 @@ fn door(name: &str, is_upper: i8, is_open: i8) -> u32 {
     )
 }
 
+fn floor() -> Vec<u32> {
+    let mut layers = vec![block("air"); 127];
+    layers.push(block("stone"));
+    layers
+}
+
 struct Player {
     session: PlaySession,
     world: World,
@@ -65,7 +71,7 @@ struct Player {
 
 impl Player {
     fn new(game_mode: GameMode, edits: &[([i32; 3], u32)]) -> Self {
-        let mut world = World::flat(block("air"), [block("dirt"), block("stone")]);
+        let mut world = World::flat(block("air"), &floor());
         world.load([0, 0], world.generate([0, 0]));
         for (position, block) in edits {
             assert_eq!(world.set(*position, *block), Ok(()));

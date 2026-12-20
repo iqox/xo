@@ -39,10 +39,10 @@ fn block(name: &str) -> u32 {
 }
 
 fn world() -> World {
-    World::flat(
-        block("minecraft:air"),
-        [block("minecraft:stone"), block("minecraft:grass_block")],
-    )
+    let air = block("minecraft:air");
+    let mut layers = vec![air; 127];
+    layers.push(block("minecraft:stone"));
+    World::flat(air, &layers)
 }
 
 struct Server(Level);
@@ -1785,7 +1785,7 @@ fn plays_broken_blocks_at_once_for_their_author_and_on_the_tick_for_others() {
     let expected = [GamePacket::WorldEvent(WorldEvent {
         event: WORLD_EVENT_DESTROY_BLOCK,
         position: [1.5, 63.5, -1.5],
-        data: block("minecraft:grass_block").cast_signed(),
+        data: block("minecraft:stone").cast_signed(),
     })];
 
     let mut out = Vec::new();
