@@ -2,8 +2,8 @@ use std::sync::{Arc, LazyLock};
 
 use xo_nbt::NbtTag;
 use xo_player::{
-    BlockEffect, Placing, PlayOutcome, PlaySession, PlaySettings, attached_block, is_supported,
-    oriented_block,
+    BlockEffect, Placing, PlayOutcome, PlaySession, PlaySettings, attached_block, hinged_door,
+    is_supported, oriented_block, upper_half,
 };
 use xo_protocol::{
     CreativeContent, CreativeItem, GameMode, GamePacket, HeldItem, InventoryTransaction, ItemStack,
@@ -66,7 +66,11 @@ fn placing(face: u8, pitch: f32) -> Placing {
 fn stands_on(plant: u32, base: u32) -> bool {
     let vanilla = vanilla();
     is_supported(&vanilla.blocks, &vanilla.collision, plant, &|side| {
-        Some(if side == DOWN { base } else { block("air") })
+        Some(match side {
+            DOWN => base,
+            UP => upper_half(&vanilla.blocks, plant).unwrap_or(block("air")),
+            _ => block("air"),
+        })
     })
 }
 
@@ -93,6 +97,11 @@ fn every_block_needs_its_own_base() {
             "wheat carrots potatoes beetroot pumpkin_stem",
             "farmland",
             "air dirt grass_block",
+        ),
+        (
+            "wooden_door iron_door",
+            "stone glass farmland",
+            "air oak_fence torch oak_leaves",
         ),
         ("nether_wart", "soul_sand", "air soul_soil dirt"),
         ("reeds", "reeds sand dirt grass_block", "air stone farmland"),
@@ -488,4 +497,118 @@ fn a_button_falls_with_its_wall_and_tall_bamboo_with_its_soil() {
     assert_eq!(player.block([4, 64, 3]), block("air"));
     player.dig([2, 63, 1]);
     assert_eq!(player.block([2, 65, 1]), block("air"));
+}
+
+fn upper(name: &str) -> u32 {
+    let found = upper_half(&vanilla().blocks, block(name));
+    assert!(found.is_some(), "{name} has no upper half");
+    found.unwrap_or_default()
+}
+
+fn byte(block: u32, key: &str) -> Option<NbtTag> {
+    vanilla().blocks.state(block)?.states.get(key).cloned()
+}
+
+#[test]
+fn only_two_high_blocks_have_an_upper_half() {
+    for name in ["wooden_door", "sunflower", "tall_grass", "large_fern"] {
+        assert_eq!(byte(upper(name), "upper_block_bit"), Some(NbtTag::Byte(1)));
+    }
+    for name in ["stone", "trapdoor", "pitcher_crop", "short_grass"] {
+        assert_eq!(upper_half(&vanilla().blocks, block(name)), None, "{name}");
+    }
+}
+
+#[test]
+fn a_door_is_hung_beside_the_wall_or_away_from_the_other_door() {
+    let vanilla = vanilla();
+    let hinge = |yaw: f32, clicked: [f32; 3], around: &[([i32; 3], &str)]| {
+        let door = hinged_door(
+            &vanilla.blocks,
+            &vanilla.collision,
+            block("wooden_door"),
+            &Placing {
+                clicked,
+                yaw,
+                ..placing(UP, 0.0)
+            },
+            &|position| {
+                let found = around.iter().find(|(place, _)| *place == position);
+                Some(block(found.map_or("air", |(_, name)| name)))
+            },
+        );
+        door.and_then(|door| byte(door, "door_hinge_bit"))
+    };
+    let left = Some(NbtTag::Byte(0));
+    let right = Some(NbtTag::Byte(1));
+    let middle = [0.5, 1.0, 0.5];
+    assert_eq!(hinge(180.0, middle, &[([1, 64, 0], "stone")]), right);
+    assert_eq!(hinge(180.0, middle, &[([1, 65, 0], "stone")]), right);
+    assert_eq!(hinge(180.0, middle, &[([-1, 64, 0], "stone")]), left);
+    assert_eq!(hinge(180.0, middle, &[([-1, 64, 0], "iron_door")]), right);
+    assert_eq!(hinge(0.0, middle, &[([1, 64, 0], "iron_door")]), right);
+    for (yaw, clicked, expected) in [
+        (180.0, [0.9, 1.0, 0.5], &right),
+        (180.0, [0.1, 1.0, 0.5], &left),
+        (0.0, [0.1, 1.0, 0.5], &right),
+        (90.0, [0.5, 1.0, 0.1], &right),
+        (-90.0, [0.5, 1.0, 0.9], &right),
+        (-90.0, [0.5, 1.0, 0.1], &left),
+    ] {
+        assert_eq!(&hinge(yaw, clicked, &[]), expected, "{yaw} {clicked:?}");
+    }
+}
+
+#[test]
+fn doors_and_tall_plants_are_placed_and_broken_whole() {
+    for name in ["wooden_door", "sunflower"] {
+        for half in [64, 65] {
+            let mut player = Player::new(name, 0.5, &[]);
+            let outcome = player.place([3, 63, 3], UP);
+            assert_eq!(outcome.changed, [[3, 64, 3], [3, 65, 3]]);
+            assert_eq!(outcome.effects.len(), 1);
+            let [lower, upper] = [64, 65].map(|y| player.block([3, y, 3]));
+            assert!(player.was_told([3, 64, 3], lower));
+            assert!(player.was_told([3, 65, 3], upper));
+            assert_eq!(upper_half(&vanilla().blocks, lower), Some(upper));
+
+            let outcome = player.dig([3, half, 3]);
+            assert_eq!(outcome.changed.len(), 2);
+            for y in [64, 65] {
+                assert_eq!(player.block([3, y, 3]), block("air"));
+                assert!(player.was_told([3, y, 3], block("air")));
+            }
+        }
+        let mut player = Player::new(name, 0.5, &[]);
+        player.place([3, 63, 3], UP);
+        assert_eq!(player.dig([3, 63, 3]).changed.len(), 3);
+    }
+}
+
+#[test]
+fn a_door_that_does_not_fit_leaves_nothing() {
+    let stone = block("stone");
+    let mut player = Player::new("wooden_door", 0.5, &[([3, 65, 3], stone)]);
+    assert!(player.place([3, 63, 3], UP).changed.is_empty());
+    assert_eq!(player.block([3, 64, 3]), block("air"));
+    assert!(player.was_told([3, 64, 3], block("air")));
+    assert!(player.was_told([3, 65, 3], stone));
+
+    let mut player = Player::new("wooden_door", 0.5, &[([3, 64, 3], stone)]);
+    assert!(player.place([3, 64, 3], EAST).changed.is_empty());
+}
+
+#[test]
+fn a_plant_over_half_of_another_removes_its_other_half() {
+    let mut player = Player::new(
+        "stone",
+        0.5,
+        &[
+            ([3, 64, 3], block("tall_grass")),
+            ([3, 65, 3], upper("tall_grass")),
+        ],
+    );
+    player.place([3, 64, 3], UP);
+    assert_eq!(player.block([3, 64, 3]), block("stone"));
+    assert_eq!(player.block([3, 65, 3]), block("air"));
 }

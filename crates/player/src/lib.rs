@@ -21,7 +21,8 @@ pub use level::{
     TICKS_PER_SECOND, UNLOAD_INTERVAL_TICKS, UnsavedLevel, UnsavedPlayer, keep_last_movements,
 };
 pub use placement::{
-    Placing, REPLACEABLE_BLOCKS, completed_slab, is_replaceable, merged_slab, oriented_block,
+    Placing, REPLACEABLE_BLOCKS, completed_slab, hinged_door, is_replaceable, merged_slab,
+    oriented_block, upper_half,
 };
 pub use record::{AccountKey, PlayerRecord, RECORD_VERSION, RecordError};
 pub use session::{

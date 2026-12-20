@@ -25,7 +25,10 @@ use xo_world::World;
 
 use crate::chunks::ChunkView;
 use crate::inventory::{ARMOUR_SLOTS, PlayerInventory};
-use crate::placement::{Placing, completed_slab, is_replaceable, merged_slab, oriented_block};
+use crate::placement::{
+    Placing, completed_slab, hinged_door, is_door, is_replaceable, merged_slab, oriented_block,
+    upper_half,
+};
 use crate::record::PlayerRecord;
 use crate::support::{attached_block, is_supported};
 
@@ -45,6 +48,7 @@ pub const MAX_AIR_SUPPLY: i16 = 300;
 pub const MAX_CLICK_DRIFT: f32 = 1.0;
 const WINDOW_NOT_OPENED: u8 = 0xff;
 const BODY_MARGIN: f32 = 1e-4;
+const FACE_UP: u8 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlaySettings {
@@ -643,13 +647,20 @@ impl PlaySession {
             .filter(|block| *block != 0);
         if let Some(block) = block
             && self.can_edit_blocks()
-            && let Some((position, placed)) = self.placement(world, block, use_item, target)
-            && self.within_reach(position)
-            && let boxes = self.collision.boxes(placed)
-            && !self.obstructs_player(position, boxes, use_item.player_position)
-            && !occupied(position, boxes)
+            && let Some(parts) = self.placement(world, block, use_item, target)
+            && parts.iter().all(|(position, part)| {
+                let boxes = self.collision.boxes(*part);
+                self.within_reach(*position)
+                    && !self.obstructs_player(*position, boxes, use_item.player_position)
+                    && !occupied(*position, boxes)
+            })
         {
-            self.set_block(world, position, placed, out);
+            self.set_blocks(world, &parts, out);
+        }
+        if block.is_some_and(|block| upper_half(&self.blocks, block).is_some()) {
+            for half in [target, use_item.position] {
+                out.extend(neighbour(half, FACE_UP).and_then(|above| block_update(world, above)));
+            }
         }
         send_block(world, target, out);
         send_block(world, use_item.position, out);
@@ -661,7 +672,7 @@ impl PlaySession {
         block: u32,
         use_item: &UseItem,
         next: [i32; 3],
-    ) -> Option<([i32; 3], u32)> {
+    ) -> Option<Vec<([i32; 3], u32)>> {
         let clicked = use_item.position;
         let clicked_block = world.block(clicked)?;
         if clicked_block == world.air() {
@@ -688,19 +699,46 @@ impl PlaySession {
         if stacks_on_clicked
             && let Some(double) = completed_slab(&self.blocks, clicked_block, placed)
         {
-            return Some((clicked, double));
+            return Some(vec![(clicked, double)]);
         }
         let existing = world.block(target)?;
         if let Some(double) = merged_slab(&self.blocks, existing, placed) {
-            return Some((target, double));
+            return Some(vec![(target, double)]);
         }
         if !is_replaceable(&self.blocks, existing) {
             return None;
         }
-        let around =
-            |side| neighbour(target, side).map(|side| world.block(side).unwrap_or(world.air()));
+        let block_at = |position| Some(world.block(position).unwrap_or(world.air()));
+        let placed = if self.is_door(placed) {
+            if use_item.face != FACE_UP && target != clicked {
+                return None;
+            }
+            hinged_door(&self.blocks, &self.collision, placed, &placing, &block_at)?
+        } else {
+            placed
+        };
+        let upper = match upper_half(&self.blocks, placed) {
+            Some(upper) => {
+                let above = neighbour(target, FACE_UP)?;
+                if !is_replaceable(&self.blocks, world.block(above)?) {
+                    return None;
+                }
+                Some((above, upper))
+            }
+            None => None,
+        };
+        let around = |side| match upper {
+            Some((_, upper)) if side == FACE_UP => Some(upper),
+            _ => block_at(neighbour(target, side)?),
+        };
         let placed = attached_block(&self.blocks, &self.collision, placed, &placing, &around)?;
-        Some((target, placed))
+        Some([(target, placed)].into_iter().chain(upper).collect())
+    }
+
+    fn is_door(&self, block: u32) -> bool {
+        self.blocks
+            .state(block)
+            .is_some_and(|state| is_door(&state.name))
     }
 
     fn half(&self, block: u32) -> Option<&str> {
@@ -717,23 +755,31 @@ impl PlaySession {
             return;
         }
         if self.can_edit_blocks() && self.within_reach(position) {
-            self.set_block(world, position, air, out);
+            self.set_blocks(world, &[(position, air)], out);
         }
         send_block(world, position, out);
     }
 
-    fn set_block(
+    fn set_blocks(
         &mut self,
         world: &mut World,
-        position: [i32; 3],
-        block: u32,
+        parts: &[([i32; 3], u32)],
         out: &mut Vec<GamePacket>,
     ) {
+        let Some((&(position, block), others)) = parts.split_first() else {
+            return;
+        };
         if !self.replace_block(world, position, block) {
             return;
         }
-        let air = world.air();
         let mut replaced = vec![position];
+        for (position, block) in others {
+            if self.write_block(world, *position, *block).is_some() {
+                send_block(world, *position, out);
+                replaced.push(*position);
+            }
+        }
+        let air = world.air();
         while let Some(origin) = replaced.pop() {
             for position in (0..6).filter_map(|face| neighbour(origin, face)) {
                 let around = |side| world.block(neighbour(position, side)?);
@@ -751,13 +797,9 @@ impl PlaySession {
     }
 
     fn replace_block(&mut self, world: &mut World, position: [i32; 3], block: u32) -> bool {
-        let Some(previous) = world.block(position) else {
+        let Some(previous) = self.write_block(world, position, block) else {
             return false;
         };
-        if previous == block || world.set(position, block).is_err() {
-            return false;
-        }
-        self.changed.push(position);
         self.effects.push(if block == world.air() {
             BlockEffect::Broken {
                 position,
@@ -767,6 +809,15 @@ impl PlaySession {
             BlockEffect::Placed { position, block }
         });
         true
+    }
+
+    fn write_block(&mut self, world: &mut World, position: [i32; 3], block: u32) -> Option<u32> {
+        let previous = world.block(position)?;
+        if previous == block || world.set(position, block).is_err() {
+            return None;
+        }
+        self.changed.push(position);
+        Some(previous)
     }
 
     #[allow(clippy::cast_precision_loss)]

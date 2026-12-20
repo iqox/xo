@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use xo_nbt::NbtTag;
-use xo_protocol::{BlockPalette, BlockState, PLAYER_EYE_HEIGHT};
+use xo_protocol::{BlockPalette, BlockState, CollisionBox, CollisionShapes, PLAYER_EYE_HEIGHT};
 
 pub const REPLACEABLE_BLOCKS: [&str; 12] = [
     "minecraft:air",
@@ -32,6 +32,8 @@ const DIRECTION: &str = "direction";
 const LEVER_DIRECTION: &str = "lever_direction";
 const RAIL_DIRECTION: &str = "rail_direction";
 const ATTACHMENT: &str = "attachment";
+const DOOR_HINGE: &str = "door_hinge_bit";
+pub(crate) const UPPER_HALF: &str = "upper_block_bit";
 const FACE_DOWN: u8 = 0;
 const FACE_UP: u8 = 1;
 const NEAR_DISTANCE: f32 = 1.5;
@@ -135,6 +137,15 @@ impl Direction {
         }
     }
 
+    fn step(self) -> (i32, i32) {
+        match self {
+            Self::North => (0, -1),
+            Self::South => (0, 1),
+            Self::West => (-1, 0),
+            Self::East => (1, 0),
+        }
+    }
+
     fn is_east_west(self) -> bool {
         matches!(self, Self::East | Self::West)
     }
@@ -220,6 +231,86 @@ pub fn oriented_block(palette: &BlockPalette, block: u32, placing: &Placing) -> 
 }
 
 #[must_use]
+pub fn upper_half(palette: &BlockPalette, block: u32) -> Option<u32> {
+    let state = palette.state(block)?;
+    if !is_two_high(state.name.strip_prefix("minecraft:")?) {
+        return None;
+    }
+    let mut states = state.states.clone();
+    states.insert(UPPER_HALF.to_owned(), NbtTag::Byte(1));
+    palette.hash(&state.name, &states)
+}
+
+#[must_use]
+pub fn hinged_door(
+    palette: &BlockPalette,
+    shapes: &CollisionShapes,
+    door: u32,
+    placing: &Placing,
+    block_at: &dyn Fn([i32; 3]) -> Option<u32>,
+) -> Option<u32> {
+    let state = palette.state(door)?;
+    let direction = placing.direction();
+    let beside = |side: Direction| {
+        let (step_x, step_z) = side.step();
+        let [x, y, z] = placing.target;
+        let column = [0, 1].map(|rise| {
+            block_at([
+                x.checked_add(step_x)?,
+                y.checked_add(rise)?,
+                z.checked_add(step_z)?,
+            ])
+        });
+        let walls = column
+            .iter()
+            .flatten()
+            .filter(|block| shapes.boxes(**block) == [CollisionBox::CUBE])
+            .count();
+        let has_door = column[0]
+            .and_then(|block| palette.state(block))
+            .is_some_and(|state| is_door(&state.name));
+        (walls, has_door)
+    };
+    let (left_walls, left_door) = beside(direction.clockwise().opposite());
+    let (right_walls, right_door) = beside(direction.clockwise());
+    let hinge_right = if (left_door && !right_door) || right_walls > left_walls {
+        true
+    } else if (right_door && !left_door) || left_walls > right_walls {
+        false
+    } else {
+        let [x, _, z] = placing.clicked;
+        match direction {
+            Direction::North => x > 0.5,
+            Direction::South => x < 0.5,
+            Direction::West => z < 0.5,
+            Direction::East => z > 0.5,
+        }
+    };
+    let mut states = state.states.clone();
+    states.insert(DOOR_HINGE.to_owned(), NbtTag::Byte(i8::from(hinge_right)));
+    palette.hash(&state.name, &states)
+}
+
+pub(crate) fn is_door(name: &str) -> bool {
+    name.ends_with("_door")
+}
+
+pub(crate) fn is_two_high(name: &str) -> bool {
+    is_door(name)
+        || matches!(
+            name,
+            "tall_grass"
+                | "large_fern"
+                | "sunflower"
+                | "lilac"
+                | "rose_bush"
+                | "peony"
+                | "pitcher_plant"
+                | "small_dripleaf_block"
+        )
+}
+
+#[must_use]
 pub fn merged_slab(palette: &BlockPalette, existing: u32, placed: u32) -> Option<u32> {
     let existing = palette.state(existing)?;
     let placed = palette.state(placed)?;
@@ -245,7 +336,7 @@ fn stacked_slab(palette: &BlockPalette, existing: &BlockState, placed: &BlockSta
 }
 
 fn cardinal_direction(name: &str, direction: Direction) -> Direction {
-    if name.ends_with("anvil") {
+    if name.ends_with("anvil") || is_door(name) {
         direction.clockwise()
     } else if name.ends_with("fence_gate") {
         direction

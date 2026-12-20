@@ -3,11 +3,12 @@ use std::collections::BTreeMap;
 use xo_nbt::NbtTag;
 use xo_protocol::{BlockPalette, BlockState, CollisionBox, CollisionShapes};
 
-use crate::placement::{Direction, Placing, integer, opposite_face, retyped, text};
+use crate::placement::{
+    Direction, Placing, UPPER_HALF, integer, is_door, is_two_high, opposite_face, retyped, text,
+};
 
 const VANILLA_PREFIX: &str = "minecraft:";
 const TORCH_DIRECTION: &str = "torch_facing_direction";
-const UPPER_HALF: &str = "upper_block_bit";
 const HANGING: &str = "hanging";
 const FACING: &str = "facing_direction";
 const LEVER_DIRECTION: &str = "lever_direction";
@@ -112,8 +113,16 @@ pub fn is_supported(
         return true;
     };
     let touching = opposite_face(side);
+    let is_two_high = is_two_high(name);
     if is_set(&state.states, UPPER_HALF) {
-        return base.name == name;
+        return base.name == name && !(is_two_high && is_set(base.states, UPPER_HALF));
+    }
+    if is_two_high
+        && neighbour(FACE_UP)
+            .and_then(|above| palette.state(above))
+            .is_some_and(|above| above.name != state.name || !is_set(&above.states, UPPER_HALF))
+    {
+        return false;
     }
     match need {
         Need::Anything => base.name != "air",
@@ -252,6 +261,9 @@ fn need_of(name: &str, states: &BTreeMap<String, NbtTag>) -> Option<(u8, Need)> 
     if is_set(states, HANGING) {
         return None;
     }
+    if is_door(name) {
+        return Some((FACE_DOWN, Need::Whole));
+    }
     floor_need(name).map(|need| (FACE_DOWN, need))
 }
 
@@ -284,7 +296,7 @@ fn floor_need(name: &str) -> Option<Need> {
         | "lily_of_the_valley" | "torchflower" | "open_eyeblossom" | "closed_eyeblossom"
         | "pink_petals" | "wildflowers" | "sweet_berry_bush" | "tall_grass" | "large_fern"
         | "sunflower" | "lilac" | "rose_bush" | "peony" | "pitcher_plant" => Need::Soil(is_soil),
-        "azalea" | "flowering_azalea" | "mangrove_propagule" => {
+        "azalea" | "flowering_azalea" | "mangrove_propagule" | "small_dripleaf_block" => {
             Need::Soil(|base| base == "clay" || is_soil(base))
         }
         "bamboo" | "bamboo_sapling" => Need::Soil(|base| {
