@@ -1,0 +1,8 @@
+[advisories]
+ignore = [
+    # rsa: leaks private keys through timing. xo only verifies signatures with public keys.
+    "RUSTSEC-2023-0071",
+    # curve25519-dalek: wrong results with AVX-512, which 4.1.3 only uses on nightly Rust.
+    # xo reaches it through x25519-dalek, which the advisory lists as unaffected.
+    "RUSTSEC-2026-0620",
+]
