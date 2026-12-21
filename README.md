@@ -1,5 +1,7 @@
 # xo
 
+[![CI](https://github.com/iqox/xo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/iqox/xo/actions/workflows/ci.yml)
+
 `xo` is a minimal, fast Minecraft: Bedrock Edition server foundation written from scratch in Rust.
 
 Rather than forcing every server to carry the weight of full vanilla gameplay out of the box, `xo` gives developers and communities a clean, complete base they can understand, control, and shape into their own custom servers.
@@ -23,7 +25,90 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - **Complete foundations, zero bloat:** Provide solid, production-grade networking and core building blocks without locking you into rigid frameworks.
 - **Built to last:** Every layer is designed with care from scratch so servers stay stable under real load.
 
+## Status
+
+`xo` is in early development and has no releases yet. It supports Minecraft: Bedrock Edition **1.26.70** (protocol **2259**) only.
+
+**What works**
+
+- Joining with an Xbox account, over NetherNet or RakNet
+- A flat world, or the Overworld of an imported Bedrock world
+- Placing and breaking blocks in creative mode, with sounds and particles
+- The creative inventory, armour, and the offhand
+- Doors, trapdoors, fence gates, levers, buttons, chests, barrels, and signs
+- Seeing other players, their skins, movement, and equipment
+- Saving the world and the players every 30 seconds and on shutdown
+
+**What does not exist yet**
+
+- Survival gameplay: breaking blocks, dropped items, crafting, health, and combat
+- Mobs, redstone, terrain generation, the Nether, and the End
+- Chat, commands, permissions, and bans
+- A configuration file and a plugin API
+
+`xo` has been tested mainly on Windows, with few players, and by clients on the same computer. Do not run it as a public server yet.
+
+## Getting Started
+
+You need [Git](https://git-scm.com) and [Rust](https://rustup.rs) 1.100 or newer, with a C compiler: the Visual Studio C++ Build Tools on Windows, or `gcc` or `clang` on Linux.
+
+```sh
+git clone https://github.com/iqox/xo
+cd xo
+cargo run --release
+```
+
+The first build takes several minutes. The server needs an internet connection to start, because it downloads the keys that verify Xbox accounts. It is ready when it prints `nethernet signaling listening`.
+
+In Minecraft, add a server with the address of the computer and port `19132`. Press `Ctrl+C` in the terminal to save the world and stop.
+
+The server listens on port `19132`, both TCP and UDP. NetherNet also opens a UDP port for each player, chosen by the operating system, so a firewall that only allows `19132` blocks those connections.
+
+### Files
+
+The server creates these files in the folder you run it from:
+
+| File | Contents |
+| --- | --- |
+| `world.redb` | The world and its players. Copy it while the server is stopped to make a backup. |
+| `nethernet_identity.key` | The private key that identifies the server. Never share it. |
+
+### Importing a World
+
+`xo` can copy a Bedrock world saved by Minecraft 1.18 or newer. Close the world in the game first, then pass the folder that contains `level.dat`:
+
+```sh
+cargo run --release -- import "path/to/world"
+```
+
+The original is only read. The copy becomes `world.redb`, so the command refuses to run if that file already exists. Player inventories, mobs, and other dimensions are not used yet, and a world cannot be exported back to the game.
+
+### Settings
+
+There is no configuration file yet. The port, game mode, and player limit are constants at the top of [`crates/core/main.rs`](crates/core/main.rs). Set the `RUST_LOG` environment variable to `debug` to see more detail in the log.
+
+## Project Structure
+
+Each crate has its own README that explains what it does.
+
+| Crate | Purpose |
+| --- | --- |
+| [`binary`](crates/binary) | Bounded reading and writing of the basic data types |
+| [`nbt`](crates/nbt) | The NBT data format |
+| [`raknet`](crates/raknet) | The RakNet transport over UDP |
+| [`nethernet`](crates/nethernet) | The NetherNet transport over WebRTC |
+| [`protocol`](crates/protocol) | Packets, compression, encryption, and login |
+| [`auth`](crates/auth) | The keys that verify Xbox accounts |
+| [`world`](crates/world) | Blocks and chunks in memory |
+| [`leveldb`](crates/leveldb) | Reading the database of a Bedrock world |
+| [`storage`](crates/storage) | Saving the world to disk and importing worlds |
+| [`vanilla`](crates/vanilla) | Items, blocks, and other data of the game |
+| [`player`](crates/player) | Players, inventories, and everything they do in the level |
+| [`core`](crates/core) | The `xo` server itself |
+
 ## Community
+
+Report bugs and suggest features in [GitHub Issues](https://github.com/iqox/xo/issues). For vulnerabilities, follow the [security policy](SECURITY.md) instead.
 
 Follow development, ask questions, share ideas, or help shape the project by joining our community on [Discord](https://discord.gg/Fqr6gmwGcE).
 
