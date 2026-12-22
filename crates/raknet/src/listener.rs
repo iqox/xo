@@ -806,24 +806,17 @@ fn network_of(ip: IpAddr) -> IpAddr {
 }
 
 fn is_transient_udp_error(err: &std::io::Error) -> bool {
-    if matches!(
+    let is_transient_kind = matches!(
         err.kind(),
         ErrorKind::ConnectionReset
             | ErrorKind::ConnectionRefused
             | ErrorKind::ConnectionAborted
             | ErrorKind::WouldBlock
             | ErrorKind::Interrupted
-    ) {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        if matches!(
-            err.raw_os_error(),
-            Some(10040 | 10051 | 10052 | 10053 | 10054 | 10061 | 10065)
-        ) {
-            return true;
-        }
-    }
-    false
+    );
+    let is_transient_code = matches!(
+        err.raw_os_error(),
+        Some(10040 | 10051 | 10052 | 10053 | 10054 | 10061 | 10065)
+    );
+    is_transient_kind || (cfg!(windows) && is_transient_code)
 }
