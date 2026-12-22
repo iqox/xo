@@ -22,6 +22,10 @@ mod session;
 mod sign;
 mod stored_item;
 mod support;
+mod terrain;
+mod timer;
+mod zone;
+mod zones;
 
 pub use attempt::{Attempt, BlockBreak, BlockPlacement, ChatLine, Surroundings};
 pub use block_drops::{Harvest, drops_of};
@@ -46,9 +50,10 @@ pub use inventory::{
 pub use level::{
     COLUMNS_LOADED_AHEAD, Control, EditError, JournalEntry, LISTED_PLAYERS_SHOWN, Level,
     LevelEvent, LevelSettings, LoadedPlayer, MAX_BLOCK_EFFECTS_PER_TICK,
-    MAX_BLOCK_UPDATES_PER_CHUNK, MAX_LOADING_COLUMNS, MAX_LOADING_PLAYERS, MAX_RECENT_PLAYERS,
-    PlayerControl, PlayerId, PlayerProfile, SAVE_INTERVAL_TICKS, SavedPlayer, TICKS_PER_SECOND,
-    TIME_INTERVAL_TICKS, UNLOAD_INTERVAL_TICKS, UnsavedLevel, UnsavedPlayer, keep_last_movements,
+    MAX_BLOCK_UPDATES_PER_CHUNK, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, MAX_LOADING_COLUMNS,
+    MAX_LOADING_PLAYERS, MAX_RECENT_PLAYERS, PlayerControl, PlayerId, PlayerProfile,
+    SAVE_INTERVAL_TICKS, SavedPlayer, TICKS_PER_SECOND, TIME_INTERVAL_TICKS, UNLOAD_INTERVAL_TICKS,
+    UnsavedLevel, UnsavedPlayer, keep_last_movements,
 };
 pub use mining::{
     MAX_BLOCKS_PER_INPUT, MAX_LATE_INPUTS, MiningConditions, TICKS_BETWEEN_HITS, progress_per_tick,
@@ -68,3 +73,7 @@ pub use session::{
 };
 pub use sign::{MAX_SIGN_CHARACTERS, sign_block};
 pub use support::{attached_block, is_supported};
+pub use terrain::Terrain;
+pub use timer::{Cooldown, TimerId, seconds};
+pub use zone::Zone;
+pub use zones::{Breaking, ZoneRules, Zones};

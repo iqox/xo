@@ -7,7 +7,7 @@ use xo_protocol::{
     ACTOR_FLAG_ALWAYS_SHOW_NAME, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_CRAWLING,
     ACTOR_FLAG_GLIDING, ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_SHOW_NAME, ACTOR_FLAG_SNEAKING,
     ACTOR_FLAG_SPRINTING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, ActorMetadata, AddPlayer,
-    Animate, CollisionBox, DISCONNECT_BAD_PACKET, DISCONNECT_KICKED,
+    Animate, BlockPalette, CollisionBox, DISCONNECT_BAD_PACKET, DISCONNECT_KICKED,
     DISCONNECT_LOGGED_IN_ELSEWHERE, DISCONNECT_NOT_ALLOWED, DISCONNECT_REASON_NO_REASON,
     DISCONNECT_SERVER_FULL, Disconnect, GameMode, GamePacket, HeldItemUpdate, ItemInstance,
     ItemStack, METADATA_AIR_SUPPLY, METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS_TWO, METADATA_HEIGHT,
@@ -23,7 +23,7 @@ use crate::chat::{CHAT_BURST, CHAT_PER_SECOND, COMMAND_BURST, COMMANDS_PER_SECON
 use crate::connection::connected_block;
 use crate::container::Containers;
 use crate::dropped_item::{DroppedItems, ItemChange};
-use crate::fact::Fact;
+use crate::fact::{Fact, News};
 use crate::interaction::{pressed_ticks, released_button};
 use crate::inventory::ARMOUR_SLOTS;
 use crate::mining::without_damage;
@@ -35,6 +35,7 @@ use crate::session::{
 };
 
 use crate::stored_item::item_named;
+use crate::terrain::Terrain;
 
 mod admission;
 mod control;
@@ -42,7 +43,7 @@ mod orders;
 mod speech;
 
 pub use admission::{LISTED_PLAYERS_SHOWN, MAX_RECENT_PLAYERS};
-pub use control::{Control, EditError, PlayerControl};
+pub use control::{Control, EditError, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, PlayerControl};
 pub use speech::JournalEntry;
 
 pub const TICKS_PER_SECOND: u32 = 20;
@@ -54,6 +55,7 @@ pub const COLUMNS_LOADED_AHEAD: usize = 32;
 pub const UNLOAD_INTERVAL_TICKS: u64 = 200;
 pub const SAVE_INTERVAL_TICKS: u64 = 600;
 pub const TIME_INTERVAL_TICKS: u64 = 200;
+const MAX_ANSWERS_AT_ONCE: usize = 8;
 const NAMESPACE: &str = "minecraft:";
 const REFUSALS_PER_SECOND: u32 = 1;
 const LUNAR_CYCLE_TICKS: i64 = 8 * 24_000;
@@ -244,7 +246,7 @@ pub struct Level {
     catalog: SpawnCatalog,
     settings: LevelSettings,
     members: BTreeMap<PlayerId, Member>,
-    changes: BTreeMap<[i32; 2], BTreeMap<[i32; 3], Option<PlayerId>>>,
+    changes: BTreeMap<[i32; 2], ChunkChanges>,
     effects: Vec<(Option<PlayerId>, BlockEffect)>,
     pressed: BTreeMap<[i32; 3], u64>,
     loading: BTreeSet<[i32; 2]>,
@@ -265,8 +267,15 @@ pub struct Level {
     recent: VecDeque<ListedPlayer>,
     stop_requested: bool,
     modules: InstalledModules,
-    facts: VecDeque<(PlayerId, Fact)>,
+    facts: VecDeque<News>,
+    kept: BTreeMap<[i32; 2], usize>,
     is_reporting: bool,
+}
+
+#[derive(Debug)]
+enum ChunkChanges {
+    Few(BTreeMap<[i32; 3], Option<PlayerId>>),
+    Many(Option<PlayerId>),
 }
 
 struct Scene<'a> {
@@ -274,6 +283,7 @@ struct Scene<'a> {
     profile: &'a PlayerProfile,
     is_operator: bool,
     tick: u64,
+    palette: &'a BlockPalette,
     others: &'a BTreeMap<PlayerId, Member>,
     modules: &'a mut InstalledModules,
     refusal: Option<String>,
@@ -292,6 +302,7 @@ impl Surroundings for Scene<'_> {
             session,
             is_operator: self.is_operator,
             tick: self.tick,
+            palette: self.palette,
         };
         match self.modules.decide(author, world, attempt) {
             Decision::Allow => true,
@@ -339,6 +350,7 @@ impl Level {
             stop_requested: false,
             modules: InstalledModules::default(),
             facts: VecDeque::new(),
+            kept: BTreeMap::new(),
             is_reporting: false,
         }
     }
@@ -365,6 +377,19 @@ impl Level {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.members.is_empty()
+    }
+
+    #[must_use]
+    pub fn now(&self) -> u64 {
+        self.ticks
+    }
+
+    #[must_use]
+    pub fn terrain(&self) -> Terrain<'_> {
+        Terrain {
+            world: &self.world,
+            palette: &self.catalog.blocks,
+        }
     }
 
     #[must_use]
@@ -709,15 +734,17 @@ impl Level {
             self.facts.clear();
             return;
         }
-        let facts: Vec<(PlayerId, Fact)> = self.facts.drain(..).collect();
-        if facts.is_empty() {
-            return;
-        }
-        self.with_modules(out, |modules, level, out| {
-            for (id, fact) in &facts {
-                modules.tell(level, out, *id, fact);
+        for _ in 0..MAX_ANSWERS_AT_ONCE {
+            if self.facts.is_empty() {
+                return;
             }
-        });
+            let facts = std::mem::take(&mut self.facts);
+            self.with_modules(out, |modules, level, out| {
+                for news in &facts {
+                    modules.tell(level, out, news);
+                }
+            });
+        }
     }
 
     fn record_exit(&mut self, id: PlayerId, member: Member) {
@@ -728,7 +755,7 @@ impl Level {
         let left = Fact::Left(Box::new(member.profile));
         let facts = session.take_facts().into_iter().chain(closed);
         self.facts
-            .extend(facts.chain([left]).map(|fact| (id, fact)));
+            .extend(facts.chain([left]).map(|fact| News::Of(id, fact)));
     }
 
     fn collect_facts(&mut self) {
@@ -740,10 +767,10 @@ impl Level {
             if let Some(previous) = member.position.replace(position)
                 && previous != position
             {
-                self.facts.push_back((id, Fact::Moved(previous)));
+                self.facts.push_back(News::Of(id, Fact::Moved(previous)));
             }
             let facts = session.take_facts().into_iter();
-            self.facts.extend(facts.map(|fact| (id, fact)));
+            self.facts.extend(facts.map(|fact| News::Of(id, fact)));
         }
     }
 
@@ -824,6 +851,7 @@ impl Level {
                     profile: &member.profile,
                     is_operator,
                     tick: self.ticks,
+                    palette: &self.catalog.blocks,
                     others: &self.members,
                     modules: &mut self.modules,
                     refusal: None,
@@ -838,7 +866,7 @@ impl Level {
                 );
                 let refusal = scene.refusal;
                 let facts = session.take_facts().into_iter();
-                self.facts.extend(facts.map(|fact| (id, fact)));
+                self.facts.extend(facts.map(|fact| News::Of(id, fact)));
                 push_packets(id, packets, out);
                 for position in outcome.changed {
                     self.record_change(position, Some(id));
@@ -893,6 +921,7 @@ impl Level {
             session,
             is_operator: self.is_operator(member),
             tick: self.ticks,
+            palette: &self.catalog.blocks,
         };
         let mut modules = std::mem::take(&mut self.modules);
         let decision = modules.decide(author, &self.world, attempt);
@@ -993,6 +1022,7 @@ impl Level {
                     session,
                     is_operator: is_operator(access, &member.profile),
                     tick: self.ticks,
+                    palette: &self.catalog.blocks,
                 };
                 let attempt = Attempt::PickUp(stack);
                 match self.modules.decide(author, &self.world, attempt) {
@@ -1002,7 +1032,7 @@ impl Level {
                             count,
                             ..stack.clone()
                         };
-                        self.facts.push_back((id, Fact::PickedUp(picked)));
+                        self.facts.push_back(News::Of(id, Fact::PickedUp(picked)));
                         count
                     }
                     Decision::Refuse(reason) => {
@@ -1086,10 +1116,18 @@ impl Level {
 
     fn record_change(&mut self, position: [i32; 3], author: Option<PlayerId>) {
         self.dropped.wake(position);
-        self.changes
-            .entry(block_chunk(position))
-            .or_default()
-            .insert(position, author);
+        let changes = self.changes.entry(block_chunk(position));
+        let changes = changes.or_insert_with(|| ChunkChanges::Few(BTreeMap::new()));
+        match changes {
+            ChunkChanges::Few(positions) => {
+                positions.insert(position, author);
+                if positions.len() > MAX_BLOCK_UPDATES_PER_CHUNK {
+                    let is_alone = positions.values().all(|other| *other == author);
+                    *changes = ChunkChanges::Many(author.filter(|_| is_alone));
+                }
+            }
+            ChunkChanges::Many(only) => *only = only.filter(|only| Some(*only) == author),
+        }
         let block = self.world.block(position);
         match block.and_then(|block| pressed_ticks(&self.catalog.blocks, block)) {
             Some(ticks) => {
@@ -1132,10 +1170,18 @@ impl Level {
             self.request_columns(member);
         }
         self.members = members;
+        let kept = self.kept.keys().copied();
+        let missing = kept.filter(|column| !self.world.is_loaded(*column));
+        let missing: Vec<[i32; 2]> = missing.collect();
+        self.request_all(missing);
     }
 
     fn request_columns(&mut self, member: &Member) {
-        for position in member.missing_columns(&self.world) {
+        self.request_all(member.missing_columns(&self.world));
+    }
+
+    fn request_all(&mut self, missing: impl IntoIterator<Item = [i32; 2]>) {
+        for position in missing {
             if self.loading.len() >= MAX_LOADING_COLUMNS {
                 return;
             }
@@ -1150,6 +1196,7 @@ impl Level {
         for member in self.members.values() {
             member.used_columns(&mut used);
         }
+        used.extend(self.kept.keys().copied());
         used.extend(self.containers.blocks().map(block_chunk));
         used.extend(self.pressed.keys().copied().map(block_chunk));
         self.dropped.store_unsaved(&mut self.world);
@@ -1199,28 +1246,24 @@ impl Level {
     }
 
     fn show_blocks(&mut self, views: &mut BTreeMap<PlayerId, Vec<GamePacket>>) {
-        for (chunk, positions) in std::mem::take(&mut self.changes) {
+        for (chunk, changes) in std::mem::take(&mut self.changes) {
             for (&viewer, member) in &self.members {
                 if !member.has_chunk(chunk) {
                     continue;
                 }
-                let unseen = || {
-                    positions
-                        .iter()
-                        .filter(|(_, author)| **author != Some(viewer))
-                };
-                let count = unseen().count();
-                if count == 0 {
-                    continue;
-                }
                 let view = views.entry(viewer).or_default();
-                if count > MAX_BLOCK_UPDATES_PER_CHUNK {
-                    view.extend(self.world.packet(chunk).map(GamePacket::LevelChunk));
-                } else {
-                    let updates = unseen();
-                    view.extend(
-                        updates.flat_map(|(position, _)| block_updates(&self.world, *position)),
-                    );
+                match &changes {
+                    ChunkChanges::Many(only) if *only == Some(viewer) => {}
+                    ChunkChanges::Many(_) => {
+                        view.extend(self.world.packet(chunk).map(GamePacket::LevelChunk));
+                    }
+                    ChunkChanges::Few(positions) => {
+                        let unseen = positions.iter();
+                        let unseen = unseen.filter(|(_, author)| **author != Some(viewer));
+                        view.extend(
+                            unseen.flat_map(|(position, _)| block_updates(&self.world, *position)),
+                        );
+                    }
                 }
             }
         }
@@ -1261,7 +1304,7 @@ impl Level {
         self.members.insert(id, member);
         if spawned {
             self.announce(id, out);
-            self.facts.push_back((id, Fact::Joined));
+            self.facts.push_back(News::Of(id, Fact::Joined));
         }
     }
 

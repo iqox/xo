@@ -1,7 +1,8 @@
 use xo_protocol::{GameMode, ItemStack};
 
 use crate::attempt::{BlockBreak, BlockPlacement, ChatLine};
-use crate::level::PlayerProfile;
+use crate::level::{PlayerId, PlayerProfile};
+use crate::zone::Zone;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Click {
@@ -29,4 +30,10 @@ pub(crate) enum Fact {
     Opened([i32; 3]),
     Closed([i32; 3]),
     WroteSign([i32; 3]),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum News {
+    Of(PlayerId, Fact),
+    Edited(Zone),
 }

@@ -1,16 +1,22 @@
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::ops::Deref;
 
 use thiserror::Error;
 use xo_protocol::{GameMode, GamePacket, ItemStack, Text};
-use xo_world::{MIN_Y, WorldError, column_position};
+use xo_world::{MAX_Y, MIN_Y, WorldError, column_position};
 
 use super::{Level, LevelEvent, Member, MemberState, PlayerId, PlayerProfile, push_packets};
 use crate::container::new_block_data;
-use crate::fact::Fact;
+use crate::fact::{Fact, News};
 use crate::inventory::ItemPlace;
 use crate::module::Module;
 use crate::session::PlaySession;
+use crate::timer::{TimerId, Timers, Work};
+use crate::zone::Zone;
+
+pub const MAX_FILLED_BLOCKS: u64 = 262_144;
+pub const MAX_KEPT_COLUMNS: usize = 1_024;
 
 const FARTHEST: f32 = 30_000_000.0;
 const HIGHEST: f32 = 4_096.0;
@@ -21,12 +27,17 @@ pub enum EditError {
     World(#[from] WorldError),
     #[error("{0} is not a block of the game")]
     UnknownBlock(u32),
+    #[error("the zone has {0} blocks, more than {MAX_FILLED_BLOCKS}")]
+    TooManyBlocks(u64),
+    #[error("no more than {MAX_KEPT_COLUMNS} columns can be kept loaded")]
+    TooManyColumns,
 }
 
 pub struct Control<'a, M: Module> {
     pub(crate) level: &'a mut Level,
     pub(crate) out: &'a mut Vec<(PlayerId, LevelEvent)>,
     pub(crate) players: &'a mut BTreeMap<PlayerId, M::Player>,
+    pub(crate) timers: &'a mut Timers<M>,
 }
 
 impl<M: Module> Deref for Control<'_, M> {
@@ -71,7 +82,49 @@ impl<M: Module> Control<'_, M> {
     }
 
     pub fn set_block(&mut self, position: [i32; 3], block: u32) -> Result<(), EditError> {
-        self.level.put_block(position, block)
+        self.level.fill(Zone::between(position, position), block)
+    }
+
+    pub fn fill(&mut self, zone: Zone, block: u32) -> Result<(), EditError> {
+        self.level.fill(zone, block)
+    }
+
+    pub fn keep_loaded(
+        &mut self,
+        zone: Zone,
+        then: impl FnOnce(&mut M, &mut Control<'_, M>) + Send + 'static,
+    ) -> Result<(), EditError> {
+        self.level.keep(zone)?;
+        self.timers.wait_for(zone, Box::new(then));
+        Ok(())
+    }
+
+    pub fn release(&mut self, zone: Zone) {
+        self.timers.stop_waiting(zone);
+        self.level.release(zone);
+    }
+
+    pub fn after(
+        &mut self,
+        ticks: u64,
+        work: impl FnOnce(&mut M, &mut Control<'_, M>) + Send + 'static,
+    ) -> TimerId {
+        let now = self.level.now();
+        self.timers.add(now, ticks, Work::Once(Box::new(work)))
+    }
+
+    pub fn every(
+        &mut self,
+        period: u64,
+        work: impl FnMut(&mut M, &mut Control<'_, M>) + Send + 'static,
+    ) -> TimerId {
+        let now = self.level.now();
+        let work = Work::Repeated(period, Box::new(work));
+        self.timers.add(now, period, work)
+    }
+
+    pub fn cancel(&mut self, timer: TimerId) -> bool {
+        self.timers.cancel(timer)
     }
 
     pub fn drop_item(&mut self, position: [i32; 3], stack: ItemStack) -> bool {
@@ -188,24 +241,73 @@ impl Level {
         self.members.iter().filter_map(playing)
     }
 
-    fn put_block(&mut self, position: [i32; 3], block: u32) -> Result<(), EditError> {
+    fn fill(&mut self, zone: Zone, block: u32) -> Result<(), EditError> {
         let state = self.catalog.blocks.state(block);
         let name = &state.ok_or(EditError::UnknownBlock(block))?.name;
-        let previous = self.world.block(position);
-        self.world.set(position, block)?;
-        if previous == Some(block) {
-            return Ok(());
+        let data = new_block_data(name);
+        for corner in [zone.min(), zone.max()] {
+            if !(MIN_Y..=MAX_Y).contains(&corner[1]) {
+                return Err(WorldError::OutOfBounds(corner).into());
+            }
         }
-        self.world.drain(position)?;
-        if self.world.block_data(position).is_none()
-            && let Some(data) = new_block_data(name)
-        {
-            self.world.set_block_data(position, data)?;
+        let volume = zone.volume();
+        if volume > MAX_FILLED_BLOCKS {
+            return Err(EditError::TooManyBlocks(volume));
         }
-        self.record_change(position, None);
-        self.containers.refresh(&mut self.world, position);
+        for column in zone.columns() {
+            if !self.world.is_loaded(column) {
+                return Err(WorldError::NotLoaded(column).into());
+            }
+            if !self.world.is_editable(column) {
+                return Err(WorldError::Protected(column).into());
+            }
+        }
+        for position in zone.blocks() {
+            if self.world.block(position) == Some(block) {
+                continue;
+            }
+            self.world.drain(position)?;
+            self.world.set(position, block)?;
+            if let Some(data) = &data {
+                self.world.set_block_data(position, data.clone())?;
+            }
+            self.record_change(position, None);
+            self.containers.refresh(&mut self.world, position);
+        }
         self.show_containers();
+        self.facts.push_back(News::Edited(zone));
         Ok(())
+    }
+
+    fn keep(&mut self, zone: Zone) -> Result<(), EditError> {
+        let count = zone.column_count();
+        if count > MAX_KEPT_COLUMNS as u64 {
+            return Err(EditError::TooManyColumns);
+        }
+        let new = zone
+            .columns()
+            .filter(|column| !self.kept.contains_key(column));
+        if self.kept.len() + new.count() > MAX_KEPT_COLUMNS {
+            return Err(EditError::TooManyColumns);
+        }
+        for column in zone.columns() {
+            *self.kept.entry(column).or_default() += 1;
+        }
+        Ok(())
+    }
+
+    fn release(&mut self, zone: Zone) {
+        if zone.column_count() > MAX_KEPT_COLUMNS as u64 {
+            return;
+        }
+        for column in zone.columns() {
+            if let Entry::Occupied(mut kept) = self.kept.entry(column) {
+                *kept.get_mut() -= 1;
+                if *kept.get() == 0 {
+                    kept.remove();
+                }
+            }
+        }
     }
 
     fn drop_item(&mut self, position: [i32; 3], stack: ItemStack) -> bool {
@@ -274,7 +376,7 @@ impl Level {
         session.set_game_mode(mode, &mut packets);
         push_packets(id, packets, out);
         if is_new {
-            self.facts.push_back((id, Fact::ChangedMode(mode)));
+            self.facts.push_back(News::Of(id, Fact::ChangedMode(mode)));
         }
         self.show_containers();
     }

@@ -3,13 +3,16 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use xo_protocol::{GameMode, ItemStack, StackRequest};
+use xo_protocol::{BlockPalette, GameMode, ItemStack, StackRequest};
 use xo_world::World;
 
 use crate::attempt::{Attempt, BlockBreak, BlockPlacement, ChatLine};
-use crate::fact::{Click, Fact};
+use crate::fact::{Click, Fact, News};
 use crate::level::{Control, Level, LevelEvent, PlayerId, PlayerProfile};
 use crate::session::PlaySession;
+use crate::terrain::Terrain;
+use crate::timer::{Timers, Work};
+use crate::zone::Zone;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Decision {
@@ -64,7 +67,7 @@ pub trait Module: Send + Sized + 'static {
     fn may_break(
         &mut self,
         _player: &mut PlayerView<'_, Self::Player>,
-        _world: &World,
+        _terrain: &Terrain<'_>,
         _broken: &mut BlockBreak,
     ) -> Decision {
         Decision::Allow
@@ -73,7 +76,7 @@ pub trait Module: Send + Sized + 'static {
     fn may_place(
         &mut self,
         _player: &mut PlayerView<'_, Self::Player>,
-        _world: &World,
+        _terrain: &Terrain<'_>,
         _placed: &BlockPlacement,
     ) -> Decision {
         Decision::Allow
@@ -82,7 +85,7 @@ pub trait Module: Send + Sized + 'static {
     fn may_use(
         &mut self,
         _player: &mut PlayerView<'_, Self::Player>,
-        _world: &World,
+        _terrain: &Terrain<'_>,
         _position: [i32; 3],
     ) -> Decision {
         Decision::Allow
@@ -153,6 +156,8 @@ pub trait Module: Send + Sized + 'static {
     fn closed(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _position: [i32; 3]) {}
 
     fn wrote_sign(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _position: [i32; 3]) {}
+
+    fn edited(&mut self, _level: &mut Control<'_, Self>, _zone: Zone) {}
 }
 
 type Events = Vec<(PlayerId, LevelEvent)>;
@@ -162,7 +167,7 @@ enum Moment<'a> {
     Started,
     Ticked,
     Stopping,
-    Told(PlayerId, &'a Fact),
+    Told(&'a News),
 }
 
 #[derive(Clone, Copy)]
@@ -172,6 +177,7 @@ pub(crate) struct Author<'a> {
     pub(crate) session: &'a PlaySession,
     pub(crate) is_operator: bool,
     pub(crate) tick: u64,
+    pub(crate) palette: &'a BlockPalette,
 }
 
 trait Installed: Send {
@@ -183,54 +189,46 @@ trait Installed: Send {
 struct Installation<M: Module> {
     module: M,
     players: BTreeMap<PlayerId, M::Player>,
+    timers: Timers<M>,
 }
 
-impl<M: Module> Installed for Installation<M> {
-    fn admit(&mut self, profile: &PlayerProfile) -> Decision {
-        self.module.may_join(profile)
-    }
-
-    fn decide(&mut self, author: Author<'_>, world: &World, attempt: &mut Attempt<'_>) -> Decision {
-        let player = &mut PlayerView {
-            id: author.id,
-            profile: author.profile,
-            session: author.session,
-            is_operator: author.is_operator,
-            tick: author.tick,
-            data: self.players.entry(author.id).or_default(),
-        };
-        let module = &mut self.module;
-        match attempt {
-            Attempt::Say(line) => module.may_say(player, line),
-            Attempt::Run(line) => module.may_run(player, line),
-            Attempt::Break(broken) => module.may_break(player, world, broken),
-            Attempt::Place(placed) => module.may_place(player, world, placed),
-            Attempt::Use(position) => module.may_use(player, world, *position),
-            Attempt::Drop(stack) => module.may_drop(player, stack),
-            Attempt::PickUp(stack) => module.may_pick_up(player, stack),
-            Attempt::MoveItems(request) => module.may_move_items(player, request),
-        }
-    }
-
-    fn live(&mut self, level: &mut Level, out: &mut Events, moment: Moment<'_>) {
-        let Self { module, players } = self;
+impl<M: Module> Installation<M> {
+    fn run(
+        &mut self,
+        level: &mut Level,
+        out: &mut Events,
+        work: impl FnOnce(&mut M, &mut Control<'_, M>),
+    ) {
         let control = &mut Control {
             level,
             out,
-            players,
+            players: &mut self.players,
+            timers: &mut self.timers,
         };
-        let (id, fact) = match moment {
-            Moment::Started => return module.started(control),
-            Moment::Ticked => return module.ticked(control),
-            Moment::Stopping => return module.stopping(control),
-            Moment::Told(id, fact) => (id, fact),
-        };
-        match fact {
-            Fact::Joined => module.joined(control, id),
-            Fact::Left(profile) => {
-                module.left(control, id, profile);
-                self.players.remove(&id);
+        work(&mut self.module, control);
+    }
+
+    fn run_timers(&mut self, level: &mut Level, out: &mut Events) {
+        for work in self.timers.take_loaded(level.world()) {
+            self.run(level, out, work);
+        }
+        let now = level.now();
+        while let Some((id, work)) = self.timers.take_due(now) {
+            match work {
+                Work::Once(work) => self.run(level, out, work),
+                Work::Repeated(period, mut work) => {
+                    self.timers.start(id);
+                    self.run(level, out, &mut work);
+                    self.timers.finish(now, period, id, work);
+                }
             }
+        }
+    }
+
+    fn tell(&mut self, level: &mut Level, out: &mut Events, id: PlayerId, fact: &Fact) {
+        self.run(level, out, |module, control| match fact {
+            Fact::Joined => module.joined(control, id),
+            Fact::Left(profile) => module.left(control, id, profile),
             Fact::Said(line) => module.said(control, id, line),
             Fact::Moved(from) => module.moved(control, id, *from),
             Fact::Jumped => module.jumped(control, id),
@@ -247,6 +245,54 @@ impl<M: Module> Installed for Installation<M> {
             Fact::Opened(position) => module.opened(control, id, *position),
             Fact::Closed(position) => module.closed(control, id, *position),
             Fact::WroteSign(position) => module.wrote_sign(control, id, *position),
+        });
+        if matches!(fact, Fact::Left(_)) {
+            self.players.remove(&id);
+        }
+    }
+}
+
+impl<M: Module> Installed for Installation<M> {
+    fn admit(&mut self, profile: &PlayerProfile) -> Decision {
+        self.module.may_join(profile)
+    }
+
+    fn decide(&mut self, author: Author<'_>, world: &World, attempt: &mut Attempt<'_>) -> Decision {
+        let player = &mut PlayerView {
+            id: author.id,
+            profile: author.profile,
+            session: author.session,
+            is_operator: author.is_operator,
+            tick: author.tick,
+            data: self.players.entry(author.id).or_default(),
+        };
+        let palette = author.palette;
+        let terrain = &Terrain { world, palette };
+        let module = &mut self.module;
+        match attempt {
+            Attempt::Say(line) => module.may_say(player, line),
+            Attempt::Run(line) => module.may_run(player, line),
+            Attempt::Break(broken) => module.may_break(player, terrain, broken),
+            Attempt::Place(placed) => module.may_place(player, terrain, placed),
+            Attempt::Use(position) => module.may_use(player, terrain, *position),
+            Attempt::Drop(stack) => module.may_drop(player, stack),
+            Attempt::PickUp(stack) => module.may_pick_up(player, stack),
+            Attempt::MoveItems(request) => module.may_move_items(player, request),
+        }
+    }
+
+    fn live(&mut self, level: &mut Level, out: &mut Events, moment: Moment<'_>) {
+        match moment {
+            Moment::Started => self.run(level, out, M::started),
+            Moment::Ticked => {
+                self.run_timers(level, out);
+                self.run(level, out, M::ticked);
+            }
+            Moment::Stopping => self.run(level, out, M::stopping),
+            Moment::Told(News::Of(id, fact)) => self.tell(level, out, *id, fact),
+            Moment::Told(News::Edited(zone)) => {
+                self.run(level, out, |module, control| module.edited(control, *zone));
+            }
         }
     }
 }
@@ -282,6 +328,7 @@ impl InstalledModules {
             installed: Box::new(Installation {
                 module,
                 players: BTreeMap::new(),
+                timers: Timers::new(),
             }),
             has_failed: false,
         });
@@ -326,8 +373,8 @@ impl InstalledModules {
         self.live(level, out, Moment::Stopping);
     }
 
-    pub(crate) fn tell(&mut self, level: &mut Level, out: &mut Events, id: PlayerId, fact: &Fact) {
-        self.live(level, out, Moment::Told(id, fact));
+    pub(crate) fn tell(&mut self, level: &mut Level, out: &mut Events, news: &News) {
+        self.live(level, out, Moment::Told(news));
     }
 
     fn live(&mut self, level: &mut Level, out: &mut Events, moment: Moment<'_>) {

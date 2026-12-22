@@ -1,11 +1,11 @@
 use std::sync::{Arc, Mutex};
 
 use xo_player::{
-    BlockBreak, BlockPlacement, ChatLine, Decision, JournalEntry, Module, PlayerProfile, PlayerView,
+    BlockBreak, BlockPlacement, ChatLine, Decision, JournalEntry, Module, PlayerProfile,
+    PlayerView, Terrain,
 };
 use xo_protocol::{GameMode, ItemStack, StackRequest};
 use xo_testing::{GROUND, TestServer};
-use xo_world::World;
 
 const FLOOR: [i32; 3] = [2, GROUND, 2];
 const ABOVE: [i32; 3] = [2, GROUND + 1, 2];
@@ -67,15 +67,25 @@ impl Module for Guard {
         self.decide("run", line.to_owned())
     }
 
-    fn may_break(&mut self, _: &mut View<'_>, _: &World, broken: &mut BlockBreak) -> Decision {
+    fn may_break(
+        &mut self,
+        _: &mut View<'_>,
+        _: &Terrain<'_>,
+        broken: &mut BlockBreak,
+    ) -> Decision {
         self.decide("break", format!("{:?}", broken.positions))
     }
 
-    fn may_place(&mut self, _: &mut View<'_>, _: &World, placed: &BlockPlacement) -> Decision {
+    fn may_place(
+        &mut self,
+        _: &mut View<'_>,
+        _: &Terrain<'_>,
+        placed: &BlockPlacement,
+    ) -> Decision {
         self.decide("place", format!("{:?}", placed.positions))
     }
 
-    fn may_use(&mut self, _: &mut View<'_>, _: &World, position: [i32; 3]) -> Decision {
+    fn may_use(&mut self, _: &mut View<'_>, _: &Terrain<'_>, position: [i32; 3]) -> Decision {
         self.decide("use", format!("{position:?}"))
     }
 
@@ -258,7 +268,7 @@ impl Module for Gift {
     fn may_break(
         &mut self,
         _: &mut PlayerView<'_, ()>,
-        _: &World,
+        _: &Terrain<'_>,
         broken: &mut BlockBreak,
     ) -> Decision {
         for stack in &mut broken.drops {
@@ -297,7 +307,7 @@ impl Module for Broken {
     fn may_break(
         &mut self,
         _: &mut PlayerView<'_, ()>,
-        _: &World,
+        _: &Terrain<'_>,
         broken: &mut BlockBreak,
     ) -> Decision {
         let missing = broken.positions.len();
