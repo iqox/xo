@@ -2611,6 +2611,7 @@ dependencies = [
  "tracing-subscriber",
  "xo-auth",
  "xo-binary",
+ "xo-command",
  "xo-config",
  "xo-leveldb",
  "xo-nbt",
@@ -2645,6 +2646,14 @@ version = "0.0.1"
 dependencies = [
  "bytes",
  "thiserror",
+]
+
+[[package]]
+name = "xo-command"
+version = "0.0.1"
+dependencies = [
+ "thiserror",
+ "xo-protocol",
 ]
 
 [[package]]
