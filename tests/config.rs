@@ -76,8 +76,10 @@ fn every_option_can_be_changed() {
 
 #[test]
 fn files_saved_by_windows_editors_are_read() {
-    let windows = format!("\u{feff}{}", DEFAULT_FILE.replace('\n', "\r\n"));
-    assert_eq!(parse(&windows), parse(DEFAULT_FILE));
+    let unix = DEFAULT_FILE.replace("\r\n", "\n");
+    let windows = format!("\u{feff}{}", unix.replace('\n', "\r\n"));
+    assert_eq!(parse(&unix), parse(""));
+    assert_eq!(parse(&windows), parse(""));
 }
 
 #[test]
