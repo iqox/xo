@@ -86,7 +86,26 @@ fn config(port: u16) -> RefresherConfig {
         fallback_service_uri: url(port, ""),
         refresh_interval: Duration::from_secs(3600),
         min_refresh_gap: Duration::ZERO,
+        retry_delay: Duration::from_millis(20),
         allow_loopback_http: true,
+    }
+}
+
+async fn trusted(keys: &OidcKeys, issuer: &str) {
+    timeout(Duration::from_secs(5), async {
+        while !keys.trusts_issuer(issuer) {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+async fn stays_without_keys(keys: &OidcKeys, issuer: &str) {
+    for _ in 0..20 {
+        sleep(Duration::from_millis(10)).await;
+        assert!(!keys.trusts_issuer(issuer));
+        assert!(!keys.verify_rs256("a", MESSAGE, &decode(KEY_A_SIGNATURE)));
     }
 }
 
@@ -171,7 +190,7 @@ fn key_set_skips_unusable_keys_and_rejects_bad_documents() {
 fn fixed_keys_implement_the_login_verifier_trait() {
     let keys = OidcKeySet::from_jwks(jwks(&[jwk("a", KEY_A_N)]).as_bytes()).unwrap();
     let verifier = OidcKeys::fixed("issuer".to_owned(), keys);
-    assert_eq!(verifier.issuer(), "issuer");
+    assert!(verifier.trusts_issuer("issuer") && !verifier.trusts_issuer("other"));
     assert!(verifier.verify_rs256("a", MESSAGE, &decode(KEY_A_SIGNATURE)));
     assert!(!verifier.verify_rs256("zzz", MESSAGE, &decode(KEY_A_SIGNATURE)));
 }
@@ -196,8 +215,8 @@ async fn refresher_follows_discovery_and_openid_configuration() {
         ],
     );
 
-    let (keys, refresher) = spawn_key_refresher(config(port)).await.unwrap();
-    assert_eq!(keys.issuer(), "mojang-issuer");
+    let (keys, refresher) = spawn_key_refresher(config(port)).unwrap();
+    trusted(&keys, "mojang-issuer").await;
     assert!(keys.verify_rs256("a", MESSAGE, &decode(KEY_A_SIGNATURE)));
     refresher.abort();
     server.abort();
@@ -211,8 +230,8 @@ async fn refresher_falls_back_when_discovery_and_configuration_fail() {
         vec![("/.well-known/keys", ok(jwks(&[jwk("a", KEY_A_N)])))],
     );
 
-    let (keys, refresher) = spawn_key_refresher(config(port)).await.unwrap();
-    assert_eq!(keys.issuer(), url(port, ""));
+    let (keys, refresher) = spawn_key_refresher(config(port)).unwrap();
+    trusted(&keys, &url(port, "")).await;
     assert!(keys.verify_rs256("a", MESSAGE, &decode(KEY_A_SIGNATURE)));
     refresher.abort();
     server.abort();
@@ -235,7 +254,8 @@ async fn unknown_key_id_triggers_a_refresh() {
         )],
     );
 
-    let (keys, refresher) = spawn_key_refresher(config(port)).await.unwrap();
+    let (keys, refresher) = spawn_key_refresher(config(port)).unwrap();
+    trusted(&keys, &url(port, "")).await;
     assert!(!keys.verify_rs256("b", MESSAGE, &decode(KEY_B_SIGNATURE)));
     timeout(Duration::from_secs(5), async {
         while !keys.verify_rs256("b", MESSAGE, &decode(KEY_B_SIGNATURE)) {
@@ -251,12 +271,17 @@ async fn unknown_key_id_triggers_a_refresh() {
 
 #[tokio::test]
 async fn refresher_rejects_insecure_urls_and_oversized_bodies() {
-    let mut insecure = config(1);
+    let (listener, insecure_port) = bind().await;
+    let insecure_server = serve(
+        listener,
+        vec![("/.well-known/keys", ok(jwks(&[jwk("a", KEY_A_N)])))],
+    );
+    let mut insecure = config(insecure_port);
     insecure.allow_loopback_http = false;
-    assert!(matches!(
-        spawn_key_refresher(insecure).await,
-        Err(KeyError::InsecureUrl(_))
-    ));
+    let (keys, refresher) = spawn_key_refresher(insecure).unwrap();
+    stays_without_keys(&keys, &url(insecure_port, "")).await;
+    refresher.abort();
+    insecure_server.abort();
 
     let (listener, port) = bind().await;
     let server = serve(
@@ -266,9 +291,67 @@ async fn refresher_rejects_insecure_urls_and_oversized_bodies() {
             vec![(200, vec![b' '; MAX_RESPONSE_BYTES + 1])],
         )],
     );
-    assert!(matches!(
-        spawn_key_refresher(config(port)).await,
-        Err(KeyError::ResponseTooLarge { .. })
-    ));
+    let (keys, refresher) = spawn_key_refresher(config(port)).unwrap();
+    stays_without_keys(&keys, &url(port, "")).await;
+    refresher.abort();
+    server.abort();
+}
+
+#[tokio::test]
+async fn keys_arrive_once_the_service_answers() {
+    let configuration = |port| {
+        let keys = url(port, "/jwks");
+        format!(r#"{{"issuer":"mojang-issuer","jwks_uri":"{keys}"}}"#).into_bytes()
+    };
+    let (listener, port) = bind().await;
+    let unavailable = || (503, Vec::new());
+    let server = serve(
+        listener,
+        vec![
+            (
+                "/.well-known/openid-configuration",
+                vec![unavailable(), unavailable(), (200, configuration(port))],
+            ),
+            ("/jwks", ok(jwks(&[jwk("a", KEY_A_N)]))),
+        ],
+    );
+    let (keys, refresher) = spawn_key_refresher(config(port)).unwrap();
+    assert!(!keys.trusts_issuer("mojang-issuer"));
+    assert!(!keys.verify_rs256("a", MESSAGE, &decode(KEY_A_SIGNATURE)));
+    trusted(&keys, "mojang-issuer").await;
+    assert!(keys.verify_rs256("a", MESSAGE, &decode(KEY_A_SIGNATURE)));
+    refresher.abort();
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_failed_refresh_keeps_the_last_keys() {
+    let (listener, port) = bind().await;
+    let both = jwks(&[jwk("a", KEY_A_N), jwk("b", KEY_B_N)]);
+    let server = serve(
+        listener,
+        vec![(
+            "/.well-known/keys",
+            vec![
+                (200, jwks(&[jwk("a", KEY_A_N)]).into_bytes()),
+                (503, Vec::new()),
+                (503, Vec::new()),
+                (200, both.into_bytes()),
+            ],
+        )],
+    );
+    let mut config = config(port);
+    config.refresh_interval = Duration::from_millis(50);
+    let (keys, refresher) = spawn_key_refresher(config).unwrap();
+    trusted(&keys, &url(port, "")).await;
+    timeout(Duration::from_secs(5), async {
+        while !keys.verify_rs256("b", MESSAGE, &decode(KEY_B_SIGNATURE)) {
+            assert!(keys.verify_rs256("a", MESSAGE, &decode(KEY_A_SIGNATURE)));
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    refresher.abort();
     server.abort();
 }

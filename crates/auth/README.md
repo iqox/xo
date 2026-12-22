@@ -13,7 +13,8 @@ When a player signed in to Xbox Live joins, the client sends an RS256 token issu
 - **Network refresh (`spawn_key_refresher`, `RefresherConfig`)**:
   - Follows discovery, then the OpenID configuration, then the JWKS. If discovery or the configuration fails, it falls back to the well-known authorization service address.
   - Accepts only HTTPS (plain HTTP only to loopback when explicitly allowed), follows no redirects, and bounds every request by a 10 second timeout and a 256 KiB body.
-  - Fails fast if the first key download fails, then refreshes hourly and when a token names an unknown key id, with a minimum gap between refreshes.
+  - Never delays the start of the server. Until the first download succeeds no token is accepted, so nobody can join, and it is repeated every minute.
+  - Refreshes hourly and when a token names an unknown key id, with a minimum gap between refreshes. A refresh that fails keeps the last keys, is logged, and is repeated after a minute, starting again from discovery.
 - **Verifier handle (`OidcKeys`)**:
   - Cheap to clone and implements `OidcTokenVerifier`. A single background task owns the state and publishes new key sets through a `watch` channel, so no locks are shared.
   - `OidcKeys::fixed` builds a handle from a static key set, which is useful for tests and offline setups.

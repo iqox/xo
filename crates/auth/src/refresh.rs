@@ -3,7 +3,7 @@ use std::time::Duration;
 use reqwest::{Client, Url, redirect};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep_until};
 use xo_protocol::OidcTokenVerifier;
 
 use crate::keys::{
@@ -23,6 +23,7 @@ const OPENID_CONFIGURATION_PATH: &str = "/.well-known/openid-configuration";
 const FALLBACK_KEYS_PATH: &str = "/.well-known/keys";
 const DEFAULT_REFRESH_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const DEFAULT_MIN_REFRESH_GAP: Duration = Duration::from_secs(30 * 60);
+const DEFAULT_RETRY_DELAY: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug)]
 pub struct RefresherConfig {
@@ -30,6 +31,7 @@ pub struct RefresherConfig {
     pub fallback_service_uri: String,
     pub refresh_interval: Duration,
     pub min_refresh_gap: Duration,
+    pub retry_delay: Duration,
     pub allow_loopback_http: bool,
 }
 
@@ -41,47 +43,54 @@ impl RefresherConfig {
             fallback_service_uri: FALLBACK_SERVICE_URI.to_owned(),
             refresh_interval: DEFAULT_REFRESH_INTERVAL,
             min_refresh_gap: DEFAULT_MIN_REFRESH_GAP,
+            retry_delay: DEFAULT_RETRY_DELAY,
             allow_loopback_http: false,
         }
     }
 }
 
+#[derive(Debug)]
+struct IssuerKeys {
+    issuer: String,
+    keys: OidcKeySet,
+}
+
 #[derive(Clone)]
 pub struct OidcKeys {
-    issuer: String,
-    keys: watch::Receiver<OidcKeySet>,
+    current: watch::Receiver<Option<IssuerKeys>>,
     refresh_requests: mpsc::Sender<()>,
 }
 
 impl OidcKeys {
     #[must_use]
     pub fn fixed(issuer: String, keys: OidcKeySet) -> Self {
-        let (_, keys) = watch::channel(keys);
+        let (_, current) = watch::channel(Some(IssuerKeys { issuer, keys }));
         let (refresh_requests, _) = mpsc::channel(1);
         Self {
-            issuer,
-            keys,
+            current,
             refresh_requests,
         }
     }
 }
 
 impl OidcTokenVerifier for OidcKeys {
-    fn issuer(&self) -> &str {
-        &self.issuer
+    fn trusts_issuer(&self, issuer: &str) -> bool {
+        let current = self.current.borrow();
+        current.as_ref().is_some_and(|known| known.issuer == issuer)
     }
 
     fn verify_rs256(&self, key_id: &str, signing_input: &[u8], signature: &[u8]) -> bool {
-        let keys = self.keys.borrow();
-        if !keys.contains(key_id) {
+        let current = self.current.borrow();
+        let known = current.as_ref().filter(|known| known.keys.contains(key_id));
+        let Some(known) = known else {
             let _ = self.refresh_requests.try_send(());
             return false;
-        }
-        keys.verify(key_id, signing_input, signature)
+        };
+        known.keys.verify(key_id, signing_input, signature)
     }
 }
 
-pub async fn spawn_key_refresher(
+pub fn spawn_key_refresher(
     config: RefresherConfig,
 ) -> Result<(OidcKeys, JoinHandle<()>), KeyError> {
     let client = Client::builder()
@@ -90,77 +99,99 @@ pub async fn spawn_key_refresher(
         .https_only(!config.allow_loopback_http)
         .build()
         .map_err(|_| KeyError::Request)?;
-    let allow_http = config.allow_loopback_http;
-
-    let service_uri = match fetch(&client, &config.discovery_url, allow_http).await {
-        Ok(body) => parse_discovery(&body).unwrap_or(config.fallback_service_uri.clone()),
-        Err(_) => config.fallback_service_uri.clone(),
-    };
-    let service_uri = service_uri.trim_end_matches('/').to_owned();
-    let configuration_url = format!("{service_uri}{OPENID_CONFIGURATION_PATH}");
-    let configuration = match fetch(&client, &configuration_url, allow_http).await {
-        Ok(body) => parse_openid_configuration(&body).ok(),
-        Err(_) => None,
-    }
-    .unwrap_or_else(|| OpenIdConfiguration {
-        issuer: service_uri.clone(),
-        jwks_uri: format!("{service_uri}{FALLBACK_KEYS_PATH}"),
-    });
-
-    let initial =
-        OidcKeySet::from_jwks(&fetch(&client, &configuration.jwks_uri, allow_http).await?)?;
-    let (publisher, keys) = watch::channel(initial);
+    let (publisher, current) = watch::channel(None);
     let (refresh_requests, requests) = mpsc::channel(1);
-    let handle = tokio::spawn(refresh_loop(
+    let source = KeySource {
         client,
-        configuration.jwks_uri,
-        allow_http,
-        config.refresh_interval,
-        config.min_refresh_gap,
-        publisher,
-        requests,
-    ));
-
-    Ok((
-        OidcKeys {
-            issuer: configuration.issuer,
-            keys,
-            refresh_requests,
-        },
-        handle,
-    ))
+        config,
+        configuration: None,
+    };
+    let refresher = tokio::spawn(refresh_loop(source, publisher, requests));
+    let keys = OidcKeys {
+        current,
+        refresh_requests,
+    };
+    Ok((keys, refresher))
 }
 
 async fn refresh_loop(
-    client: Client,
-    jwks_uri: String,
-    allow_http: bool,
-    interval: Duration,
-    min_gap: Duration,
-    publisher: watch::Sender<OidcKeySet>,
+    mut source: KeySource,
+    publisher: watch::Sender<Option<IssuerKeys>>,
     mut requests: mpsc::Receiver<()>,
 ) {
-    let mut last_refresh = Instant::now();
     loop {
-        tokio::select! {
-            () = sleep(interval) => {}
-            request = requests.recv() => {
-                if request.is_none() {
-                    return;
+        let started = Instant::now();
+        let (next_refresh, next_request) = match source.download().await {
+            Ok(downloaded) => {
+                if publisher.send_replace(Some(downloaded)).is_none() {
+                    tracing::info!("Xbox login keys downloaded");
                 }
-                if last_refresh.elapsed() < min_gap {
-                    continue;
+                let config = &source.config;
+                (config.refresh_interval, config.min_refresh_gap)
+            }
+            Err(err) => {
+                let retry = source.config.retry_delay;
+                if publisher.borrow().is_some() {
+                    tracing::warn!(%err, ?retry, "Xbox login keys not refreshed, keeping the last ones");
+                } else {
+                    tracing::warn!(%err, ?retry, "no Xbox login keys yet, nobody can join");
+                }
+                (retry, retry)
+            }
+        };
+        loop {
+            tokio::select! {
+                () = sleep_until(started + next_refresh) => break,
+                request = requests.recv() => {
+                    if request.is_none() {
+                        return;
+                    }
+                    if started.elapsed() >= next_request {
+                        break;
+                    }
                 }
             }
         }
-        last_refresh = Instant::now();
-        let refreshed = match fetch(&client, &jwks_uri, allow_http).await {
-            Ok(body) => OidcKeySet::from_jwks(&body),
-            Err(err) => Err(err),
+    }
+}
+
+struct KeySource {
+    client: Client,
+    config: RefresherConfig,
+    configuration: Option<OpenIdConfiguration>,
+}
+
+impl KeySource {
+    async fn download(&mut self) -> Result<IssuerKeys, KeyError> {
+        let configuration = match self.configuration.take() {
+            Some(configuration) => configuration,
+            None => self.discover().await,
         };
-        if let Ok(keys) = refreshed {
-            publisher.send_replace(keys);
-        }
+        let keys = OidcKeySet::from_jwks(&self.fetch(&configuration.jwks_uri).await?)?;
+        let issuer = configuration.issuer.clone();
+        self.configuration = Some(configuration);
+        Ok(IssuerKeys { issuer, keys })
+    }
+
+    async fn discover(&self) -> OpenIdConfiguration {
+        let discovered = self.fetch(&self.config.discovery_url).await;
+        let service_uri = discovered
+            .and_then(|body| parse_discovery(&body))
+            .unwrap_or_else(|_| self.config.fallback_service_uri.clone());
+        let service_uri = service_uri.trim_end_matches('/');
+        let configuration = self
+            .fetch(&format!("{service_uri}{OPENID_CONFIGURATION_PATH}"))
+            .await;
+        configuration
+            .and_then(|body| parse_openid_configuration(&body))
+            .unwrap_or_else(|_| OpenIdConfiguration {
+                issuer: service_uri.to_owned(),
+                jwks_uri: format!("{service_uri}{FALLBACK_KEYS_PATH}"),
+            })
+    }
+
+    async fn fetch(&self, url: &str) -> Result<Vec<u8>, KeyError> {
+        fetch(&self.client, url, self.config.allow_loopback_http).await
     }
 }
 

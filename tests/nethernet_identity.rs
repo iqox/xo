@@ -21,8 +21,8 @@ const DIGEST: &str = "4A:AD:B9:B1:3F:82:18:3B:54:02:12:DF:3E:5D:49:6B";
 struct FakeOidc;
 
 impl OidcTokenVerifier for FakeOidc {
-    fn issuer(&self) -> &str {
-        ISSUER
+    fn trusts_issuer(&self, issuer: &str) -> bool {
+        issuer == ISSUER
     }
 
     fn verify_rs256(&self, _key_id: &str, _signing_input: &[u8], signature: &[u8]) -> bool {

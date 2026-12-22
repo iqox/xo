@@ -15,8 +15,8 @@ const LEG_UUID: &str = "01234567-89ab-cdef-0123-456789abcdef";
 struct FakeOidc;
 
 impl OidcTokenVerifier for FakeOidc {
-    fn issuer(&self) -> &str {
-        ISSUER
+    fn trusts_issuer(&self, issuer: &str) -> bool {
+        issuer == ISSUER
     }
 
     fn verify_rs256(&self, key_id: &str, _signing_input: &[u8], signature: &[u8]) -> bool {

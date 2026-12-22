@@ -18,8 +18,8 @@ const SALT: [u8; 16] = [9; 16];
 struct FakeOidc;
 
 impl OidcTokenVerifier for FakeOidc {
-    fn issuer(&self) -> &str {
-        ISSUER
+    fn trusts_issuer(&self, issuer: &str) -> bool {
+        issuer == ISSUER
     }
 
     fn verify_rs256(&self, _key_id: &str, _signing_input: &[u8], signature: &[u8]) -> bool {

@@ -209,9 +209,8 @@ async fn main() -> Result<(), io::Error> {
         port_v6: 19133,
     };
 
-    let (keys, mut refresher) = spawn_key_refresher(RefresherConfig::mojang(GAME_VERSION))
-        .await
-        .map_err(io::Error::other)?;
+    let (keys, mut refresher) =
+        spawn_key_refresher(RefresherConfig::mojang(GAME_VERSION)).map_err(io::Error::other)?;
     let server_scalar = random_server_scalar()?;
     let catalog = xo_vanilla::load().map_err(io::Error::other)?;
     tracing::info!(

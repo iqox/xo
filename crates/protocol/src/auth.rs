@@ -72,7 +72,7 @@ pub enum AuthError {
 }
 
 pub trait OidcTokenVerifier {
-    fn issuer(&self) -> &str;
+    fn trusts_issuer(&self, issuer: &str) -> bool;
     fn verify_rs256(&self, key_id: &str, signing_input: &[u8], signature: &[u8]) -> bool;
 }
 
@@ -239,7 +239,11 @@ impl<V: OidcTokenVerifier> LoginVerifier<V> {
             self.oidc.verify_rs256(key_id, input, signature)
         })?;
         let claims: TokenClaims = jws.claims()?;
-        if claims.iss.as_deref() != Some(self.oidc.issuer()) {
+        if !claims
+            .iss
+            .as_deref()
+            .is_some_and(|issuer| self.oidc.trusts_issuer(issuer))
+        {
             return Err(AuthError::InvalidIssuer);
         }
         check_token(&claims, now)?;
