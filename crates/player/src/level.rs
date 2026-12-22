@@ -376,6 +376,10 @@ impl Level {
         record
     }
 
+    pub fn request_save(&mut self) {
+        self.save_due = true;
+    }
+
     #[must_use]
     pub fn is_saving(&self) -> bool {
         self.saving || self.save_due

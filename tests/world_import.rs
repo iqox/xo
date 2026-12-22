@@ -188,7 +188,7 @@ fn a_world_keeps_everything_it_had() {
     };
     assert_eq!(report.level, expected);
 
-    let storage = folder.open();
+    let mut storage = folder.open();
     assert!(matches!(storage.level(), Ok(Some(level)) if level == expected));
     let Ok(Some(loaded)) = storage.load([-2, 2]) else {
         unreachable!("the column was imported");
@@ -237,7 +237,7 @@ fn old_and_damaged_columns_are_counted_and_kept() {
     assert!(reasons[0].0.contains("minecraft:xtone") && reasons[0].1 == 1);
     let layers = ["minecraft:bedrock", "minecraft:dirt", "minecraft:dirt"];
     assert_eq!(report.level.layers, layers);
-    let storage = folder.open();
+    let mut storage = folder.open();
     assert!(storage.load([0, 0]).is_ok());
     assert!(storage.load([1, 0]).is_err());
     assert!(storage.load([2, 0]).is_err());

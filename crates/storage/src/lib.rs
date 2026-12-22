@@ -49,9 +49,11 @@ pub struct SaveReport {
     pub refused: Vec<([i32; 2], DiskError)>,
 }
 
-#[derive(Debug)]
+type OpenDatabase = Box<dyn Fn() -> Result<Database, redb::Error> + Send>;
+
 pub struct Storage {
-    database: Database,
+    open: OpenDatabase,
+    database: Option<Database>,
     air: u32,
     blocks: Arc<BlockPalette>,
     upgrades: BlockUpgrades,
@@ -67,20 +69,33 @@ impl Storage {
         if !path.try_exists()? {
             create(path)?;
         }
-        let database = Database::builder()
-            .set_cache_size(CACHE_BYTES)
-            .open(path)
-            .map_err(redb::Error::from)?;
+        let path = path.to_owned();
+        let open = move || {
+            Ok(Database::builder()
+                .set_cache_size(CACHE_BYTES)
+                .open(&path)?)
+        };
+        Self::opened_by(open, air, blocks, upgrades)
+    }
+
+    pub fn opened_by(
+        open: impl Fn() -> Result<Database, redb::Error> + Send + 'static,
+        air: u32,
+        blocks: Arc<BlockPalette>,
+        upgrades: BlockUpgrades,
+    ) -> Result<Self, StorageError> {
+        let database = open()?;
         create_tables(&database)?;
         Ok(Self {
-            database,
+            open: Box::new(open),
+            database: Some(database),
             air,
             blocks,
             upgrades,
         })
     }
 
-    pub fn load(&self, position: [i32; 2]) -> Result<Option<Column>, StorageError> {
+    pub fn load(&mut self, position: [i32; 2]) -> Result<Option<Column>, StorageError> {
         let records = self.records(position)?;
         let records = records
             .iter()
@@ -94,24 +109,17 @@ impl Storage {
         )?)
     }
 
-    pub fn level(&self) -> Result<Option<LevelData>, StorageError> {
-        let read = || -> Result<Option<Vec<u8>>, redb::Error> {
-            let table = self.database.begin_read()?.open_table(OTHER_RECORDS)?;
-            Ok(table.get(LEVEL_DATA)?.map(|value| value.value().to_vec()))
-        };
-        Ok(read()?.map(|bytes| LevelData::decode(&bytes)).transpose()?)
+    pub fn level(&mut self) -> Result<Option<LevelData>, StorageError> {
+        let bytes = self.read(OTHER_RECORDS, LEVEL_DATA)?;
+        Ok(bytes.map(|bytes| LevelData::decode(&bytes)).transpose()?)
     }
 
-    pub fn load_player(&self, key: &[u8]) -> Result<Option<Vec<u8>>, StorageError> {
-        let read = || -> Result<Option<Vec<u8>>, redb::Error> {
-            let table = self.database.begin_read()?.open_table(PLAYERS)?;
-            Ok(table.get(key)?.map(|value| value.value().to_vec()))
-        };
-        Ok(read()?)
+    pub fn load_player(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, StorageError> {
+        Ok(self.read(PLAYERS, key)?)
     }
 
     pub fn save(
-        &self,
+        &mut self,
         columns: &[UnsavedColumn],
         players: &[StoredPlayer],
     ) -> Result<SaveReport, StorageError> {
@@ -126,39 +134,79 @@ impl Storage {
                 Err(err) => report.refused.push((unsaved.position, err)),
             }
         }
-        let mut transaction = self.database.begin_write().map_err(redb::Error::from)?;
-        transaction.set_quick_repair(true);
-        {
-            let mut table = transaction.open_table(COLUMNS).map_err(redb::Error::from)?;
-            for record in &records {
-                match &record.value {
-                    Some(value) => table.insert(record.key.as_slice(), value.as_ref()),
-                    None => table.remove(record.key.as_slice()),
+        self.attempt(|database| {
+            let mut transaction = database.begin_write()?;
+            transaction.set_quick_repair(true);
+            {
+                let mut table = transaction.open_table(COLUMNS)?;
+                for record in &records {
+                    match &record.value {
+                        Some(value) => table.insert(record.key.as_slice(), value.as_ref()),
+                        None => table.remove(record.key.as_slice()),
+                    }?;
                 }
-                .map_err(redb::Error::from)?;
+                let mut table = transaction.open_table(PLAYERS)?;
+                for player in players {
+                    table.insert(player.key.as_slice(), player.value.as_slice())?;
+                }
             }
-            let mut table = transaction.open_table(PLAYERS).map_err(redb::Error::from)?;
-            for player in players {
-                table
-                    .insert(player.key.as_slice(), player.value.as_slice())
-                    .map_err(redb::Error::from)?;
-            }
-        }
-        transaction.commit().map_err(redb::Error::from)?;
+            Ok(transaction.commit()?)
+        })?;
         Ok(report)
     }
 
-    fn records(&self, position: [i32; 2]) -> Result<Vec<StoredRecord>, redb::Error> {
+    fn records(&mut self, position: [i32; 2]) -> Result<Vec<StoredRecord>, redb::Error> {
         let first = column_prefix(position);
         let last = [first.as_slice(), &LONGEST_SUFFIX].concat();
-        let table = self.database.begin_read()?.open_table(COLUMNS)?;
-        table
-            .range(first.as_slice()..=last.as_slice())?
-            .map(|entry| {
-                let (key, value) = entry?;
-                Ok((key.value().to_vec(), value.value().to_vec()))
-            })
-            .collect()
+        self.attempt(|database| {
+            let table = database.begin_read()?.open_table(COLUMNS)?;
+            table
+                .range(first.as_slice()..=last.as_slice())?
+                .map(|entry| {
+                    let (key, value) = entry?;
+                    Ok((key.value().to_vec(), value.value().to_vec()))
+                })
+                .collect()
+        })
+    }
+
+    fn read(
+        &mut self,
+        table: TableDefinition<&[u8], &[u8]>,
+        key: &[u8],
+    ) -> Result<Option<Vec<u8>>, redb::Error> {
+        self.attempt(|database| {
+            let table = database.begin_read()?.open_table(table)?;
+            Ok(table.get(key)?.map(|value| value.value().to_vec()))
+        })
+    }
+
+    fn attempt<T>(
+        &mut self,
+        operation: impl Fn(&Database) -> Result<T, redb::Error>,
+    ) -> Result<T, redb::Error> {
+        self.attempt_once(&operation).or_else(|err| {
+            if self.database.is_some() {
+                return Err(err);
+            }
+            self.attempt_once(&operation)
+        })
+    }
+
+    fn attempt_once<T>(
+        &mut self,
+        operation: impl Fn(&Database) -> Result<T, redb::Error>,
+    ) -> Result<T, redb::Error> {
+        let database = match self.database.take() {
+            Some(database) => database,
+            None => (self.open)()?,
+        };
+        let result = operation(&database);
+        let is_unusable = matches!(result, Err(redb::Error::Io(_) | redb::Error::PreviousIo));
+        if !is_unusable {
+            self.database = Some(database);
+        }
+        result
     }
 }
 

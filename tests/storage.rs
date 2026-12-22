@@ -1,6 +1,10 @@
+use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 
+use redb::backends::InMemoryBackend;
+use redb::{Database, StorageBackend};
 use xo_protocol::BlockPalette;
 use xo_storage::{Storage, StorageError, StoredPlayer};
 use xo_world::{BlockUpgrades, Column, DiskError, MIN_Y, SavedColumn, UnsavedColumn};
@@ -57,7 +61,7 @@ fn column(blocks: &[([i32; 3], u32)]) -> Column {
     column
 }
 
-fn save(storage: &Storage, position: [i32; 2], column: Column) {
+fn save(storage: &mut Storage, position: [i32; 2], column: Column) {
     let unsaved = UnsavedColumn {
         position,
         revision: 7,
@@ -74,7 +78,7 @@ fn save(storage: &Storage, position: [i32; 2], column: Column) {
     assert!(report.refused.is_empty());
 }
 
-fn loaded(storage: &Storage, position: [i32; 2]) -> Column {
+fn loaded(storage: &mut Storage, position: [i32; 2]) -> Column {
     match storage.load(position) {
         Ok(Some(column)) => column,
         other => unreachable!("{other:?}"),
@@ -85,15 +89,15 @@ fn loaded(storage: &Storage, position: [i32; 2]) -> Column {
 fn columns_survive_closing_the_world() {
     let folder = Folder::new("reopen");
     let stone = block("minecraft:stone");
-    let storage = folder.open();
+    let mut storage = folder.open();
     assert!(matches!(storage.load([0, 0]), Ok(None)));
     for position in [[0, 0], [-1, 0], [0, -1], [i32::MIN, i32::MAX]] {
-        save(&storage, position, column(&[([1, 100, 2], stone)]));
+        save(&mut storage, position, column(&[([1, 100, 2], stone)]));
     }
     drop(storage);
-    let storage = folder.open();
+    let mut storage = folder.open();
     for position in [[0, 0], [-1, 0], [0, -1], [i32::MIN, i32::MAX]] {
-        assert_eq!(loaded(&storage, position).block([1, 100, 2]), stone);
+        assert_eq!(loaded(&mut storage, position).block([1, 100, 2]), stone);
     }
     assert!(matches!(storage.load([1, 0]), Ok(None)));
     assert!(matches!(storage.load([-1, -1]), Ok(None)));
@@ -103,14 +107,14 @@ fn columns_survive_closing_the_world() {
 fn saving_again_replaces_the_whole_column() {
     let folder = Folder::new("replace");
     let (stone, dirt) = (block("minecraft:stone"), block("minecraft:dirt"));
-    let storage = folder.open();
+    let mut storage = folder.open();
     save(
-        &storage,
+        &mut storage,
         [3, 4],
         column(&[([0, MIN_Y, 0], stone), ([0, 200, 0], stone)]),
     );
-    save(&storage, [3, 4], column(&[([0, MIN_Y, 0], dirt)]));
-    let column = loaded(&storage, [3, 4]);
+    save(&mut storage, [3, 4], column(&[([0, MIN_Y, 0], dirt)]));
+    let column = loaded(&mut storage, [3, 4]);
     assert_eq!(column.block([0, MIN_Y, 0]), dirt);
     assert_eq!(column.block([0, 200, 0]), block("minecraft:air"));
 }
@@ -118,7 +122,7 @@ fn saving_again_replaces_the_whole_column() {
 #[test]
 fn a_column_that_cannot_be_stored_does_not_stop_the_others() {
     let folder = Folder::new("refused");
-    let storage = folder.open();
+    let mut storage = folder.open();
     let unsaved = [12_345, block("minecraft:stone")].map(|block| UnsavedColumn {
         position: [i32::from(block != 12_345), 0],
         revision: 1,
@@ -137,14 +141,14 @@ fn a_column_that_cannot_be_stored_does_not_stop_the_others() {
 fn a_column_with_unknown_blocks_is_an_error_and_stays_intact() {
     let folder = Folder::new("unknown");
     let stone = block("minecraft:stone");
-    save(&folder.open(), [0, 0], column(&[([0, 0, 0], stone)]));
-    let storage = folder.open_with(Arc::new(BlockPalette::default()));
+    save(&mut folder.open(), [0, 0], column(&[([0, 0, 0], stone)]));
+    let mut storage = folder.open_with(Arc::new(BlockPalette::default()));
     assert!(matches!(
         storage.load([0, 0]),
         Err(StorageError::Column(DiskError::UnknownState(_)))
     ));
     drop(storage);
-    assert_eq!(loaded(&folder.open(), [0, 0]).block([0, 0, 0]), stone);
+    assert_eq!(loaded(&mut folder.open(), [0, 0]).block([0, 0, 0]), stone);
 }
 
 #[test]
@@ -152,7 +156,7 @@ fn an_unfinished_creation_is_started_again() {
     let folder = Folder::new("unfinished");
     let unfinished = folder.0.join("world.redb.new");
     assert!(std::fs::write(&unfinished, vec![0; 9_000]).is_ok());
-    let storage = folder.open();
+    let mut storage = folder.open();
     assert!(matches!(storage.load([0, 0]), Ok(None)));
     assert!(!unfinished.exists());
 }
@@ -178,7 +182,7 @@ fn player(key: &[u8], value: &[u8]) -> StoredPlayer {
     }
 }
 
-fn load_player(storage: &Storage, key: &[u8]) -> Option<Vec<u8>> {
+fn load_player(storage: &mut Storage, key: &[u8]) -> Option<Vec<u8>> {
     match storage.load_player(key) {
         Ok(player) => player,
         Err(err) => unreachable!("{err}"),
@@ -188,8 +192,8 @@ fn load_player(storage: &Storage, key: &[u8]) -> Option<Vec<u8>> {
 #[test]
 fn players_and_columns_of_a_save_survive_closing_the_world() {
     let folder = Folder::new("players");
-    let storage = folder.open();
-    assert_eq!(load_player(&storage, b"xuid:1"), None);
+    let mut storage = folder.open();
+    assert_eq!(load_player(&mut storage, b"xuid:1"), None);
     let unsaved = UnsavedColumn {
         position: [0, 0],
         revision: 1,
@@ -199,10 +203,100 @@ fn players_and_columns_of_a_save_survive_closing_the_world() {
     assert!(storage.save(&[unsaved], &players).is_ok());
     assert!(storage.save(&[], &[player(b"xuid:1", b"second")]).is_ok());
     drop(storage);
-    let storage = folder.open();
-    let read = |key| load_player(&storage, key);
+    let mut storage = folder.open();
+    let mut read = |key| load_player(&mut storage, key);
     assert_eq!(read(b"xuid:1").as_deref(), Some(b"second".as_slice()));
     assert_eq!(read(b"xuid:12").as_deref(), Some(b"other".as_slice()));
     assert_eq!(read(b"xuid:"), None);
     assert!(matches!(storage.load([0, 0]), Ok(Some(_))));
+}
+
+#[derive(Clone, Debug)]
+struct Disk {
+    contents: Arc<InMemoryBackend>,
+    is_full: Arc<AtomicBool>,
+}
+
+impl Disk {
+    fn new() -> Self {
+        Self {
+            contents: Arc::new(InMemoryBackend::new()),
+            is_full: Arc::default(),
+        }
+    }
+
+    fn fill(&self, is_full: bool) {
+        self.is_full.store(is_full, Ordering::SeqCst);
+    }
+
+    fn check(&self) -> io::Result<()> {
+        if self.is_full.load(Ordering::SeqCst) {
+            return Err(io::Error::other("the disk is full"));
+        }
+        Ok(())
+    }
+
+    fn storage(&self) -> Storage {
+        let disk = self.clone();
+        let open = move || Ok(Database::builder().create_with_backend(disk.clone())?);
+        let air = block("minecraft:air");
+        match Storage::opened_by(open, air, Arc::clone(&PALETTE), BlockUpgrades::default()) {
+            Ok(storage) => storage,
+            Err(err) => unreachable!("{err}"),
+        }
+    }
+}
+
+impl StorageBackend for Disk {
+    fn len(&self) -> io::Result<u64> {
+        self.contents.len()
+    }
+
+    fn read(&self, offset: u64, out: &mut [u8]) -> io::Result<()> {
+        self.contents.read(offset, out)
+    }
+
+    fn set_len(&self, len: u64) -> io::Result<()> {
+        self.check()?;
+        self.contents.set_len(len)
+    }
+
+    fn sync_data(&self) -> io::Result<()> {
+        self.contents.sync_data()
+    }
+
+    fn write(&self, offset: u64, data: &[u8]) -> io::Result<()> {
+        self.check()?;
+        self.contents.write(offset, data)
+    }
+}
+
+#[test]
+fn saving_works_again_once_the_disk_recovers() {
+    let disk = Disk::new();
+    let mut storage = disk.storage();
+    let stone = block("minecraft:stone");
+    save(&mut storage, [0, 0], column(&[([0, 0, 0], stone)]));
+    assert!(storage.save(&[], &[player(b"xuid:1", b"first")]).is_ok());
+
+    disk.fill(true);
+    for _ in 0..3 {
+        let refused = storage.save(&[], &[player(b"xuid:1", b"second")]);
+        assert!(matches!(refused, Err(StorageError::Database(_))));
+    }
+
+    disk.fill(false);
+    assert_eq!(loaded(&mut storage, [0, 0]).block([0, 0, 0]), stone);
+    assert_eq!(
+        load_player(&mut storage, b"xuid:1").as_deref(),
+        Some(b"first".as_slice())
+    );
+    assert!(storage.save(&[], &[player(b"xuid:1", b"second")]).is_ok());
+    drop(storage);
+    let mut storage = disk.storage();
+    assert_eq!(
+        load_player(&mut storage, b"xuid:1").as_deref(),
+        Some(b"second".as_slice())
+    );
+    assert_eq!(loaded(&mut storage, [0, 0]).block([0, 0, 0]), stone);
 }

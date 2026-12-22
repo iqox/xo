@@ -40,6 +40,8 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(15);
 const SPAWN_TIMEOUT: Duration = Duration::from_secs(30);
 const DISCONNECT_FLUSH_DELAY: Duration = Duration::from_millis(250);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+const CLOSING_SAVE_ATTEMPTS: u32 = 5;
+const CLOSING_SAVE_DELAY: Duration = Duration::from_secs(2);
 const MESSAGE_SHUTDOWN: &str = "Server closed";
 const PACKETS_PER_BATCH: usize = 256;
 const BATCH_BYTES: usize = 1024 * 1024;
@@ -92,6 +94,7 @@ enum StorageReply {
     Unreadable([i32; 2]),
     PlayerLoaded(PlayerId, LoadedPlayer),
     Saved(Vec<SavedColumn>, Vec<SavedPlayer>),
+    NotSaved,
 }
 
 enum Link {
@@ -226,7 +229,7 @@ async fn main() -> Result<(), io::Error> {
     let upgrades =
         BlockUpgrades::decode(xo_vanilla::BLOCK_UPGRADES_NBT).map_err(io::Error::other)?;
     let blocks = Arc::clone(&catalog.blocks);
-    let storage = Storage::open(Path::new(WORLD_PATH), air, blocks, upgrades)
+    let mut storage = Storage::open(Path::new(WORLD_PATH), air, blocks, upgrades)
         .map_err(|err| io::Error::other(format!("cannot open {WORLD_PATH}: {err}")))?;
     let level_data = storage
         .level()
@@ -242,7 +245,7 @@ async fn main() -> Result<(), io::Error> {
         .map(|name| block_hash(name))
         .collect::<Result<Vec<u32>, io::Error>>()?;
     let world = World::flat(air, &layers);
-    let spawn = spawn_position(&storage, &world, level_data.spawn)?;
+    let spawn = spawn_position(&mut storage, &world, level_data.spawn)?;
     tracing::info!(
         path = WORLD_PATH,
         name = level_data.name,
@@ -254,7 +257,7 @@ async fn main() -> Result<(), io::Error> {
     let storage_catalog = catalog.clone();
     let storage_thread = std::thread::Builder::new()
         .name("storage".to_owned())
-        .spawn(move || run_storage(&storage, &storage_catalog, requests, &replies))?;
+        .spawn(move || run_storage(&mut storage, &storage_catalog, requests, &replies))?;
     let (level, level_commands) = mpsc::channel(LEVEL_COMMANDS);
     let (online_tx, mut online) = watch::channel(0_u32);
     let mut level_task = tokio::spawn(run_level(
@@ -450,7 +453,7 @@ fn import_world(world: &Path) -> Result<(), io::Error> {
 
 #[allow(clippy::cast_precision_loss)]
 fn spawn_position(
-    storage: &Storage,
+    storage: &mut Storage,
     world: &World,
     [x, y, z]: [i32; 3],
 ) -> Result<[f32; 3], io::Error> {
@@ -661,7 +664,7 @@ async fn run_login(
 }
 
 fn run_storage(
-    storage: &Storage,
+    storage: &mut Storage,
     catalog: &SpawnCatalog,
     mut requests: mpsc::Receiver<StorageRequest>,
     replies: &mpsc::Sender<StorageReply>,
@@ -703,7 +706,7 @@ fn run_storage(
                             players = players.len(),
                             "world not saved"
                         );
-                        StorageReply::Saved(Vec::new(), Vec::new())
+                        StorageReply::NotSaved
                     }
                 }
             }
@@ -715,7 +718,7 @@ fn run_storage(
 }
 
 fn load_player(
-    storage: &Storage,
+    storage: &mut Storage,
     catalog: &SpawnCatalog,
     account: &AccountKey,
 ) -> Result<LoadedPlayer, BoxError> {
@@ -755,6 +758,7 @@ async fn run_level(
     let mut ticker = interval(TICK_INTERVAL);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut closing = false;
+    let mut failed_saves = 0;
     loop {
         tokio::select! {
             reply = replies.recv() => match reply {
@@ -772,6 +776,18 @@ async fn run_level(
                 }
                 Some(StorageReply::Saved(columns, players)) => {
                     level.finish_save(&columns, &players);
+                }
+                Some(StorageReply::NotSaved) => {
+                    level.finish_save(&[], &[]);
+                    if closing {
+                        failed_saves += 1;
+                        if failed_saves < CLOSING_SAVE_ATTEMPTS {
+                            sleep(CLOSING_SAVE_DELAY).await;
+                            level.request_save();
+                        } else {
+                            tracing::error!("closing without saving the latest changes");
+                        }
+                    }
                 }
                 None => {
                     tracing::error!("the storage stopped");

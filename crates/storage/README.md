@@ -15,6 +15,9 @@ Keeps the chunk columns and the players of a world on disk for a Minecraft: Bedr
 - **Players (`Storage::load_player`, `Storage::save`)**:
   - Keeps opaque bytes under an opaque key (`StoredPlayer`), so the caller owns the format. A world saved before players existed gets the missing table when it is opened.
   - Players share the file and the transaction with the columns. A crash can never bring back a block a player placed together with the item spent on it, or lose both, as can happen in PocketMine-MP, Dragonfly, Nukkit, and Cloudburst, which store players apart from the world.
+- **Disk errors**:
+  - redb refuses every operation after a disk error until its file is opened again. `Storage` closes the file, opens it, and tries the operation once more, so a disk that was full or briefly unavailable works again without restarting the server. While the error lasts, each call returns it and the last completed save stays intact.
+  - `Storage::opened_by` takes the function that opens the database, for a file with other settings or another storage backend.
 - **Importing a world of the game (`import`)**:
   - Reads the folder of a Minecraft: Bedrock Edition world through `xo-leveldb`, which never writes to it, and creates a new world file. It refuses to replace an existing file, and the new one is compacted and gets its name only when it is complete, so a failed import leaves nothing that could be mistaken for a world.
   - Copies every record byte for byte. The columns of the Overworld go where `load` finds them, with their block entities, and with their entities and scheduled ticks, which nothing reads yet; the records of other dimensions, players, villages, and maps are kept apart in `other_records`, together with `level.dat`.
