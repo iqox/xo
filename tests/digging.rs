@@ -3,14 +3,15 @@ use std::sync::{Arc, LazyLock};
 
 use xo_nbt::NbtTag;
 use xo_player::{
-    InventoryItems, Level, LevelEvent, LevelSettings, LoadedPlayer, MAX_LATE_INPUTS,
-    MiningConditions, PlayerId, PlayerProfile, PlayerRecord, progress_per_tick,
+    Harvest, InventoryItems, Level, LevelEvent, LevelSettings, LoadedPlayer,
+    MAX_DROPPED_ITEMS_PER_CHUNK, MAX_LATE_INPUTS, MiningConditions, PlayerId, PlayerProfile,
+    PlayerRecord, drops_of, progress_per_tick,
 };
 use xo_protocol::{
     BLOCK_ACTION_ABORT_BREAK, BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY,
     BLOCK_ACTION_START_BREAK, BlockAction, GameMode, GamePacket, ItemStack, PLAYER_EYE_HEIGHT,
     PackResponse, PlayerAuthInput, RequestChunkRadius, ResourcePackClientResponse, SOUND_HIT,
-    SetLocalPlayerAsInitialised, Skin, SpawnCatalog, WORLD_EVENT_DESTROY_BLOCK,
+    SetLocalPlayerAsInitialised, Skin, SpawnCatalog, ToolKind, WORLD_EVENT_DESTROY_BLOCK,
     WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS, WORLD_EVENT_STOP_CRACKS,
     WORLD_EVENT_UPDATE_CRACKS,
 };
@@ -104,6 +105,30 @@ struct Server {
     level: Level,
     sent: BTreeMap<PlayerId, Vec<GamePacket>>,
     feet: [f32; 3],
+}
+
+fn block_with(name: &str, changes: &[(&str, NbtTag)]) -> u32 {
+    let name = format!("minecraft:{name}");
+    let blocks = &catalog().blocks;
+    let state = blocks
+        .default_state(&name)
+        .and_then(|hash| blocks.state(hash));
+    let mut states = state.map(|state| state.states.clone()).unwrap_or_default();
+    for (key, value) in changes {
+        assert!(states.insert((*key).to_owned(), value.clone()).is_some());
+    }
+    let block = blocks.hash(&name, &states);
+    assert!(block.is_some(), "{name} {changes:?}");
+    block.unwrap_or_default()
+}
+
+fn drops(block: u32, harvest: Harvest, roll: f64) -> Vec<(i32, u16)> {
+    let state = catalog().blocks.state(block);
+    let stacks = state.map(|state| drops_of(&catalog().mining, state, harvest, &mut || roll));
+    let stacks = stacks.into_iter().flatten();
+    stacks
+        .map(|stack| (stack.network_id, stack.count))
+        .collect()
 }
 
 impl Server {
@@ -227,6 +252,17 @@ impl Server {
         self.step(vec![start(position)]);
         self.steps(ticks.saturating_sub(2));
         self.step(vec![predict(position)]);
+    }
+
+    fn dropped(&self) -> Vec<(i32, u16)> {
+        let mut items: Vec<_> = self
+            .level
+            .dropped_items()
+            .iter()
+            .map(|(_, item)| (item.stack().network_id, item.stack().count))
+            .collect();
+        items.sort_unstable();
+        items
     }
 
     fn is_broken(&self, position: [i32; 3]) -> bool {
@@ -518,4 +554,212 @@ fn cracks_disappear_when_the_miner_leaves() {
         server.events(WITNESS).last(),
         Some(&(WORLD_EVENT_STOP_CRACKS, 0))
     );
+}
+
+fn id(name: &str) -> i32 {
+    item(name, 1).network_id
+}
+
+#[test]
+fn drops_depend_on_the_tool_the_state_and_the_luck() {
+    let hand = Harvest::default();
+    let silk = Harvest {
+        has_silk_touch: true,
+        ..hand
+    };
+    let fortune = Harvest { fortune: 3, ..hand };
+    let shears = Harvest {
+        tool: Some(ToolKind::Shears),
+        ..hand
+    };
+    let grown = block_with("wheat", &[("growth", NbtTag::Int(7))]);
+    let high_snow = block_with("snow_layer", &[("height", NbtTag::Int(7))]);
+    let mushroom = block_with("shelf_mushroom", &[("growth", NbtTag::Int(1))]);
+    let faces = [("multi_face_direction_bits", NbtTag::Int(0b10_0110))];
+    let resin = block_with("resin_clump", &faces);
+    let (low, high) = (0.0, 0.999);
+    for (block, harvest, roll, expected) in [
+        (block("stone"), hand, low, vec![(id("cobblestone"), 1)]),
+        (block("stone"), silk, low, vec![(id("stone"), 1)]),
+        (block("glass"), hand, low, vec![]),
+        (block("glass"), silk, low, vec![(id("glass"), 1)]),
+        (block("diamond_ore"), hand, high, vec![(id("diamond"), 1)]),
+        (block("diamond_ore"), fortune, low, vec![(id("diamond"), 1)]),
+        (
+            block("diamond_ore"),
+            fortune,
+            high,
+            vec![(id("diamond"), 4)],
+        ),
+        (block("copper_ore"), hand, high, vec![(id("raw_copper"), 5)]),
+        (
+            block("redstone_ore"),
+            fortune,
+            high,
+            vec![(id("redstone"), 8)],
+        ),
+        (
+            block("glowstone"),
+            fortune,
+            high,
+            vec![(id("glowstone_dust"), 4)],
+        ),
+        (block("gravel"), hand, 0.05, vec![(id("flint"), 1)]),
+        (block("gravel"), hand, 0.5, vec![(id("gravel"), 1)]),
+        (block("gravel"), fortune, high, vec![(id("flint"), 1)]),
+        (block("oak_leaves"), hand, high, vec![]),
+        (
+            block("oak_leaves"),
+            shears,
+            high,
+            vec![(id("oak_leaves"), 1)],
+        ),
+        (block("wheat"), hand, low, vec![(id("wheat_seeds"), 1)]),
+        (
+            grown,
+            hand,
+            low,
+            vec![(id("wheat"), 1), (id("wheat_seeds"), 3)],
+        ),
+        (grown, hand, high, vec![(id("wheat"), 1)]),
+        (block("snow_layer"), hand, low, vec![(id("snowball"), 1)]),
+        (high_snow, hand, low, vec![(id("snowball"), 4)]),
+        (
+            block("oak_double_slab"),
+            hand,
+            low,
+            vec![(id("oak_slab"), 2)],
+        ),
+        (block("wall_sign"), hand, low, vec![(id("oak_sign"), 1)]),
+        (block("mob_spawner"), silk, low, vec![]),
+        (resin, hand, low, vec![(id("resin_clump"), 3)]),
+        (mushroom, hand, low, vec![(id("shelf_mushroom"), 2)]),
+    ] {
+        let name = catalog().blocks.state(block).map(|state| &state.name);
+        assert_eq!(
+            drops(block, harvest, roll),
+            expected,
+            "{name:?} {harvest:?} {roll}"
+        );
+    }
+}
+
+#[test]
+fn a_mined_block_leaves_its_item_only_for_the_right_tool() {
+    for (held, expected) in [
+        (item("wooden_pickaxe", 1), vec![(id("cobblestone"), 1)]),
+        (
+            enchanted("stone_pickaxe", &[(16, 1)]),
+            vec![(id("stone"), 1)],
+        ),
+        (item("wooden_shovel", 1), vec![]),
+    ] {
+        let mut server = Server::survival(&[(TARGET, block("stone"))], held);
+        server.dig(TARGET, 150);
+        assert!(server.is_broken(TARGET));
+        assert_eq!(server.dropped(), expected);
+    }
+    let world = flat(&[(TARGET, block("dirt"))]);
+    let mut server = Server::new(world, GameMode::Creative, InventoryItems::default());
+    server.step(vec![start(TARGET)]);
+    assert!(server.is_broken(TARGET));
+    assert_eq!(server.dropped(), []);
+}
+
+#[test]
+fn blocks_without_support_drop_and_halves_drop_once() {
+    let above = [TARGET[0], TARGET[1] + 1, TARGET[2]];
+    let top = [TARGET[0], TARGET[1] + 2, TARGET[2]];
+    let upper = [("upper_block_bit", NbtTag::Byte(1))];
+    let door = [
+        (above, block("wooden_door")),
+        (top, block_with("wooden_door", &upper)),
+    ];
+    let flower = [(above, block("poppy"))];
+    let dirt = (id("dirt"), 1);
+    for game_mode in [GameMode::Survival, GameMode::Creative] {
+        for (target, blocks, mut expected) in [
+            (TARGET, &flower[..], vec![dirt, (id("poppy"), 1)]),
+            (TARGET, &door[..], vec![dirt, (id("wooden_door"), 1)]),
+            (above, &door[..], vec![(id("wooden_door"), 1)]),
+            (top, &door[..], vec![(id("wooden_door"), 1)]),
+        ] {
+            let mut blocks = blocks.to_vec();
+            blocks.push((TARGET, block("dirt")));
+            let mut server = Server::new(flat(&blocks), game_mode, InventoryItems::default());
+            server.dig(target, 100);
+            if game_mode == GameMode::Creative {
+                expected.remove(0);
+            }
+            expected.sort_unstable();
+            assert_eq!(server.dropped(), expected, "{target:?} {game_mode:?}");
+            assert!(server.is_broken(top) && server.is_broken(above));
+        }
+    }
+}
+
+#[test]
+fn a_bed_is_broken_whole_and_keeps_its_colour() {
+    let head = [TARGET[0], TARGET[1], TARGET[2] + 1];
+    let blocks = [
+        (TARGET, block("bed")),
+        (
+            head,
+            block_with("bed", &[("head_piece_bit", NbtTag::Byte(1))]),
+        ),
+    ];
+    for half in [TARGET, head] {
+        let mut world = flat(&blocks);
+        for part in [TARGET, head] {
+            let data = [("color".to_owned(), NbtTag::Byte(14))].into();
+            assert!(world.set_block_data(part, NbtTag::Compound(data)).is_ok());
+        }
+        let mut server = Server::new(world, GameMode::Survival, InventoryItems::default());
+        server.dig(half, 6);
+        assert!(server.is_broken(TARGET) && server.is_broken(head));
+        assert_eq!(server.dropped(), [(id("bed"), 1)]);
+        let items = server.level.dropped_items().iter();
+        assert_eq!(items.map(|(_, item)| item.stack().metadata).max(), Some(14));
+    }
+}
+
+#[test]
+fn a_crowded_chunk_gives_the_item_to_the_miner_or_keeps_the_block() {
+    let item_entity = |index: usize| {
+        let vector = |value: [f32; 3]| NbtTag::List(value.map(NbtTag::Float).to_vec());
+        let stack = [
+            ("Name", NbtTag::String("minecraft:diamond_sword".to_owned())),
+            ("Count", NbtTag::Byte(1)),
+            ("Damage", NbtTag::Short(0)),
+        ];
+        let owned = |(name, value): (&str, NbtTag)| (name.to_owned(), value);
+        let depth = f32::from(u8::try_from(index % 8).unwrap_or(0));
+        Arc::new(NbtTag::Compound(
+            [
+                ("identifier", NbtTag::String("minecraft:item".to_owned())),
+                ("Pos", vector([12.5, FLOOR, 4.5 + depth])),
+                ("Item", NbtTag::Compound(stack.map(owned).into())),
+            ]
+            .map(owned)
+            .into(),
+        ))
+    };
+    let full: [Option<ItemStack>; 36] = std::array::from_fn(|_| Some(item("diamond_sword", 1)));
+    for (slots, is_broken) in [(InventoryItems::default().slots, true), (full, false)] {
+        let mut world = flat(&[(TARGET, block("dirt"))]);
+        let entities = (0..MAX_DROPPED_ITEMS_PER_CHUNK).map(item_entity).collect();
+        assert!(world.set_entities([0, 0], entities).is_ok());
+        let items = InventoryItems {
+            slots,
+            ..InventoryItems::default()
+        };
+        let mut server = Server::new(world, GameMode::Survival, items);
+        server.dig(TARGET, 16);
+        assert_eq!(server.is_broken(TARGET), is_broken);
+        assert_eq!(server.dropped().len(), MAX_DROPPED_ITEMS_PER_CHUNK);
+        let player = server.level.player(MINER);
+        let first = player.and_then(|player| player.inventory().slot(0).cloned());
+        let held = if is_broken { "dirt" } else { "diamond_sword" };
+        assert_eq!(first.map(|stack| stack.network_id), Some(id(held)));
+    }
 }

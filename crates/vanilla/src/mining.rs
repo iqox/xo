@@ -234,10 +234,10 @@ fn drop_count(text: &str) -> Result<DropCount, VanillaError> {
         }
         Ok((min, max))
     };
-    if let Some((trials, fifteenths)) = text.split_once('b') {
+    if let Some((trials, odds)) = text.split_once('b') {
         let (trials, _) = range(trials)?;
-        let (fifteenths, _) = range(fifteenths)?;
-        return Ok(DropCount::Trials { trials, fifteenths });
+        let chance = chance(odds)?;
+        return Ok(DropCount::Trials { trials, chance });
     }
     if let Some(text) = text.strip_suffix('*') {
         let (min, max) = range(text)?;
@@ -252,14 +252,14 @@ fn drop_count(text: &str) -> Result<DropCount, VanillaError> {
 }
 
 fn chances(list: &str) -> Result<Vec<f32>, VanillaError> {
-    list.split('/')
-        .map(|chance| {
-            let chance = positive(chance, DROPS)?;
-            (chance <= 100.0)
-                .then_some(chance / 100.0)
-                .ok_or(VanillaError::OutOfRange(DROPS))
-        })
-        .collect()
+    list.split('/').map(chance).collect()
+}
+
+fn chance(percent: &str) -> Result<f32, VanillaError> {
+    let percent = positive(percent, DROPS)?;
+    (percent <= 100.0)
+        .then_some(percent / 100.0)
+        .ok_or(VanillaError::OutOfRange(DROPS))
 }
 
 fn tool_kind(name: &str) -> Result<ToolKind, VanillaError> {

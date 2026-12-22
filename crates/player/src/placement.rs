@@ -2,6 +2,9 @@ use std::collections::BTreeMap;
 
 use xo_nbt::NbtTag;
 use xo_protocol::{BlockPalette, BlockState, CollisionBox, CollisionShapes, PLAYER_EYE_HEIGHT};
+use xo_world::World;
+
+use crate::session::neighbour;
 
 pub const REPLACEABLE_BLOCKS: [&str; 17] = [
     "minecraft:air",
@@ -299,6 +302,41 @@ pub fn hinged_door(
 
 pub(crate) fn is_door(name: &str) -> bool {
     name.ends_with("_door")
+}
+
+pub(crate) fn are_halves(palette: &BlockPalette, one: u32, other: u32) -> bool {
+    let half = |block| {
+        let state = palette.state(block)?;
+        let is_upper = state.states.get(UPPER_HALF)?.as_i8()?;
+        Some((state.name.as_str(), is_upper))
+    };
+    match (half(one), half(other)) {
+        (Some((one, is_upper)), Some((other, is_other_upper))) => {
+            one == other && is_upper != is_other_upper
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn other_half_of_bed(
+    palette: &BlockPalette,
+    world: &World,
+    position: [i32; 3],
+) -> Option<[i32; 3]> {
+    let half = |position| {
+        let state = palette.state(world.block(position)?)?;
+        let is_head = state.states.get("head_piece_bit")?.as_i8()? != 0;
+        Some((state.states.get("direction")?.as_i32()?, is_head))
+    };
+    let (direction, is_head) = half(position)?;
+    let foot_to_head = [3, 4, 2, 5].get(usize::try_from(direction).ok()?)?;
+    let face = if is_head {
+        opposite_face(*foot_to_head)
+    } else {
+        *foot_to_head
+    };
+    let other = neighbour(position, face)?;
+    (half(other)? == (direction, !is_head)).then_some(other)
 }
 
 pub(crate) fn is_two_high(name: &str) -> bool {

@@ -27,8 +27,9 @@ use xo_protocol::{
     WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS, WORLD_EVENT_STOP_CRACKS,
     WORLD_EVENT_UPDATE_CRACKS, WorldEvent, WorldSound, clamp_chunk_radius,
 };
-use xo_world::{World, visible_block_data};
+use xo_world::{World, column_position, visible_block_data};
 
+use crate::block_drops::{Harvest, drops_of, with_design};
 use crate::chunks::ChunkView;
 use crate::connection::connected_block;
 use crate::container::{
@@ -42,8 +43,8 @@ use crate::mining::{
     progress_per_tick,
 };
 use crate::placement::{
-    Placing, completed_slab, hinged_door, is_door, is_replaceable, merged_slab, oriented_block,
-    upper_half,
+    Placing, are_halves, completed_slab, hinged_door, is_door, is_replaceable, merged_slab,
+    oriented_block, other_half_of_bed, upper_half,
 };
 use crate::record::PlayerRecord;
 use crate::sign::{faces_front, is_sign, is_waxed, sign_block, with_text, written_text};
@@ -271,6 +272,7 @@ pub struct PlaySession {
     set_aside: Vec<NbtTag>,
     mining: Arc<MiningTable>,
     digging: Digging,
+    fallen: Vec<([i32; 3], u32)>,
 }
 
 impl PlaySession {
@@ -302,6 +304,7 @@ impl PlaySession {
             set_aside: Vec::new(),
             mining: Arc::clone(&catalog.mining),
             digging: Digging::new(),
+            fallen: Vec::new(),
         };
         session.chunks = ChunkView::new(
             session.chunk_position(),
@@ -500,6 +503,7 @@ impl PlaySession {
             },
             _ => {}
         }
+        self.scatter_fallen(dropped);
         let own = self.effects.iter().filter(|effect| !effect.is_for_others());
         out.extend(own.flat_map(|effect| effect.packets()));
         PlayOutcome {
@@ -1153,8 +1157,8 @@ impl PlaySession {
             }
             let mut changed = Vec::new();
             for (position, block) in [(position, used.block)].into_iter().chain(other) {
-                if self.write_block(world, position, block).is_some() {
-                    changed.push(position);
+                if let Some(previous) = self.write_block(world, position, block) {
+                    changed.push((position, previous));
                 }
             }
             if !changed.is_empty() {
@@ -1573,10 +1577,32 @@ impl PlaySession {
             && self.within_reach(position)
             && let Some(contents) = dropped.contents_to_scatter(world, position)
         {
+            let drops = self.harvested(world, dropped, position);
+            let needed = contents.len() + drops.len();
+            let is_crowded = dropped.room(world, column_position(position)) < needed;
+            if is_crowded && !drops.is_empty() && !self.inventory.has_room_for(&drops) {
+                send_block(world, position, out);
+                return;
+            }
             let partner = partner(&self.blocks, world, position);
-            self.set_blocks(world, &[(position, air)], out);
+            let parts: Vec<_> = [
+                Some(position),
+                other_half_of_bed(&self.blocks, world, position),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|part| (part, air))
+            .collect();
+            self.set_blocks(world, &parts, out);
             if world.block(position) == Some(air) {
                 dropped.scatter(position, contents);
+                if is_crowded {
+                    for stack in &drops {
+                        self.pick_up(stack, out);
+                    }
+                } else {
+                    dropped.scatter(position, drops);
+                }
             }
             if let Some(partner) = partner
                 && separate_chest(world, partner)
@@ -1588,6 +1614,43 @@ impl PlaySession {
         send_block(world, position, out);
     }
 
+    fn harvested(
+        &self,
+        world: &World,
+        dropped: &mut DroppedItems,
+        position: [i32; 3],
+    ) -> Vec<ItemStack> {
+        let block = world.block(position);
+        let Some(state) = block.and_then(|block| self.blocks.state(block)) else {
+            return Vec::new();
+        };
+        let held = self.inventory.held();
+        let tool = held.and_then(|held| self.mining.tool(held.network_id));
+        let mining = self.mining.block(&state.name);
+        if self.game_mode != GameMode::Survival
+            || !mining.is_some_and(|mining| mining.is_harvested_by(tool))
+        {
+            return Vec::new();
+        }
+        let harvest = Harvest::with(held, tool);
+        let mut drops = drops_of(&self.mining, state, harvest, &mut || dropped.next_roll());
+        if let Some(data) = world.block_data(position) {
+            let design = |stack| with_design(&state.name, data, stack);
+            drops = drops.into_iter().map(design).collect();
+        }
+        drops
+    }
+
+    fn scatter_fallen(&mut self, dropped: &mut DroppedItems) {
+        for (position, block) in std::mem::take(&mut self.fallen) {
+            if let Some(state) = self.blocks.state(block) {
+                let harvest = Harvest::default();
+                let drops = drops_of(&self.mining, state, harvest, &mut || dropped.next_roll());
+                dropped.scatter(position, drops);
+            }
+        }
+    }
+
     fn set_blocks(
         &mut self,
         world: &mut World,
@@ -1597,21 +1660,21 @@ impl PlaySession {
         let Some((&(position, block), others)) = parts.split_first() else {
             return;
         };
-        if !self.replace_block(world, position, block) {
+        let Some(previous) = self.replace_block(world, position, block) else {
             return;
-        }
-        let mut replaced = vec![position];
+        };
+        let mut replaced = vec![(position, previous)];
         for (position, block) in others {
-            if self.write_block(world, *position, *block).is_some() {
-                replaced.push(*position);
+            if let Some(previous) = self.write_block(world, *position, *block) {
+                replaced.push((*position, previous));
             }
         }
         if block != world.air() {
-            for position in &replaced {
+            for (position, _) in &replaced {
                 let _ = world.drain(*position);
             }
         }
-        for position in replaced.iter().skip(1) {
+        for (position, _) in replaced.iter().skip(1) {
             send_block(world, *position, out);
         }
         self.settle(world, replaced, out);
@@ -1620,34 +1683,36 @@ impl PlaySession {
     fn settle(
         &mut self,
         world: &mut World,
-        mut replaced: Vec<[i32; 3]>,
+        mut replaced: Vec<([i32; 3], u32)>,
         out: &mut Vec<GamePacket>,
     ) {
         let air = world.air();
-        while let Some(origin) = replaced.pop() {
+        while let Some((origin, removed)) = replaced.pop() {
             for position in (0..6).filter_map(|face| neighbour(origin, face)) {
                 let around = |side| world.block(neighbour(position, side)?);
                 let Some(block) = world.block(position).filter(|block| *block != air) else {
                     continue;
                 };
-                let is_changed = if is_supported(&self.blocks, &self.collision, block, &around) {
+                let previous = if is_supported(&self.blocks, &self.collision, block, &around) {
                     let connected = connected_block(&self.blocks, &self.collision, block, &around);
-                    self.write_block(world, position, connected).is_some()
+                    self.write_block(world, position, connected)
                 } else {
-                    self.replace_block(world, position, air)
+                    let fallen = self.replace_block(world, position, air);
+                    let is_whole = !are_halves(&self.blocks, removed, block);
+                    self.fallen
+                        .extend(fallen.filter(|_| is_whole).map(|block| (position, block)));
+                    fallen
                 };
-                if is_changed {
+                if let Some(previous) = previous {
                     send_block(world, position, out);
-                    replaced.push(position);
+                    replaced.push((position, previous));
                 }
             }
         }
     }
 
-    fn replace_block(&mut self, world: &mut World, position: [i32; 3], block: u32) -> bool {
-        let Some(previous) = self.write_block(world, position, block) else {
-            return false;
-        };
+    fn replace_block(&mut self, world: &mut World, position: [i32; 3], block: u32) -> Option<u32> {
+        let previous = self.write_block(world, position, block)?;
         self.effects.push(if block == world.air() {
             BlockEffect::Broken {
                 position,
@@ -1656,7 +1721,7 @@ impl PlaySession {
         } else {
             BlockEffect::Placed { position, block }
         });
-        true
+        Some(previous)
     }
 
     fn write_block(&mut self, world: &mut World, position: [i32; 3], block: u32) -> Option<u32> {

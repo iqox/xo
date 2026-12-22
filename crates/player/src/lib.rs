@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod block_drops;
 mod chunks;
 mod connection;
 mod container;
@@ -16,6 +17,7 @@ mod sign;
 mod stored_item;
 mod support;
 
+pub use block_drops::{Harvest, drops_of};
 pub use chunks::{CHUNKS_PER_TICK, ChunkView};
 pub use connection::connected_block;
 pub use container::{CONTAINER_SLOTS, Containers};

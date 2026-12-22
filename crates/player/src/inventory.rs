@@ -398,6 +398,13 @@ impl PlayerInventory {
         picked
     }
 
+    pub(crate) fn has_room_for(&self, stacks: &[ItemStack]) -> bool {
+        let mut trial = self.clone();
+        stacks
+            .iter()
+            .all(|stack| trial.pick_up(stack).count == stack.count)
+    }
+
     pub(crate) fn limit_drops(&mut self, room: usize) {
         self.drop_room = room;
     }

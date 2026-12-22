@@ -408,11 +408,15 @@ impl DroppedItems {
     }
 
     fn next_scatter(&mut self) -> f64 {
+        (self.next_roll() * 2.0 - 1.0) * SCATTER_SPEED
+    }
+
+    pub(crate) fn next_roll(&mut self) -> f64 {
         self.scatter ^= self.scatter << 13;
         self.scatter ^= self.scatter >> 7;
         self.scatter ^= self.scatter << 17;
-        let [byte, ..] = self.scatter.to_le_bytes();
-        (f64::from(byte) / f64::from(u8::MAX) * 2.0 - 1.0) * SCATTER_SPEED
+        let [.., a, b, c, d] = self.scatter.to_le_bytes();
+        f64::from(u32::from_le_bytes([a, b, c, d])) / (f64::from(u32::MAX) + 1.0)
     }
 
     fn add(&mut self, item: DroppedItem) {

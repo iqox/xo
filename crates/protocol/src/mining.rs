@@ -41,12 +41,12 @@ pub enum DropCondition {
     Chance(Vec<f32>),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DropCount {
     Between { min: u16, max: u16 },
     Multiplied { min: u16, max: u16 },
     Extended { min: u16, max: u16, cap: u16 },
-    Trials { trials: u16, fifteenths: u16 },
+    Trials { trials: u16, chance: f32 },
 }
 
 #[derive(Clone, Debug, PartialEq)]

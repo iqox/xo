@@ -19,7 +19,7 @@ minecraft:bamboo_standing_sign - bamboo_sign:1
 minecraft:bamboo_wall_sign - bamboo_sign:1
 minecraft:bee_nest silk bee_nest:1
 minecraft:bee_nest -
-minecraft:beetroot growth=7 beetroot:1 beetroot_seeds:3b8
+minecraft:beetroot growth=7 beetroot:1 beetroot_seeds:3b57.14
 minecraft:beetroot - beetroot_seeds:1
 minecraft:birch_double_slab - birch_slab:2
 minecraft:birch_leaves silk/shears birch_leaves:1
@@ -103,7 +103,7 @@ minecraft:candle candles=1 candle:2
 minecraft:candle candles=2 candle:3
 minecraft:candle candles=3 candle:4
 minecraft:candle_cake - candle:1
-minecraft:carrots growth=7 carrot:1 carrot:3b8
+minecraft:carrots growth=7 carrot:1 carrot:3b57.14
 minecraft:carrots - carrot:1
 minecraft:cave_vines -
 minecraft:cave_vines_body_with_berries - glow_berries:1
@@ -461,14 +461,14 @@ minecraft:medium_amethyst_bud silk medium_amethyst_bud:1
 minecraft:medium_amethyst_bud -
 minecraft:melon_block silk melon_block:1
 minecraft:melon_block - melon_slice:3-7+9
-minecraft:melon_stem growth=0 melon_seeds:3b1
-minecraft:melon_stem growth=1 melon_seeds:3b2
-minecraft:melon_stem growth=2 melon_seeds:3b3
-minecraft:melon_stem growth=3 melon_seeds:3b4
-minecraft:melon_stem growth=4 melon_seeds:3b5
-minecraft:melon_stem growth=5 melon_seeds:3b6
-minecraft:melon_stem growth=6 melon_seeds:3b7
-minecraft:melon_stem growth=7 melon_seeds:3b8
+minecraft:melon_stem growth=0 melon_seeds:3b6.67
+minecraft:melon_stem growth=1 melon_seeds:3b13.33
+minecraft:melon_stem growth=2 melon_seeds:3b20.00
+minecraft:melon_stem growth=3 melon_seeds:3b26.67
+minecraft:melon_stem growth=4 melon_seeds:3b33.33
+minecraft:melon_stem growth=5 melon_seeds:3b40.00
+minecraft:melon_stem growth=6 melon_seeds:3b46.67
+minecraft:melon_stem growth=7 melon_seeds:3b53.33
 minecraft:mob_spawner -
 minecraft:mossy_cobblestone_double_slab - mossy_cobblestone_slab:2
 minecraft:mossy_stone_brick_double_slab - mossy_stone_brick_slab:2
@@ -534,6 +534,7 @@ minecraft:pink_stained_glass_pane silk pink_stained_glass_pane:1
 minecraft:pink_stained_glass_pane -
 minecraft:pink_wool_double_slab - pink_wool_slab:2
 minecraft:piston_arm_collision -
+minecraft:pitcher_crop upper_block_bit=1
 minecraft:pitcher_crop growth=0 pitcher_pod:1
 minecraft:pitcher_crop growth=1 pitcher_pod:1
 minecraft:pitcher_crop growth=2 pitcher_pod:1
@@ -555,21 +556,21 @@ minecraft:polished_tuff_double_slab - polished_tuff_slab:2
 minecraft:poplar_double_slab - poplar_slab:2
 minecraft:poplar_standing_sign - poplar_sign:1
 minecraft:poplar_wall_sign - poplar_sign:1
-minecraft:potatoes growth=7 potato:1 potato:3b8 poisonous_potato:1:2
+minecraft:potatoes growth=7 potato:1 potato:3b57.14 poisonous_potato:1:2
 minecraft:potatoes - potato:1
 minecraft:powder_snow -
 minecraft:powered_comparator - comparator:1
 minecraft:powered_repeater - repeater:1
 minecraft:prismarine_brick_double_slab - prismarine_brick_slab:2
 minecraft:prismarine_double_slab - prismarine_slab:2
-minecraft:pumpkin_stem growth=0 pumpkin_seeds:3b1
-minecraft:pumpkin_stem growth=1 pumpkin_seeds:3b2
-minecraft:pumpkin_stem growth=2 pumpkin_seeds:3b3
-minecraft:pumpkin_stem growth=3 pumpkin_seeds:3b4
-minecraft:pumpkin_stem growth=4 pumpkin_seeds:3b5
-minecraft:pumpkin_stem growth=5 pumpkin_seeds:3b6
-minecraft:pumpkin_stem growth=6 pumpkin_seeds:3b7
-minecraft:pumpkin_stem growth=7 pumpkin_seeds:3b8
+minecraft:pumpkin_stem growth=0 pumpkin_seeds:3b6.67
+minecraft:pumpkin_stem growth=1 pumpkin_seeds:3b13.33
+minecraft:pumpkin_stem growth=2 pumpkin_seeds:3b20.00
+minecraft:pumpkin_stem growth=3 pumpkin_seeds:3b26.67
+minecraft:pumpkin_stem growth=4 pumpkin_seeds:3b33.33
+minecraft:pumpkin_stem growth=5 pumpkin_seeds:3b40.00
+minecraft:pumpkin_stem growth=6 pumpkin_seeds:3b46.67
+minecraft:pumpkin_stem growth=7 pumpkin_seeds:3b53.33
 minecraft:purple_candle candles=0 purple_candle:1
 minecraft:purple_candle candles=1 purple_candle:2
 minecraft:purple_candle candles=2 purple_candle:3
@@ -610,6 +611,70 @@ minecraft:reeds - sugar_cane:1
 minecraft:reinforced_deepslate -
 minecraft:reserved6 -
 minecraft:resin_brick_double_slab - resin_brick_slab:2
+minecraft:resin_clump multi_face_direction_bits=1 resin_clump:1
+minecraft:resin_clump multi_face_direction_bits=2 resin_clump:1
+minecraft:resin_clump multi_face_direction_bits=3 resin_clump:2
+minecraft:resin_clump multi_face_direction_bits=4 resin_clump:1
+minecraft:resin_clump multi_face_direction_bits=5 resin_clump:2
+minecraft:resin_clump multi_face_direction_bits=6 resin_clump:2
+minecraft:resin_clump multi_face_direction_bits=7 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=8 resin_clump:1
+minecraft:resin_clump multi_face_direction_bits=9 resin_clump:2
+minecraft:resin_clump multi_face_direction_bits=10 resin_clump:2
+minecraft:resin_clump multi_face_direction_bits=11 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=12 resin_clump:2
+minecraft:resin_clump multi_face_direction_bits=13 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=14 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=15 resin_clump:4
+minecraft:resin_clump multi_face_direction_bits=16 resin_clump:1
+minecraft:resin_clump multi_face_direction_bits=17 resin_clump:2
+minecraft:resin_clump multi_face_direction_bits=18 resin_clump:2
+minecraft:resin_clump multi_face_direction_bits=19 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=20 resin_clump:2
+minecraft:resin_clump multi_face_direction_bits=21 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=22 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=23 resin_clump:4
+minecraft:resin_clump multi_face_direction_bits=24 resin_clump:2
+minecraft:resin_clump multi_face_direction_bits=25 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=26 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=27 resin_clump:4
+minecraft:resin_clump multi_face_direction_bits=28 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=29 resin_clump:4
+minecraft:resin_clump multi_face_direction_bits=30 resin_clump:4
+minecraft:resin_clump multi_face_direction_bits=31 resin_clump:5
+minecraft:resin_clump multi_face_direction_bits=32 resin_clump:1
+minecraft:resin_clump multi_face_direction_bits=33 resin_clump:2
+minecraft:resin_clump multi_face_direction_bits=34 resin_clump:2
+minecraft:resin_clump multi_face_direction_bits=35 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=36 resin_clump:2
+minecraft:resin_clump multi_face_direction_bits=37 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=38 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=39 resin_clump:4
+minecraft:resin_clump multi_face_direction_bits=40 resin_clump:2
+minecraft:resin_clump multi_face_direction_bits=41 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=42 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=43 resin_clump:4
+minecraft:resin_clump multi_face_direction_bits=44 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=45 resin_clump:4
+minecraft:resin_clump multi_face_direction_bits=46 resin_clump:4
+minecraft:resin_clump multi_face_direction_bits=47 resin_clump:5
+minecraft:resin_clump multi_face_direction_bits=48 resin_clump:2
+minecraft:resin_clump multi_face_direction_bits=49 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=50 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=51 resin_clump:4
+minecraft:resin_clump multi_face_direction_bits=52 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=53 resin_clump:4
+minecraft:resin_clump multi_face_direction_bits=54 resin_clump:4
+minecraft:resin_clump multi_face_direction_bits=55 resin_clump:5
+minecraft:resin_clump multi_face_direction_bits=56 resin_clump:3
+minecraft:resin_clump multi_face_direction_bits=57 resin_clump:4
+minecraft:resin_clump multi_face_direction_bits=58 resin_clump:4
+minecraft:resin_clump multi_face_direction_bits=59 resin_clump:5
+minecraft:resin_clump multi_face_direction_bits=60 resin_clump:4
+minecraft:resin_clump multi_face_direction_bits=61 resin_clump:5
+minecraft:resin_clump multi_face_direction_bits=62 resin_clump:5
+minecraft:resin_clump multi_face_direction_bits=63 resin_clump:6
+minecraft:resin_clump - resin_clump:1
 minecraft:sandstone_double_slab - sandstone_slab:2
 minecraft:sculk silk sculk:1
 minecraft:sculk -
@@ -629,6 +694,8 @@ minecraft:sea_pickle cluster_count=2 sea_pickle:3
 minecraft:sea_pickle cluster_count=3 sea_pickle:4
 minecraft:seagrass silk/shears seagrass:1
 minecraft:seagrass -
+minecraft:shelf_mushroom growth=1 shelf_mushroom:2
+minecraft:shelf_mushroom - shelf_mushroom:1
 minecraft:short_dry_grass silk/shears short_dry_grass:1
 minecraft:short_dry_grass -
 minecraft:short_grass silk/shears short_grass:1
@@ -728,7 +795,7 @@ minecraft:web - string:1
 minecraft:weeping_vines silk/shears weeping_vines:1
 minecraft:weeping_vines %33/55/77/100 weeping_vines:1
 minecraft:weeping_vines -
-minecraft:wheat growth=7 wheat:1 wheat_seeds:3b8
+minecraft:wheat growth=7 wheat:1 wheat_seeds:3b57.14
 minecraft:wheat - wheat_seeds:1
 minecraft:white_candle candles=0 white_candle:1
 minecraft:white_candle candles=1 white_candle:2
