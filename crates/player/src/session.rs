@@ -7,23 +7,25 @@ use xo_protocol::{
     ABILITY_LAYER_BASE, ABILITY_MAY_FLY, ABILITY_MINE, ABILITY_OPEN_CONTAINERS,
     ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_GRAVITY, ATTRIBUTE_MOVEMENT,
     AbilityLayer, ActorMetadata, Attribute, BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED,
-    BASE_WALK_SPEED, BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY,
-    BLOCK_ACTION_START_BREAK, BLOCK_EVENT_LID, BlockActorData, BlockEvent, BlockPalette,
-    COMMAND_PERMISSION_ANY, CONTAINER_TYPE_CHEST, CONTAINER_TYPE_INVENTORY, ChunkRadiusUpdated,
-    CollisionBox, CollisionShapes, ContainerClose, ContainerOpen, GameMode, GamePacket,
-    HeldItemUpdate, INPUT_MISSED_SWING, INPUT_START_CRAWLING, INPUT_START_FLYING,
-    INPUT_START_GLIDING, INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING,
-    INPUT_STOP_CRAWLING, INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING,
-    INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent,
-    InventorySlot, InventoryTransaction, ItemDrop, ItemEntry, ItemInstance, ItemStack,
-    METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
-    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MovePlayer,
+    BASE_WALK_SPEED, BLOCK_ACTION_ABORT_BREAK, BLOCK_ACTION_CONTINUE_DESTROY,
+    BLOCK_ACTION_PREDICT_DESTROY, BLOCK_ACTION_START_BREAK, BLOCK_ACTION_STOP_BREAK,
+    BLOCK_EVENT_LID, BlockAction, BlockActorData, BlockEvent, BlockPalette, COMMAND_PERMISSION_ANY,
+    CONTAINER_TYPE_CHEST, CONTAINER_TYPE_INVENTORY, ChunkRadiusUpdated, CollisionBox,
+    CollisionShapes, ContainerClose, ContainerOpen, GameMode, GamePacket, HeldItemUpdate,
+    INPUT_MISSED_SWING, INPUT_START_CRAWLING, INPUT_START_FLYING, INPUT_START_GLIDING,
+    INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING,
+    INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING,
+    INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent, InventorySlot,
+    InventoryTransaction, ItemDrop, ItemEntry, ItemInstance, ItemStack, METADATA_AIR_SUPPLY,
+    METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS,
+    METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MiningTable, MovePlayer,
     NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput,
-    RequestChunkRadius, SOUND_PLACE, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, StackOutcome,
-    StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, UPDATE_BLOCK_NETWORK,
-    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UpdateAbilities,
-    UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK, WorldEvent, WorldSound,
-    clamp_chunk_radius,
+    RequestChunkRadius, SOUND_HIT, SOUND_PLACE, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog,
+    StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, ToolKind,
+    UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK,
+    UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK,
+    WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS, WORLD_EVENT_STOP_CRACKS,
+    WORLD_EVENT_UPDATE_CRACKS, WorldEvent, WorldSound, clamp_chunk_radius,
 };
 use xo_world::{World, visible_block_data};
 
@@ -32,9 +34,13 @@ use crate::connection::connected_block;
 use crate::container::{
     ContainerKind, Containers, join_chest, new_block_data, partner, separate_chest,
 };
-use crate::dropped_item::{DROPPED_ITEM_SIZE, DroppedItems};
+use crate::dropped_item::{DROPPED_ITEM_SIZE, DroppedItems, Terrain};
 use crate::interaction::{is_other_half, opened_like, used_block};
 use crate::inventory::{ARMOUR_SLOTS, PlayerInventory};
+use crate::mining::{
+    Dig, Digging, MiningConditions, Prediction, Target, efficiency, has_aqua_affinity,
+    progress_per_tick,
+};
 use crate::placement::{
     Placing, completed_slab, hinged_door, is_door, is_replaceable, merged_slab, oriented_block,
     upper_half,
@@ -49,6 +55,7 @@ pub const WINDOW_ARMOUR: u32 = 120;
 pub const WINDOW_INTERFACE: u32 = 124;
 pub const INTERFACE_SLOTS: usize = 54;
 pub const MAX_REACH: f32 = 12.0;
+pub const MAX_SURVIVAL_REACH: f32 = 7.0;
 pub const PLAYER_HALF_WIDTH: f32 = 0.3;
 pub const PLAYER_HEIGHT: f32 = 1.8;
 pub const SNEAKING_HEIGHT: f32 = 1.49;
@@ -65,6 +72,8 @@ const PICKUP_MARGIN: f32 = 1.0;
 const PICKUP_MARGIN_UP: f32 = 0.5;
 const BODY_MARGIN: f32 = 1e-4;
 const FACE_UP: u8 = 1;
+const EYE_HEIGHT_RATIO: f32 = PLAYER_EYE_HEIGHT / PLAYER_HEIGHT;
+const WHOLE_BLOCK_CRACKED: f64 = 65_535.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlaySettings {
@@ -97,7 +106,7 @@ impl Pose {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BlockEffect {
     Placed {
         position: [i32; 3],
@@ -116,6 +125,19 @@ pub enum BlockEffect {
         position: [i32; 3],
         is_open: bool,
     },
+    Cracking {
+        position: [i32; 3],
+        progress_per_tick: f64,
+        is_start: bool,
+    },
+    Mended {
+        position: [i32; 3],
+    },
+    Hit {
+        position: [i32; 3],
+        block: u32,
+        face: u8,
+    },
 }
 
 impl BlockEffect {
@@ -125,14 +147,22 @@ impl BlockEffect {
             Self::Placed { position, .. }
             | Self::Broken { position, .. }
             | Self::Used { position, .. }
-            | Self::Lid { position, .. } => position,
+            | Self::Lid { position, .. }
+            | Self::Cracking { position, .. }
+            | Self::Mended { position }
+            | Self::Hit { position, .. } => position,
         }
     }
 
     #[must_use]
-    #[allow(clippy::cast_precision_loss)]
-    pub fn packet(self) -> GamePacket {
-        match self {
+    pub const fn is_for_others(self) -> bool {
+        matches!(self, Self::Hit { .. })
+    }
+
+    #[must_use]
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    pub fn packets(self) -> Vec<GamePacket> {
+        let packet = match self {
             Self::Placed { position, block } => GamePacket::WorldSound(WorldSound {
                 sound: SOUND_PLACE,
                 position: position.map(|axis| axis as f32),
@@ -157,11 +187,51 @@ impl BlockEffect {
                 event: BLOCK_EVENT_LID,
                 data: i32::from(is_open),
             }),
-        }
+            Self::Cracking {
+                position,
+                progress_per_tick,
+                is_start,
+            } => GamePacket::WorldEvent(WorldEvent {
+                event: if is_start {
+                    WORLD_EVENT_START_CRACKS
+                } else {
+                    WORLD_EVENT_UPDATE_CRACKS
+                },
+                position: position.map(|axis| axis as f32),
+                data: (WHOLE_BLOCK_CRACKED * progress_per_tick) as i32,
+            }),
+            Self::Mended { position } => GamePacket::WorldEvent(WorldEvent {
+                event: WORLD_EVENT_STOP_CRACKS,
+                position: position.map(|axis| axis as f32),
+                data: 0,
+            }),
+            Self::Hit {
+                position,
+                block,
+                face,
+            } => {
+                let position = position.map(|axis| axis as f32);
+                let data = block.cast_signed();
+                let sound = GamePacket::WorldSound(WorldSound {
+                    sound: SOUND_HIT,
+                    position,
+                    data,
+                });
+                let particles = WORLD_EVENT_HIT_BLOCK.get(usize::from(face)).map(|event| {
+                    GamePacket::WorldEvent(WorldEvent {
+                        event: *event,
+                        position,
+                        data,
+                    })
+                });
+                return [Some(sound), particles].into_iter().flatten().collect();
+            }
+        };
+        vec![packet]
     }
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlayOutcome {
     pub changed: Vec<[i32; 3]>,
     pub effects: Vec<BlockEffect>,
@@ -199,6 +269,8 @@ pub struct PlaySession {
     items: Arc<[ItemEntry]>,
     written_sign: Option<OpenSign>,
     set_aside: Vec<NbtTag>,
+    mining: Arc<MiningTable>,
+    digging: Digging,
 }
 
 impl PlaySession {
@@ -228,6 +300,8 @@ impl PlaySession {
             items: Arc::clone(&catalog.items),
             written_sign: None,
             set_aside: Vec::new(),
+            mining: Arc::clone(&catalog.mining),
+            digging: Digging::new(),
         };
         session.chunks = ChunkView::new(
             session.chunk_position(),
@@ -426,7 +500,8 @@ impl PlaySession {
             },
             _ => {}
         }
-        out.extend(self.effects.iter().map(|effect| effect.packet()));
+        let own = self.effects.iter().filter(|effect| !effect.is_for_others());
+        out.extend(own.flat_map(|effect| effect.packets()));
         PlayOutcome {
             changed: std::mem::take(&mut self.changed),
             effects: std::mem::take(&mut self.effects),
@@ -435,6 +510,7 @@ impl PlaySession {
     }
 
     pub fn tick(&mut self, world: &World, out: &mut Vec<GamePacket>) {
+        self.digging.pass_tick();
         self.last_use = self
             .last_use
             .and_then(|(position, ticks)| Some((position, ticks.checked_sub(1)?)))
@@ -823,7 +899,10 @@ impl PlaySession {
             | ABILITY_ATTACK_PLAYERS
             | ABILITY_ATTACK_MOBS;
         if self.can_edit_blocks() {
-            values |= ABILITY_BUILD | ABILITY_MINE;
+            values |= ABILITY_BUILD;
+        }
+        if self.can_break_blocks() {
+            values |= ABILITY_MINE;
         }
         if self.may_fly() {
             values |= ABILITY_MAY_FLY | ABILITY_INSTANT_BUILD | ABILITY_INVULNERABLE;
@@ -925,22 +1004,15 @@ impl PlaySession {
             let response = self.answer_stack_request(world, containers, dropped, &request);
             out.push(GamePacket::ItemStackResponse(vec![response]));
         }
+        self.digging.begin_input();
+        self.dig(world, dropped, out);
         if let Some(use_item) = input.use_item
             && use_item.action == USE_ITEM_BREAK_BLOCK
         {
-            self.swung = true;
-            self.break_block(world, dropped, use_item.position, out);
+            self.finish_break(world, dropped, use_item.position, out);
         }
-        for action in input.block_actions {
-            if matches!(
-                action.action,
-                BLOCK_ACTION_START_BREAK
-                    | BLOCK_ACTION_CONTINUE_DESTROY
-                    | BLOCK_ACTION_PREDICT_DESTROY
-            ) {
-                self.swung = true;
-                self.break_block(world, dropped, action.position, out);
-            }
+        for action in &input.block_actions {
+            self.on_block_action(world, dropped, action, out);
         }
     }
 
@@ -998,6 +1070,10 @@ impl PlaySession {
         self.game_mode == GameMode::Creative
     }
 
+    fn can_break_blocks(&self) -> bool {
+        matches!(self.game_mode, GameMode::Creative | GameMode::Survival)
+    }
+
     fn on_use_item(
         &mut self,
         world: &mut World,
@@ -1021,8 +1097,7 @@ impl PlaySession {
                 }
             }
             USE_ITEM_BREAK_BLOCK => {
-                self.swung = true;
-                self.break_block(world, dropped, use_item.position, out);
+                self.finish_break(world, dropped, use_item.position, out);
             }
             USE_ITEM_CLICK_AIR => self.wear_held(use_item, out),
             _ => {}
@@ -1261,6 +1336,228 @@ impl PlaySession {
             .as_str()
     }
 
+    fn on_block_action(
+        &mut self,
+        world: &mut World,
+        dropped: &mut DroppedItems,
+        action: &BlockAction,
+        out: &mut Vec<GamePacket>,
+    ) {
+        match action.action {
+            BLOCK_ACTION_START_BREAK | BLOCK_ACTION_CONTINUE_DESTROY => {
+                self.swung = true;
+                let face = u8::try_from(action.face).unwrap_or(u8::MAX);
+                self.start_break(world, dropped, action.position, face, out);
+            }
+            BLOCK_ACTION_PREDICT_DESTROY => self.finish_break(world, dropped, action.position, out),
+            BLOCK_ACTION_ABORT_BREAK | BLOCK_ACTION_STOP_BREAK => {
+                self.digging.next = None;
+                if self.digging.current.is_some_and(|dig| !dig.is_pending()) {
+                    self.stop_digging();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn stop_digging(&mut self) -> Option<BlockEffect> {
+        let position = self.digging.current.take()?.target.position;
+        let mended = BlockEffect::Mended { position };
+        self.effects.push(mended);
+        Some(mended)
+    }
+
+    fn mining_speed(&self, world: &World, block: u32) -> Option<f64> {
+        let mining = self.mining.block(&self.blocks.state(block)?.name)?;
+        let held = self.inventory.held();
+        let terrain = Terrain {
+            world,
+            blocks: &self.blocks,
+            collision: &self.collision,
+        };
+        let [x, y, z] = self.position;
+        let eye = [x, y + self.pose.height() * EYE_HEIGHT_RATIO, z];
+        let [helmet, ..] = self.inventory.armour();
+        let conditions = MiningConditions {
+            efficiency: efficiency(held),
+            is_airborne: !terrain.supports(self.position, PLAYER_HALF_WIDTH),
+            is_submerged: terrain.submerges(eye) && !has_aqua_affinity(&helmet.stack),
+        };
+        let tool = held.and_then(|held| self.mining.tool(held.network_id));
+        Some(progress_per_tick(mining, tool, conditions))
+    }
+
+    fn start_break(
+        &mut self,
+        world: &mut World,
+        dropped: &mut DroppedItems,
+        position: [i32; 3],
+        face: u8,
+        out: &mut Vec<GamePacket>,
+    ) {
+        if self.game_mode != GameMode::Survival {
+            self.break_at_once(world, dropped, position, out);
+            return;
+        }
+        let Some(block) = world.block(position).filter(|block| *block != world.air()) else {
+            return;
+        };
+        let speed = self.mining_speed(world, block);
+        let Some(speed) = speed.filter(|_| self.within_reach(position)) else {
+            send_block(world, position, out);
+            return;
+        };
+        if speed >= 1.0 {
+            if self.digging.may_break() {
+                self.digging.count_block();
+                self.break_block(world, dropped, position, out);
+            }
+            return;
+        }
+        let target = Target {
+            position,
+            face,
+            block,
+        };
+        match self.digging.current {
+            Some(dig) if dig.target.position == position => {}
+            Some(dig) if dig.is_pending() => self.digging.next = Some(target),
+            _ => {
+                self.stop_digging();
+                self.begin_dig(target, speed);
+            }
+        }
+    }
+
+    fn begin_dig(&mut self, target: Target, speed: f64) {
+        self.effects.push(BlockEffect::Cracking {
+            position: target.position,
+            progress_per_tick: speed,
+            is_start: true,
+        });
+        let mut dig = Dig::new(target, speed);
+        if self.digging.has_time() && !self.digging.has_broken() {
+            dig.advance(speed);
+        }
+        self.digging.current = Some(dig);
+    }
+
+    fn dig(&mut self, world: &mut World, dropped: &mut DroppedItems, out: &mut Vec<GamePacket>) {
+        let Some(mut dig) = self.digging.current.filter(|_| self.digging.has_time()) else {
+            return;
+        };
+        let Target {
+            position,
+            face,
+            block,
+        } = dig.target;
+        let speed = Some(block)
+            .filter(|block| world.block(position) == Some(*block) && self.within_reach(position))
+            .and_then(|block| self.mining_speed(world, block));
+        let Some(speed) = speed else {
+            self.stop_digging();
+            if dig.is_pending() {
+                send_block(world, position, out);
+            }
+            self.dig_next(world);
+            return;
+        };
+        if speed.to_bits() != dig.speed.to_bits() {
+            self.effects.push(BlockEffect::Cracking {
+                position,
+                progress_per_tick: speed,
+                is_start: false,
+            });
+        }
+        dig.advance(speed);
+        if dig.is_hit() {
+            self.effects.push(BlockEffect::Hit {
+                position,
+                block,
+                face,
+            });
+        }
+        self.digging.current = Some(dig);
+        if dig.is_finished() {
+            self.finish_dig(world, dropped, position, out);
+        }
+    }
+
+    fn finish_dig(
+        &mut self,
+        world: &mut World,
+        dropped: &mut DroppedItems,
+        position: [i32; 3],
+        out: &mut Vec<GamePacket>,
+    ) {
+        self.stop_digging();
+        self.digging.count_block();
+        self.break_block(world, dropped, position, out);
+        self.dig_next(world);
+    }
+
+    fn dig_next(&mut self, world: &World) {
+        if let Some(target) = self.digging.next.take()
+            && world.block(target.position) == Some(target.block)
+            && let Some(speed) = self.mining_speed(world, target.block)
+        {
+            self.begin_dig(target, speed);
+        }
+    }
+
+    fn finish_break(
+        &mut self,
+        world: &mut World,
+        dropped: &mut DroppedItems,
+        position: [i32; 3],
+        out: &mut Vec<GamePacket>,
+    ) {
+        self.swung = true;
+        if self.game_mode != GameMode::Survival {
+            self.break_at_once(world, dropped, position, out);
+            return;
+        }
+        let block = world.block(position).filter(|block| *block != world.air());
+        let speed = block.and_then(|block| self.mining_speed(world, block));
+        if speed.is_some_and(|speed| speed >= 1.0) && self.digging.may_break() {
+            self.digging.count_block();
+            self.break_block(world, dropped, position, out);
+            return;
+        }
+        let prediction = match &mut self.digging.current {
+            Some(dig) if dig.target.position == position => dig.predict(),
+            _ => {
+                self.digging.next.take_if(|next| next.position == position);
+                send_block(world, position, out);
+                return;
+            }
+        };
+        match prediction {
+            Prediction::Finished => self.finish_dig(world, dropped, position, out),
+            Prediction::Pending => {}
+            Prediction::Refused => {
+                self.stop_digging();
+                send_block(world, position, out);
+            }
+        }
+    }
+
+    fn break_at_once(
+        &mut self,
+        world: &mut World,
+        dropped: &mut DroppedItems,
+        position: [i32; 3],
+        out: &mut Vec<GamePacket>,
+    ) {
+        let held = self.inventory.held();
+        let tool = held.and_then(|held| self.mining.tool(held.network_id));
+        if tool.is_some_and(|tool| matches!(tool.kind, ToolKind::Sword | ToolKind::Weapon)) {
+            send_block(world, position, out);
+        } else {
+            self.break_block(world, dropped, position, out);
+        }
+    }
+
     fn break_block(
         &mut self,
         world: &mut World,
@@ -1272,7 +1569,7 @@ impl PlaySession {
         if world.block(position).is_none_or(|block| block == air) {
             return;
         }
-        if self.can_edit_blocks()
+        if self.can_break_blocks()
             && self.within_reach(position)
             && let Some(contents) = dropped.contents_to_scatter(world, position)
         {
@@ -1390,7 +1687,11 @@ impl PlaySession {
             .zip(eye)
             .map(|(block, eye)| (*block as f32 + 0.5 - eye).powi(2))
             .sum();
-        distance <= MAX_REACH * MAX_REACH
+        let reach = match self.game_mode {
+            GameMode::Creative => MAX_REACH,
+            _ => MAX_SURVIVAL_REACH,
+        };
+        distance <= reach * reach
     }
 
     #[must_use]

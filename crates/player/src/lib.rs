@@ -8,6 +8,7 @@ mod dropped_item;
 mod interaction;
 mod inventory;
 mod level;
+mod mining;
 mod placement;
 mod record;
 mod session;
@@ -33,6 +34,9 @@ pub use level::{
     MAX_LOADING_PLAYERS, PlayerId, PlayerProfile, SAVE_INTERVAL_TICKS, SavedPlayer,
     TICKS_PER_SECOND, TIME_INTERVAL_TICKS, UNLOAD_INTERVAL_TICKS, UnsavedLevel, UnsavedPlayer,
     keep_last_movements,
+};
+pub use mining::{
+    MAX_BLOCKS_PER_INPUT, MAX_LATE_INPUTS, MiningConditions, TICKS_BETWEEN_HITS, progress_per_tick,
 };
 pub use placement::{
     Placing, REPLACEABLE_BLOCKS, completed_slab, hinged_door, is_replaceable, merged_slab,

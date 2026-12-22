@@ -39,6 +39,7 @@ const WATER_LEVELS: f64 = 9.0;
 const VOID_DEPTH: i32 = 16;
 const CONTACT: f64 = 1e-6;
 const GROUND_PROBE: f64 = 0.1;
+const STANDING_GAP: f64 = 0.02;
 const TALLEST_OVERHANG: f64 = 0.5;
 const DEFAULT_SLIPPERINESS: f64 = 0.6;
 const MERGE_REACH: f64 = 0.5;
@@ -92,10 +93,10 @@ struct Body {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Terrain<'a> {
-    world: &'a World,
-    blocks: &'a BlockPalette,
-    collision: &'a CollisionShapes,
+pub(crate) struct Terrain<'a> {
+    pub(crate) world: &'a World,
+    pub(crate) blocks: &'a BlockPalette,
+    pub(crate) collision: &'a CollisionShapes,
 }
 
 impl DroppedItem {
@@ -754,6 +755,19 @@ impl Terrain<'_> {
             }
         }
         nearest.map(|(_, step)| step)
+    }
+
+    pub(crate) fn supports(&self, position: [f32; 3], half_width: f32) -> bool {
+        let [x, y, z] = position.map(f64::from);
+        let half = f64::from(half_width);
+        self.overlaps(Body {
+            low: [x - half, y - STANDING_GAP, z - half],
+            high: [x + half, y + CONTACT, z + half],
+        })
+    }
+
+    pub(crate) fn submerges(&self, position: [f32; 3]) -> bool {
+        self.water_at(position.map(f64::from)).is_some()
     }
 
     fn water_at(&self, position: [f64; 3]) -> Option<Option<f64>> {

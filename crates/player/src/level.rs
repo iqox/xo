@@ -529,6 +529,10 @@ impl Level {
             return false;
         };
         self.leave_container(id, &member);
+        if let MemberState::Playing(session) = &mut member.state {
+            let mended = session.stop_digging().map(|effect| (None, effect));
+            self.effects.extend(mended);
+        }
         self.keep_record(&mut member);
         let was_playing = member.session().is_some();
         for (&viewer, other) in &mut self.members {
@@ -935,7 +939,7 @@ impl Level {
                         && session.chunks().is_sent(block_chunk(effect.position()))
                 })
                 .take(MAX_BLOCK_EFFECTS_PER_TICK)
-                .map(|(_, effect)| effect.packet())
+                .flat_map(|(_, effect)| effect.packets())
                 .peekable();
             if seen.peek().is_some() {
                 views.entry(viewer).or_default().extend(seen);

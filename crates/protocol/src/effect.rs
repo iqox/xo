@@ -3,7 +3,12 @@ use xo_binary::Writer;
 use crate::error::ProtocolError;
 
 pub const WORLD_EVENT_DESTROY_BLOCK: i32 = 2001;
+pub const WORLD_EVENT_START_CRACKS: i32 = 3600;
+pub const WORLD_EVENT_STOP_CRACKS: i32 = 3601;
+pub const WORLD_EVENT_UPDATE_CRACKS: i32 = 3602;
+pub const WORLD_EVENT_HIT_BLOCK: [i32; 6] = [3603, 3604, 3605, 3606, 3607, 3608];
 pub const SOUND_PLACE: &str = "place";
+pub const SOUND_HIT: &str = "hit";
 pub const SOUND_DOOR_OPEN: &str = "door.open";
 pub const SOUND_DOOR_CLOSE: &str = "door.close";
 pub const SOUND_TRAPDOOR_OPEN: &str = "trapdoor.open";
