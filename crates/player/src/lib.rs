@@ -2,6 +2,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod block_drops;
+mod chat;
 mod chunks;
 mod connection;
 mod container;
@@ -18,6 +19,7 @@ mod stored_item;
 mod support;
 
 pub use block_drops::{Harvest, drops_of};
+pub use chat::{CHAT_BURST, CHAT_PER_SECOND, MAX_CHAT_CHARACTERS, clean_message};
 pub use chunks::{CHUNKS_PER_TICK, ChunkView};
 pub use connection::connected_block;
 pub use container::{CONTAINER_SLOTS, Containers};
@@ -31,7 +33,7 @@ pub use inventory::{
     OFFHAND_PROTOCOL_SLOT, PlayerInventory,
 };
 pub use level::{
-    COLUMNS_LOADED_AHEAD, Level, LevelEvent, LevelSettings, LoadedPlayer,
+    COLUMNS_LOADED_AHEAD, JournalEntry, Level, LevelEvent, LevelSettings, LoadedPlayer,
     MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK, MAX_LOADING_COLUMNS,
     MAX_LOADING_PLAYERS, PlayerId, PlayerProfile, SAVE_INTERVAL_TICKS, SavedPlayer,
     TICKS_PER_SECOND, TIME_INTERVAL_TICKS, UNLOAD_INTERVAL_TICKS, UnsavedLevel, UnsavedPlayer,

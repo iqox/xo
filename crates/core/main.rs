@@ -22,7 +22,7 @@ use xo_auth::{OidcKeys, RefresherConfig, spawn_key_refresher};
 use xo_config::{DEFAULT_FILE, ServerConfig};
 use xo_nethernet::{MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus, Signaling};
 use xo_player::{
-    AccountKey, Level, LevelEvent, LevelSettings, LoadedPlayer, MAX_LOADING_COLUMNS,
+    AccountKey, JournalEntry, Level, LevelEvent, LevelSettings, LoadedPlayer, MAX_LOADING_COLUMNS,
     MAX_LOADING_PLAYERS, PlayerId, PlayerProfile, PlayerRecord, SavedPlayer, TICKS_PER_SECOND,
     UnsavedLevel, UnsavedPlayer, keep_last_movements,
 };
@@ -906,6 +906,9 @@ async fn run_level(
             for id in dropped {
                 level.leave(id, &mut out);
             }
+        }
+        for JournalEntry::Said { name, message } in level.take_journal() {
+            tracing::info!(%name, %message, "chat");
         }
         let mut requests: Vec<StorageRequest> = level
             .take_column_requests()

@@ -21,8 +21,8 @@ use xo_protocol::{
     METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS, METADATA_HEIGHT, MetadataValue, MobEquipment,
     MoveActorAbsolute, PackResponse, PlayerAuthInput, PlayerList, RemoveActor, RequestChunkRadius,
     ResourcePackClientResponse, SOUND_PLACE, SetLocalPlayerAsInitialised, Skin, SkinImage, SlotRef,
-    SpawnCatalog, StackAction, StackRequest, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UseItem,
-    WORLD_EVENT_DESTROY_BLOCK, WorldEvent, WorldSound,
+    SpawnCatalog, StackAction, StackRequest, Text, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK,
+    UseItem, WORLD_EVENT_DESTROY_BLOCK, WorldEvent, WorldSound,
 };
 use xo_world::{BlockUpgrades, Column, SavedColumn, UnsavedColumn, World};
 
@@ -572,15 +572,22 @@ fn removes_players_that_leave_from_the_list_and_the_world() {
     assert!(level.leave(2, &mut out));
     let mut uuid = [0_u8; 16];
     uuid[15] = 2;
+    let left = Text::Translation {
+        key: "§e%multiplayer.player.left",
+        parameters: vec!["player2".to_owned()],
+    };
     assert_eq!(
         out,
-        vec![(
-            1,
-            LevelEvent::Packets(vec![
-                GamePacket::RemoveActor(RemoveActor { unique_id: 2 }),
-                GamePacket::PlayerList(PlayerList::Remove(vec![uuid])),
-            ])
-        )]
+        vec![
+            (
+                1,
+                LevelEvent::Packets(vec![
+                    GamePacket::RemoveActor(RemoveActor { unique_id: 2 }),
+                    GamePacket::PlayerList(PlayerList::Remove(vec![uuid])),
+                ])
+            ),
+            (1, LevelEvent::Packets(vec![GamePacket::Text(left)])),
+        ]
     );
     assert!(!level.sees(1, 2));
 }

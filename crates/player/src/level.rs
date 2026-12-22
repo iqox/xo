@@ -10,11 +10,12 @@ use xo_protocol::{
     HeldItemUpdate, ItemInstance, METADATA_AIR_SUPPLY, METADATA_ALWAYS_SHOW_NAME,
     METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_NAME,
     METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue, MobArmourEquipment, MoveActorAbsolute,
-    PLAYER_EYE_HEIGHT, PlayerList, PlayerListEntry, RemoveActor, SetActorData, Skin, SpawnAction,
-    SpawnCatalog, SpawnSequence, SpawnSettings, TakeItemActor,
+    PLAYER_EYE_HEIGHT, PacketBudget, PlayerList, PlayerListEntry, RemoveActor, SetActorData, Skin,
+    SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings, TakeItemActor,
 };
 use xo_world::{Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 
+use crate::chat::{CHAT_BURST, CHAT_PER_SECOND};
 use crate::connection::connected_block;
 use crate::container::Containers;
 use crate::dropped_item::{DroppedItems, ItemChange};
@@ -26,6 +27,10 @@ use crate::session::{
     BlockEffect, MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PlaySession, PlaySettings, Pose,
     WINDOW_OFFHAND, block_updates, neighbour,
 };
+
+mod speech;
+
+pub use speech::JournalEntry;
 
 pub const TICKS_PER_SECOND: u32 = 20;
 pub const MAX_BLOCK_UPDATES_PER_CHUNK: usize = 512;
@@ -170,6 +175,7 @@ struct Member {
     shown: Option<Appearance>,
     touched: bool,
     swung: bool,
+    chat: PacketBudget,
 }
 
 impl Member {
@@ -233,6 +239,7 @@ pub struct Level {
     save_due: bool,
     saving: bool,
     closed: bool,
+    journal: Vec<JournalEntry>,
 }
 
 impl Level {
@@ -262,6 +269,7 @@ impl Level {
             save_due: false,
             saving: false,
             closed: false,
+            journal: Vec::new(),
         }
     }
 
@@ -482,6 +490,7 @@ impl Level {
             shown: None,
             touched: false,
             swung: false,
+            chat: PacketBudget::new(CHAT_BURST, CHAT_PER_SECOND, self.now_millis()),
         };
         if member.record.is_some() {
             self.start_spawn(id, member, out);
@@ -547,6 +556,9 @@ impl Level {
             }
             push_packets(viewer, packets, out);
         }
+        if was_playing {
+            self.tell_left(&member.profile.name, out);
+        }
         true
     }
 
@@ -586,6 +598,10 @@ impl Level {
         packet: GamePacket,
         out: &mut Vec<(PlayerId, LevelEvent)>,
     ) {
+        if let GamePacket::Text(text) = packet {
+            self.hear(id, text, out);
+            return;
+        }
         let Some(mut member) = self.members.remove(&id) else {
             return;
         };
@@ -1030,6 +1046,7 @@ impl Level {
             known.push(GamePacket::PlayerList(list));
         }
         push_packets(id, known, out);
+        self.tell_joined(&newcomer.profile.name, out);
     }
 
     fn refresh_visibility(
