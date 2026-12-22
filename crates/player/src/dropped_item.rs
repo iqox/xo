@@ -12,12 +12,13 @@ use xo_world::{MIN_Y, World, column_position};
 
 use crate::inventory::same_item;
 use crate::record::RecordError;
-use crate::stored_item::{StoredStack, read_stored, write_item};
+use crate::stored_item::{StoredStack, known_items, read_stored, write_item};
 
 pub const MAX_DROPPED_ITEMS_PER_CHUNK: usize = 256;
 pub const FIRST_DROPPED_ITEM_ID: u64 = 1 << 32;
 pub const DROPPED_ITEM_LIFE_TICKS: i16 = 6_000;
 pub const THROWN_PICKUP_DELAY: i16 = 40;
+pub const SCATTERED_PICKUP_DELAY: i16 = 10;
 pub const DROPPED_ITEM_SIZE: f32 = 0.25;
 
 const FOREVER: i16 = i16::MIN;
@@ -25,6 +26,9 @@ const NEVER_PICKED_UP: i16 = i16::MAX;
 const GRAVITY: f64 = 0.04;
 const DRAG: f64 = 0.02;
 const THROW_SPEED: f64 = 0.4;
+const SCATTER_SPEED: f64 = 0.1;
+const SCATTER_RISE: f64 = 0.2;
+const FIRST_SCATTER: u64 = 0x9e37_79b9_7f4a_7c15;
 const ESCAPE_SPEED: f64 = 0.2;
 const MAX_SPEED: f64 = 4.0;
 const STILL_SPEED: f64 = 0.003;
@@ -78,6 +82,7 @@ pub struct DroppedItems {
     changes: Vec<ItemChange>,
     unsaved: BTreeSet<[i32; 2]>,
     next_id: u64,
+    scatter: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -314,6 +319,7 @@ impl DroppedItems {
             changes: Vec::new(),
             unsaved: BTreeSet::new(),
             next_id: FIRST_DROPPED_ITEM_ID,
+            scatter: FIRST_SCATTER,
         }
     }
 
@@ -371,6 +377,41 @@ impl DroppedItems {
             THROWN_PICKUP_DELAY,
         ));
         true
+    }
+
+    pub(crate) fn contents_to_scatter(
+        &self,
+        world: &World,
+        position: [i32; 3],
+    ) -> Option<Vec<ItemStack>> {
+        let stacks = match world.block_data(position) {
+            Some(data) => known_items(data, &self.catalog)?,
+            None => Vec::new(),
+        };
+        let has_room =
+            stacks.is_empty() || stacks.len() <= self.room(world, column_position(position));
+        has_room.then_some(stacks)
+    }
+
+    pub(crate) fn scatter(&mut self, position: [i32; 3], stacks: Vec<ItemStack>) {
+        let centre = position.map(|axis| f64::from(axis) + 0.5);
+        for stack in stacks {
+            let velocity = [self.next_scatter(), SCATTER_RISE, self.next_scatter()];
+            self.add(DroppedItem::thrown(
+                stack,
+                centre,
+                velocity,
+                SCATTERED_PICKUP_DELAY,
+            ));
+        }
+    }
+
+    fn next_scatter(&mut self) -> f64 {
+        self.scatter ^= self.scatter << 13;
+        self.scatter ^= self.scatter >> 7;
+        self.scatter ^= self.scatter << 17;
+        let [byte, ..] = self.scatter.to_le_bytes();
+        (f64::from(byte) / f64::from(u8::MAX) * 2.0 - 1.0) * SCATTER_SPEED
     }
 
     fn add(&mut self, item: DroppedItem) {

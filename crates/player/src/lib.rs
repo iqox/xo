@@ -20,7 +20,7 @@ pub use connection::connected_block;
 pub use container::{CONTAINER_SLOTS, Containers};
 pub use dropped_item::{
     DROPPED_ITEM_LIFE_TICKS, DROPPED_ITEM_SIZE, DroppedItem, DroppedItems, FIRST_DROPPED_ITEM_ID,
-    MAX_DROPPED_ITEMS_PER_CHUNK, THROWN_PICKUP_DELAY,
+    MAX_DROPPED_ITEMS_PER_CHUNK, SCATTERED_PICKUP_DELAY, THROWN_PICKUP_DELAY,
 };
 pub use interaction::{STONE_BUTTON_TICKS, UsedBlock, WOODEN_BUTTON_TICKS, used_block};
 pub use inventory::{

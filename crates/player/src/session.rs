@@ -41,7 +41,6 @@ use crate::placement::{
 };
 use crate::record::PlayerRecord;
 use crate::sign::{faces_front, is_sign, is_waxed, sign_block, with_text, written_text};
-use crate::stored_item::holds_items;
 use crate::support::{attached_block, is_supported};
 
 pub const WINDOW_INVENTORY: u32 = 0;
@@ -930,7 +929,7 @@ impl PlaySession {
             && use_item.action == USE_ITEM_BREAK_BLOCK
         {
             self.swung = true;
-            self.break_block(world, use_item.position, out);
+            self.break_block(world, dropped, use_item.position, out);
         }
         for action in input.block_actions {
             if matches!(
@@ -940,7 +939,7 @@ impl PlaySession {
                     | BLOCK_ACTION_PREDICT_DESTROY
             ) {
                 self.swung = true;
-                self.break_block(world, action.position, out);
+                self.break_block(world, dropped, action.position, out);
             }
         }
     }
@@ -1023,7 +1022,7 @@ impl PlaySession {
             }
             USE_ITEM_BREAK_BLOCK => {
                 self.swung = true;
-                self.break_block(world, use_item.position, out);
+                self.break_block(world, dropped, use_item.position, out);
             }
             USE_ITEM_CLICK_AIR => self.wear_held(use_item, out),
             _ => {}
@@ -1262,18 +1261,26 @@ impl PlaySession {
             .as_str()
     }
 
-    fn break_block(&mut self, world: &mut World, position: [i32; 3], out: &mut Vec<GamePacket>) {
+    fn break_block(
+        &mut self,
+        world: &mut World,
+        dropped: &mut DroppedItems,
+        position: [i32; 3],
+        out: &mut Vec<GamePacket>,
+    ) {
         let air = world.air();
         if world.block(position).is_none_or(|block| block == air) {
             return;
         }
-        let is_full = ContainerKind::at(&self.blocks, world, position).is_some()
-            && world
-                .block_data(position)
-                .is_some_and(|data| holds_items(data));
-        if !is_full && self.can_edit_blocks() && self.within_reach(position) {
+        if self.can_edit_blocks()
+            && self.within_reach(position)
+            && let Some(contents) = dropped.contents_to_scatter(world, position)
+        {
             let partner = partner(&self.blocks, world, position);
             self.set_blocks(world, &[(position, air)], out);
+            if world.block(position) == Some(air) {
+                dropped.scatter(position, contents);
+            }
             if let Some(partner) = partner
                 && separate_chest(world, partner)
             {

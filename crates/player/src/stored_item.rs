@@ -22,10 +22,16 @@ pub(crate) fn stored_items(data: &NbtTag) -> &[NbtTag] {
     data.get(ITEMS).and_then(NbtTag::as_list).unwrap_or(&[])
 }
 
-pub(crate) fn holds_items(data: &NbtTag) -> bool {
-    stored_items(data)
-        .iter()
-        .any(|stored| stored.get(COUNT).and_then(NbtTag::as_i8) != Some(0))
+pub(crate) fn known_items(data: &NbtTag, catalog: &SpawnCatalog) -> Option<Vec<ItemStack>> {
+    let stacks =
+        stored_items(data)
+            .iter()
+            .filter_map(|stored| match read_stored(stored, catalog) {
+                StoredStack::Empty => None,
+                StoredStack::Known(stack) => Some(Some(stack)),
+                StoredStack::Unknown => Some(None),
+            });
+    stacks.collect()
 }
 
 pub(crate) fn slot_of(stored: &NbtTag) -> Option<usize> {

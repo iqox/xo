@@ -8,11 +8,11 @@ use xo_player::{
     PlayerRecord, UNLOAD_INTERVAL_TICKS, keep_last_movements,
 };
 use xo_protocol::{
-    ACTOR_EVENT_STACK_SIZE, CONTAINER_CURSOR, CONTAINER_HOTBAR, ContainerClose, GameMode,
-    GamePacket, HeldItem, InventoryTransaction, ItemDrop, ItemStack, MoveActorAbsolute,
-    PackResponse, PlayerAuthInput, RequestChunkRadius, ResourcePackClientResponse, SetActorMotion,
-    SetLocalPlayerAsInitialised, Skin, SlotRef, SpawnCatalog, StackAction, StackOutcome,
-    StackRequest, TakeItemActor,
+    ACTOR_EVENT_STACK_SIZE, BLOCK_ACTION_PREDICT_DESTROY, BlockAction, CONTAINER_CURSOR,
+    CONTAINER_HOTBAR, ContainerClose, GameMode, GamePacket, HeldItem, InventoryTransaction,
+    ItemDrop, ItemStack, MoveActorAbsolute, PackResponse, PlayerAuthInput, RequestChunkRadius,
+    ResourcePackClientResponse, SetActorMotion, SetLocalPlayerAsInitialised, Skin, SlotRef,
+    SpawnCatalog, StackAction, StackOutcome, StackRequest, TakeItemActor,
 };
 use xo_world::{Column, UnsavedColumn, World};
 
@@ -269,7 +269,20 @@ impl Server {
         )
     }
 
-    fn walk(&mut self, id: PlayerId, [x, y, z]: [f32; 3]) {
+    fn walk(&mut self, id: PlayerId, position: [f32; 3]) {
+        self.act(id, position, Vec::new());
+    }
+
+    fn break_block(&mut self, id: PlayerId, from: [f32; 3], position: [i32; 3]) {
+        let action = BlockAction {
+            action: BLOCK_ACTION_PREDICT_DESTROY,
+            position,
+            face: 1,
+        };
+        self.act(id, from, vec![action]);
+    }
+
+    fn act(&mut self, id: PlayerId, [x, y, z]: [f32; 3], block_actions: Vec<BlockAction>) {
         self.handle(
             id,
             GamePacket::PlayerAuthInput(Box::new(PlayerAuthInput {
@@ -281,7 +294,7 @@ impl Server {
                 tick: 0,
                 use_item: None,
                 stack_request: None,
-                block_actions: Vec::new(),
+                block_actions,
             })),
         );
     }
@@ -591,25 +604,7 @@ fn items_wake_when_a_block_beside_them_changes() {
     server.walk(1, [30.0, FLOOR, 0.5]);
     server.walk(1, [17.0, FLOOR, 0.5]);
     server.walk(1, [8.0, FLOOR, 4.5]);
-    let broken = xo_protocol::BlockAction {
-        action: xo_protocol::BLOCK_ACTION_PREDICT_DESTROY,
-        position: [4, 64, 4],
-        face: 1,
-    };
-    server.handle(
-        1,
-        GamePacket::PlayerAuthInput(Box::new(PlayerAuthInput {
-            flags: 0,
-            pitch: 0.0,
-            yaw: 0.0,
-            head_yaw: 0.0,
-            position: [8.0, FLOOR + 1.62, 4.5],
-            tick: 0,
-            use_item: None,
-            stack_request: None,
-            block_actions: vec![broken],
-        })),
-    );
+    server.break_block(1, [8.0, FLOOR, 4.5], [4, 64, 4]);
     assert!(!server.only_item().is_resting());
     server.settle();
     assert!(near(server.only_item().position()[1], FLOOR));
@@ -1019,6 +1014,109 @@ fn nothing_is_lost_or_created_by_random_play() {
         }
         assert!(!server.items().is_empty());
     }
+}
+
+fn stored(slot: i8, name: &str, count: i8) -> NbtTag {
+    compound(&[
+        ("Slot", NbtTag::Byte(slot)),
+        ("Name", NbtTag::String(format!("minecraft:{name}"))),
+        ("Count", NbtTag::Byte(count)),
+        ("Damage", NbtTag::Short(0)),
+    ])
+}
+
+fn holding(mut world: World, position: [i32; 3], id: &str, items: Vec<NbtTag>) -> World {
+    let data = compound(&[
+        ("id", NbtTag::String(id.to_owned())),
+        ("Items", NbtTag::List(items)),
+    ]);
+    assert!(world.set_block_data(position, data).is_ok());
+    world
+}
+
+const STORE: [i32; 3] = [5, 64, 5];
+const BESIDE: [f32; 3] = [2.0, FLOOR, 5.5];
+
+#[test]
+fn a_broken_container_throws_its_items() {
+    for (name, id) in [
+        ("chest", "Chest"),
+        ("barrel", "Barrel"),
+        ("furnace", "Furnace"),
+    ] {
+        let items = vec![
+            stored(0, "stone", 64),
+            stored(1, "diamond", 0),
+            stored(2, "stone", 64),
+            stored(3, "diamond", 7),
+        ];
+        let world = holding(flat(&[(STORE, block(name))]), STORE, id, items);
+        let mut server = Server::new(world);
+        server.spawn_at(1, InventoryItems::default(), BESIDE, [0.0; 3]);
+        server.break_block(1, BESIDE, STORE);
+        assert_eq!(
+            server.level.world().block(STORE),
+            Some(block("air")),
+            "{name}"
+        );
+        let mut counts: Vec<u16> = server
+            .items()
+            .iter()
+            .map(|item| item.stack().count)
+            .collect();
+        counts.sort_unstable();
+        assert_eq!(counts, [7, 64, 64], "{name}");
+        server.break_block(1, BESIDE, STORE);
+        assert_eq!(server.items().len(), 3);
+        server.settle();
+        assert!(
+            server
+                .items()
+                .iter()
+                .all(|item| near(item.position()[1], FLOOR))
+        );
+        assert!(server.level.world().block_data(STORE).is_none());
+    }
+}
+
+#[test]
+fn a_container_stays_when_its_items_would_be_lost() {
+    let chest = || flat(&[(STORE, block("chest"))]);
+    let unknown = compound(&[
+        ("Slot", NbtTag::Byte(1)),
+        ("Name", NbtTag::String("someone:else".to_owned())),
+        ("Count", NbtTag::Byte(3)),
+    ]);
+    let kept = holding(
+        chest(),
+        STORE,
+        "Chest",
+        vec![stored(0, "stone", 1), unknown],
+    );
+    let crowd = (1..MAX_DROPPED_ITEMS_PER_CHUNK)
+        .map(|_| dropped_entity("diamond", 64, [14.5, FLOOR, 14.5], [0.0; 3]))
+        .collect();
+    let items = vec![stored(0, "stone", 1), stored(1, "stone", 1)];
+    let crowded = holding(with_entities(chest(), crowd), STORE, "Chest", items);
+    for world in [kept, crowded] {
+        let mut server = Server::new(world);
+        server.spawn_at(1, InventoryItems::default(), BESIDE, [0.0; 3]);
+        let before = server.items().len();
+        server.break_block(1, BESIDE, STORE);
+        assert_eq!(server.level.world().block(STORE), Some(block("chest")));
+        assert_eq!(server.items().len(), before);
+    }
+}
+
+#[test]
+fn a_distant_player_cannot_empty_a_container() {
+    let items = vec![stored(0, "stone", 1)];
+    let world = holding(flat(&[(STORE, block("chest"))]), STORE, "Chest", items);
+    let mut server = Server::new(world);
+    let far = [30.0, FLOOR, 5.5];
+    server.spawn_at(1, InventoryItems::default(), far, [0.0; 3]);
+    server.break_block(1, far, STORE);
+    assert_eq!(server.items(), []);
 }
 
 #[test]
