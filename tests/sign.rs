@@ -379,7 +379,7 @@ fn waxed_signs_and_players_without_permission_stay_out() {
     };
     for (game_mode, waxed, opens) in [
         (GameMode::Creative, 1, false),
-        (GameMode::Survival, 0, false),
+        (GameMode::Adventure, 0, false),
         (GameMode::Creative, 0, true),
     ] {
         let mut player = Player::new(game_mode, "", 0.0);

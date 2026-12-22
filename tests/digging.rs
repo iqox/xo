@@ -9,11 +9,12 @@ use xo_player::{
 };
 use xo_protocol::{
     BLOCK_ACTION_ABORT_BREAK, BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY,
-    BLOCK_ACTION_START_BREAK, BlockAction, GameMode, GamePacket, ItemStack, PLAYER_EYE_HEIGHT,
-    PackResponse, PlayerAuthInput, RequestChunkRadius, ResourcePackClientResponse, SOUND_HIT,
-    SetLocalPlayerAsInitialised, Skin, SpawnCatalog, ToolKind, WORLD_EVENT_DESTROY_BLOCK,
-    WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS, WORLD_EVENT_STOP_CRACKS,
-    WORLD_EVENT_UPDATE_CRACKS,
+    BLOCK_ACTION_START_BREAK, BlockAction, GameMode, GamePacket, HeldItem, InventoryTransaction,
+    ItemStack, PLAYER_EYE_HEIGHT, PackResponse, PlayerAuthInput, RequestChunkRadius,
+    ResourcePackClientResponse, SOUND_HIT, SOUND_TOOL_BREAK, SetLocalPlayerAsInitialised, Skin,
+    SpawnCatalog, StackAction, StackRequest, ToolKind, USE_ITEM_CLICK_BLOCK, UseItem,
+    WORLD_EVENT_DESTROY_BLOCK, WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS,
+    WORLD_EVENT_STOP_CRACKS, WORLD_EVENT_UPDATE_CRACKS,
 };
 use xo_world::World;
 
@@ -222,6 +223,10 @@ impl Server {
     }
 
     fn input(&mut self, block_actions: Vec<BlockAction>) {
+        self.send_input(block_actions, None);
+    }
+
+    fn send_input(&mut self, block_actions: Vec<BlockAction>, stack_request: Option<StackRequest>) {
         let [x, y, z] = self.feet;
         let input = PlayerAuthInput {
             flags: 0,
@@ -231,7 +236,7 @@ impl Server {
             position: [x, y + PLAYER_EYE_HEIGHT, z],
             tick: 0,
             use_item: None,
-            stack_request: None,
+            stack_request,
             block_actions,
         };
         self.handle(MINER, GamePacket::PlayerAuthInput(Box::new(input)));
@@ -762,4 +767,195 @@ fn a_crowded_chunk_gives_the_item_to_the_miner_or_keeps_the_block() {
         let held = if is_broken { "dirt" } else { "diamond_sword" };
         assert_eq!(first.map(|stack| stack.network_id), Some(id(held)));
     }
+}
+
+fn worn(mut stack: ItemStack, damage: i32) -> ItemStack {
+    let mut fields = match stack.nbt.as_deref() {
+        Some(NbtTag::Compound(fields)) => fields.clone(),
+        _ => BTreeMap::new(),
+    };
+    fields.insert("Damage".to_owned(), NbtTag::Int(damage));
+    stack.nbt = Some(Arc::new(NbtTag::Compound(fields)));
+    stack
+}
+
+impl Server {
+    fn held(&self) -> Option<ItemStack> {
+        let player = self.level.player(MINER);
+        player.and_then(|player| player.inventory().held().cloned())
+    }
+
+    fn damage(&self) -> Option<i32> {
+        let held = self.held()?;
+        let damage = held
+            .nbt
+            .as_deref()
+            .and_then(|nbt| nbt.get("Damage")?.as_i32());
+        Some(damage.unwrap_or(0))
+    }
+
+    fn take_slots(&mut self) -> Vec<(u32, u16)> {
+        let sent = self.sent.remove(&MINER).unwrap_or_default();
+        let slots = sent.into_iter().filter_map(|packet| match packet {
+            GamePacket::InventorySlot(slot) => Some((slot.slot, slot.item.stack.count)),
+            _ => None,
+        });
+        slots.collect()
+    }
+
+    fn mine_predicting(&mut self, position: [i32; 3], damage: i32) {
+        let player = self.level.player(MINER);
+        let stack_id = player.map_or(0, |player| player.inventory().held_instance().stack_id);
+        let request = StackRequest {
+            id: -1,
+            actions: vec![StackAction::MineBlock {
+                hotbar_slot: 0,
+                predicted_durability: damage,
+                stack_id,
+            }],
+        };
+        self.send_input(vec![start(position), predict(position)], Some(request));
+        self.tick();
+    }
+
+    fn place(&mut self, clicked: [i32; 3], held: &ItemStack, prediction: u8) {
+        let [x, y, z] = self.feet;
+        let use_item = UseItem {
+            action: USE_ITEM_CLICK_BLOCK,
+            trigger: 1,
+            position: clicked,
+            face: 1,
+            hotbar_slot: 0,
+            hand: 0,
+            held: HeldItem {
+                network_id: held.network_id,
+                count: held.count,
+                metadata: held.metadata,
+                block_runtime_id: held.block_runtime_id,
+                stack_id: 0,
+            },
+            player_position: [x, y + PLAYER_EYE_HEIGHT, z],
+            clicked_position: [0.5, 1.0, 0.5],
+            block_runtime_id: self.level.world().block(clicked).unwrap_or(0),
+            prediction,
+        };
+        let packet = InventoryTransaction::UseItem(use_item);
+        self.handle(MINER, GamePacket::InventoryTransaction(packet));
+        self.tick();
+    }
+}
+
+#[test]
+fn tools_wear_by_kind_and_hardness() {
+    for (held, name, ticks, damage) in [
+        (item("iron_pickaxe", 1), "stone", 9, 1),
+        (item("iron_sword", 1), "dirt", 16, 2),
+        (item("iron_shovel", 1), "stone", 151, 1),
+        (item("iron_pickaxe", 1), "poppy", 2, 0),
+        (item("stick", 1), "dirt", 16, 0),
+    ] {
+        let below = [TARGET[0], TARGET[1] - 1, TARGET[2]];
+        let blocks = [(below, block("dirt")), (TARGET, block(name))];
+        let mut server = Server::survival(&blocks, held);
+        server.dig(TARGET, ticks);
+        assert!(server.is_broken(TARGET), "{name}");
+        assert_eq!(server.damage(), Some(damage), "{name}");
+    }
+    let world = flat(&[(TARGET, block("stone"))]);
+    let held = holding(item("iron_pickaxe", 1));
+    let mut server = Server::new(world, GameMode::Creative, held);
+    server.step(vec![start(TARGET)]);
+    assert_eq!(server.damage(), Some(0));
+}
+
+#[test]
+fn a_tool_breaks_with_its_last_use() {
+    let pickaxe = item("wooden_pickaxe", 1);
+    for (damage, survives) in [(57, true), (58, false)] {
+        let held = worn(pickaxe.clone(), damage);
+        let mut server = Server::survival(&[(TARGET, block("stone"))], held);
+        server.dig(TARGET, 23);
+        assert!(server.is_broken(TARGET));
+        assert_eq!(server.dropped(), [(id("cobblestone"), 1)]);
+        assert_eq!(server.damage(), survives.then_some(58));
+        for player in [MINER, WITNESS] {
+            let sent = server.sent.get(&player).into_iter().flatten();
+            let sounds = sent.filter(|packet| {
+                matches!(packet, GamePacket::WorldSound(sound) if sound.sound == SOUND_TOOL_BREAK)
+            });
+            assert_eq!(sounds.count(), usize::from(!survives));
+        }
+    }
+}
+
+#[test]
+fn unbreaking_spares_the_tool() {
+    let row: Vec<_> = (0..5)
+        .flat_map(|x| (1..5).map(move |z| [x, 64, z]))
+        .collect();
+    let blocks: Vec<_> = row.iter().map(|spot| (*spot, block("dirt"))).collect();
+    let held = enchanted("diamond_shovel", &[(15, 5), (17, 3)]);
+    let mut server = Server::survival(&blocks, held);
+    let mut damage = 0;
+    for spot in &row {
+        server.step(vec![start(*spot)]);
+        assert!(server.is_broken(*spot));
+        let is_spared = server.damage().unwrap_or(0) == damage;
+        damage = server.damage().unwrap_or(0);
+        let is_told = server.take_slots().iter().any(|(slot, _)| *slot == 0);
+        assert_ne!(is_told, is_spared);
+    }
+    assert!((1..=12).contains(&damage), "{damage}");
+}
+
+#[test]
+fn the_client_hears_about_wear_only_when_it_guessed_wrong() {
+    let shovel = || enchanted("diamond_shovel", &[(15, 5)]);
+    let mut server = Server::survival(&[(TARGET, block("dirt"))], shovel());
+    server.mine_predicting(TARGET, 1);
+    assert_eq!(server.damage(), Some(1));
+    assert_eq!(server.take_slots(), []);
+
+    let mut server = Server::survival(&[(TARGET, block("dirt"))], shovel());
+    server.mine_predicting(TARGET, 0);
+    assert_eq!(server.take_slots(), [(0, 1)]);
+
+    let mut server = Server::survival(&[(TARGET, block("bedrock"))], shovel());
+    server.mine_predicting(TARGET, 1);
+    assert_eq!(server.damage(), Some(0));
+    assert_eq!(server.take_slots(), [(0, 1)]);
+}
+
+#[test]
+fn placing_spends_one_block_and_only_when_it_is_placed() {
+    let ground = [1, 63, 1];
+    let mut server = Server::survival(&[], item("oak_planks", 2));
+    server.place(ground, &item("oak_planks", 2), 1);
+    assert_eq!(server.held().map(|held| held.count), Some(1));
+    assert_eq!(server.take_slots(), []);
+    server.place([0, 63, 0], &item("oak_planks", 1), 1);
+    assert_eq!(server.held().map(|held| held.count), Some(1));
+    assert_eq!(server.take_slots(), [(0, 1)]);
+    server.place([0, 63, 0], &item("oak_planks", 1), 0);
+    assert_eq!(server.take_slots(), []);
+    server.place([1, 64, 1], &item("oak_planks", 1), 0);
+    assert_eq!(server.held(), None);
+    assert_eq!(server.take_slots(), [(0, 0)]);
+    server.place([1, 65, 1], &item("oak_planks", 1), 1);
+    assert!(server.is_broken([1, 66, 1]));
+    assert!(!server.is_broken([1, 65, 1]));
+
+    let held = holding(item("oak_planks", 2));
+    let mut server = Server::new(flat(&[]), GameMode::Creative, held);
+    server.place(ground, &item("oak_planks", 2), 1);
+    assert!(!server.is_broken([1, 64, 1]));
+    assert_eq!(server.held().map(|held| held.count), Some(2));
+}
+
+#[test]
+fn a_block_with_two_parts_costs_one_item() {
+    let mut server = Server::survival(&[], item("wooden_door", 3));
+    server.place([1, 63, 1], &item("wooden_door", 3), 1);
+    assert!(!server.is_broken([1, 64, 1]) && !server.is_broken([1, 65, 1]));
+    assert_eq!(server.held().map(|held| held.count), Some(2));
 }

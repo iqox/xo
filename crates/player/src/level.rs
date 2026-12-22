@@ -20,6 +20,7 @@ use crate::container::Containers;
 use crate::dropped_item::{DroppedItems, ItemChange};
 use crate::interaction::{pressed_ticks, released_button};
 use crate::inventory::ARMOUR_SLOTS;
+use crate::mining::without_damage;
 use crate::record::{AccountKey, PlayerRecord};
 use crate::session::{
     BlockEffect, MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PlaySession, PlaySettings, Pose,
@@ -1300,7 +1301,8 @@ fn held_update(id: PlayerId, session: &PlaySession) -> HeldItemUpdate {
     }
 }
 
-fn shown(item: ItemInstance) -> ItemInstance {
+fn shown(mut item: ItemInstance) -> ItemInstance {
+    without_damage(&mut item.stack);
     ItemInstance {
         stack_id: 0,
         ..item

@@ -398,6 +398,25 @@ impl PlayerInventory {
         picked
     }
 
+    pub(crate) fn spend_held(&mut self) {
+        let index = usize::from(self.held_slot());
+        if let Some(slot) = self.contents.slots.get_mut(index) {
+            *slot = slot.take().and_then(|slot| shrink(slot, 1));
+        }
+    }
+
+    pub(crate) fn replace_held(&mut self, item: Option<ItemStack>) {
+        let index = usize::from(self.held_slot());
+        if let Some(slot) = self.contents.slots.get_mut(index) {
+            *slot = slot.take().and_then(|slot| {
+                Some(Slot {
+                    item: item?,
+                    ..slot
+                })
+            });
+        }
+    }
+
     pub(crate) fn has_room_for(&self, stacks: &[ItemStack]) -> bool {
         let mut trial = self.clone();
         stacks

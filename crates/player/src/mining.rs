@@ -1,10 +1,16 @@
+use std::sync::Arc;
+
+use xo_nbt::NbtTag;
 use xo_protocol::{BlockMining, ItemStack, Tool, ToolKind};
+
+use crate::record::DAMAGE;
 
 pub const MAX_LATE_INPUTS: u32 = 40;
 pub const TICKS_BETWEEN_HITS: u32 = 5;
 pub const MAX_BLOCKS_PER_INPUT: u32 = 2;
 
 const EFFICIENCY: i16 = 15;
+const UNBREAKING: i16 = 17;
 const AQUA_AFFINITY: i16 = 8;
 const MIN_PREDICTED_PROGRESS: f64 = 0.5;
 const ROUNDING: f64 = 1e-6;
@@ -44,6 +50,51 @@ pub fn progress_per_tick(
         (speed / f64::from(mining.hardness) / ticks).min(1.0)
     } else {
         1.0
+    }
+}
+
+pub(crate) fn damage_of(item: &ItemStack) -> i32 {
+    let damage = item
+        .nbt
+        .as_deref()
+        .and_then(|nbt| nbt.get(DAMAGE)?.as_i32());
+    damage.unwrap_or(0).max(0)
+}
+
+pub(crate) fn wear(
+    item: &ItemStack,
+    tool: &Tool,
+    roll: &mut dyn FnMut() -> f64,
+) -> Option<ItemStack> {
+    let nbt = item.nbt.as_deref();
+    let is_unbreakable = nbt.and_then(|nbt| nbt.get("Unbreakable")?.as_i8()) == Some(1);
+    let blows = match tool.kind {
+        ToolKind::Sword | ToolKind::Weapon => 2,
+        _ => 1,
+    };
+    let chance = 1.0 / (f64::from(enchantment_level(item, UNBREAKING)) + 1.0);
+    let harm = (0..blows).filter(|_| !is_unbreakable && roll() < chance);
+    let damage = damage_of(item).saturating_add(i32::try_from(harm.count()).unwrap_or(0));
+    if damage == damage_of(item) {
+        return Some(item.clone());
+    }
+    let mut fields = nbt
+        .and_then(NbtTag::as_compound)
+        .cloned()
+        .unwrap_or_default();
+    fields.insert(DAMAGE.to_owned(), NbtTag::Int(damage));
+    (damage < i32::from(tool.durability)).then(|| ItemStack {
+        nbt: Some(Arc::new(NbtTag::Compound(fields))),
+        ..item.clone()
+    })
+}
+
+pub(crate) fn without_damage(item: &mut ItemStack) {
+    let nbt = item.nbt.as_deref().and_then(NbtTag::as_compound);
+    if let Some(fields) = nbt.filter(|fields| fields.contains_key(DAMAGE)) {
+        let mut fields = fields.clone();
+        fields.remove(DAMAGE);
+        item.nbt = (!fields.is_empty()).then(|| Arc::new(NbtTag::Compound(fields)));
     }
 }
 

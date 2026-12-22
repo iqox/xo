@@ -20,9 +20,9 @@ use xo_protocol::{
     METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS,
     METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MiningTable, MovePlayer,
     NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput,
-    RequestChunkRadius, SOUND_HIT, SOUND_PLACE, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog,
-    StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, ToolKind,
-    UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK,
+    RequestChunkRadius, SOUND_HIT, SOUND_PLACE, SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData,
+    SpawnCatalog, StackAction, StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK,
+    ToolKind, UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK,
     UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK,
     WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS, WORLD_EVENT_STOP_CRACKS,
     WORLD_EVENT_UPDATE_CRACKS, WorldEvent, WorldSound, clamp_chunk_radius,
@@ -39,8 +39,8 @@ use crate::dropped_item::{DROPPED_ITEM_SIZE, DroppedItems, Terrain};
 use crate::interaction::{is_other_half, opened_like, used_block};
 use crate::inventory::{ARMOUR_SLOTS, PlayerInventory};
 use crate::mining::{
-    Dig, Digging, MiningConditions, Prediction, Target, efficiency, has_aqua_affinity,
-    progress_per_tick,
+    Dig, Digging, MiningConditions, Prediction, Target, damage_of, efficiency, has_aqua_affinity,
+    progress_per_tick, wear,
 };
 use crate::placement::{
     Placing, are_halves, completed_slab, hinged_door, is_door, is_replaceable, merged_slab,
@@ -73,6 +73,7 @@ const PICKUP_MARGIN: f32 = 1.0;
 const PICKUP_MARGIN_UP: f32 = 0.5;
 const BODY_MARGIN: f32 = 1e-4;
 const FACE_UP: u8 = 1;
+const PREDICTED_SUCCESS: u8 = 1;
 const EYE_HEIGHT_RATIO: f32 = PLAYER_EYE_HEIGHT / PLAYER_HEIGHT;
 const WHOLE_BLOCK_CRACKED: f64 = 65_535.0;
 
@@ -273,6 +274,8 @@ pub struct PlaySession {
     mining: Arc<MiningTable>,
     digging: Digging,
     fallen: Vec<([i32; 3], u32)>,
+    predicted_damage: Option<(u8, i32)>,
+    worn: Option<(u8, i32)>,
 }
 
 impl PlaySession {
@@ -305,6 +308,8 @@ impl PlaySession {
             mining: Arc::clone(&catalog.mining),
             digging: Digging::new(),
             fallen: Vec::new(),
+            predicted_damage: None,
+            worn: None,
         };
         session.chunks = ChunkView::new(
             session.chunk_position(),
@@ -855,6 +860,17 @@ impl PlaySession {
             None => self.inventory.handle(request),
         };
         self.inventory_outdated |= response.outcome == StackOutcome::Rejected;
+        for action in &request.actions {
+            if let StackAction::MineBlock {
+                hotbar_slot,
+                predicted_durability,
+                ..
+            } = action
+                && let Ok(slot) = u8::try_from(*hotbar_slot)
+            {
+                self.predicted_damage = Some((slot, *predicted_durability));
+            }
+        }
         for stack in self.inventory.take_dropped() {
             self.throw(world, dropped, stack);
         }
@@ -903,10 +919,7 @@ impl PlaySession {
             | ABILITY_ATTACK_PLAYERS
             | ABILITY_ATTACK_MOBS;
         if self.can_edit_blocks() {
-            values |= ABILITY_BUILD;
-        }
-        if self.can_break_blocks() {
-            values |= ABILITY_MINE;
+            values |= ABILITY_BUILD | ABILITY_MINE;
         }
         if self.may_fly() {
             values |= ABILITY_MAY_FLY | ABILITY_INSTANT_BUILD | ABILITY_INVULNERABLE;
@@ -1018,6 +1031,7 @@ impl PlaySession {
         for action in &input.block_actions {
             self.on_block_action(world, dropped, action, out);
         }
+        self.confirm_wear(out);
     }
 
     fn move_to(&mut self, position: [f32; 3], tick: u64, out: &mut Vec<GamePacket>) {
@@ -1071,10 +1085,6 @@ impl PlaySession {
     }
 
     fn can_edit_blocks(&self) -> bool {
-        self.game_mode == GameMode::Creative
-    }
-
-    fn can_break_blocks(&self) -> bool {
         matches!(self.game_mode, GameMode::Creative | GameMode::Survival)
     }
 
@@ -1201,7 +1211,9 @@ impl PlaySession {
                 0 => self.sign_of(held.network_id, use_item),
                 block => Some(block),
             });
+        let count = self.inventory.held().map(|held| held.count);
         let mut placed_sign = None;
+        let mut is_placed = false;
         if let Some(block) = block
             && self.can_edit_blocks()
             && let Some(parts) = self.placement(world, block, use_item, target)
@@ -1213,6 +1225,9 @@ impl PlaySession {
             })
         {
             self.set_blocks(world, &parts, out);
+            is_placed = parts
+                .first()
+                .is_some_and(|(position, part)| world.block(*position) == Some(*part));
             placed_sign = parts
                 .iter()
                 .find(|(_, part)| is_sign(&self.blocks, *part))
@@ -1233,6 +1248,16 @@ impl PlaySession {
         }
         send_block(world, target, out);
         send_block(world, use_item.position, out);
+        if self.game_mode != GameMode::Creative {
+            if is_placed {
+                self.inventory.spend_held();
+            }
+            let is_expected = use_item.prediction == PREDICTED_SUCCESS;
+            let is_known = is_placed == is_expected && count == Some(use_item.held.count);
+            if !is_known {
+                self.push_slot(self.inventory.held_slot(), out);
+            }
+        }
         if let Some(sign) = placed_sign {
             self.open_sign(world, sign, true, out);
         }
@@ -1573,10 +1598,11 @@ impl PlaySession {
         if world.block(position).is_none_or(|block| block == air) {
             return;
         }
-        if self.can_break_blocks()
+        if self.can_edit_blocks()
             && self.within_reach(position)
             && let Some(contents) = dropped.contents_to_scatter(world, position)
         {
+            let broken = world.block(position);
             let drops = self.harvested(world, dropped, position);
             let needed = contents.len() + drops.len();
             let is_crowded = dropped.room(world, column_position(position)) < needed;
@@ -1595,6 +1621,7 @@ impl PlaySession {
             .collect();
             self.set_blocks(world, &parts, out);
             if world.block(position) == Some(air) {
+                self.wear_tool(broken, dropped);
                 dropped.scatter(position, contents);
                 if is_crowded {
                     for stack in &drops {
@@ -1612,6 +1639,51 @@ impl PlaySession {
             }
         }
         send_block(world, position, out);
+    }
+
+    fn wear_tool(&mut self, broken: Option<u32>, dropped: &mut DroppedItems) {
+        let state = broken.and_then(|block| self.blocks.state(block));
+        let mining = state.and_then(|state| self.mining.block(&state.name));
+        if self.game_mode != GameMode::Survival
+            || mining.is_none_or(|mining| mining.hardness <= 0.0)
+        {
+            return;
+        }
+        let Some(held) = self.inventory.held() else {
+            return;
+        };
+        let Some(tool) = self.mining.tool(held.network_id) else {
+            return;
+        };
+        let damage = damage_of(held);
+        let worn = wear(held, tool, &mut || dropped.next_roll());
+        if worn.is_none() {
+            self.effects.push(BlockEffect::Used {
+                position: self.block_position(),
+                sound: SOUND_TOOL_BREAK,
+                data: 0,
+            });
+        }
+        self.inventory.replace_held(worn);
+        self.worn = Some((self.inventory.held_slot(), damage));
+    }
+
+    fn confirm_wear(&mut self, out: &mut Vec<GamePacket>) {
+        let worn = self.worn.take();
+        let Some((slot, damage)) = self.predicted_damage.take().or(worn) else {
+            return;
+        };
+        let held = self.inventory.slot(usize::from(slot));
+        let is_known = held.is_some_and(|held| damage_of(held) == damage);
+        if !is_known {
+            self.push_slot(slot, out);
+        }
+    }
+
+    fn push_slot(&self, slot: u8, out: &mut Vec<GamePacket>) {
+        if let Some(item) = self.inventory.instances().into_iter().nth(slot.into()) {
+            out.push(self.inventory_slot(slot.into(), item));
+        }
     }
 
     fn harvested(

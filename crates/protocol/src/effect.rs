@@ -9,6 +9,7 @@ pub const WORLD_EVENT_UPDATE_CRACKS: i32 = 3602;
 pub const WORLD_EVENT_HIT_BLOCK: [i32; 6] = [3603, 3604, 3605, 3606, 3607, 3608];
 pub const SOUND_PLACE: &str = "place";
 pub const SOUND_HIT: &str = "hit";
+pub const SOUND_TOOL_BREAK: &str = "break";
 pub const SOUND_DOOR_OPEN: &str = "door.open";
 pub const SOUND_DOOR_CLOSE: &str = "door.close";
 pub const SOUND_TRAPDOOR_OPEN: &str = "trapdoor.open";

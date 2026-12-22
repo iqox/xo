@@ -1097,7 +1097,7 @@ fn starts_with_gravity_abilities_and_movement_speed() {
     let survival = abilities(&out);
     assert_eq!(
         survival[0] & (ABILITY_MAY_FLY | ABILITY_BUILD | ABILITY_INVULNERABLE),
-        0
+        ABILITY_BUILD
     );
 }
 

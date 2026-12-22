@@ -33,7 +33,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 
 - Joining with an Xbox account, over NetherNet or RakNet
 - A flat world, or the Overworld of an imported Bedrock world
-- Placing and breaking blocks in creative mode, with sounds and particles
+- Placing and breaking blocks in creative mode and in survival mode, where each block takes its time, wears the tool, and drops its items
 - The creative inventory, armour, and the offhand
 - Doors, trapdoors, fence gates, levers, buttons, chests, barrels, and signs
 - Seeing other players, their skins, movement, and equipment
@@ -43,7 +43,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 
 **What does not exist yet**
 
-- Survival gameplay: breaking blocks, crafting, health, and combat
+- The rest of survival: crafting, health, hunger, experience, and combat
 - Mobs, redstone, terrain generation, the Nether, and the End
 - Chat, commands, permissions, and bans
 - A plugin API
