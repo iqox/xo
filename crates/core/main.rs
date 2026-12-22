@@ -37,7 +37,6 @@ use xo_storage::{LevelData, Storage, StoredPlayer};
 use xo_world::{BlockUpgrades, Column, MAX_Y, MIN_Y, SavedColumn, World};
 
 const SERVER_PORT: u16 = 19132;
-const SERVER_GUID: i64 = 0x424242424242;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(15);
 const SPAWN_TIMEOUT: Duration = Duration::from_secs(30);
 const DISCONNECT_FLUSH_DELAY: Duration = Duration::from_millis(250);
@@ -203,7 +202,7 @@ async fn main() -> Result<(), io::Error> {
         version: GAME_VERSION.to_owned(),
         online_players: 0,
         max_players: MAX_PLAYERS,
-        server_guid: SERVER_GUID,
+        server_guid: random_guid()?,
         sub_motd: "xo".to_owned(),
         gamemode: GAME_MODE.name().to_owned(),
         port_v4: SERVER_PORT,
@@ -478,6 +477,12 @@ fn spawn_position(
             .map_or(MAX_Y, |highest| highest + 1)
     };
     Ok([x as f32 + 0.5, y as f32, z as f32 + 0.5])
+}
+
+fn random_guid() -> Result<i64, io::Error> {
+    let mut guid = [0_u8; 8];
+    getrandom::fill(&mut guid).map_err(io::Error::other)?;
+    Ok(i64::from_le_bytes(guid) & i64::MAX)
 }
 
 fn random_server_scalar() -> Result<[u8; 48], io::Error> {
