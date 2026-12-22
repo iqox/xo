@@ -1,0 +1,695 @@
+use std::collections::BTreeMap;
+
+use xo_command::{Access, Argument, Call, Command, CommandSet, Coordinate, Target};
+use xo_protocol::{
+    AuthoredText, AvailableCommand, CommandOutput, CommandRequest, DISCONNECT_KICKED, Disconnect,
+    GameMode, GamePacket, ItemStack, Text,
+};
+use xo_world::MIN_Y;
+
+use super::{JournalEntry, Level, LevelEvent, Member, MemberState, PlayerId, push_packets};
+use crate::chat::{MAX_CHAT_CHARACTERS, clean_message};
+use crate::reply::{Phrase, Reply};
+use crate::stored_item::item_named;
+
+const CONSOLE: &str = "Server";
+const HELP: &str = "help";
+const ITEM_NAMESPACE: &str = "minecraft:";
+const TICKS_PER_DAY: i64 = 24_000;
+const FARTHEST: f32 = 30_000_000.0;
+const HIGHEST: f32 = 4_096.0;
+const MESSAGE_KICKED: &str = "You were kicked from the game";
+const ANNOUNCEMENT: &str = "%chat.type.announcement";
+const WHISPERED: &str = "%commands.message.display.incoming";
+const OPPED: &str = "%commands.op.message";
+const DEOPPED: &str = "%commands.deop.message";
+const MODE_CHANGED: &str = "%gameMode.changed";
+
+const NO_TARGET: Phrase = Phrase::new(
+    "%commands.generic.noTargetMatch",
+    "No targets matched selector",
+);
+const TOO_MANY_TARGETS: Phrase = Phrase::new(
+    "%commands.generic.tooManyTargets",
+    "Too many targets matched selector",
+);
+const PLAYER_NOT_FOUND: Phrase = Phrase::new(
+    "%commands.generic.player.notFound",
+    "That player cannot be found",
+);
+const PLAYERS: Phrase = Phrase::new("%commands.players.list", "There are {}/{} players online:");
+const WHISPER: Phrase = Phrase::new(
+    "%commands.message.display.outgoing",
+    "You whisper to {}: {}",
+);
+const WHISPER_TO_SELF: Phrase = Phrase::new(
+    "%commands.message.sameTarget",
+    "You can't send a private message to yourself!",
+);
+const INVALID_MESSAGE: Phrase =
+    Phrase::new("%commands.generic.invalidMessage", "Invalid message length");
+const OWN_MODE: Phrase = Phrase::new("%commands.gamemode.success.self", "Set own game mode to {}");
+const OTHER_MODE: Phrase = Phrase::new(
+    "%commands.gamemode.success.other",
+    "Set the game mode to {} for {}",
+);
+const ITEM_NOT_FOUND: Phrase = Phrase {
+    key: None,
+    english: "There is no such item with name {}",
+};
+const GIVEN: Phrase = Phrase::new("%commands.give.success", "Gave {} * {} to {}");
+const TELEPORTED: Phrase = Phrase::new("%commands.tp.success", "Teleported {} to {}");
+const TELEPORTED_TO_POSITION: Phrase = Phrase::new(
+    "%commands.tp.success.coordinates",
+    "Teleported {} to {}, {}, {}",
+);
+const OUT_OF_WORLD: Phrase = Phrase::new(
+    "%commands.tp.outOfWorld",
+    "Cannot teleport entities outside of the world",
+);
+const TIME_SET: Phrase = Phrase::new("%commands.time.set", "Set the time to {}");
+const TIME_ADDED: Phrase = Phrase::new("%commands.time.added", "Added {} to the time");
+const DAYTIME: Phrase = Phrase::new("%commands.time.query.daytime", "Daytime is {}");
+const DAY: Phrase = Phrase::new("%commands.time.query.day", "Day is {}");
+const GAMETIME: Phrase = Phrase::new("%commands.time.query.gametime", "Gametime is {}");
+const KICKED: Phrase = Phrase::new("%commands.kick.success", "Kicked {} from the game");
+const KICKED_WITH_REASON: Phrase = Phrase::new(
+    "%commands.kick.success.reason",
+    "Kicked {} from the game: '{}'",
+);
+const ANNOUNCED: Phrase = Phrase::new(ANNOUNCEMENT, "[{}] {}");
+const OP_DONE: Phrase = Phrase::new("%commands.op.success", "Opped: {}");
+const OP_FAILED: Phrase = Phrase::new("%commands.op.failed", "Could not op: {}");
+const DEOP_DONE: Phrase = Phrase::new("%commands.deop.success", "De-opped: {}");
+const DEOP_FAILED: Phrase = Phrase::new("%commands.deop.failed", "Could not de-op: {}");
+const STOPPING: Phrase = Phrase::new("%commands.stop.start", "Stopping the server");
+
+type Events = Vec<(PlayerId, LevelEvent)>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Caller {
+    Console,
+    Player(PlayerId),
+}
+
+impl Level {
+    pub fn set_commands(&mut self, commands: CommandSet) {
+        let creative = &self.catalog.creative.items;
+        let mut names: Vec<String> = self
+            .catalog
+            .items
+            .iter()
+            .filter(|entry| {
+                let id = i32::from(entry.runtime_id);
+                creative.iter().any(|created| created.item.network_id == id)
+            })
+            .map(|entry| short_name(&entry.name).to_owned())
+            .collect();
+        names.sort_unstable();
+        self.item_names = names.into();
+        self.commands = commands;
+    }
+
+    pub fn set_operators(&mut self, operators: BTreeMap<String, String>) {
+        self.operators = Some(operators);
+    }
+
+    pub fn take_changed_operators(&mut self) -> Option<BTreeMap<String, String>> {
+        std::mem::take(&mut self.operators_changed)
+            .then(|| self.operators.clone())
+            .flatten()
+    }
+
+    pub fn take_stop(&mut self) -> bool {
+        std::mem::take(&mut self.stop_requested)
+    }
+
+    pub fn run_console(&mut self, line: &str, out: &mut Events) -> Vec<Reply> {
+        self.run(Caller::Console, line, out)
+    }
+
+    pub(super) fn is_operator(&self, member: &Member) -> bool {
+        let xuid = &member.profile.xuid;
+        let operators = self.operators.as_ref();
+        !xuid.is_empty() && operators.is_some_and(|operators| operators.contains_key(xuid))
+    }
+
+    pub(super) fn command_list(&self, is_operator: bool) -> Vec<AvailableCommand> {
+        let access = if is_operator {
+            Access::Operator
+        } else {
+            Access::Player
+        };
+        let mut commands = self.commands.available(access, &self.item_names);
+        commands.retain(|command| command.name != HELP);
+        commands
+    }
+
+    pub(super) fn obey(&mut self, id: PlayerId, request: CommandRequest, out: &mut Events) {
+        let now = self.now_millis();
+        let Some(member) = self.members.get_mut(&id) else {
+            return;
+        };
+        if member.session().is_none() {
+            return;
+        }
+        let replies = if member.orders.admit(now, 1) {
+            self.run(Caller::Player(id), &request.line, out)
+        } else {
+            vec![Reply::failure(Phrase::TOO_FAST, [])]
+        };
+        let output = CommandOutput {
+            origin: request.origin,
+            messages: replies.into_iter().map(Reply::into_message).collect(),
+        };
+        let packets = vec![GamePacket::CommandOutput(Box::new(output))];
+        push_packets(id, packets, out);
+    }
+
+    fn run(&mut self, caller: Caller, line: &str, out: &mut Events) -> Vec<Reply> {
+        let access = match caller {
+            Caller::Console => Access::Operator,
+            Caller::Player(id) => match self.members.get(&id) {
+                Some(member) if self.is_operator(member) => Access::Operator,
+                _ => Access::Player,
+            },
+        };
+        let call = match self.commands.parse(line, access) {
+            Ok(call) => call,
+            Err(error) => return vec![error.into()],
+        };
+        let is_open = |command: &Command| command.name == call.command;
+        if !self.commands.commands(Access::Player).any(is_open) {
+            self.journal.push(JournalEntry::Ran {
+                name: self.name_of(caller),
+                line: clean_message(line),
+            });
+        }
+        self.execute(caller, access, call, out)
+            .unwrap_or_else(|reply| vec![reply])
+    }
+
+    fn execute(
+        &mut self,
+        caller: Caller,
+        access: Access,
+        call: Call,
+        out: &mut Events,
+    ) -> Result<Vec<Reply>, Reply> {
+        let name = call.command;
+        let mut arguments = call.arguments.into_iter();
+        let first = arguments.next();
+        let second = arguments.next();
+        let third = arguments.next();
+        match (name, first, second, third) {
+            (HELP, None, ..) => Ok(self.describe(access, None)),
+            (HELP, Some(Argument::Word(command)), ..) => {
+                let found = self.describe(access, Some(command.trim_start_matches('/')));
+                if found.is_empty() {
+                    return Err(Reply::failure(Phrase::UNKNOWN, [command]));
+                }
+                Ok(found)
+            }
+            ("list", ..) => Ok(self.list_players()),
+            ("tell", Some(Argument::Player(target)), Some(Argument::Text(message)), _) => {
+                self.whisper(caller, &target, &message, out)
+            }
+            ("say", Some(Argument::Text(message)), ..) => {
+                Ok(self.announce_text(caller, &message, out))
+            }
+            ("gamemode", Some(Argument::Choice(mode)), target, _) => {
+                let target = match target {
+                    Some(Argument::Player(target)) => target,
+                    _ => Target::Caller,
+                };
+                self.change_mode(caller, mode_named(mode), &target, out)
+            }
+            ("give", Some(Argument::Player(target)), Some(Argument::Item(item)), amount) => {
+                let amount = match amount {
+                    Some(Argument::Integer(amount)) => u16::try_from(amount).unwrap_or(1),
+                    _ => 1,
+                };
+                self.give(caller, &target, &item, amount)
+            }
+            ("tp", Some(Argument::Player(target)), Some(destination), _) => {
+                self.teleport(caller, &target, &destination, out)
+            }
+            ("tp", Some(destination), ..) => {
+                self.teleport(caller, &Target::Caller, &destination, out)
+            }
+            ("time", Some(Argument::Choice(action)), Some(value), _) => {
+                Ok(vec![self.change_time(action, &value, out)])
+            }
+            ("kick", Some(Argument::Player(target)), reason, _) => {
+                let reason = match reason {
+                    Some(Argument::Text(reason)) => clean_message(&reason),
+                    _ => String::new(),
+                };
+                self.kick(caller, &target, &reason, out)
+            }
+            ("op", Some(Argument::Player(target)), ..) => self.promote(caller, &target, out),
+            ("deop", Some(Argument::Player(target)), ..) => self.demote(caller, &target, out),
+            ("stop", ..) => {
+                self.stop_requested = true;
+                Ok(vec![Reply::success(STOPPING, [])])
+            }
+            _ => Err(Reply::failure(Phrase::UNKNOWN, [name.to_owned()])),
+        }
+    }
+
+    fn name_of(&self, caller: Caller) -> String {
+        let member = match caller {
+            Caller::Console => None,
+            Caller::Player(id) => self.members.get(&id),
+        };
+        member.map_or_else(|| CONSOLE.to_owned(), |member| member.profile.name.clone())
+    }
+
+    fn member_name(&self, id: PlayerId) -> String {
+        self.name_of(Caller::Player(id))
+    }
+
+    fn targets(&self, caller: Caller, target: &Target) -> Result<Vec<PlayerId>, Reply> {
+        let playing = self
+            .members
+            .iter()
+            .filter(|(_, member)| member.session().is_some());
+        let found: Vec<PlayerId> = match (target, caller) {
+            (Target::Caller, Caller::Player(id)) => vec![id],
+            (Target::Caller, Caller::Console) => Vec::new(),
+            (Target::Everyone, _) => playing.map(|(id, _)| *id).collect(),
+            (Target::Named(name), _) => {
+                let named: Vec<PlayerId> = playing
+                    .filter(|(_, member)| member.profile.name.eq_ignore_ascii_case(name))
+                    .map(|(id, _)| *id)
+                    .collect();
+                if named.is_empty() {
+                    return Err(Reply::failure(PLAYER_NOT_FOUND, []));
+                }
+                named
+            }
+        };
+        if found.is_empty() {
+            return Err(Reply::failure(NO_TARGET, []));
+        }
+        Ok(found)
+    }
+
+    fn describe(&self, access: Access, name: Option<&str>) -> Vec<Reply> {
+        self.commands
+            .commands(access)
+            .filter(|command| name.is_none_or(|name| command.is_called(name)))
+            .flat_map(|command| {
+                let title = format!("§e/{}§r - {}", command.name, command.description);
+                let usages = name.map(|_| command.usages()).unwrap_or_default();
+                std::iter::once(title).chain(usages)
+            })
+            .map(|line| Reply::success(Phrase::PLAIN, [line]))
+            .collect()
+    }
+
+    fn list_players(&self) -> Vec<Reply> {
+        let playing = self
+            .members
+            .values()
+            .filter(|member| member.session().is_some());
+        let names: Vec<&str> = playing.map(|member| member.profile.name.as_str()).collect();
+        let limit = self.settings.max_players.to_string();
+        let mut replies = vec![Reply::success(PLAYERS, [names.len().to_string(), limit])];
+        if !names.is_empty() {
+            replies.push(Reply::success(Phrase::PLAIN, [names.join(", ")]));
+        }
+        replies
+    }
+
+    fn whisper(
+        &mut self,
+        caller: Caller,
+        target: &Target,
+        message: &str,
+        out: &mut Events,
+    ) -> Result<Vec<Reply>, Reply> {
+        let message = clean_message(message);
+        let mut targets = self.targets(caller, target)?;
+        targets.retain(|id| Caller::Player(*id) != caller);
+        if targets.is_empty() {
+            return Err(Reply::failure(WHISPER_TO_SELF, []));
+        }
+        if message.is_empty() || message.chars().count() > MAX_CHAT_CHARACTERS {
+            return Err(Reply::failure(INVALID_MESSAGE, []));
+        }
+        let now = self.now_millis();
+        let mut author = match caller {
+            Caller::Console => None,
+            Caller::Player(id) => self.members.get_mut(&id),
+        };
+        let is_calm = |author: &mut &mut Member| author.chat.admit(now, 1);
+        if !author.as_mut().is_none_or(is_calm) {
+            return Err(Reply::failure(Phrase::TOO_FAST, []));
+        }
+        let text = match author {
+            Some(author) => Text::Whisper(AuthoredText {
+                name: author.profile.name.clone(),
+                xuid: author.profile.xuid.clone(),
+                message: message.clone(),
+            }),
+            None => Text::Translation {
+                key: WHISPERED,
+                parameters: vec![CONSOLE.to_owned(), message.clone()],
+            },
+        };
+        let sent = targets.into_iter().map(|id| {
+            self.tell(id, text.clone(), out);
+            Reply::success(WHISPER, [self.member_name(id), message.clone()])
+        });
+        Ok(sent.collect())
+    }
+
+    fn announce_text(&self, caller: Caller, message: &str, out: &mut Events) -> Vec<Reply> {
+        let said = [self.name_of(caller), clean_message(message)];
+        let text = Text::Translation {
+            key: ANNOUNCEMENT,
+            parameters: said.to_vec(),
+        };
+        self.broadcast(&text, out);
+        match caller {
+            Caller::Console => vec![Reply::success(ANNOUNCED, said)],
+            Caller::Player(_) => Vec::new(),
+        }
+    }
+
+    fn change_mode(
+        &mut self,
+        caller: Caller,
+        mode: GameMode,
+        target: &Target,
+        out: &mut Events,
+    ) -> Result<Vec<Reply>, Reply> {
+        let targets = self.targets(caller, target)?;
+        let mut replies = Vec::new();
+        for id in targets {
+            let Some(member) = self.members.get_mut(&id) else {
+                continue;
+            };
+            member.touched = true;
+            member.shown = None;
+            if let MemberState::Playing(session) = &mut member.state {
+                let mut packets = Vec::new();
+                session.close_container(
+                    &mut self.world,
+                    &mut self.containers,
+                    &mut self.dropped,
+                    &mut packets,
+                );
+                session.stop_digging();
+                session.set_game_mode(mode, &mut packets);
+                push_packets(id, packets, out);
+            }
+            let name = member.profile.name.clone();
+            if caller == Caller::Player(id) {
+                replies.push(Reply::success(OWN_MODE, [mode.name().to_owned()]));
+            } else {
+                let parameters = vec![mode.name().to_owned()];
+                let key = MODE_CHANGED;
+                self.tell(id, Text::Translation { key, parameters }, out);
+                replies.push(Reply::success(OTHER_MODE, [mode.name().to_owned(), name]));
+            }
+        }
+        self.show_containers();
+        Ok(replies)
+    }
+
+    fn give(
+        &mut self,
+        caller: Caller,
+        target: &Target,
+        item: &str,
+        amount: u16,
+    ) -> Result<Vec<Reply>, Reply> {
+        let targets = self.targets(caller, target)?;
+        let full_name = if item.contains(':') {
+            item.to_owned()
+        } else {
+            format!("{ITEM_NAMESPACE}{item}")
+        };
+        let stack = item_named(&full_name, &self.catalog)
+            .ok_or_else(|| Reply::failure(ITEM_NOT_FOUND, [item.to_owned()]))?;
+        let mut replies = Vec::new();
+        for id in targets {
+            let name = self.member_name(id);
+            let Some(MemberState::Playing(session)) =
+                self.members.get_mut(&id).map(|member| &mut member.state)
+            else {
+                continue;
+            };
+            let stack = ItemStack {
+                count: amount,
+                ..stack.clone()
+            };
+            let given = session.receive(&self.world, &mut self.dropped, stack);
+            let item = short_name(&full_name).to_owned();
+            replies.push(Reply::success(GIVEN, [item, given.to_string(), name]));
+        }
+        Ok(replies)
+    }
+
+    fn teleport(
+        &mut self,
+        caller: Caller,
+        target: &Target,
+        destination: &Argument,
+        out: &mut Events,
+    ) -> Result<Vec<Reply>, Reply> {
+        let targets = self.targets(caller, target)?;
+        let goal = match destination {
+            Argument::Player(goal) => match self.targets(caller, goal)?[..] {
+                [goal] => Some(goal),
+                _ => return Err(Reply::failure(TOO_MANY_TARGETS, [])),
+            },
+            _ => None,
+        };
+        let origin = match caller {
+            Caller::Console => None,
+            Caller::Player(id) => self.player(id).map(|session| session.position()),
+        };
+        let position = match (destination, goal) {
+            (Argument::Position(coordinates), _) => {
+                absolute(coordinates, origin.unwrap_or(self.settings.position))
+            }
+            (_, Some(goal)) => self.player(goal).map(|session| session.position()),
+            _ => None,
+        };
+        let position = position.ok_or_else(|| Reply::failure(OUT_OF_WORLD, []))?;
+        let mut replies = Vec::new();
+        for id in targets {
+            let name = self.member_name(id);
+            let Some(member) = self.members.get_mut(&id) else {
+                continue;
+            };
+            member.touched = true;
+            if let MemberState::Playing(session) = &mut member.state {
+                let mut packets = Vec::new();
+                session.stop_digging();
+                session.teleport(position, &mut packets);
+                push_packets(id, packets, out);
+            }
+            replies.push(match goal {
+                Some(goal) => Reply::success(TELEPORTED, [name, self.member_name(goal)]),
+                None => {
+                    let [x, y, z] = position.map(|axis| format!("{axis:.2}"));
+                    Reply::success(TELEPORTED_TO_POSITION, [name, x, y, z])
+                }
+            });
+        }
+        Ok(replies)
+    }
+
+    fn change_time(&mut self, action: &str, value: &Argument, out: &mut Events) -> Reply {
+        let time = self.settings.time;
+        let reply = match (action, value) {
+            ("add", Argument::Integer(ticks)) => {
+                self.settings.time = time.saturating_add(i64::from(*ticks));
+                Reply::success(TIME_ADDED, [ticks.to_string()])
+            }
+            ("set", Argument::Integer(ticks)) => {
+                self.settings.time = i64::from(*ticks);
+                Reply::success(TIME_SET, [ticks.to_string()])
+            }
+            ("set", Argument::Choice(moment)) => {
+                let ticks = moment_ticks(moment);
+                self.settings.time = ticks;
+                Reply::success(TIME_SET, [ticks.to_string()])
+            }
+            (_, Argument::Choice("day")) => {
+                return Reply::success(DAY, [time.div_euclid(TICKS_PER_DAY).to_string()]);
+            }
+            (_, Argument::Choice("daytime")) => {
+                return Reply::success(DAYTIME, [time.rem_euclid(TICKS_PER_DAY).to_string()]);
+            }
+            _ => return Reply::success(GAMETIME, [self.ticks.to_string()]),
+        };
+        self.save_due = true;
+        for (&id, member) in &self.members {
+            if member.session().is_some() {
+                push_packets(id, vec![self.shown_time()], out);
+            }
+        }
+        reply
+    }
+
+    fn kick(
+        &mut self,
+        caller: Caller,
+        target: &Target,
+        reason: &str,
+        out: &mut Events,
+    ) -> Result<Vec<Reply>, Reply> {
+        let targets = self.targets(caller, target)?;
+        let mut replies = Vec::new();
+        for id in targets {
+            let name = self.member_name(id);
+            let (message, reply) = if reason.is_empty() {
+                (MESSAGE_KICKED, Reply::success(KICKED, [name]))
+            } else {
+                let parameters = [name, reason.to_owned()];
+                (reason, Reply::success(KICKED_WITH_REASON, parameters))
+            };
+            let farewell = Disconnect::new(DISCONNECT_KICKED, message);
+            out.push((id, LevelEvent::Kick(farewell)));
+            self.leave(id, out);
+            replies.push(reply);
+        }
+        Ok(replies)
+    }
+
+    fn promote(
+        &mut self,
+        caller: Caller,
+        target: &Target,
+        out: &mut Events,
+    ) -> Result<Vec<Reply>, Reply> {
+        let targets = self.targets(caller, target)?;
+        let mut replies = Vec::new();
+        for id in targets {
+            let Some(profile) = self.members.get(&id).map(|member| member.profile.clone()) else {
+                continue;
+            };
+            let is_new = match &mut self.operators {
+                Some(operators) if !profile.xuid.is_empty() => operators
+                    .insert(profile.xuid, profile.name.clone())
+                    .is_none(),
+                _ => false,
+            };
+            if !is_new {
+                replies.push(Reply::failure(OP_FAILED, [profile.name]));
+                continue;
+            }
+            self.operators_changed = true;
+            self.show_access(id, OPPED, out);
+            replies.push(Reply::success(OP_DONE, [profile.name]));
+        }
+        Ok(replies)
+    }
+
+    fn demote(
+        &mut self,
+        caller: Caller,
+        target: &Target,
+        out: &mut Events,
+    ) -> Result<Vec<Reply>, Reply> {
+        let online = self.targets(caller, target);
+        let mut accounts: Vec<(String, String)> = Vec::new();
+        for id in online.iter().flatten() {
+            if let Some(member) = self.members.get(id) {
+                accounts.push((member.profile.xuid.clone(), member.profile.name.clone()));
+            }
+        }
+        if let (Target::Named(name), Some(operators), true) =
+            (target, &self.operators, accounts.is_empty())
+        {
+            let known = operators
+                .iter()
+                .filter(|(_, known)| known.eq_ignore_ascii_case(name));
+            accounts.extend(known.map(|(xuid, known)| (xuid.clone(), known.clone())));
+        }
+        if accounts.is_empty() {
+            online?;
+        }
+        let mut replies = Vec::new();
+        for (xuid, name) in accounts {
+            let operators = self.operators.as_mut();
+            let was_operator = operators.is_some_and(|known| known.remove(&xuid).is_some());
+            if !was_operator {
+                replies.push(Reply::failure(DEOP_FAILED, [name]));
+                continue;
+            }
+            self.operators_changed = true;
+            let member = self
+                .members
+                .iter()
+                .find(|(_, member)| member.profile.xuid == xuid);
+            if let Some(id) = member.map(|(id, _)| *id) {
+                self.show_access(id, DEOPPED, out);
+            }
+            replies.push(Reply::success(DEOP_DONE, [name]));
+        }
+        Ok(replies)
+    }
+
+    fn show_access(&mut self, id: PlayerId, key: &'static str, out: &mut Events) {
+        let Some(is_operator) = self.members.get(&id).map(|member| self.is_operator(member)) else {
+            return;
+        };
+        let commands = self.command_list(is_operator);
+        let Some(MemberState::Playing(session)) =
+            self.members.get_mut(&id).map(|member| &mut member.state)
+        else {
+            return;
+        };
+        session.set_operator(is_operator);
+        let abilities = GamePacket::UpdateAbilities(session.abilities());
+        let packets = vec![abilities, GamePacket::AvailableCommands(commands)];
+        push_packets(id, packets, out);
+        let parameters = Vec::new();
+        self.tell(id, Text::Translation { key, parameters }, out);
+    }
+}
+
+fn short_name(name: &str) -> &str {
+    name.strip_prefix(ITEM_NAMESPACE).unwrap_or(name)
+}
+
+fn mode_named(name: &str) -> GameMode {
+    match name {
+        "creative" | "c" | "1" => GameMode::Creative,
+        "adventure" | "a" | "2" => GameMode::Adventure,
+        "spectator" => GameMode::Spectator,
+        _ => GameMode::Survival,
+    }
+}
+
+fn moment_ticks(name: &str) -> i64 {
+    match name {
+        "noon" => 6_000,
+        "sunset" => 12_000,
+        "night" => 13_000,
+        "midnight" => 18_000,
+        "sunrise" => 23_000,
+        _ => 1_000,
+    }
+}
+
+fn absolute(coordinates: &[Coordinate; 3], origin: [f32; 3]) -> Option<[f32; 3]> {
+    let mut position = origin;
+    for (axis, coordinate) in position.iter_mut().zip(coordinates) {
+        *axis = if coordinate.is_relative {
+            *axis + coordinate.value
+        } else {
+            coordinate.value
+        };
+    }
+    let [x, y, z] = position;
+    let is_inside =
+        x.abs() <= FARTHEST && z.abs() <= FARTHEST && (MIN_Y as f32..=HIGHEST).contains(&y);
+    is_inside.then_some(position)
+}

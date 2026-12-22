@@ -4,7 +4,7 @@ use std::sync::Arc;
 use bytes::BytesMut;
 use xo_binary::{Reader, Writer};
 use xo_nbt::{NbtEncoding, NbtError, NbtTag};
-use xo_protocol::{EquipmentSlot, ItemStack, SpawnCatalog};
+use xo_protocol::{EquipmentSlot, GameMode, ItemStack, SpawnCatalog};
 use xo_world::BLOCK_STATE_VERSION;
 
 use crate::inventory::{HOTBAR_SLOTS, InventoryItems};
@@ -20,6 +20,7 @@ const INVENTORY: &str = "Inventory";
 const ARMOUR: &str = "Armor";
 const OFFHAND: &str = "Offhand";
 const CURSOR: &str = "Cursor";
+const GAME_MODE: &str = "PlayerGameMode";
 const SET_ASIDE: &str = "SetAside";
 pub(crate) const SLOT: &str = "Slot";
 pub(crate) const NAME: &str = "Name";
@@ -70,6 +71,7 @@ pub struct PlayerRecord {
     pub rotation: [f32; 3],
     pub items: InventoryItems,
     pub set_aside: Vec<NbtTag>,
+    pub game_mode: Option<GameMode>,
 }
 
 impl PlayerRecord {
@@ -79,7 +81,7 @@ impl PlayerRecord {
             .ok()
             .filter(|_| items.held_slot < HOTBAR_SLOTS)
             .ok_or(RecordError::InvalidField(HELD_SLOT))?;
-        let root = compound([
+        let mut root = compound([
             (VERSION, NbtTag::Int(RECORD_VERSION)),
             (POSITION, floats(self.position)),
             (ROTATION, floats(self.rotation)),
@@ -96,6 +98,9 @@ impl PlayerRecord {
             ),
             (SET_ASIDE, NbtTag::List(self.set_aside.clone())),
         ]);
+        if let (NbtTag::Compound(fields), Some(mode)) = (&mut root, self.game_mode) {
+            fields.insert(GAME_MODE.to_owned(), NbtTag::Int(mode.to_wire()));
+        }
         let mut bytes = BytesMut::new();
         xo_nbt::encode(
             &mut Writer::new(&mut bytes),
@@ -120,6 +125,15 @@ impl PlayerRecord {
             .ok()
             .filter(|slot| *slot < HOTBAR_SLOTS)
             .ok_or(RecordError::InvalidField(HELD_SLOT))?;
+        let game_mode = match root.get(GAME_MODE) {
+            Some(stored) => Some(
+                stored
+                    .as_i32()
+                    .and_then(GameMode::from_wire)
+                    .ok_or(RecordError::InvalidField(GAME_MODE))?,
+            ),
+            None => None,
+        };
         let mut unusable = match root.get(SET_ASIDE) {
             Some(stored) => stored
                 .as_list()
@@ -148,6 +162,7 @@ impl PlayerRecord {
                 held_slot,
             },
             set_aside,
+            game_mode,
         })
     }
 }

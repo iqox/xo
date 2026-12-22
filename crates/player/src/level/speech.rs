@@ -12,6 +12,7 @@ const LEFT: &str = "§e%multiplayer.player.left";
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum JournalEntry {
     Said { name: String, message: String },
+    Ran { name: String, line: String },
 }
 
 impl Level {

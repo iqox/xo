@@ -41,6 +41,7 @@ pub const ABILITY_INVULNERABLE: u32 = 1 << 8;
 pub const ABILITY_FLYING: u32 = 1 << 9;
 pub const ABILITY_MAY_FLY: u32 = 1 << 10;
 pub const ABILITY_INSTANT_BUILD: u32 = 1 << 11;
+pub const ABILITY_NO_CLIP: u32 = 1 << 17;
 pub const ABILITY_ALL: u32 = (1 << 20) - 1;
 pub const ABILITY_LAYER_BASE: u16 = 1;
 pub const PERMISSION_MEMBER: u8 = 1;

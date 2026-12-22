@@ -2706,6 +2706,7 @@ dependencies = [
  "bytes",
  "thiserror",
  "xo-binary",
+ "xo-command",
  "xo-nbt",
  "xo-protocol",
  "xo-world",

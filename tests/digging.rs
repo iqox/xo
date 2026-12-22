@@ -184,6 +184,7 @@ impl Server {
             rotation: [0.0; 3],
             items,
             set_aside: Vec::new(),
+            game_mode: None,
         };
         let mut out = Vec::new();
         self.level.join(id, profile, &mut out);

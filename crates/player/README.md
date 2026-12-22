@@ -28,6 +28,16 @@ Pure, deterministic player and level state for Minecraft: Bedrock Edition `1.26.
   - `clean_message` removes formatting codes, marks that reverse the direction of the text, control characters, and line breaks. An empty message is ignored, and one longer than `MAX_CHAT_CHARACTERS` (512) is refused.
   - A player may send `CHAT_BURST` (5) messages at once and then `CHAT_PER_SECOND` (1). Past that, the message is not sent and only its author is told; nobody is kicked for writing fast.
   - Arrivals and departures are told to everyone in the language of each client. `take_journal` returns what was said, for the log of the server.
+- **Commands (`vanilla_commands`, `Level::set_commands`)**:
+  - Everyone may use `/help`, `/list`, and `/tell`. Operators may also use `/gamemode`, `/give`, `/tp`, `/time`, `/kick`, `/say`, `/op`, `/deop`, and `/stop`. A level has no commands until it receives a `CommandSet`, so a server can offer its own.
+  - The server checks the permission each time. A command that the caller may not use gets the same answer as one that does not exist, and the client is never told about it.
+  - Answers and notices are shown in the language of each client, except the reason of a kick, because the client does not translate the disconnection screen. The console receives the same `Reply` in English.
+  - A player may run `COMMAND_BURST` (10) commands at once and then `COMMANDS_PER_SECOND` (2). `/tell` also counts as a chat message, with the same limits.
+  - `/give` accepts up to `MAX_GIVEN_ITEMS` (2304) of an item and drops what does not fit. `/tp` refuses positions outside the world, and later movement is ignored until the client confirms the new position.
+  - A game mode set with `/gamemode` is stored with the player only while it differs from the one of the server. A spectator flies through blocks and is not shown to other players.
+- **Operators (`Level::set_operators`, `Level::run_console`)**:
+  - An operator is known by its XUID, never by its name. Without `set_operators` nobody can be one, which is what a server that does not verify accounts needs.
+  - The console may run every command. `take_changed_operators` returns the list when it must be stored, `take_stop` tells that `/stop` was used, and `take_journal` returns the commands that operators ran. Private messages are never in it.
 - **Server-authoritative inventory (`PlayerInventory`)**:
   - Holds the 36 hotbar and inventory slots, the four armour slots, the offhand slot, the cursor, and the creative output slot, assigning a unique stack network ID to every new stack.
   - Applies each `StackRequest` to a staged copy and commits it only when every action succeeds, so a rejected request never leaves a partial change.

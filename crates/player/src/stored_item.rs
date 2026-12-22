@@ -46,6 +46,19 @@ pub(crate) fn read_stored(stored: &NbtTag, catalog: &SpawnCatalog) -> StoredStac
     known_stack(stored, catalog).map_or(StoredStack::Unknown, StoredStack::Known)
 }
 
+pub(crate) fn item_named(name: &str, catalog: &SpawnCatalog) -> Option<ItemStack> {
+    let (network_id, metadata) = current_item(name, 0, catalog)?;
+    let metadata = u32::try_from(metadata).ok()?;
+    let created = || {
+        let items = catalog.creative.items.iter().map(|created| &created.item);
+        items.filter(|item| item.network_id == network_id)
+    };
+    created()
+        .find(|item| item.metadata == metadata)
+        .or_else(|| created().next())
+        .cloned()
+}
+
 fn known_stack(stored: &NbtTag, catalog: &SpawnCatalog) -> Option<ItemStack> {
     if ADVENTURE_RULES
         .iter()

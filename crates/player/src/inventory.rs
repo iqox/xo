@@ -239,6 +239,11 @@ impl PlayerInventory {
         }
     }
 
+    pub(crate) fn set_game_mode(&mut self, game_mode: GameMode) {
+        self.game_mode = game_mode;
+        self.contents.created = None;
+    }
+
     #[must_use]
     pub fn held_slot(&self) -> u8 {
         self.held_slot
@@ -396,6 +401,10 @@ impl PlayerInventory {
         }
         picked.count = stack.count - left;
         picked
+    }
+
+    pub(crate) fn max_stack(&self, network_id: i32) -> u16 {
+        u16::from(self.stack_sizes.max(network_id)).max(1)
     }
 
     pub(crate) fn spend_held(&mut self) {

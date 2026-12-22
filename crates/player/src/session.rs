@@ -4,28 +4,29 @@ use xo_nbt::NbtTag;
 use xo_protocol::{
     ABILITY_ALL, ABILITY_ATTACK_MOBS, ABILITY_ATTACK_PLAYERS, ABILITY_BUILD,
     ABILITY_DOORS_AND_SWITCHES, ABILITY_FLYING, ABILITY_INSTANT_BUILD, ABILITY_INVULNERABLE,
-    ABILITY_LAYER_BASE, ABILITY_MAY_FLY, ABILITY_MINE, ABILITY_OPEN_CONTAINERS,
-    ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_GRAVITY, ATTRIBUTE_MOVEMENT,
-    AbilityLayer, ActorMetadata, Attribute, BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED,
-    BASE_WALK_SPEED, BLOCK_ACTION_ABORT_BREAK, BLOCK_ACTION_CONTINUE_DESTROY,
-    BLOCK_ACTION_PREDICT_DESTROY, BLOCK_ACTION_START_BREAK, BLOCK_ACTION_STOP_BREAK,
-    BLOCK_EVENT_LID, BlockAction, BlockActorData, BlockEvent, BlockPalette, COMMAND_PERMISSION_ANY,
-    CONTAINER_TYPE_CHEST, CONTAINER_TYPE_INVENTORY, ChunkRadiusUpdated, CollisionBox,
-    CollisionShapes, ContainerClose, ContainerOpen, GameMode, GamePacket, HeldItemUpdate,
-    INPUT_MISSED_SWING, INPUT_START_CRAWLING, INPUT_START_FLYING, INPUT_START_GLIDING,
-    INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING,
-    INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING,
-    INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent, InventorySlot,
-    InventoryTransaction, ItemDrop, ItemEntry, ItemInstance, ItemStack, METADATA_AIR_SUPPLY,
-    METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS,
-    METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MiningTable, MovePlayer,
-    NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput,
-    RequestChunkRadius, SOUND_HIT, SOUND_PLACE, SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData,
-    SpawnCatalog, StackAction, StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK,
-    ToolKind, UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK,
-    UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK,
-    WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS, WORLD_EVENT_STOP_CRACKS,
-    WORLD_EVENT_UPDATE_CRACKS, WorldEvent, WorldSound, clamp_chunk_radius,
+    ABILITY_LAYER_BASE, ABILITY_MAY_FLY, ABILITY_MINE, ABILITY_NO_CLIP, ABILITY_OPEN_CONTAINERS,
+    ABILITY_OPERATOR_COMMANDS, ABILITY_TELEPORT, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB,
+    ACTOR_FLAG_HAS_GRAVITY, ATTRIBUTE_MOVEMENT, AbilityLayer, ActorMetadata, Attribute,
+    BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED, BLOCK_ACTION_ABORT_BREAK,
+    BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY, BLOCK_ACTION_START_BREAK,
+    BLOCK_ACTION_STOP_BREAK, BLOCK_EVENT_LID, BlockAction, BlockActorData, BlockEvent,
+    BlockPalette, COMMAND_PERMISSION_ANY, COMMAND_PERMISSION_GAME_DIRECTORS, CONTAINER_TYPE_CHEST,
+    CONTAINER_TYPE_INVENTORY, ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose,
+    ContainerOpen, GameMode, GamePacket, HeldItemUpdate, INPUT_MISSED_SWING, INPUT_START_CRAWLING,
+    INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_SNEAKING, INPUT_START_SPRINTING,
+    INPUT_START_SWIMMING, INPUT_STOP_CRAWLING, INPUT_STOP_FLYING, INPUT_STOP_GLIDING,
+    INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY,
+    InventoryContent, InventorySlot, InventoryTransaction, ItemDrop, ItemEntry, ItemInstance,
+    ItemStack, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
+    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MiningTable, MovePlayer,
+    NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER, PERMISSION_OPERATOR,
+    PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius, SOUND_HIT, SOUND_PLACE,
+    SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, StackAction, StackOutcome,
+    StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, ToolKind, UPDATE_BLOCK_NETWORK,
+    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UpdateAbilities,
+    UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK, WORLD_EVENT_HIT_BLOCK,
+    WORLD_EVENT_START_CRACKS, WORLD_EVENT_STOP_CRACKS, WORLD_EVENT_UPDATE_CRACKS, WorldEvent,
+    WorldSound, clamp_chunk_radius,
 };
 use xo_world::{World, column_position, visible_block_data};
 
@@ -250,6 +251,8 @@ struct OpenWindow {
 pub struct PlaySession {
     runtime_id: u64,
     game_mode: GameMode,
+    default_mode: GameMode,
+    is_operator: bool,
     position: [f32; 3],
     rotation: [f32; 3],
     resync: Option<[f32; 3]>,
@@ -284,6 +287,8 @@ impl PlaySession {
         let mut session = Self {
             runtime_id: settings.runtime_id,
             game_mode: settings.game_mode,
+            default_mode: settings.game_mode,
+            is_operator: false,
             position: settings.position,
             rotation: [0.0; 3],
             resync: None,
@@ -336,7 +341,9 @@ impl PlaySession {
         session.rotation = record.rotation;
         session.set_aside = record.set_aside;
         session.inventory_outdated = record.items.cursor.is_some();
-        session.inventory = PlayerInventory::with_items(catalog, settings.game_mode, record.items);
+        session.game_mode = record.game_mode.unwrap_or(settings.game_mode);
+        session.flying = session.game_mode == GameMode::Spectator;
+        session.inventory = PlayerInventory::with_items(catalog, session.game_mode, record.items);
         session
     }
 
@@ -347,6 +354,7 @@ impl PlaySession {
             rotation: self.rotation,
             items: self.inventory.items(),
             set_aside: self.set_aside.clone(),
+            game_mode: (self.game_mode != self.default_mode).then_some(self.game_mode),
         }
     }
 
@@ -633,7 +641,7 @@ impl PlaySession {
         }
     }
 
-    fn close_container(
+    pub(crate) fn close_container(
         &mut self,
         world: &mut World,
         containers: &mut Containers,
@@ -910,7 +918,52 @@ impl PlaySession {
     }
 
     fn may_fly(&self) -> bool {
-        self.game_mode == GameMode::Creative
+        matches!(self.game_mode, GameMode::Creative | GameMode::Spectator)
+    }
+
+    pub(crate) fn set_operator(&mut self, is_operator: bool) {
+        self.is_operator = is_operator;
+    }
+
+    pub(crate) fn set_game_mode(&mut self, game_mode: GameMode, out: &mut Vec<GamePacket>) {
+        self.game_mode = game_mode;
+        self.inventory.set_game_mode(game_mode);
+        self.flying = match game_mode {
+            GameMode::Spectator => true,
+            GameMode::Creative => self.flying,
+            GameMode::Survival | GameMode::Adventure => false,
+        };
+        out.push(GamePacket::SetPlayerGameType(game_mode));
+        out.push(GamePacket::UpdateAbilities(self.abilities()));
+    }
+
+    pub(crate) fn receive(
+        &mut self,
+        world: &World,
+        dropped: &mut DroppedItems,
+        stack: ItemStack,
+    ) -> u16 {
+        let mut left = stack.count - self.inventory.pick_up(&stack).count;
+        self.inventory_outdated = true;
+        let largest = self.inventory.max_stack(stack.network_id);
+        while left > 0 && self.drop_room(world, dropped) > 0 {
+            let count = left.min(largest);
+            let pile = ItemStack {
+                count,
+                ..stack.clone()
+            };
+            self.throw(world, dropped, pile);
+            left -= count;
+        }
+        stack.count - left
+    }
+
+    pub(crate) fn teleport(&mut self, position: [f32; 3], out: &mut Vec<GamePacket>) {
+        self.position = position;
+        if self.chunks.move_to(self.chunk_position()) {
+            self.publish_chunks(out);
+        }
+        self.reset_position(0, out);
     }
 
     pub(crate) fn abilities(&self) -> UpdateAbilities {
@@ -921,16 +974,30 @@ impl PlaySession {
         if self.can_edit_blocks() {
             values |= ABILITY_BUILD | ABILITY_MINE;
         }
+        if self.game_mode == GameMode::Spectator {
+            values = ABILITY_NO_CLIP;
+        }
+        if self.game_mode == GameMode::Creative {
+            values |= ABILITY_INSTANT_BUILD;
+        }
+        if self.is_operator {
+            values |= ABILITY_OPERATOR_COMMANDS | ABILITY_TELEPORT;
+        }
         if self.may_fly() {
-            values |= ABILITY_MAY_FLY | ABILITY_INSTANT_BUILD | ABILITY_INVULNERABLE;
+            values |= ABILITY_MAY_FLY | ABILITY_INVULNERABLE;
             if self.flying {
                 values |= ABILITY_FLYING;
             }
         }
+        let (player_permissions, command_permissions) = if self.is_operator {
+            (PERMISSION_OPERATOR, COMMAND_PERMISSION_GAME_DIRECTORS)
+        } else {
+            (PERMISSION_MEMBER, COMMAND_PERMISSION_ANY)
+        };
         UpdateAbilities {
             unique_id: i64::try_from(self.runtime_id).unwrap_or(i64::MAX),
-            player_permissions: PERMISSION_MEMBER,
-            command_permissions: COMMAND_PERMISSION_ANY,
+            player_permissions,
+            command_permissions,
             layers: vec![AbilityLayer {
                 kind: ABILITY_LAYER_BASE,
                 abilities: ABILITY_ALL,
@@ -952,7 +1019,10 @@ impl PlaySession {
             }
         }
         if input.has_flag(INPUT_STOP_FLYING) {
-            self.flying = false;
+            self.flying = self.game_mode == GameMode::Spectator;
+            if self.flying {
+                out.push(GamePacket::UpdateAbilities(self.abilities()));
+            }
         }
     }
 
@@ -1043,22 +1113,26 @@ impl PlaySession {
             return;
         }
         if distance_squared(position, self.position) > MAX_MOVE_DISTANCE * MAX_MOVE_DISTANCE {
-            self.resync = Some(self.position);
-            let [x, y, z] = self.position;
-            let [pitch, yaw, head_yaw] = self.rotation;
-            out.push(GamePacket::MovePlayer(MovePlayer {
-                runtime_id: self.runtime_id,
-                position: [x, y + PLAYER_EYE_HEIGHT, z],
-                pitch,
-                yaw,
-                head_yaw,
-                mode: MOVE_MODE_RESET,
-                on_ground: false,
-                tick,
-            }));
+            self.reset_position(tick, out);
             return;
         }
         self.position = position;
+    }
+
+    fn reset_position(&mut self, tick: u64, out: &mut Vec<GamePacket>) {
+        self.resync = Some(self.position);
+        let [x, y, z] = self.position;
+        let [pitch, yaw, head_yaw] = self.rotation;
+        out.push(GamePacket::MovePlayer(MovePlayer {
+            runtime_id: self.runtime_id,
+            position: [x, y + PLAYER_EYE_HEIGHT, z],
+            pitch,
+            yaw,
+            head_yaw,
+            mode: MOVE_MODE_RESET,
+            on_ground: false,
+            tick,
+        }));
     }
 
     fn on_chunk_radius(&mut self, request: RequestChunkRadius, out: &mut Vec<GamePacket>) {
@@ -1833,7 +1907,8 @@ impl PlaySession {
 
     #[must_use]
     pub fn occupies(&self, block: [i32; 3], boxes: &[CollisionBox]) -> bool {
-        body_intersects(self.position, self.pose.height(), block, boxes)
+        self.game_mode != GameMode::Spectator
+            && body_intersects(self.position, self.pose.height(), block, boxes)
     }
 
     fn obstructs_player(

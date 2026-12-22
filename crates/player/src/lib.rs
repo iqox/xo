@@ -4,6 +4,7 @@
 mod block_drops;
 mod chat;
 mod chunks;
+mod commands;
 mod connection;
 mod container;
 mod dropped_item;
@@ -13,14 +14,19 @@ mod level;
 mod mining;
 mod placement;
 mod record;
+mod reply;
 mod session;
 mod sign;
 mod stored_item;
 mod support;
 
 pub use block_drops::{Harvest, drops_of};
-pub use chat::{CHAT_BURST, CHAT_PER_SECOND, MAX_CHAT_CHARACTERS, clean_message};
+pub use chat::{
+    CHAT_BURST, CHAT_PER_SECOND, COMMAND_BURST, COMMANDS_PER_SECOND, MAX_CHAT_CHARACTERS,
+    clean_message,
+};
 pub use chunks::{CHUNKS_PER_TICK, ChunkView};
+pub use commands::{MAX_GIVEN_ITEMS, vanilla_commands};
 pub use connection::connected_block;
 pub use container::{CONTAINER_SLOTS, Containers};
 pub use dropped_item::{
@@ -47,6 +53,7 @@ pub use placement::{
     oriented_block, upper_half,
 };
 pub use record::{AccountKey, PlayerRecord, RECORD_VERSION, RecordError};
+pub use reply::{Phrase, Reply};
 pub use session::{
     BlockEffect, INTERFACE_SLOTS, LOW_POSE_HEIGHT, MAX_AIR_SUPPLY, MAX_CLICK_DRIFT,
     MAX_MOVE_DISTANCE, PlayOutcome, PlaySession, PlaySettings, Pose, RESYNC_DISTANCE,

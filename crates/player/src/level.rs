@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
+use xo_command::CommandSet;
 use xo_protocol::{
     ACTOR_FLAG_ALWAYS_SHOW_NAME, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_CRAWLING,
     ACTOR_FLAG_GLIDING, ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_SHOW_NAME, ACTOR_FLAG_SNEAKING,
@@ -15,7 +16,7 @@ use xo_protocol::{
 };
 use xo_world::{Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 
-use crate::chat::{CHAT_BURST, CHAT_PER_SECOND};
+use crate::chat::{CHAT_BURST, CHAT_PER_SECOND, COMMAND_BURST, COMMANDS_PER_SECOND};
 use crate::connection::connected_block;
 use crate::container::Containers;
 use crate::dropped_item::{DroppedItems, ItemChange};
@@ -28,6 +29,7 @@ use crate::session::{
     WINDOW_OFFHAND, block_updates, neighbour,
 };
 
+mod orders;
 mod speech;
 
 pub use speech::JournalEntry;
@@ -176,6 +178,7 @@ struct Member {
     touched: bool,
     swung: bool,
     chat: PacketBudget,
+    orders: PacketBudget,
 }
 
 impl Member {
@@ -240,6 +243,11 @@ pub struct Level {
     saving: bool,
     closed: bool,
     journal: Vec<JournalEntry>,
+    commands: CommandSet,
+    item_names: Arc<[String]>,
+    operators: Option<BTreeMap<String, String>>,
+    operators_changed: bool,
+    stop_requested: bool,
 }
 
 impl Level {
@@ -270,6 +278,11 @@ impl Level {
             saving: false,
             closed: false,
             journal: Vec::new(),
+            commands: CommandSet::default(),
+            item_names: Arc::default(),
+            operators: None,
+            operators_changed: false,
+            stop_requested: false,
         }
     }
 
@@ -491,6 +504,7 @@ impl Level {
             touched: false,
             swung: false,
             chat: PacketBudget::new(CHAT_BURST, CHAT_PER_SECOND, self.now_millis()),
+            orders: PacketBudget::new(COMMAND_BURST, COMMANDS_PER_SECOND, self.now_millis()),
         };
         if member.record.is_some() {
             self.start_spawn(id, member, out);
@@ -509,11 +523,12 @@ impl Level {
         let PlayerRecord {
             position,
             rotation: [pitch, yaw, _],
+            game_mode,
             ..
         } = self.starting_record(&member);
         let mut sequence = Box::new(SpawnSequence::new(SpawnSettings {
             runtime_id: id,
-            game_mode: self.settings.game_mode,
+            game_mode: game_mode.unwrap_or(self.settings.game_mode),
             position,
             pitch,
             yaw,
@@ -600,6 +615,10 @@ impl Level {
     ) {
         if let GamePacket::Text(text) = packet {
             self.hear(id, text, out);
+            return;
+        }
+        if let GamePacket::CommandRequest(request) = packet {
+            self.obey(id, *request, out);
             return;
         }
         let Some(mut member) = self.members.remove(&id) else {
@@ -1004,7 +1023,7 @@ impl Level {
                     let MemberState::Spawning { sequence, .. } = &member.state else {
                         continue;
                     };
-                    let session = PlaySession::with_record(
+                    let mut session = PlaySession::with_record(
                         PlaySettings {
                             runtime_id: id,
                             game_mode: self.settings.game_mode,
@@ -1017,7 +1036,13 @@ impl Level {
                     );
                     push_packets(id, std::mem::take(&mut packets), out);
                     out.push((id, LevelEvent::Spawned));
+                    let is_operator = self.is_operator(member);
+                    session.set_operator(is_operator);
                     session.start(&mut packets);
+                    let commands = self.command_list(is_operator);
+                    if !commands.is_empty() {
+                        packets.push(GamePacket::AvailableCommands(commands));
+                    }
                     packets.push(self.shown_time());
                     member.state = MemberState::Playing(Box::new(session));
                     spawned = true;
@@ -1081,6 +1106,7 @@ impl Level {
             return;
         };
         let should_see = viewer_member.session().is_some()
+            && target_session.game_mode() != GameMode::Spectator
             && viewer_member.has_chunk(chunk_of(target_session.position()));
         let sees = viewer_member.visible.contains(&target);
         if should_see == sees {

@@ -36,6 +36,7 @@ fn record() -> PlayerRecord {
         rotation: [-12.0, 270.5, 269.0],
         items: InventoryItems::default(),
         set_aside: Vec::new(),
+        game_mode: None,
     };
     record.items.slots[0] = Some(stack("oak_planks", 13));
     record.items.slots[35] = Some(stack("ender_pearl", 16));

@@ -24,7 +24,7 @@ use xo_nethernet::{MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus,
 use xo_player::{
     AccountKey, JournalEntry, Level, LevelEvent, LevelSettings, LoadedPlayer, MAX_LOADING_COLUMNS,
     MAX_LOADING_PLAYERS, PlayerId, PlayerProfile, PlayerRecord, SavedPlayer, TICKS_PER_SECOND,
-    UnsavedLevel, UnsavedPlayer, keep_last_movements,
+    UnsavedLevel, UnsavedPlayer, keep_last_movements, vanilla_commands,
 };
 use xo_protocol::{
     BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, BatchCodec, BatchLimits, BatchMode,
@@ -286,24 +286,28 @@ async fn run() -> Result<(), io::Error> {
         .spawn(move || run_storage(&mut storage, &storage_catalog, requests, &replies))?;
     let (level, level_commands) = mpsc::channel(LEVEL_COMMANDS);
     let (online_tx, mut online) = watch::channel(0_u32);
+    let (stop_tx, mut stop) = mpsc::channel(1);
+    let mut shared_level = Level::new(
+        world,
+        catalog,
+        LevelSettings {
+            game_mode: config.game_mode,
+            position: spawn,
+            world_name: level_data.name,
+            time,
+            daylight_cycle: level_data.daylight_cycle,
+            max_chunk_radius: i32::from(config.max_chunk_radius),
+            max_players: usize::from(config.max_players),
+        },
+    );
+    shared_level.set_commands(vanilla_commands().map_err(io::Error::other)?);
     let mut level_task = tokio::spawn(run_level(
-        Level::new(
-            world,
-            catalog,
-            LevelSettings {
-                game_mode: config.game_mode,
-                position: spawn,
-                world_name: level_data.name,
-                time,
-                daylight_cycle: level_data.daylight_cycle,
-                max_chunk_radius: i32::from(config.max_chunk_radius),
-                max_players: usize::from(config.max_players),
-            },
-        ),
+        shared_level,
         level_commands,
         storage_requests,
         storage_replies,
         online_tx,
+        stop_tx,
     ));
     let mut next_id: PlayerId = 0;
 
@@ -389,6 +393,7 @@ async fn run() -> Result<(), io::Error> {
                 continue;
             }
             requested = &mut shutdown => break requested,
+            Some(()) = stop.recv() => break Ok(()),
         };
         let salt = match random_salt() {
             Ok(salt) => salt,
@@ -825,6 +830,7 @@ async fn run_level(
     storage: mpsc::Sender<StorageRequest>,
     mut replies: mpsc::Receiver<StorageReply>,
     online: watch::Sender<u32>,
+    stop: mpsc::Sender<()>,
 ) {
     let mut players: BTreeMap<PlayerId, mpsc::Sender<LevelEvent>> = BTreeMap::new();
     let mut out = Vec::new();
@@ -907,8 +913,14 @@ async fn run_level(
                 level.leave(id, &mut out);
             }
         }
-        for JournalEntry::Said { name, message } in level.take_journal() {
-            tracing::info!(%name, %message, "chat");
+        for entry in level.take_journal() {
+            match entry {
+                JournalEntry::Said { name, message } => tracing::info!(%name, %message, "chat"),
+                JournalEntry::Ran { name, line } => tracing::info!(%name, %line, "command"),
+            }
+        }
+        if level.take_stop() {
+            let _ = stop.try_send(());
         }
         let mut requests: Vec<StorageRequest> = level
             .take_column_requests()

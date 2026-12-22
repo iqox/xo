@@ -1,0 +1,137 @@
+use xo_command::{Access, Command, CommandSet, CommandSetError, Parameter, ParameterKind as Kind};
+
+pub const MAX_GIVEN_ITEMS: i32 = 2_304;
+
+const MODES: Kind = Kind::Choice {
+    name: "GameMode",
+    values: &[
+        "survival",
+        "creative",
+        "adventure",
+        "spectator",
+        "s",
+        "c",
+        "a",
+        "0",
+        "1",
+        "2",
+    ],
+};
+const MOMENTS: Kind = Kind::Choice {
+    name: "Moment",
+    values: &["day", "noon", "sunset", "night", "midnight", "sunrise"],
+};
+const TIMES: Kind = Kind::Choice {
+    name: "TimeQuery",
+    values: &["daytime", "day", "gametime"],
+};
+const SET: Kind = Kind::Choice {
+    name: "TimeSet",
+    values: &["set"],
+};
+const ADD: Kind = Kind::Choice {
+    name: "TimeAdd",
+    values: &["add"],
+};
+const QUERY: Kind = Kind::Choice {
+    name: "TimeAsk",
+    values: &["query"],
+};
+
+pub fn vanilla_commands() -> Result<CommandSet, CommandSetError> {
+    let anyone = |name, description, overloads| Command {
+        name,
+        aliases: &[],
+        description,
+        access: Access::Player,
+        overloads,
+    };
+    let operator = |name, description, overloads| Command {
+        access: Access::Operator,
+        ..anyone(name, description, overloads)
+    };
+    let player = || Parameter::required("player", Kind::Player);
+    let value = |range| Parameter::required("value", Kind::Integer(range));
+    CommandSet::new(vec![
+        Command {
+            aliases: &["?"],
+            ..anyone(
+                "help",
+                "Lists the commands you can use",
+                vec![vec![Parameter::optional("command", Kind::Word)]],
+            )
+        },
+        anyone("list", "Lists the players on the server", vec![vec![]]),
+        Command {
+            aliases: &["msg", "w"],
+            ..anyone(
+                "tell",
+                "Sends a private message to a player",
+                vec![vec![player(), Parameter::required("message", Kind::Text)]],
+            )
+        },
+        operator(
+            "gamemode",
+            "Changes the game mode of a player",
+            vec![vec![
+                Parameter::required("mode", MODES),
+                Parameter::optional("player", Kind::Player),
+            ]],
+        ),
+        operator(
+            "give",
+            "Gives an item to a player",
+            vec![vec![
+                player(),
+                Parameter::required("item", Kind::Item),
+                Parameter::optional("amount", Kind::Integer(1..=MAX_GIVEN_ITEMS)),
+            ]],
+        ),
+        Command {
+            aliases: &["teleport"],
+            ..operator(
+                "tp",
+                "Moves a player to a position or to another player",
+                vec![
+                    vec![Parameter::required("destination", Kind::Position)],
+                    vec![Parameter::required("destination", Kind::Player)],
+                    vec![player(), Parameter::required("destination", Kind::Position)],
+                    vec![player(), Parameter::required("destination", Kind::Player)],
+                ],
+            )
+        },
+        operator(
+            "time",
+            "Changes or tells the time of the world",
+            vec![
+                vec![Parameter::required("set", SET), value(0..=i32::MAX)],
+                vec![
+                    Parameter::required("set", SET),
+                    Parameter::required("moment", MOMENTS),
+                ],
+                vec![Parameter::required("add", ADD), value(0..=i32::MAX)],
+                vec![
+                    Parameter::required("query", QUERY),
+                    Parameter::required("time", TIMES),
+                ],
+            ],
+        ),
+        operator(
+            "kick",
+            "Disconnects a player",
+            vec![vec![player(), Parameter::optional("reason", Kind::Text)]],
+        ),
+        operator(
+            "say",
+            "Sends an announcement to everyone",
+            vec![vec![Parameter::required("message", Kind::Text)]],
+        ),
+        operator("op", "Makes a player an operator", vec![vec![player()]]),
+        operator(
+            "deop",
+            "Takes the operator permission from a player",
+            vec![vec![player()]],
+        ),
+        operator("stop", "Saves the world and stops the server", vec![vec![]]),
+    ])
+}

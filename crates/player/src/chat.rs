@@ -1,6 +1,8 @@
 pub const MAX_CHAT_CHARACTERS: usize = 512;
 pub const CHAT_BURST: u32 = 5;
 pub const CHAT_PER_SECOND: u32 = 1;
+pub const COMMAND_BURST: u32 = 10;
+pub const COMMANDS_PER_SECOND: u32 = 2;
 
 const FORMATTING_MARK: char = '§';
 

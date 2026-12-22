@@ -26,6 +26,7 @@ pub const DISCONNECT_TIMEOUT: i32 = 32;
 pub const DISCONNECT_LOGGED_IN_ELSEWHERE: i32 = 43;
 pub const DISCONNECT_SHUTDOWN: i32 = 68;
 pub const DISCONNECT_BAD_PACKET: i32 = 90;
+pub const DISCONNECT_KICKED: i32 = 55;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SctpRecoveryProfile {

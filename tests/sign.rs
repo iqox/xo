@@ -76,6 +76,7 @@ impl Player {
             rotation: [0.0, yaw, yaw],
             items,
             set_aside: Vec::new(),
+            game_mode: None,
         };
         Self {
             session: PlaySession::with_record(settings, catalog(), record),

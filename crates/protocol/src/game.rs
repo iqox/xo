@@ -115,6 +115,17 @@ pub enum GameMode {
 
 impl GameMode {
     #[must_use]
+    pub const fn from_wire(raw: i32) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Survival),
+            1 => Some(Self::Creative),
+            2 => Some(Self::Adventure),
+            6 => Some(Self::Spectator),
+            _ => None,
+        }
+    }
+
+    #[must_use]
     pub const fn to_wire(self) -> i32 {
         match self {
             Self::Survival => 0,
