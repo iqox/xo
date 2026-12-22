@@ -11,6 +11,10 @@ use crate::actor::{
     write_set_actor_data, write_set_actor_motion, write_take_item_actor, write_update_attributes,
 };
 use crate::biome::{BiomeDefinition, write_biome_definitions};
+use crate::command::{
+    AvailableCommand, CommandOutput, CommandRequest, read_command_request,
+    write_available_commands, write_command_output,
+};
 use crate::effect::{
     BlockEvent, WorldEvent, WorldSound, write_block_event, write_world_event, write_world_sound,
 };
@@ -37,10 +41,12 @@ use crate::player::{
     RemoveActor, write_add_player, write_animate, write_held_item_update,
     write_mob_armour_equipment, write_move_actor_absolute, write_player_list,
 };
+use crate::text::{Text, read_text, write_text};
 
 pub const ID_RESOURCE_PACKS_INFO: u16 = 6;
 pub const ID_RESOURCE_PACK_STACK: u16 = 7;
 pub const ID_RESOURCE_PACK_CLIENT_RESPONSE: u16 = 8;
+pub const ID_TEXT: u16 = 9;
 pub const ID_SET_TIME: u16 = 10;
 pub const ID_START_GAME: u16 = 11;
 pub const ID_ADD_PLAYER: u16 = 12;
@@ -54,7 +60,11 @@ pub const ID_MOVE_PLAYER: u16 = 19;
 pub const ID_MOB_ARMOUR_EQUIPMENT: u16 = 32;
 pub const ID_ANIMATE: u16 = 44;
 pub const ID_BLOCK_ACTOR_DATA: u16 = 56;
+pub const ID_SET_PLAYER_GAME_TYPE: u16 = 62;
 pub const ID_PLAYER_LIST: u16 = 63;
+pub const ID_AVAILABLE_COMMANDS: u16 = 76;
+pub const ID_COMMAND_REQUEST: u16 = 77;
+pub const ID_COMMAND_OUTPUT: u16 = 79;
 pub const ID_UPDATE_ATTRIBUTES: u16 = 29;
 pub const ID_SET_ACTOR_DATA: u16 = 39;
 pub const ID_UPDATE_ABILITIES: u16 = 187;
@@ -283,6 +293,11 @@ pub enum GamePacket {
     BlockEvent(BlockEvent),
     OpenSign(OpenSign),
     InventorySlot(Box<InventorySlot>),
+    Text(Text),
+    SetPlayerGameType(GameMode),
+    AvailableCommands(Vec<AvailableCommand>),
+    CommandRequest(Box<CommandRequest>),
+    CommandOutput(Box<CommandOutput>),
     Unhandled(u16),
 }
 
@@ -337,6 +352,11 @@ impl GamePacket {
             Self::BlockEvent(_) => ID_BLOCK_EVENT,
             Self::OpenSign(_) => ID_OPEN_SIGN,
             Self::InventorySlot(_) => ID_INVENTORY_SLOT,
+            Self::Text(_) => ID_TEXT,
+            Self::SetPlayerGameType(_) => ID_SET_PLAYER_GAME_TYPE,
+            Self::AvailableCommands(_) => ID_AVAILABLE_COMMANDS,
+            Self::CommandRequest(_) => ID_COMMAND_REQUEST,
+            Self::CommandOutput(_) => ID_COMMAND_OUTPUT,
             Self::Unhandled(id) => *id,
         }
     }
@@ -388,6 +408,10 @@ impl GamePacket {
             Self::OpenSign(sign) => write_open_sign(&mut writer, sign),
             Self::BlockEvent(event) => write_block_event(&mut writer, event),
             Self::InventorySlot(slot) => write_inventory_slot(&mut writer, slot)?,
+            Self::Text(text) => write_text(&mut writer, text)?,
+            Self::SetPlayerGameType(mode) => writer.write_var_i32(mode.to_wire()),
+            Self::AvailableCommands(commands) => write_available_commands(&mut writer, commands)?,
+            Self::CommandOutput(output) => write_command_output(&mut writer, output)?,
             Self::ContainerClose(close) => write_container_close(&mut writer, close),
             Self::InventoryContent(content) => write_inventory_content(&mut writer, content)?,
             Self::ItemStackResponse(responses) => {
@@ -401,6 +425,7 @@ impl GamePacket {
             | Self::ItemStackRequest(_)
             | Self::PlayerAuthInput(_)
             | Self::InventoryTransaction(_)
+            | Self::CommandRequest(_)
             | Self::Unhandled(_) => {
                 return Err(ProtocolError::UnencodablePacket(self.packet_id()));
             }
@@ -432,6 +457,10 @@ impl GamePacket {
             ID_BLOCK_ACTOR_DATA => Self::BlockActorData(read_block_actor_data(&mut reader)?),
             ID_PLAYER_AUTH_INPUT => {
                 Self::PlayerAuthInput(Box::new(read_player_auth_input(&mut reader)?))
+            }
+            ID_TEXT => Self::Text(read_text(&mut reader)?),
+            ID_COMMAND_REQUEST => {
+                Self::CommandRequest(Box::new(read_command_request(&mut reader)?))
             }
             ID_INVENTORY_TRANSACTION => {
                 Self::InventoryTransaction(read_inventory_transaction(&mut reader)?)

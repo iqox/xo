@@ -61,6 +61,11 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
   - Encodes `OpenSign`, and decodes the `BlockActorData` a client answers with, at most `MAX_BLOCK_ACTOR_DATA_BYTES` (65,536).
   - Encodes `BlockEvent`, with `BLOCK_EVENT_LID` for the lid of a chest.
   - Encodes `WorldEvent` (the protocol's `LevelEvent`), with `WORLD_EVENT_DESTROY_BLOCK` for the particles and the sound of a broken block, and `WorldSound` (the protocol's `LevelSoundEvent`), with `SOUND_PLACE` for a placed block and one name for each way a door, a trapdoor, a fence gate, a button, or a lever moves. Both carry the block network ID in `data`, and the client chooses the sound and the particle texture from it. Sounds have no source actor, and their volume falls with distance.
+- **Chat and commands**:
+  - Encodes and decodes `Text`: chat and whispers with their author, system messages, and messages that the client translates. A client may send at most `MAX_TEXT_BYTES` (4,096); the author it declares is decoded, but it is not verified here.
+  - Decodes `CommandRequest`, at most `MAX_COMMAND_BYTES` (4,000), and encodes `CommandOutput` with the origin of the request, so the client can match them.
+  - Encodes `AvailableCommands` from plain descriptions of the commands, building the shared lists of values and their indices. `Suggested` values are completed by the client, which still accepts any other text. Aliases include the name of the command, because the client hides it otherwise.
+  - Encodes `SetPlayerGameType`.
 - **Inbound limits (`PacketBudget`)**:
   - A token bucket that takes the current time in milliseconds from the caller, refills continuously up to its capacity, never refills when the clock goes backwards, and never spends tokens on a rejected request.
   - `BATCH_BUDGET_*` (200 batches, 40 per second) and `PACKET_BUDGET_*` (2,000 packets, 400 per second) are the recommended limits for a connected player.

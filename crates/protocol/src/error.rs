@@ -95,6 +95,8 @@ pub enum ProtocolError {
     CollectionLimitExceeded { len: usize, limit: usize },
     #[error("the biome names and tags do not fit a 16-bit index")]
     TooManyBiomeTexts,
+    #[error("unexpected text of layout {layout} and type {kind}")]
+    UnexpectedTextType { layout: u8, kind: u8 },
     #[error("unknown inventory transaction type {0}")]
     UnknownTransactionType(u32),
 }
