@@ -60,7 +60,7 @@ cargo run --release
 
 The first build takes several minutes. The server needs an internet connection to start, because it downloads the keys that verify Xbox accounts. It is ready when it prints `nethernet signaling listening`.
 
-In Minecraft, add a server with the address of the computer and port `19132`. Press `Ctrl+C` in the terminal to save the world and stop.
+In Minecraft, add a server with the address of the computer and port `19132`. Press `Ctrl+C` in the terminal to save the world and stop. Closing the window, logging off, and turning off the computer also save it, as do `SIGTERM` and `SIGHUP` on Linux. Windows allows about five seconds after the window is closed.
 
 The server listens on port `19132`, both TCP and UDP. NetherNet also opens a UDP port for each player, chosen by the operating system, so a firewall that only allows `19132` blocks those connections.
 

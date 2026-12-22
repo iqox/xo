@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod shutdown;
+
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::io;
@@ -313,7 +315,7 @@ async fn main() -> Result<(), io::Error> {
     ));
 
     let mut sessions = JoinSet::new();
-    let mut shutdown = pin!(tokio::signal::ctrl_c());
+    let mut shutdown = pin!(shutdown::shutdown_requested());
     let mut raknet_open = true;
     let mut nethernet_open = true;
     let mut refreshing = true;
@@ -358,10 +360,7 @@ async fn main() -> Result<(), io::Error> {
                 status_publisher.send_modify(|status| status.players = players);
                 continue;
             }
-            signal = &mut shutdown => {
-                tracing::info!("shutdown signal received");
-                break signal;
-            }
+            requested = &mut shutdown => break requested,
         };
         let salt = match random_salt() {
             Ok(salt) => salt,
