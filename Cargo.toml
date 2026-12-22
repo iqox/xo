@@ -25,6 +25,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "syn
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 xo-auth = { path = "crates/auth" }
+xo-config = { path = "crates/config" }
 xo-nethernet = { path = "crates/nethernet" }
 xo-player = { path = "crates/player" }
 xo-protocol = { path = "crates/protocol" }

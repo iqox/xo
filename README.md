@@ -45,7 +45,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Survival gameplay: breaking blocks, dropped items, crafting, health, and combat
 - Mobs, redstone, terrain generation, the Nether, and the End
 - Chat, commands, permissions, and bans
-- A configuration file and a plugin API
+- A plugin API
 
 `xo` has been tested mainly on Windows, with few players, and by clients on the same computer. Do not run it as a public server yet.
 
@@ -61,7 +61,7 @@ cargo run --release
 
 The first build takes several minutes. The server needs an internet connection for players to join, because it downloads the keys that verify Xbox accounts; without one it starts and tries again every minute. It is ready when it prints `nethernet signaling listening`.
 
-In Minecraft, add a server with the address of the computer and port `19132`. Press `Ctrl+C` in the terminal to save the world and stop. Closing the window, logging off, and turning off the computer also save it, as do `SIGTERM` and `SIGHUP` on Linux. Windows allows about five seconds after the window is closed.
+In Minecraft, add a server with the address of the computer and port `19132`, or the one you set in `xo.toml`. Press `Ctrl+C` in the terminal to save the world and stop. Closing the window, logging off, and turning off the computer also save it, as do `SIGTERM` and `SIGHUP` on Linux. Windows allows about five seconds after the window is closed.
 
 The server listens on port `19132`, both TCP and UDP. NetherNet also opens a UDP port for each player, chosen by the operating system, so a firewall that only allows `19132` blocks those connections.
 
@@ -71,6 +71,7 @@ The server creates these files in the folder you run it from:
 
 | File | Contents |
 | --- | --- |
+| `xo.toml` | The settings. It is created once and never overwritten. |
 | `world.redb` | The world and its players. Copy it while the server is stopped to make a backup. |
 | `nethernet_identity.key` | The private key that identifies the server. Never share it. |
 
@@ -82,11 +83,11 @@ The server creates these files in the folder you run it from:
 cargo run --release -- import "path/to/world"
 ```
 
-The original is only read. The copy becomes `world.redb`, so the command refuses to run if that file already exists. Player inventories, mobs, and other dimensions are not used yet, and a world cannot be exported back to the game.
+The original is only read. The copy becomes the world file named in `xo.toml`, so the command refuses to run if that file already exists. Player inventories, mobs, and other dimensions are not used yet, and a world cannot be exported back to the game.
 
 ### Settings
 
-There is no configuration file yet. The port, game mode, and player limit are constants at the top of [`crates/core/main.rs`](crates/core/main.rs). Set the `RUST_LOG` environment variable to `debug` to see more detail in the log.
+Edit `xo.toml` and restart the server. The file explains each option: the name and description in the server list, the port, the player limit, Xbox accounts, connections per address, the world file, the game mode, and the view distance. The server does not start if an option is misspelled or has a value that is not allowed, and says which one. Set the `RUST_LOG` environment variable to `debug` to see more detail in the log.
 
 ## Project Structure
 

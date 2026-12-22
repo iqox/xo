@@ -2,4 +2,5 @@
 /target/
 /nethernet_identity.key
 /world.redb
+/xo.toml
 /world.redb.new

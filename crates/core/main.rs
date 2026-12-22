@@ -5,10 +5,12 @@ mod shutdown;
 
 use std::collections::BTreeMap;
 use std::error::Error;
-use std::io;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -17,6 +19,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 use xo_auth::{OidcKeys, RefresherConfig, spawn_key_refresher};
+use xo_config::{DEFAULT_FILE, ServerConfig};
 use xo_nethernet::{MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus, Signaling};
 use xo_player::{
     AccountKey, Level, LevelEvent, LevelSettings, LoadedPlayer, MAX_LOADING_COLUMNS,
@@ -25,20 +28,17 @@ use xo_player::{
 };
 use xo_protocol::{
     BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, BatchCodec, BatchLimits, BatchMode,
-    CompressionAlgorithm, DEFAULT_COMPRESSION_THRESHOLD, DEFAULT_MAX_CHUNK_RADIUS,
-    DISCONNECT_BAD_PACKET, DISCONNECT_SHUTDOWN, DISCONNECT_SKIN_ISSUE, DISCONNECT_TIMEOUT,
-    Disconnect, GAME_VERSION, GameMode, GamePacket, HandshakePacket, ID_DISCONNECT, LoginAction,
-    LoginSequence, LoginSettings, LoginVerifier, NetworkSettings, PACKET_BUDGET_CAPACITY,
-    PACKET_BUDGET_PER_SECOND, PROTOCOL_VERSION, PacketBudget, SctpRecoveryProfile, Skin,
-    SpawnCatalog, StackOutcome, VerifiedLogin, public_key_spki_from_scalar,
+    CompressionAlgorithm, DEFAULT_COMPRESSION_THRESHOLD, DISCONNECT_BAD_PACKET,
+    DISCONNECT_SHUTDOWN, DISCONNECT_SKIN_ISSUE, DISCONNECT_TIMEOUT, Disconnect, GAME_VERSION,
+    GamePacket, HandshakePacket, ID_DISCONNECT, LoginAction, LoginSequence, LoginSettings,
+    LoginVerifier, NetworkSettings, PACKET_BUDGET_CAPACITY, PACKET_BUDGET_PER_SECOND,
+    PROTOCOL_VERSION, PacketBudget, SctpRecoveryProfile, Skin, SpawnCatalog, StackOutcome,
+    VerifiedLogin, public_key_spki_from_scalar,
 };
-use xo_raknet::{
-    Connection, DEFAULT_MAX_CONNECTIONS_PER_IP, ListenerConfig, RakNetListener, ServerAdvertisement,
-};
+use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
 use xo_storage::{LevelData, Storage, StoredPlayer};
 use xo_world::{BlockUpgrades, Column, MAX_Y, MIN_Y, SavedColumn, World};
 
-const SERVER_PORT: u16 = 19132;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(15);
 const SPAWN_TIMEOUT: Duration = Duration::from_secs(30);
 const DISCONNECT_FLUSH_DELAY: Duration = Duration::from_millis(250);
@@ -58,12 +58,10 @@ const FLAT_LAYERS: [&str; 4] = [
     "minecraft:dirt",
     "minecraft:grass_block",
 ];
-const GAME_MODE: GameMode = GameMode::Creative;
-const MAX_PLAYERS: u32 = 20;
 const WORLD_NAME: &str = "xo";
 const NOON: i64 = 6_000;
-const REQUIRE_XBOX_AUTH: bool = true;
-const WORLD_PATH: &str = "world.redb";
+const CONFIG_PATH: &str = "xo.toml";
+const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 const USAGE: &str = "usage: xo [import <world folder>]";
 const STORAGE_REQUESTS: usize = MAX_LOADING_COLUMNS + MAX_LOADING_PLAYERS + 1;
 const IDENTITY_KEY_PATH: &str = "nethernet_identity.key";
@@ -188,26 +186,43 @@ impl Wire {
 }
 
 #[tokio::main]
-async fn main() -> Result<(), io::Error> {
+async fn main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
-    if let Some(world) = world_to_import()? {
-        return import_world(&world);
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            tracing::error!("{err}");
+            ExitCode::FAILURE
+        }
     }
+}
+
+async fn run() -> Result<(), io::Error> {
+    let world_to_import = world_to_import()?;
+    let config = read_config(Path::new(CONFIG_PATH))?;
+    if let Some(world) = world_to_import {
+        return import_world(&world, &config.world_file);
+    }
+    if !config.require_xbox_auth {
+        tracing::warn!("xbox_auth is off, anyone can join under any name");
+    }
+    let max_players = u32::from(config.max_players);
+    let max_connections_per_ip = usize::from(config.max_connections_per_address);
     let mut advertisement = ServerAdvertisement {
-        motd: "xo".to_owned(),
+        motd: config.name.clone(),
         protocol: PROTOCOL_VERSION.unsigned_abs(),
         version: GAME_VERSION.to_owned(),
         online_players: 0,
-        max_players: MAX_PLAYERS,
+        max_players,
         server_guid: random_guid()?,
-        sub_motd: "xo".to_owned(),
-        gamemode: GAME_MODE.name().to_owned(),
-        port_v4: SERVER_PORT,
+        sub_motd: config.description.clone(),
+        gamemode: config.game_mode.name().to_owned(),
+        port_v4: config.port,
         port_v6: 19133,
     };
 
@@ -232,8 +247,9 @@ async fn main() -> Result<(), io::Error> {
     let upgrades =
         BlockUpgrades::decode(xo_vanilla::BLOCK_UPGRADES_NBT).map_err(io::Error::other)?;
     let blocks = Arc::clone(&catalog.blocks);
-    let mut storage = Storage::open(Path::new(WORLD_PATH), air, blocks, upgrades)
-        .map_err(|err| io::Error::other(format!("cannot open {WORLD_PATH}: {err}")))?;
+    let world_file = config.world_file.display();
+    let mut storage = Storage::open(&config.world_file, air, blocks, upgrades)
+        .map_err(|err| io::Error::other(format!("cannot open {world_file}: {err}")))?;
     let level_data = storage
         .level()
         .map_err(io::Error::other)?
@@ -256,7 +272,7 @@ async fn main() -> Result<(), io::Error> {
     let world = World::flat(air, &layers);
     let spawn = spawn_position(&mut storage, &world, level_data.spawn)?;
     tracing::info!(
-        path = WORLD_PATH,
+        path = %world_file,
         name = level_data.name,
         ?spawn,
         time,
@@ -275,13 +291,13 @@ async fn main() -> Result<(), io::Error> {
             world,
             catalog,
             LevelSettings {
-                game_mode: GAME_MODE,
+                game_mode: config.game_mode,
                 position: spawn,
                 world_name: level_data.name,
                 time,
                 daylight_cycle: level_data.daylight_cycle,
-                max_chunk_radius: DEFAULT_MAX_CHUNK_RADIUS,
-                max_players: usize::try_from(MAX_PLAYERS).unwrap_or(usize::MAX),
+                max_chunk_radius: i32::from(config.max_chunk_radius),
+                max_players: usize::from(config.max_players),
             },
         ),
         level_commands,
@@ -291,20 +307,21 @@ async fn main() -> Result<(), io::Error> {
     ));
     let mut next_id: PlayerId = 0;
 
-    let config = ListenerConfig::new(advertisement.clone());
-    let bind_addr = SocketAddr::from(([0, 0, 0, 0], SERVER_PORT));
-    let mut listener = RakNetListener::bind(bind_addr, config).await?;
+    let mut listener_config = ListenerConfig::new(advertisement.clone());
+    listener_config.max_connections_per_ip = max_connections_per_ip;
+    let bind_addr = SocketAddr::from(([0, 0, 0, 0], config.port));
+    let mut listener = RakNetListener::bind(bind_addr, listener_config).await?;
 
     tracing::info!(addr = %listener.local_addr(), "raknet listening");
 
     let (status_publisher, status) = watch::channel(ServerStatus {
-        name: "xo".to_owned(),
+        name: config.name,
         protocol: PROTOCOL_VERSION.unsigned_abs(),
         version: GAME_VERSION.to_owned(),
-        level: "xo".to_owned(),
+        level: config.description,
         players: 0,
-        max_players: MAX_PLAYERS,
-        game_type: u8::try_from(GAME_MODE.to_wire()).unwrap_or(0),
+        max_players,
+        game_type: u8::try_from(config.game_mode.to_wire()).unwrap_or(0),
     });
     let identity_scalar = load_identity_key(Path::new(IDENTITY_KEY_PATH))?;
     let server_identity =
@@ -319,8 +336,8 @@ async fn main() -> Result<(), io::Error> {
             status,
             verifier: Arc::new(verifier),
             identity: Arc::new(server_identity),
-            require_identity: REQUIRE_XBOX_AUTH,
-            max_connections_per_ip: DEFAULT_MAX_CONNECTIONS_PER_IP,
+            require_identity: config.require_xbox_auth,
+            max_connections_per_ip,
             accept: nethernet_tx,
         },
     ));
@@ -387,6 +404,7 @@ async fn main() -> Result<(), io::Error> {
             keys.clone(),
             server_scalar,
             salt,
+            config.require_xbox_auth,
             level.clone(),
         ));
     };
@@ -430,19 +448,39 @@ fn world_to_import() -> Result<Option<PathBuf>, io::Error> {
     }
 }
 
-fn import_world(world: &Path) -> Result<(), io::Error> {
+fn read_config(path: &Path) -> Result<ServerConfig, io::Error> {
+    match OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(mut file) => {
+            file.write_all(DEFAULT_FILE.as_bytes())?;
+            tracing::info!(path = %path.display(), "settings file created");
+        }
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(err) => return Err(err),
+    }
+    let mut source = String::new();
+    File::open(path)?
+        .take(MAX_CONFIG_BYTES + 1)
+        .read_to_string(&mut source)?;
+    if source.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(io::Error::other(format!("{} is too large", path.display())));
+    }
+    ServerConfig::parse(&source)
+        .map_err(|err| io::Error::other(format!("{}: {err}", path.display())))
+}
+
+fn import_world(world: &Path, destination: &Path) -> Result<(), io::Error> {
     let blocks =
         xo_vanilla::block_palette(xo_vanilla::BLOCK_STATES_NBT).map_err(io::Error::other)?;
     let upgrades =
         BlockUpgrades::decode(xo_vanilla::BLOCK_UPGRADES_NBT).map_err(io::Error::other)?;
     tracing::info!(world = %world.display(), "importing, the original is only read");
-    let report = xo_storage::import(world, Path::new(WORLD_PATH), &blocks, &upgrades)
+    let report = xo_storage::import(world, destination, &blocks, &upgrades)
         .map_err(|err| io::Error::other(err.to_string()))?;
     tracing::info!(
         name = report.level.name,
         columns = report.columns,
         other_records = report.other_records,
-        path = WORLD_PATH,
+        path = %destination.display(),
         "world imported"
     );
     if report.outdated > 0 {
@@ -530,7 +568,7 @@ fn unix_now() -> i64 {
         .unwrap_or(0)
 }
 
-fn login_settings(encryption: bool) -> LoginSettings {
+fn login_settings(encryption: bool, require_xbox_auth: bool) -> LoginSettings {
     LoginSettings {
         network_settings: NetworkSettings {
             compression_threshold: u16::try_from(DEFAULT_COMPRESSION_THRESHOLD).unwrap_or(256),
@@ -540,7 +578,7 @@ fn login_settings(encryption: bool) -> LoginSettings {
             client_throttle_scalar: 0.0,
             sctp_recovery_profile: SctpRecoveryProfile::Fast,
         },
-        require_xbox_auth: REQUIRE_XBOX_AUTH,
+        require_xbox_auth,
         encryption,
     }
 }
@@ -551,6 +589,7 @@ async fn serve_connection(
     keys: OidcKeys,
     server_scalar: [u8; 48],
     salt: [u8; 16],
+    require_xbox_auth: bool,
     level: mpsc::Sender<LevelCommand>,
 ) {
     let peer = link.peer();
@@ -571,7 +610,7 @@ async fn serve_connection(
 
     let login = timeout(
         LOGIN_TIMEOUT,
-        run_login(&mut wire, keys, server_scalar, salt),
+        run_login(&mut wire, keys, server_scalar, salt, require_xbox_auth),
     )
     .await;
     match login {
@@ -637,12 +676,19 @@ async fn run_login(
     keys: OidcKeys,
     server_scalar: [u8; 48],
     salt: [u8; 16],
+    require_xbox_auth: bool,
 ) -> Result<Option<VerifiedLogin>, BoxError> {
     let verifier = LoginVerifier::new(keys)?;
     let mut sequence = match &wire.link {
-        Link::RakNet(_) => LoginSequence::new(login_settings(true), server_scalar, salt),
+        Link::RakNet(_) => {
+            LoginSequence::new(login_settings(true, require_xbox_auth), server_scalar, salt)
+        }
         Link::NetherNet(connection) => {
-            let sequence = LoginSequence::new(login_settings(false), server_scalar, salt);
+            let sequence = LoginSequence::new(
+                login_settings(false, require_xbox_auth),
+                server_scalar,
+                salt,
+            );
             match connection.identity() {
                 Some(identity) => sequence.with_transport_key(identity.client_public_key.clone()),
                 None => sequence,
