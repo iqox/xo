@@ -3,7 +3,7 @@ use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE_NO_PAD
 use p384::PublicKey;
 use p384::ecdsa::signature::{Signer, Verifier};
 use p384::ecdsa::{Signature, SigningKey, VerifyingKey};
-use p384::elliptic_curve::sec1::ToEncodedPoint;
+use p384::elliptic_curve::sec1::ToSec1Point;
 use p384::pkcs8::DecodePublicKey;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -138,7 +138,7 @@ impl ServerIdentity {
         let key = SigningKey::from_slice(scalar).map_err(|_| IdentityError::InvalidPrivateKey)?;
         let spki =
             public_key_spki_from_scalar(scalar).map_err(|_| IdentityError::InvalidPrivateKey)?;
-        let point = PublicKey::from(key.verifying_key()).to_encoded_point(false);
+        let point = PublicKey::from(key.verifying_key()).to_sec1_point(false);
         let (Some(x), Some(y)) = (point.x(), point.y()) else {
             return Err(IdentityError::InvalidPrivateKey);
         };

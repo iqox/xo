@@ -5,13 +5,13 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rsa::pkcs1v15::{Signature, VerifyingKey};
 use rsa::signature::Verifier;
 use rsa::traits::PublicKeyParts;
-use rsa::{BigUint, RsaPublicKey};
+use rsa::{BoxedUint, PublicKey};
 use serde::Deserialize;
 use sha2::Sha256;
 use thiserror::Error;
 
 pub const MAX_JWKS_KEYS: usize = 32;
-pub const MIN_RSA_MODULUS_BITS: usize = 2048;
+pub const MIN_RSA_MODULUS_BITS: u32 = 2048;
 
 #[derive(Debug, Error, Clone, Eq, PartialEq)]
 pub enum KeyError {
@@ -146,10 +146,10 @@ fn signing_key(jwk: Jwk) -> Option<(String, VerifyingKey<Sha256>)> {
     if jwk.kty.as_deref() != Some("RSA") || jwk.usage.as_deref() != Some("sig") {
         return None;
     }
-    let modulus = BigUint::from_bytes_be(&URL_SAFE_NO_PAD.decode(jwk.n?).ok()?);
-    let exponent = BigUint::from_bytes_be(&URL_SAFE_NO_PAD.decode(jwk.e?).ok()?);
-    let key = RsaPublicKey::new(modulus, exponent).ok()?;
-    if key.n().bits() < MIN_RSA_MODULUS_BITS {
+    let modulus = BoxedUint::from_be_slice_vartime(&URL_SAFE_NO_PAD.decode(jwk.n?).ok()?);
+    let exponent = BoxedUint::from_be_slice_vartime(&URL_SAFE_NO_PAD.decode(jwk.e?).ok()?);
+    let key = PublicKey::new(modulus, exponent).ok()?;
+    if key.n().bit_width() < MIN_RSA_MODULUS_BITS {
         return None;
     }
     Some((jwk.kid?, VerifyingKey::new(key)))
