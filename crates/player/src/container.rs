@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use xo_nbt::NbtTag;
 use xo_protocol::{
-    BlockPalette, CollisionBox, InventorySlot, ItemInstance, SOUND_BARREL_CLOSE, SOUND_BARREL_OPEN,
-    SOUND_CHEST_CLOSE, SOUND_CHEST_OPEN, SpawnCatalog, StackOutcome, StackRequest, StackResponse,
+    BlockPalette, CollisionBox, InventorySlot, ItemInstance, ItemStack, SOUND_BARREL_CLOSE,
+    SOUND_BARREL_OPEN, SOUND_CHEST_CLOSE, SOUND_CHEST_OPEN, SpawnCatalog, StackOutcome,
+    StackRequest, StackResponse,
 };
 use xo_world::{World, column_position};
 
@@ -200,6 +201,7 @@ impl Containers {
         viewer: u64,
         inventory: &mut PlayerInventory,
         request: &StackRequest,
+        may_drop: &mut dyn FnMut(&World, &[ItemStack]) -> bool,
     ) -> StackResponse {
         let rejected = StackResponse {
             request_id: request.id,
@@ -210,7 +212,12 @@ impl Containers {
             .get_mut(&key)
             .filter(|container| container.viewers.contains(&viewer))
         else {
-            return inventory.handle(request);
+            let response = inventory.handle(request);
+            return if may_drop(world, inventory.dropped()) {
+                response
+            } else {
+                rejected
+            };
         };
         let mut next_inventory = inventory.clone();
         let mut next_items = container.items.clone();
@@ -231,6 +238,9 @@ impl Containers {
                 return rejected;
             };
             stored.insert(half, data);
+        }
+        if !may_drop(world, next_inventory.dropped()) {
+            return rejected;
         }
         for (half, data) in stored {
             if world.set_block_data(half, data).is_err() {

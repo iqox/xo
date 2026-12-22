@@ -8,15 +8,17 @@ use xo_protocol::{
     ACTOR_FLAG_GLIDING, ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_SHOW_NAME, ACTOR_FLAG_SNEAKING,
     ACTOR_FLAG_SPRINTING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, ActorMetadata, AddPlayer,
     Animate, CollisionBox, DISCONNECT_BAD_PACKET, DISCONNECT_LOGGED_IN_ELSEWHERE,
-    DISCONNECT_REASON_NO_REASON, DISCONNECT_SERVER_FULL, Disconnect, GameMode, GamePacket,
-    HeldItemUpdate, ItemInstance, METADATA_AIR_SUPPLY, METADATA_ALWAYS_SHOW_NAME,
-    METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_NAME,
-    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue, MobArmourEquipment, MoveActorAbsolute,
-    PLAYER_EYE_HEIGHT, PacketBudget, PlayerList, PlayerListEntry, RemoveActor, SetActorData, Skin,
-    SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings, TakeItemActor,
+    DISCONNECT_NOT_ALLOWED, DISCONNECT_REASON_NO_REASON, DISCONNECT_SERVER_FULL, Disconnect,
+    GameMode, GamePacket, HeldItemUpdate, ItemInstance, ItemStack, METADATA_AIR_SUPPLY,
+    METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
+    METADATA_NAME, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue, MobArmourEquipment,
+    MoveActorAbsolute, PLAYER_EYE_HEIGHT, PacketBudget, PlayerList, PlayerListEntry, RemoveActor,
+    SetActorData, Skin, SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings, TakeItemActor,
+    Text,
 };
 use xo_world::{Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 
+use crate::attempt::{Attempt, Surroundings};
 use crate::chat::{CHAT_BURST, CHAT_PER_SECOND, COMMAND_BURST, COMMANDS_PER_SECOND};
 use crate::connection::connected_block;
 use crate::container::Containers;
@@ -24,11 +26,14 @@ use crate::dropped_item::{DroppedItems, ItemChange};
 use crate::interaction::{pressed_ticks, released_button};
 use crate::inventory::ARMOUR_SLOTS;
 use crate::mining::without_damage;
+use crate::module::{Author, Decision, InstalledModules, Module};
 use crate::record::{AccountKey, PlayerRecord};
 use crate::session::{
     BlockEffect, MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PlaySession, PlaySettings, Pose,
     WINDOW_OFFHAND, block_updates, neighbour,
 };
+
+use crate::stored_item::item_named;
 
 mod admission;
 mod orders;
@@ -46,6 +51,8 @@ pub const COLUMNS_LOADED_AHEAD: usize = 32;
 pub const UNLOAD_INTERVAL_TICKS: u64 = 200;
 pub const SAVE_INTERVAL_TICKS: u64 = 600;
 pub const TIME_INTERVAL_TICKS: u64 = 200;
+const NAMESPACE: &str = "minecraft:";
+const REFUSALS_PER_SECOND: u32 = 1;
 const LUNAR_CYCLE_TICKS: i64 = 8 * 24_000;
 
 const MESSAGE_SERVER_FULL: &str = "The server is full";
@@ -182,6 +189,7 @@ struct Member {
     swung: bool,
     chat: PacketBudget,
     orders: PacketBudget,
+    refusals: PacketBudget,
 }
 
 impl Member {
@@ -252,6 +260,41 @@ pub struct Level {
     access_changed: bool,
     recent: VecDeque<ListedPlayer>,
     stop_requested: bool,
+    modules: InstalledModules,
+}
+
+struct Scene<'a> {
+    id: PlayerId,
+    profile: &'a PlayerProfile,
+    is_operator: bool,
+    tick: u64,
+    others: &'a BTreeMap<PlayerId, Member>,
+    modules: &'a mut InstalledModules,
+    refusal: Option<String>,
+}
+
+impl Surroundings for Scene<'_> {
+    fn is_occupied(&self, block: [i32; 3], boxes: &[CollisionBox]) -> bool {
+        let mut others = self.others.values().filter_map(Member::session);
+        others.any(|other| other.occupies(block, boxes))
+    }
+
+    fn allows(&mut self, session: &PlaySession, world: &World, attempt: Attempt<'_>) -> bool {
+        let author = Author {
+            id: self.id,
+            profile: self.profile,
+            session,
+            is_operator: self.is_operator,
+            tick: self.tick,
+        };
+        match self.modules.decide(author, world, attempt) {
+            Decision::Allow => true,
+            Decision::Refuse(reason) => {
+                self.refusal = Some(reason);
+                false
+            }
+        }
+    }
 }
 
 impl Level {
@@ -288,7 +331,12 @@ impl Level {
             access_changed: false,
             recent: VecDeque::new(),
             stop_requested: false,
+            modules: InstalledModules::default(),
         }
+    }
+
+    pub fn install<M: Module>(&mut self, module: M) {
+        self.modules.add(module);
     }
 
     #[must_use]
@@ -319,6 +367,22 @@ impl Level {
     #[must_use]
     pub fn player(&self, id: PlayerId) -> Option<&PlaySession> {
         self.members.get(&id)?.session()
+    }
+
+    #[must_use]
+    pub fn profile(&self, id: PlayerId) -> Option<&PlayerProfile> {
+        self.members.get(&id).map(|member| &member.profile)
+    }
+
+    #[must_use]
+    pub fn block(&self, name: &str) -> Option<u32> {
+        self.catalog.blocks.default_state(&full_name(name))
+    }
+
+    #[must_use]
+    pub fn item(&self, name: &str, count: u16) -> Option<ItemStack> {
+        let stack = item_named(&full_name(name), &self.catalog)?;
+        Some(ItemStack { count, ..stack })
     }
 
     #[must_use]
@@ -485,6 +549,13 @@ impl Level {
             out.push((id, LevelEvent::Kick(reason)));
             return;
         }
+        let decision = self.modules.admit(&profile);
+        self.note_failures();
+        if let Decision::Refuse(reason) = decision {
+            let reason = Disconnect::new(DISCONNECT_NOT_ALLOWED, &reason);
+            out.push((id, LevelEvent::Kick(reason)));
+            return;
+        }
         let replaced: Vec<PlayerId> = self
             .members
             .iter()
@@ -514,6 +585,7 @@ impl Level {
             swung: false,
             chat: PacketBudget::new(CHAT_BURST, CHAT_PER_SECOND, self.now_millis()),
             orders: PacketBudget::new(COMMAND_BURST, COMMANDS_PER_SECOND, self.now_millis()),
+            refusals: PacketBudget::new(1, REFUSALS_PER_SECOND, self.now_millis()),
         };
         if member.record.is_some() {
             self.start_spawn(id, member, out);
@@ -568,6 +640,7 @@ impl Level {
             self.effects.extend(mended);
         }
         self.keep_record(&mut member);
+        self.modules.forget(id);
         let was_playing = member.session().is_some();
         for (&viewer, other) in &mut self.members {
             let mut packets = Vec::new();
@@ -634,6 +707,7 @@ impl Level {
             return;
         };
         member.touched = true;
+        let is_operator = self.is_operator(&member);
         match &mut member.state {
             MemberState::Loading => {
                 self.members.insert(id, member);
@@ -652,21 +726,24 @@ impl Level {
             }
             MemberState::Playing(session) => {
                 let mut packets = Vec::new();
-                let others = &self.members;
-                let occupied = |block: [i32; 3], boxes: &[CollisionBox]| {
-                    others
-                        .values()
-                        .filter_map(Member::session)
-                        .any(|other| other.occupies(block, boxes))
+                let mut scene = Scene {
+                    id,
+                    profile: &member.profile,
+                    is_operator,
+                    tick: self.ticks,
+                    others: &self.members,
+                    modules: &mut self.modules,
+                    refusal: None,
                 };
                 let outcome = session.handle(
                     &mut self.world,
                     &mut self.containers,
                     &mut self.dropped,
-                    &occupied,
+                    &mut scene,
                     packet,
                     &mut packets,
                 );
+                let refusal = scene.refusal;
                 push_packets(id, packets, out);
                 for position in outcome.changed {
                     self.record_change(position, Some(id));
@@ -678,8 +755,54 @@ impl Level {
                 member.swung |= outcome.swung;
                 self.request_columns(&member);
                 self.members.insert(id, member);
+                self.tell_refusal(id, refusal, out);
             }
         }
+        self.note_failures();
+    }
+
+    fn tell_refusal(
+        &mut self,
+        id: PlayerId,
+        refusal: Option<String>,
+        out: &mut Vec<(PlayerId, LevelEvent)>,
+    ) {
+        let now = self.now_millis();
+        let Some(reason) = refusal.filter(|reason| !reason.is_empty()) else {
+            return;
+        };
+        let member = self.members.get_mut(&id);
+        if member.is_some_and(|member| member.refusals.admit(now, 1)) {
+            self.tell(id, Text::System(reason), out);
+        }
+    }
+
+    fn note_failures(&mut self) {
+        for name in self.modules.take_failures() {
+            self.stop_requested = true;
+            self.journal.push(JournalEntry::ModuleFailed { name });
+        }
+    }
+
+    fn ask(&mut self, id: PlayerId, attempt: Attempt<'_>) -> Decision {
+        let Some(member) = self.members.get(&id) else {
+            return Decision::Allow;
+        };
+        let Some(session) = member.session() else {
+            return Decision::Allow;
+        };
+        let author = Author {
+            id,
+            profile: &member.profile,
+            session,
+            is_operator: self.is_operator(member),
+            tick: self.ticks,
+        };
+        let mut modules = std::mem::take(&mut self.modules);
+        let decision = modules.decide(author, &self.world, attempt);
+        self.modules = modules;
+        self.note_failures();
+        decision
     }
 
     pub fn tick(&mut self, out: &mut Vec<(PlayerId, LevelEvent)>) {
@@ -716,7 +839,7 @@ impl Level {
             }
         }
         self.show_players(&mut relocated, &mut views);
-        self.tick_items(&relocated, &mut views);
+        let refused = self.tick_items(&relocated, &mut views);
         for id in relocated {
             self.refresh_visibility(id, &mut views);
         }
@@ -726,6 +849,10 @@ impl Level {
         for (id, packets) in views {
             push_packets(id, packets, out);
         }
+        for (id, reason) in refused {
+            self.tell_refusal(id, Some(reason), out);
+        }
+        self.note_failures();
         self.request_missing_columns();
         if self.ticks.is_multiple_of(UNLOAD_INTERVAL_TICKS) {
             self.unload_columns();
@@ -739,11 +866,13 @@ impl Level {
         &mut self,
         relocated: &BTreeSet<PlayerId>,
         views: &mut BTreeMap<PlayerId, Vec<GamePacket>>,
-    ) {
+    ) -> Vec<(PlayerId, String)> {
         let members = &self.members;
         self.dropped.tick(&self.world, &|chunk| {
             members.values().any(|member| member.has_chunk(chunk))
         });
+        let access = self.access.as_ref();
+        let mut refused = Vec::new();
         for (&id, member) in &mut self.members {
             let MemberState::Playing(session) = &mut member.state else {
                 continue;
@@ -752,8 +881,26 @@ impl Level {
                 continue;
             };
             let mut packets = Vec::new();
-            self.dropped
-                .pick_up(id, area, |stack| session.pick_up(stack, &mut packets));
+            self.dropped.pick_up(id, area, |stack| {
+                if !session.inventory().has_room_for_some(stack) {
+                    return 0;
+                }
+                let author = Author {
+                    id,
+                    profile: &member.profile,
+                    session,
+                    is_operator: is_operator(access, &member.profile),
+                    tick: self.ticks,
+                };
+                let attempt = Attempt::PickUp(stack);
+                match self.modules.decide(author, &self.world, attempt) {
+                    Decision::Allow => session.pick_up(stack, &mut packets),
+                    Decision::Refuse(reason) => {
+                        refused.push((id, reason));
+                        0
+                    }
+                }
+            });
             if !packets.is_empty() {
                 member.touched = true;
                 views.entry(id).or_default().extend(packets);
@@ -775,6 +922,7 @@ impl Level {
                 views.entry(id).or_default().extend(packets);
             }
         }
+        refused
     }
 
     fn pass_time(&mut self, views: &mut BTreeMap<PlayerId, Vec<GamePacket>>) {
@@ -1250,6 +1398,19 @@ fn missing(world: &World, columns: impl Iterator<Item = [i32; 2]>) -> Vec<[i32; 
         .take(COLUMNS_LOADED_AHEAD)
         .filter(|position| !world.is_loaded(*position))
         .collect()
+}
+
+fn full_name(name: &str) -> String {
+    if name.contains(':') {
+        name.to_owned()
+    } else {
+        format!("{NAMESPACE}{name}")
+    }
+}
+
+fn is_operator(access: Option<&AccessList>, profile: &PlayerProfile) -> bool {
+    let xuid = &profile.xuid;
+    !xuid.is_empty() && access.is_some_and(|access| access.operators.contains_key(xuid))
 }
 
 fn push_packets(id: PlayerId, packets: Vec<GamePacket>, out: &mut Vec<(PlayerId, LevelEvent)>) {

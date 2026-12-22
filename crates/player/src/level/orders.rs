@@ -2,18 +2,20 @@ use xo_command::{Access, Argument, Call, Command, CommandSet, Coordinate, Target
 use xo_config::MAX_LISTED_PLAYERS;
 use xo_protocol::{
     AuthoredText, AvailableCommand, CommandOutput, CommandRequest, DISCONNECT_KICKED, Disconnect,
-    GameMode, GamePacket, ItemStack, Text,
+    GameMode, GamePacket, Text,
 };
 use xo_world::MIN_Y;
 
-use super::{JournalEntry, Level, LevelEvent, Member, MemberState, PlayerId, push_packets};
+use super::{
+    JournalEntry, Level, LevelEvent, Member, MemberState, NAMESPACE, PlayerId, push_packets,
+};
+use crate::attempt::Attempt;
 use crate::chat::{MAX_CHAT_CHARACTERS, clean_message};
+use crate::module::Decision;
 use crate::reply::{Phrase, Reply};
-use crate::stored_item::item_named;
 
 const CONSOLE: &str = "Server";
 const HELP: &str = "help";
-const ITEM_NAMESPACE: &str = "minecraft:";
 const TICKS_PER_DAY: i64 = 24_000;
 const FARTHEST: f32 = 30_000_000.0;
 const HIGHEST: f32 = 4_096.0;
@@ -118,9 +120,7 @@ impl Level {
     }
 
     pub(super) fn is_operator(&self, member: &Member) -> bool {
-        let xuid = &member.profile.xuid;
-        let access = self.access.as_ref();
-        !xuid.is_empty() && access.is_some_and(|access| access.operators.contains_key(xuid))
+        super::is_operator(self.access.as_ref(), &member.profile)
     }
 
     pub(super) fn command_list(&self, is_operator: bool) -> Vec<AvailableCommand> {
@@ -142,10 +142,13 @@ impl Level {
         if member.session().is_none() {
             return;
         }
-        let replies = if member.orders.admit(now, 1) {
-            self.run(Caller::Player(id), &request.line, out)
-        } else {
+        let replies = if !member.orders.admit(now, 1) {
             vec![Reply::failure(Phrase::TOO_FAST, [])]
+        } else {
+            match self.ask(id, Attempt::Run(&request.line)) {
+                Decision::Allow => self.run(Caller::Player(id), &request.line, out),
+                Decision::Refuse(reason) => vec![Reply::failure(Phrase::PLAIN, [reason])],
+            }
         };
         let output = CommandOutput {
             origin: request.origin,
@@ -429,12 +432,8 @@ impl Level {
         amount: u16,
     ) -> Result<Vec<Reply>, Reply> {
         let targets = self.targets(caller, target)?;
-        let full_name = if item.contains(':') {
-            item.to_owned()
-        } else {
-            format!("{ITEM_NAMESPACE}{item}")
-        };
-        let stack = item_named(&full_name, &self.catalog)
+        let stack = self
+            .item(item, amount)
             .ok_or_else(|| Reply::failure(ITEM_NOT_FOUND, [item.to_owned()]))?;
         let mut replies = Vec::new();
         for id in targets {
@@ -444,12 +443,8 @@ impl Level {
             else {
                 continue;
             };
-            let stack = ItemStack {
-                count: amount,
-                ..stack.clone()
-            };
-            let given = session.receive(&self.world, &mut self.dropped, stack);
-            let item = short_name(&full_name).to_owned();
+            let given = session.receive(&self.world, &mut self.dropped, stack.clone());
+            let item = short_name(item).to_owned();
             replies.push(Reply::success(GIVEN, [item, given.to_string(), name]));
         }
         Ok(replies)
@@ -665,7 +660,7 @@ impl Level {
 }
 
 fn short_name(name: &str) -> &str {
-    name.strip_prefix(ITEM_NAMESPACE).unwrap_or(name)
+    name.strip_prefix(NAMESPACE).unwrap_or(name)
 }
 
 fn mode_named(name: &str) -> GameMode {

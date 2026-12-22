@@ -1,0 +1,15 @@
+[package]
+name = "xo-testing"
+version = "0.0.1"
+license = "MIT"
+readme = "README.md"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror = "2"
+xo-command = { path = "../command" }
+xo-player = { path = "../player" }
+xo-protocol = { path = "../protocol" }
+xo-vanilla = { path = "../vanilla" }
+xo-world = { path = "../world" }

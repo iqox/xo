@@ -1,7 +1,9 @@
 use xo_protocol::{AuthoredText, GamePacket, Text};
 
 use super::{Level, LevelEvent, PlayerId};
+use crate::attempt::{Attempt, ChatLine};
 use crate::chat::{MAX_CHAT_CHARACTERS, clean_message};
+use crate::module::Decision;
 
 const MILLIS_PER_TICK: u64 = 50;
 const TOO_FAST: &str = "§cYou are sending messages too fast.";
@@ -13,6 +15,7 @@ const LEFT: &str = "§e%multiplayer.player.left";
 pub enum JournalEntry {
     Said { name: String, message: String },
     Ran { name: String, line: String },
+    ModuleFailed { name: &'static str },
 }
 
 impl Level {
@@ -47,10 +50,20 @@ impl Level {
         if message.is_empty() {
             return;
         }
-        let said = AuthoredText {
+        let xuid = member.profile.xuid.clone();
+        let mut line = ChatLine {
             name: member.profile.name.clone(),
-            xuid: member.profile.xuid.clone(),
             message,
+        };
+        let decision = self.ask(id, Attempt::Say(&mut line));
+        if let Decision::Refuse(reason) = decision {
+            self.tell_refusal(id, Some(reason), out);
+            return;
+        }
+        let said = AuthoredText {
+            name: line.name,
+            xuid,
+            message: line.message,
         };
         self.journal.push(JournalEntry::Said {
             name: said.name.clone(),

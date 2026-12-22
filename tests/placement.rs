@@ -37,7 +37,7 @@ impl Player {
             &mut self.world,
             &mut self.containers,
             &mut self.dropped,
-            &|_, _| false,
+            &mut |_: [i32; 3], _: &[xo_protocol::CollisionBox]| false,
             packet,
             out,
         )

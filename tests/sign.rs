@@ -90,12 +90,12 @@ impl Player {
 
     fn handle(&mut self, packet: GamePacket) {
         self.out.clear();
-        let nobody = |_, _: &[CollisionBox]| false;
+        let mut nobody = |_: [i32; 3], _: &[CollisionBox]| false;
         self.session.handle(
             &mut self.world,
             &mut self.containers,
             &mut self.dropped,
-            &nobody,
+            &mut nobody,
             packet,
             &mut self.out,
         );

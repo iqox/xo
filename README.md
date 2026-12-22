@@ -121,6 +121,7 @@ Each crate has its own README that explains what it does.
 | [`vanilla`](crates/vanilla) | Items, blocks, and other data of the game |
 | [`command`](crates/command) | Defining, reading, and completing commands |
 | [`player`](crates/player) | Players, inventories, and everything they do in the level |
+| [`testing`](crates/testing) | A server with simulated players, to test modules |
 | [`config`](crates/config) | The format of the settings and access files |
 | [`server`](crates/server) | The server as a library: startup, connections, saving, and shutdown |
 | [`core`](crates/core) | The `xo` program, which runs the server |

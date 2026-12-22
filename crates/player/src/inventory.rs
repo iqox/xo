@@ -426,6 +426,15 @@ impl PlayerInventory {
         }
     }
 
+    pub(crate) fn has_room_for_some(&self, stack: &ItemStack) -> bool {
+        let max = self.max_stack(stack.network_id);
+        let slots = self.contents.slots.iter().chain([&self.contents.offhand]);
+        self.contents.slots.iter().any(Option::is_none)
+            || slots
+                .flatten()
+                .any(|slot| same_item(&slot.item, stack) && slot.item.count < max)
+    }
+
     pub(crate) fn has_room_for(&self, stacks: &[ItemStack]) -> bool {
         let mut trial = self.clone();
         stacks
@@ -435,6 +444,10 @@ impl PlayerInventory {
 
     pub(crate) fn limit_drops(&mut self, room: usize) {
         self.drop_room = room;
+    }
+
+    pub(crate) fn dropped(&self) -> &[ItemStack] {
+        &self.dropped
     }
 
     pub fn take_dropped(&mut self) -> Vec<ItemStack> {

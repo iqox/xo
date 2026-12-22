@@ -30,6 +30,7 @@ use xo_protocol::{
 };
 use xo_world::{World, column_position, visible_block_data};
 
+use crate::attempt::{Attempt, BlockBreak, BlockPlacement, Surroundings};
 use crate::block_drops::{Harvest, drops_of, with_design};
 use crate::chunks::ChunkView;
 use crate::connection::connected_block;
@@ -452,7 +453,7 @@ impl PlaySession {
         world: &mut World,
         containers: &mut Containers,
         dropped: &mut DroppedItems,
-        occupied: &dyn Fn([i32; 3], &[CollisionBox]) -> bool,
+        around: &mut dyn Surroundings,
         packet: GamePacket,
         out: &mut Vec<GamePacket>,
     ) -> PlayOutcome {
@@ -495,21 +496,23 @@ impl PlaySession {
             GamePacket::ItemStackRequest(requests) => {
                 let responses = requests
                     .iter()
-                    .map(|request| self.answer_stack_request(world, containers, dropped, request))
+                    .map(|request| {
+                        self.answer_stack_request(world, containers, dropped, around, request)
+                    })
                     .collect();
                 out.push(GamePacket::ItemStackResponse(responses));
             }
             GamePacket::PlayerAuthInput(input) => {
-                self.on_input(world, containers, dropped, *input, out);
+                self.on_input(world, containers, dropped, around, *input, out);
             }
             GamePacket::BlockActorData(written) => self.write_sign(world, &written, out),
             GamePacket::RequestChunkRadius(request) => self.on_chunk_radius(request, out),
             GamePacket::InventoryTransaction(transaction) => match transaction {
                 InventoryTransaction::UseItem(use_item) => {
-                    self.on_use_item(world, containers, dropped, occupied, &use_item, out);
+                    self.on_use_item(world, containers, dropped, around, &use_item, out);
                 }
                 InventoryTransaction::Drop { request_id, item } => {
-                    self.drop_from_slot(world, dropped, request_id, &item, out);
+                    self.drop_from_slot(world, dropped, around, request_id, &item, out);
                 }
                 InventoryTransaction::Mismatch => self.inventory_outdated = true,
                 InventoryTransaction::Other => {}
@@ -614,19 +617,24 @@ impl PlaySession {
         &mut self,
         world: &World,
         dropped: &mut DroppedItems,
+        around: &mut dyn Surroundings,
         request_id: i32,
         item: &ItemDrop,
         out: &mut Vec<GamePacket>,
     ) {
+        let mut next = self.inventory.clone();
         let taken = if self.drop_room(world, dropped) > 0 {
-            self.inventory.drop_from_slot(item, request_id)
+            next.drop_from_slot(item, request_id)
         } else {
             None
         };
-        let Some((stack, left)) = taken else {
+        let Some((stack, left)) =
+            taken.filter(|(stack, _)| around.allows(self, world, Attempt::Drop(stack)))
+        else {
             self.inventory_outdated = true;
             return;
         };
+        self.inventory = next;
         self.throw(world, dropped, stack);
         out.push(self.inventory_slot(item.slot, left));
     }
@@ -689,6 +697,7 @@ impl PlaySession {
         world: &mut World,
         containers: &mut Containers,
         dropped: &mut DroppedItems,
+        around: &mut dyn Surroundings,
         use_item: &UseItem,
         out: &mut Vec<GamePacket>,
     ) -> bool {
@@ -708,6 +717,9 @@ impl PlaySession {
             return true;
         }
         self.last_use = Some((position, TICKS_BETWEEN_USES));
+        if !around.allows(self, world, Attempt::Use(position)) {
+            return true;
+        }
         self.close_container(world, containers, dropped, out);
         let opened = containers.enter(world, position, self.runtime_id);
         self.show_containers(world, containers, out);
@@ -729,6 +741,7 @@ impl PlaySession {
     fn use_sign(
         &mut self,
         world: &mut World,
+        around: &mut dyn Surroundings,
         use_item: &UseItem,
         out: &mut Vec<GamePacket>,
     ) -> bool {
@@ -755,7 +768,9 @@ impl PlaySession {
             && let Some(is_front) = faces_front(&self.blocks, block, position, self.position)
         {
             self.last_use = Some((position, TICKS_BETWEEN_USES));
-            self.open_sign(world, position, is_front, out);
+            if around.allows(self, world, Attempt::Use(position)) {
+                self.open_sign(world, position, is_front, out);
+            }
         }
         true
     }
@@ -854,18 +869,51 @@ impl PlaySession {
         world: &mut World,
         containers: &mut Containers,
         dropped: &mut DroppedItems,
+        around: &mut dyn Surroundings,
         request: &StackRequest,
     ) -> StackResponse {
-        self.inventory.limit_drops(self.drop_room(world, dropped));
-        let response = match self.container {
-            Some(open) => containers.answer(
-                world,
-                open.container,
-                self.runtime_id,
-                &mut self.inventory,
-                request,
-            ),
-            None => self.inventory.handle(request),
+        let rejected = StackResponse {
+            request_id: request.id,
+            outcome: StackOutcome::Rejected,
+        };
+        let moves_items = request.actions.iter().any(|action| {
+            !matches!(
+                action,
+                StackAction::Drop { .. } | StackAction::MineBlock { .. }
+            )
+        });
+        let response = if moves_items && !around.allows(self, world, Attempt::MoveItems(request)) {
+            rejected
+        } else {
+            let mut next = self.inventory.clone();
+            next.limit_drops(self.drop_room(world, dropped));
+            let mut may_drop = |world: &World, stacks: &[ItemStack]| {
+                stacks
+                    .iter()
+                    .all(|stack| around.allows(self, world, Attempt::Drop(stack)))
+            };
+            let response = match self.container {
+                Some(open) => containers.answer(
+                    world,
+                    open.container,
+                    self.runtime_id,
+                    &mut next,
+                    request,
+                    &mut may_drop,
+                ),
+                None => {
+                    let response = next.handle(request);
+                    if may_drop(world, next.dropped()) {
+                        response
+                    } else {
+                        rejected
+                    }
+                }
+            };
+            if response.outcome != StackOutcome::Rejected {
+                self.inventory = next;
+            }
+            response
         };
         self.inventory_outdated |= response.outcome == StackOutcome::Rejected;
         for action in &request.actions {
@@ -1071,6 +1119,7 @@ impl PlaySession {
         world: &mut World,
         containers: &mut Containers,
         dropped: &mut DroppedItems,
+        around: &mut dyn Surroundings,
         input: PlayerAuthInput,
         out: &mut Vec<GamePacket>,
     ) {
@@ -1088,18 +1137,18 @@ impl PlaySession {
             self.publish_chunks(out);
         }
         if let Some(request) = input.stack_request {
-            let response = self.answer_stack_request(world, containers, dropped, &request);
+            let response = self.answer_stack_request(world, containers, dropped, around, &request);
             out.push(GamePacket::ItemStackResponse(vec![response]));
         }
         self.digging.begin_input();
-        self.dig(world, dropped, out);
+        self.dig(world, dropped, around, out);
         if let Some(use_item) = input.use_item
             && use_item.action == USE_ITEM_BREAK_BLOCK
         {
-            self.finish_break(world, dropped, use_item.position, out);
+            self.finish_break(world, dropped, around, use_item.position, out);
         }
         for action in &input.block_actions {
-            self.on_block_action(world, dropped, action, out);
+            self.on_block_action(world, dropped, around, action, out);
         }
         self.confirm_wear(out);
     }
@@ -1167,7 +1216,7 @@ impl PlaySession {
         world: &mut World,
         containers: &mut Containers,
         dropped: &mut DroppedItems,
-        occupied: &dyn Fn([i32; 3], &[CollisionBox]) -> bool,
+        around: &mut dyn Surroundings,
         use_item: &UseItem,
         out: &mut Vec<GamePacket>,
     ) {
@@ -1177,15 +1226,15 @@ impl PlaySession {
                 if let Ok(hotbar_slot) = u8::try_from(use_item.hotbar_slot) {
                     self.inventory.select(hotbar_slot);
                 }
-                if !self.use_container(world, containers, dropped, use_item, out)
-                    && !self.use_sign(world, use_item, out)
-                    && !self.use_block(world, use_item, out)
+                if !self.use_container(world, containers, dropped, around, use_item, out)
+                    && !self.use_sign(world, around, use_item, out)
+                    && !self.use_block(world, around, use_item, out)
                 {
-                    self.place_block(world, occupied, use_item, out);
+                    self.place_block(world, around, use_item, out);
                 }
             }
             USE_ITEM_BREAK_BLOCK => {
-                self.finish_break(world, dropped, use_item.position, out);
+                self.finish_break(world, dropped, around, use_item.position, out);
             }
             USE_ITEM_CLICK_AIR => self.wear_held(use_item, out),
             _ => {}
@@ -1213,6 +1262,7 @@ impl PlaySession {
     fn use_block(
         &mut self,
         world: &mut World,
+        around: &mut dyn Surroundings,
         use_item: &UseItem,
         out: &mut Vec<GamePacket>,
     ) -> bool {
@@ -1234,8 +1284,11 @@ impl PlaySession {
                     .then_some((half, opened_like(&self.blocks, block, used.block)?))
             })
             .next();
-        if !self.is_repeated(use_item) && self.within_reach(position) {
+        let is_new = !self.is_repeated(use_item) && self.within_reach(position);
+        if is_new {
             self.last_use = Some((position, TICKS_BETWEEN_USES));
+        }
+        if is_new && around.allows(self, world, Attempt::Use(position)) {
             if used.block == clicked {
                 self.changed.push(position);
             }
@@ -1270,7 +1323,7 @@ impl PlaySession {
     fn place_block(
         &mut self,
         world: &mut World,
-        occupied: &dyn Fn([i32; 3], &[CollisionBox]) -> bool,
+        around: &mut dyn Surroundings,
         use_item: &UseItem,
         out: &mut Vec<GamePacket>,
     ) {
@@ -1295,8 +1348,18 @@ impl PlaySession {
                 let boxes = self.collision.boxes(*part);
                 self.within_reach(*position)
                     && !self.obstructs_player(*position, boxes, use_item.player_position)
-                    && !occupied(*position, boxes)
+                    && !around.is_occupied(*position, boxes)
             })
+            && let Some(&(position, block)) = parts.first()
+            && around.allows(
+                self,
+                world,
+                Attempt::Place(&BlockPlacement {
+                    position,
+                    block,
+                    positions: parts.iter().map(|(position, _)| *position).collect(),
+                }),
+            )
         {
             self.set_blocks(world, &parts, out);
             is_placed = parts
@@ -1443,6 +1506,7 @@ impl PlaySession {
         &mut self,
         world: &mut World,
         dropped: &mut DroppedItems,
+        around: &mut dyn Surroundings,
         action: &BlockAction,
         out: &mut Vec<GamePacket>,
     ) {
@@ -1450,9 +1514,11 @@ impl PlaySession {
             BLOCK_ACTION_START_BREAK | BLOCK_ACTION_CONTINUE_DESTROY => {
                 self.swung = true;
                 let face = u8::try_from(action.face).unwrap_or(u8::MAX);
-                self.start_break(world, dropped, action.position, face, out);
+                self.start_break(world, dropped, around, action.position, face, out);
             }
-            BLOCK_ACTION_PREDICT_DESTROY => self.finish_break(world, dropped, action.position, out),
+            BLOCK_ACTION_PREDICT_DESTROY => {
+                self.finish_break(world, dropped, around, action.position, out)
+            }
             BLOCK_ACTION_ABORT_BREAK | BLOCK_ACTION_STOP_BREAK => {
                 self.digging.next = None;
                 if self.digging.current.is_some_and(|dig| !dig.is_pending()) {
@@ -1494,12 +1560,13 @@ impl PlaySession {
         &mut self,
         world: &mut World,
         dropped: &mut DroppedItems,
+        around: &mut dyn Surroundings,
         position: [i32; 3],
         face: u8,
         out: &mut Vec<GamePacket>,
     ) {
         if self.game_mode != GameMode::Survival {
-            self.break_at_once(world, dropped, position, out);
+            self.break_at_once(world, dropped, around, position, out);
             return;
         }
         let Some(block) = world.block(position).filter(|block| *block != world.air()) else {
@@ -1513,7 +1580,7 @@ impl PlaySession {
         if speed >= 1.0 {
             if self.digging.may_break() {
                 self.digging.count_block();
-                self.break_block(world, dropped, position, out);
+                self.break_block(world, dropped, around, position, out);
             }
             return;
         }
@@ -1545,7 +1612,13 @@ impl PlaySession {
         self.digging.current = Some(dig);
     }
 
-    fn dig(&mut self, world: &mut World, dropped: &mut DroppedItems, out: &mut Vec<GamePacket>) {
+    fn dig(
+        &mut self,
+        world: &mut World,
+        dropped: &mut DroppedItems,
+        around: &mut dyn Surroundings,
+        out: &mut Vec<GamePacket>,
+    ) {
         let Some(mut dig) = self.digging.current.filter(|_| self.digging.has_time()) else {
             return;
         };
@@ -1582,7 +1655,7 @@ impl PlaySession {
         }
         self.digging.current = Some(dig);
         if dig.is_finished() {
-            self.finish_dig(world, dropped, position, out);
+            self.finish_dig(world, dropped, around, position, out);
         }
     }
 
@@ -1590,12 +1663,13 @@ impl PlaySession {
         &mut self,
         world: &mut World,
         dropped: &mut DroppedItems,
+        around: &mut dyn Surroundings,
         position: [i32; 3],
         out: &mut Vec<GamePacket>,
     ) {
         self.stop_digging();
         self.digging.count_block();
-        self.break_block(world, dropped, position, out);
+        self.break_block(world, dropped, around, position, out);
         self.dig_next(world);
     }
 
@@ -1612,19 +1686,20 @@ impl PlaySession {
         &mut self,
         world: &mut World,
         dropped: &mut DroppedItems,
+        around: &mut dyn Surroundings,
         position: [i32; 3],
         out: &mut Vec<GamePacket>,
     ) {
         self.swung = true;
         if self.game_mode != GameMode::Survival {
-            self.break_at_once(world, dropped, position, out);
+            self.break_at_once(world, dropped, around, position, out);
             return;
         }
         let block = world.block(position).filter(|block| *block != world.air());
         let speed = block.and_then(|block| self.mining_speed(world, block));
         if speed.is_some_and(|speed| speed >= 1.0) && self.digging.may_break() {
             self.digging.count_block();
-            self.break_block(world, dropped, position, out);
+            self.break_block(world, dropped, around, position, out);
             return;
         }
         let prediction = match &mut self.digging.current {
@@ -1636,7 +1711,7 @@ impl PlaySession {
             }
         };
         match prediction {
-            Prediction::Finished => self.finish_dig(world, dropped, position, out),
+            Prediction::Finished => self.finish_dig(world, dropped, around, position, out),
             Prediction::Pending => {}
             Prediction::Refused => {
                 self.stop_digging();
@@ -1649,6 +1724,7 @@ impl PlaySession {
         &mut self,
         world: &mut World,
         dropped: &mut DroppedItems,
+        around: &mut dyn Surroundings,
         position: [i32; 3],
         out: &mut Vec<GamePacket>,
     ) {
@@ -1657,7 +1733,7 @@ impl PlaySession {
         if tool.is_some_and(|tool| matches!(tool.kind, ToolKind::Sword | ToolKind::Weapon)) {
             send_block(world, position, out);
         } else {
-            self.break_block(world, dropped, position, out);
+            self.break_block(world, dropped, around, position, out);
         }
     }
 
@@ -1665,19 +1741,32 @@ impl PlaySession {
         &mut self,
         world: &mut World,
         dropped: &mut DroppedItems,
+        around: &mut dyn Surroundings,
         position: [i32; 3],
         out: &mut Vec<GamePacket>,
     ) {
         let air = world.air();
-        if world.block(position).is_none_or(|block| block == air) {
+        let Some(block) = world.block(position).filter(|block| *block != air) else {
             return;
-        }
+        };
         if self.can_edit_blocks()
             && self.within_reach(position)
             && let Some(contents) = dropped.contents_to_scatter(world, position)
         {
-            let broken = world.block(position);
-            let drops = self.harvested(world, dropped, position);
+            let parts = self.broken_with(world, position);
+            let mut broken = BlockBreak {
+                position,
+                block,
+                positions: parts.clone(),
+                drops: self.harvested(world, dropped, position),
+            };
+            if !around.allows(self, world, Attempt::Break(&mut broken)) {
+                for part in parts {
+                    send_block(world, part, out);
+                }
+                return;
+            }
+            let drops = broken.drops;
             let needed = contents.len() + drops.len();
             let is_crowded = dropped.room(world, column_position(position)) < needed;
             if is_crowded && !drops.is_empty() && !self.inventory.has_room_for(&drops) {
@@ -1695,7 +1784,7 @@ impl PlaySession {
             .collect();
             self.set_blocks(world, &parts, out);
             if world.block(position) == Some(air) {
-                self.wear_tool(broken, dropped);
+                self.wear_tool(block, dropped);
                 dropped.scatter(position, contents);
                 if is_crowded {
                     for stack in &drops {
@@ -1715,8 +1804,21 @@ impl PlaySession {
         send_block(world, position, out);
     }
 
-    fn wear_tool(&mut self, broken: Option<u32>, dropped: &mut DroppedItems) {
-        let state = broken.and_then(|block| self.blocks.state(block));
+    fn broken_with(&self, world: &World, position: [i32; 3]) -> Vec<[i32; 3]> {
+        let is_half = |other: &[i32; 3]| {
+            let blocks = world.block(position).zip(world.block(*other));
+            blocks.is_some_and(|(block, other)| are_halves(&self.blocks, block, other))
+        };
+        let across = other_half_of_bed(&self.blocks, world, position);
+        let halves = [0, 1]
+            .into_iter()
+            .filter_map(|face| neighbour(position, face))
+            .filter(is_half);
+        [position].into_iter().chain(across).chain(halves).collect()
+    }
+
+    fn wear_tool(&mut self, broken: u32, dropped: &mut DroppedItems) {
+        let state = self.blocks.state(broken);
         let mining = state.and_then(|state| self.mining.block(&state.name));
         if self.game_mode != GameMode::Survival
             || mining.is_none_or(|mining| mining.hardness <= 0.0)

@@ -43,6 +43,13 @@ Pure, deterministic player and level state for Minecraft: Bedrock Edition `1.26.
   - Both lists follow the XUID, so changing name does not lift a ban, unlike in PocketMine-MP and Nukkit, which compare names. The stored name is updated when the account joins.
   - A player that is not connected can be listed too. The last `MAX_RECENT_PLAYERS` (1000) visitors are recognised by account. Any other name waits in the list and is bound to the first account that joins with it, so a player banned only by name can avoid it by changing name before that.
   - An operator cannot be banned without losing the permission first. Turning the allowlist on, or removing a player from it, does not disconnect anyone.
+- **Modules (`Module`, `Level::install`)**:
+  - A module is a Rust type that changes what players may do. The `may_` methods are asked before something happens: joining, chatting, running a command, breaking, placing, or using a block, dropping or picking up an item, and moving items. Each returns `Decision::Allow` or `Decision::Refuse` with a message for the player.
+  - They are asked last, when the rules of the level already allow the action and nothing has changed yet, so a module never sees an impossible action and can never allow one. In PocketMine-MP the event of an impossible action is already cancelled and a plugin can allow it again.
+  - Breaking and placing name every block of the action, so both halves of a door are decided together. `may_break` can change the drops, and `may_say` the text and the name shown.
+  - Modules are asked in the order they were installed and the first refusal wins. The message of a refusal is shown at most once per second to each player.
+  - `Module::Player` is the data the module keeps for each player. It is created with its default value, handed to every method as `PlayerView::data`, and dropped when the player leaves. A module without such data uses `()`.
+  - If a module panics, the action is refused, the module is not called again, and the level asks the server to save and stop, since a level without the module that protects it is not safe to keep open. Nukkit and Cloudburst log the error and continue.
 - **Server-authoritative inventory (`PlayerInventory`)**:
   - Holds the 36 hotbar and inventory slots, the four armour slots, the offhand slot, the cursor, and the creative output slot, assigning a unique stack network ID to every new stack.
   - Applies each `StackRequest` to a staged copy and commits it only when every action succeeds, so a rejected request never leaves a partial change.

@@ -1,0 +1,208 @@
+use xo_player::{HOTBAR_SLOTS, PlayerId, clean_message};
+use xo_protocol::{
+    AuthoredText, BLOCK_ACTION_START_BREAK, BlockAction, CommandOrigin, CommandRequest, GamePacket,
+    HeldItem, InventoryTransaction, ItemDrop, ItemStack, MobEquipment, PLAYER_EYE_HEIGHT,
+    PlayerAuthInput, Text, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UseItem,
+};
+
+use crate::server::{SPAWN, TestServer};
+
+const FACE_UP: u8 = 1;
+const PREDICTED_SUCCESS: u8 = 1;
+const PLAYER_INPUT: u8 = 1;
+
+impl TestServer {
+    pub fn say(&mut self, id: PlayerId, message: &str) {
+        let said = AuthoredText {
+            name: String::new(),
+            xuid: String::new(),
+            message: message.to_owned(),
+        };
+        self.send(id, GamePacket::Text(Text::Chat(said)));
+    }
+
+    pub fn run(&mut self, id: PlayerId, line: &str) -> Vec<String> {
+        let request = CommandRequest {
+            line: line.to_owned(),
+            origin: CommandOrigin {
+                kind: "player".to_owned(),
+                uuid: [0; 16],
+                request_id: String::new(),
+                player_id: 0,
+            },
+            is_internal: false,
+        };
+        self.send(id, GamePacket::CommandRequest(Box::new(request)));
+        let sent = self.sent.entry(id).or_default();
+        let answers = sent.extract_if(.., |packet| matches!(packet, GamePacket::CommandOutput(_)));
+        let messages = answers.flat_map(|answer| match answer {
+            GamePacket::CommandOutput(output) => output.messages,
+            _ => Vec::new(),
+        });
+        messages
+            .map(|message| {
+                let parts = [message.text].into_iter().chain(message.parameters);
+                parts.collect::<Vec<String>>().join("|")
+            })
+            .collect()
+    }
+
+    pub fn messages(&mut self, id: PlayerId) -> Vec<String> {
+        let texts = self.packets(id).into_iter().filter_map(|packet| {
+            let GamePacket::Text(text) = packet else {
+                return None;
+            };
+            Some(match text {
+                Text::Chat(said) => format!("<{}> {}", said.name, said.message),
+                Text::Whisper(said) => format!("{} whispers: {}", said.name, said.message),
+                Text::System(message) => message,
+                Text::Translation { key, parameters } => {
+                    let parts = [key.to_owned()].into_iter().chain(parameters);
+                    parts.collect::<Vec<String>>().join("|")
+                }
+            })
+        });
+        texts.map(|text| clean_message(&text)).collect()
+    }
+
+    pub fn input(&mut self, id: PlayerId, change: impl FnOnce(&mut PlayerAuthInput)) {
+        self.input_tick += 1;
+        let session = self.player(id);
+        let [x, y, z] = session.map_or(SPAWN, |session| session.position());
+        let [pitch, yaw, head_yaw] = session.map_or([0.0; 3], |session| session.rotation());
+        let mut input = PlayerAuthInput {
+            flags: 0,
+            pitch,
+            yaw,
+            head_yaw,
+            position: [x, y + PLAYER_EYE_HEIGHT, z],
+            tick: self.input_tick,
+            use_item: None,
+            stack_request: None,
+            block_actions: Vec::new(),
+        };
+        change(&mut input);
+        self.send(id, GamePacket::PlayerAuthInput(Box::new(input)));
+    }
+
+    pub fn press(&mut self, id: PlayerId, flag: u32) {
+        self.input(id, |input| {
+            input.flags = 1_u128.checked_shl(flag).unwrap_or_default();
+        });
+    }
+
+    pub fn walk_to(&mut self, id: PlayerId, [x, y, z]: [f32; 3]) {
+        self.input(id, |input| {
+            input.position = [x, y + PLAYER_EYE_HEIGHT, z];
+        });
+    }
+
+    pub fn break_block(&mut self, id: PlayerId, position: [i32; 3]) {
+        self.input(id, |input| {
+            input.block_actions.push(BlockAction {
+                action: BLOCK_ACTION_START_BREAK,
+                position,
+                face: FACE_UP.into(),
+            });
+        });
+    }
+
+    pub fn hold(&mut self, id: PlayerId, item: &str, count: u16) -> bool {
+        let (Some(name), Some(stack)) = (
+            self.level.profile(id).map(|profile| profile.name.clone()),
+            self.level.item(item, count),
+        ) else {
+            return false;
+        };
+        self.console(&format!("give \"{name}\" {item} {count}"));
+        let slot = self.player(id).and_then(|session| {
+            let inventory = session.inventory();
+            (0..HOTBAR_SLOTS).find(|slot| {
+                let held = inventory.slot(usize::from(*slot));
+                held.is_some_and(|held| held.network_id == stack.network_id)
+            })
+        });
+        let Some(hotbar_slot) = slot else {
+            return false;
+        };
+        self.select(id, hotbar_slot);
+        true
+    }
+
+    pub fn select(&mut self, id: PlayerId, hotbar_slot: u8) {
+        let stack = self
+            .player(id)
+            .and_then(|session| session.inventory().slot(usize::from(hotbar_slot)));
+        let equipment = MobEquipment {
+            runtime_id: id,
+            item: held_item(stack),
+            inventory_slot: hotbar_slot,
+            hotbar_slot,
+            window: 0,
+        };
+        self.send(id, GamePacket::MobEquipment(equipment));
+    }
+
+    pub fn click_block(&mut self, id: PlayerId, position: [i32; 3]) {
+        self.use_item(id, USE_ITEM_CLICK_BLOCK, position);
+    }
+
+    pub fn click_air(&mut self, id: PlayerId) {
+        self.use_item(id, USE_ITEM_CLICK_AIR, [0; 3]);
+    }
+
+    pub fn drop_held(&mut self, id: PlayerId) {
+        let Some(session) = self.player(id) else {
+            return;
+        };
+        let item = ItemDrop {
+            slot: session.inventory().held_slot().into(),
+            held: held_item(session.inventory().held()),
+            count: 1,
+        };
+        let request_id = 0;
+        let drop = InventoryTransaction::Drop { request_id, item };
+        self.send(id, GamePacket::InventoryTransaction(drop));
+    }
+
+    fn use_item(&mut self, id: PlayerId, action: i32, position: [i32; 3]) {
+        let Some(session) = self.player(id) else {
+            return;
+        };
+        let [x, y, z] = session.position();
+        let use_item = UseItem {
+            action,
+            trigger: PLAYER_INPUT,
+            position,
+            face: FACE_UP,
+            hotbar_slot: session.inventory().held_slot().into(),
+            hand: 0,
+            held: held_item(session.inventory().held()),
+            player_position: [x, y + PLAYER_EYE_HEIGHT, z],
+            clicked_position: [0.5, 1.0, 0.5],
+            block_runtime_id: self.level.world().block(position).unwrap_or_default(),
+            prediction: PREDICTED_SUCCESS,
+        };
+        let transaction = InventoryTransaction::UseItem(use_item);
+        self.send(id, GamePacket::InventoryTransaction(transaction));
+    }
+}
+
+fn held_item(held: Option<&ItemStack>) -> HeldItem {
+    held.map_or(
+        HeldItem {
+            network_id: 0,
+            count: 0,
+            metadata: 0,
+            block_runtime_id: 0,
+            stack_id: 0,
+        },
+        |held| HeldItem {
+            network_id: held.network_id,
+            count: held.count,
+            metadata: held.metadata,
+            block_runtime_id: held.block_runtime_id,
+            stack_id: 0,
+        },
+    )
+}

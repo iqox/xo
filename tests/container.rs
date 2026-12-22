@@ -869,13 +869,13 @@ fn a_chest_with_a_half_out_of_view_stays_shut() {
         block_runtime_id: 0,
         prediction: 1,
     }));
-    let nobody = |_, _: &[CollisionBox]| false;
+    let mut nobody = |_: [i32; 3], _: &[CollisionBox]| false;
     let mut out = Vec::new();
     session.handle(
         &mut world,
         &mut containers,
         &mut dropped,
-        &nobody,
+        &mut nobody,
         click,
         &mut out,
     );

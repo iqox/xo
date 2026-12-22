@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod attempt;
 mod block_drops;
 mod chat;
 mod chunks;
@@ -12,6 +13,7 @@ mod interaction;
 mod inventory;
 mod level;
 mod mining;
+mod module;
 mod placement;
 mod record;
 mod reply;
@@ -20,6 +22,7 @@ mod sign;
 mod stored_item;
 mod support;
 
+pub use attempt::{Attempt, BlockBreak, BlockPlacement, ChatLine, Surroundings};
 pub use block_drops::{Harvest, drops_of};
 pub use chat::{
     CHAT_BURST, CHAT_PER_SECOND, COMMAND_BURST, COMMANDS_PER_SECOND, MAX_CHAT_CHARACTERS,
@@ -48,6 +51,7 @@ pub use level::{
 pub use mining::{
     MAX_BLOCKS_PER_INPUT, MAX_LATE_INPUTS, MiningConditions, TICKS_BETWEEN_HITS, progress_per_tick,
 };
+pub use module::{Decision, Module, PlayerView};
 pub use placement::{
     Placing, REPLACEABLE_BLOCKS, completed_slab, hinged_door, is_replaceable, merged_slab,
     oriented_block, upper_half,

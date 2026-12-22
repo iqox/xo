@@ -954,6 +954,9 @@ async fn run_level(
             match entry {
                 JournalEntry::Said { name, message } => tracing::info!(%name, %message, "chat"),
                 JournalEntry::Ran { name, line } => tracing::info!(%name, %line, "command"),
+                JournalEntry::ModuleFailed { name } => {
+                    tracing::error!(name, "a module failed, saving and stopping");
+                }
             }
         }
         if let Some(changed) = level.take_changed_access() {
