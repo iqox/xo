@@ -19,6 +19,8 @@ A pure, in-memory block world for a Minecraft: Bedrock Edition `1.26.70` (protoc
   - `set` removes the data together with the block it belonged to; `set_state` gives the same block another state, such as an open barrel, and keeps it.
   - `visible_block_data` is what a client may see. It leaves out the items of containers, their loot tables and seeds, and the account that wrote a sign, which the game keeps in the same place: a modified client could otherwise read every closed chest around it.
   - Reads and writes the block data of the disk format, whatever its type, so data nobody interprets survives. Data that repeats a position or lies outside its column is kept apart and written back; data left where there is only air is dropped.
+- **Entities**
+  - Keeps the NBT of the entities a column holds, under the key the Bedrock format gave them (`0x32`). `World::entities` reads the list and `World::set_entities` replaces it whole, so whoever interprets some of them must hand back the rest. The crate does not look inside them.
 - **Chunk packets (`Column::packet`, `World::packet`)**:
   - Encodes a `LevelChunk` payload in the network format: version 9 sub-chunks, with their second layer if they have one, up to the highest one containing a block, followed by the biomes of every sub-chunk, an empty border block list, and the visible data of its blocks.
   - Keeps the encoded payload until a block of the column changes, so sending the same column to many players encodes it once.

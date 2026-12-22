@@ -21,6 +21,7 @@ const KEY_BIOMES: u8 = 0x2b;
 const KEY_VERSION: u8 = 0x2c;
 const KEY_SUB_CHUNK: u8 = 0x2f;
 const KEY_BLOCK_DATA: u8 = 0x31;
+const KEY_ENTITIES: u8 = 0x32;
 const KEY_FINALISATION: u8 = 0x36;
 const KEY_OLD_VERSION: u8 = 0x76;
 const FINALISATION_DONE: i32 = 2;
@@ -91,6 +92,7 @@ impl Column {
             record(&[KEY_VERSION], Some(Bytes::from_static(&[CHUNK_VERSION]))),
             record(&[KEY_BIOMES], Some(self.biomes.stored())),
             record(&[KEY_BLOCK_DATA], self.block_data.to_disk()?),
+            record(&[KEY_ENTITIES], write_entities(&self.entities)?),
             record(
                 &[KEY_FINALISATION],
                 Some(Bytes::copy_from_slice(&FINALISATION_DONE.to_le_bytes())),
@@ -141,6 +143,7 @@ impl Column {
                 Some([KEY_BLOCK_DATA]) => {
                     column.block_data = BlockData::from_disk(value, position)?;
                 }
+                Some([KEY_ENTITIES]) => column.entities = read_entities(value)?,
                 Some([KEY_SUB_CHUNK, index]) => {
                     let index = i8::from_le_bytes([*index]);
                     let slot = usize::try_from(i32::from(index) - i32::from(first_index()))
@@ -170,6 +173,25 @@ impl Column {
         column.block_data = block_data;
         Ok(versioned.then_some(column))
     }
+}
+
+fn write_entities(entities: &[Arc<NbtTag>]) -> Result<Option<Bytes>, DiskError> {
+    let mut bytes = BytesMut::new();
+    for entity in entities {
+        let mut writer = Writer::new(&mut bytes);
+        xo_nbt::encode(&mut writer, NbtEncoding::LittleEndian, "", entity)?;
+    }
+    Ok((!bytes.is_empty()).then(|| bytes.freeze()))
+}
+
+fn read_entities(bytes: &[u8]) -> Result<Vec<Arc<NbtTag>>, DiskError> {
+    let mut reader = Reader::new(bytes);
+    let mut entities = Vec::new();
+    while reader.remaining() != 0 {
+        let (_, entity) = xo_nbt::decode(&mut reader, NbtEncoding::LittleEndian)?;
+        entities.push(Arc::new(entity));
+    }
+    Ok(entities)
 }
 
 fn first_index() -> i8 {

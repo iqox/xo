@@ -17,6 +17,7 @@ pub struct Column {
     pub(crate) second_layer: [Option<Arc<SubChunk>>; SUB_CHUNKS_PER_COLUMN],
     pub(crate) biomes: Biomes,
     pub(crate) block_data: BlockData,
+    pub(crate) entities: Vec<Arc<NbtTag>>,
     unconnected: Vec<[i32; 3]>,
     protected: bool,
     packet: OnceLock<LevelChunk>,
@@ -31,6 +32,7 @@ impl Column {
             second_layer: [const { None }; SUB_CHUNKS_PER_COLUMN],
             biomes: Biomes::plains(),
             block_data: BlockData::default(),
+            entities: Vec::new(),
             unconnected: Vec::new(),
             protected: false,
             packet: OnceLock::new(),
@@ -84,6 +86,19 @@ impl Column {
         if previous.is_none_or(|previous| visible_block_data(&previous) != visible) {
             self.packet = OnceLock::new();
         }
+        true
+    }
+
+    #[must_use]
+    pub fn entities(&self) -> &[Arc<NbtTag>] {
+        &self.entities
+    }
+
+    pub(crate) fn set_entities(&mut self, entities: Vec<Arc<NbtTag>>) -> bool {
+        if self.entities == entities {
+            return false;
+        }
+        self.entities = entities;
         true
     }
 

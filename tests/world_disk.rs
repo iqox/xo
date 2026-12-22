@@ -1,4 +1,4 @@
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use bytes::BytesMut;
 use xo_binary::{Reader, Writer};
@@ -105,7 +105,7 @@ fn records_use_the_bedrock_keys_and_layout() {
         }
     }
     let records = save(&column);
-    assert_eq!(records.len(), 4 + SUB_CHUNKS_PER_COLUMN);
+    assert_eq!(records.len(), 5 + SUB_CHUNKS_PER_COLUMN);
     assert!(
         records
             .iter()
@@ -162,7 +162,7 @@ fn emptied_sub_chunks_are_removed_from_the_disk() {
     column.set([1, 2, 3], air());
     let records = save(&column);
     let removed = records.iter().filter(|record| record.value.is_none());
-    assert_eq!(removed.count(), 1 + SUB_CHUNKS_PER_COLUMN);
+    assert_eq!(removed.count(), 2 + SUB_CHUNKS_PER_COLUMN);
     assert!(matches!(load(&records), Ok(Some(_))));
 }
 
@@ -600,4 +600,66 @@ fn clients_do_not_see_what_a_closed_chest_holds() {
         world.set_block_data([99, 0, 0], sign),
         Err(WorldError::NotLoaded([6, 0]))
     );
+}
+
+fn entity(identifier: &str) -> Arc<NbtTag> {
+    let identifier = NbtTag::String(identifier.to_owned());
+    let fields = [("identifier".to_owned(), identifier)];
+    Arc::new(NbtTag::Compound(fields.into()))
+}
+
+#[test]
+fn entities_survive_the_disk_and_their_record_leaves_with_the_last_one() {
+    let entities = vec![entity("minecraft:item"), entity("someone:else")];
+    let mut world = World::flat(air(), &[]);
+    let stored = |world: &World| {
+        let records = world
+            .unsaved_columns()
+            .first()
+            .map(|unsaved| save(&unsaved.column))
+            .unwrap_or_default();
+        let record = records.iter().find(|record| suffix(record) == [0x32]);
+        (record.cloned(), load(&records))
+    };
+
+    assert_eq!(
+        world.set_entities(HERE, entities.clone()),
+        Err(WorldError::NotLoaded(HERE))
+    );
+    world.load(HERE, Column::empty(air()));
+    assert_eq!(world.set_entities(HERE, Vec::new()), Ok(()));
+    assert!(world.unsaved_columns().is_empty());
+
+    assert_eq!(world.set_entities(HERE, entities.clone()), Ok(()));
+    let (record, loaded) = stored(&world);
+    assert!(record.is_some_and(|record| record.value.is_some()));
+    let Ok(Some(loaded)) = loaded else {
+        unreachable!("{loaded:?}")
+    };
+    assert_eq!(loaded.entities(), entities);
+
+    assert_eq!(world.set_entities(HERE, Vec::new()), Ok(()));
+    let (record, loaded) = stored(&world);
+    assert!(record.is_some_and(|record| record.value.is_none()));
+    assert!(matches!(loaded, Ok(Some(loaded)) if loaded.entities().is_empty()));
+}
+
+#[test]
+fn damaged_entities_are_errors_and_protected_columns_keep_theirs() {
+    let mut records = one_stone();
+    for record in &mut records {
+        if suffix(record) == [0x32] {
+            record.value = Some(vec![10, 0].into());
+        }
+    }
+    assert!(matches!(load(&records), Err(DiskError::Nbt(_))));
+
+    let mut world = World::flat(air(), &[]);
+    world.load(HERE, Column::empty(air()).protect());
+    assert!(!world.is_editable(HERE));
+    assert_eq!(
+        world.set_entities(HERE, vec![entity("minecraft:item")]),
+        Err(WorldError::Protected(HERE))
+    );
+    assert_eq!(world.entities(HERE), []);
 }

@@ -87,6 +87,17 @@ impl World {
         self.columns.len()
     }
 
+    pub fn positions(&self) -> impl Iterator<Item = [i32; 2]> {
+        self.columns.keys().copied()
+    }
+
+    #[must_use]
+    pub fn is_editable(&self, position: [i32; 2]) -> bool {
+        self.columns
+            .get(&position)
+            .is_some_and(|loaded| !loaded.column.is_protected())
+    }
+
     pub fn load(&mut self, position: [i32; 2], column: Column) {
         self.columns.entry(position).or_insert(LoadedColumn {
             column,
@@ -161,6 +172,21 @@ impl World {
         self.edit(position, |column| column.set_block_data(position, data))
     }
 
+    #[must_use]
+    pub fn entities(&self, position: [i32; 2]) -> &[Arc<NbtTag>] {
+        self.columns
+            .get(&position)
+            .map_or(&[], |loaded| loaded.column.entities())
+    }
+
+    pub fn set_entities(
+        &mut self,
+        position: [i32; 2],
+        entities: Vec<Arc<NbtTag>>,
+    ) -> Result<(), WorldError> {
+        self.edit_column(position, |column| column.set_entities(entities))
+    }
+
     pub fn drain(&mut self, position: [i32; 3]) -> Result<(), WorldError> {
         self.edit(position, |column| column.drain(position).is_some())
     }
@@ -173,7 +199,14 @@ impl World {
         if !(MIN_Y..=MAX_Y).contains(&position[1]) {
             return Err(WorldError::OutOfBounds(position));
         }
-        let key = column_position(position);
+        self.edit_column(column_position(position), change)
+    }
+
+    fn edit_column(
+        &mut self,
+        key: [i32; 2],
+        change: impl FnOnce(&mut Column) -> bool,
+    ) -> Result<(), WorldError> {
         let loaded = self
             .columns
             .get_mut(&key)
