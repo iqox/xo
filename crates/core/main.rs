@@ -60,6 +60,7 @@ const FLAT_LAYERS: [&str; 4] = [
 const GAME_MODE: GameMode = GameMode::Creative;
 const MAX_PLAYERS: u32 = 20;
 const WORLD_NAME: &str = "xo";
+const NOON: i64 = 6_000;
 const REQUIRE_XBOX_AUTH: bool = true;
 const WORLD_PATH: &str = "world.redb";
 const USAGE: &str = "usage: xo [import <world folder>]";
@@ -239,7 +240,13 @@ async fn main() -> Result<(), io::Error> {
             name: WORLD_NAME.to_owned(),
             spawn: [0, MIN_Y + FLAT_LAYERS.len() as i32, 0],
             layers: FLAT_LAYERS.map(str::to_owned).to_vec(),
+            time: NOON,
+            daylight_cycle: true,
         });
+    let time = storage
+        .time()
+        .map_err(io::Error::other)?
+        .unwrap_or(level_data.time);
     let layers = level_data
         .layers
         .iter()
@@ -251,6 +258,7 @@ async fn main() -> Result<(), io::Error> {
         path = WORLD_PATH,
         name = level_data.name,
         ?spawn,
+        time,
         "world opened"
     );
     let (storage_requests, requests) = mpsc::channel(STORAGE_REQUESTS);
@@ -269,6 +277,8 @@ async fn main() -> Result<(), io::Error> {
                 game_mode: GAME_MODE,
                 position: spawn,
                 world_name: level_data.name,
+                time,
+                daylight_cycle: level_data.daylight_cycle,
                 max_chunk_radius: DEFAULT_MAX_CHUNK_RADIUS,
                 max_players: usize::try_from(MAX_PLAYERS).unwrap_or(usize::MAX),
             },
@@ -683,9 +693,13 @@ fn run_storage(
                 });
                 StorageReply::PlayerLoaded(id, loaded)
             }
-            StorageRequest::Save(UnsavedLevel { columns, players }) => {
+            StorageRequest::Save(UnsavedLevel {
+                columns,
+                players,
+                time,
+            }) => {
                 let (saved_players, players) = encode_players(&players, catalog);
-                match storage.save(&columns, &players) {
+                match storage.save(&columns, &players, time) {
                     Ok(report) => {
                         for (position, err) in &report.refused {
                             tracing::error!(?position, %err, "column not saved");

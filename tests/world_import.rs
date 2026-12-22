@@ -132,6 +132,8 @@ fn level(generator: i32, layers: &str) -> Vec<u8> {
             ("SpawnZ", int(35)),
             ("Generator", int(generator)),
             ("FlatWorldLayers", text(layers)),
+            ("Time", NbtTag::Long(18_703)),
+            ("dodaylightcycle", NbtTag::Byte(0)),
         ]
         .map(|(name, value)| (name.to_owned(), value))
         .into(),
@@ -185,6 +187,8 @@ fn a_world_keeps_everything_it_had() {
         name: "Home".to_owned(),
         spawn: [-20, 32_767, 35],
         layers: Vec::new(),
+        time: 18_703,
+        daylight_cycle: false,
     };
     assert_eq!(report.level, expected);
 

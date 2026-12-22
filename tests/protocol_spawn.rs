@@ -13,6 +13,8 @@ fn settings(max_chunk_radius: i32) -> SpawnSettings {
         yaw: 0.0,
         world_spawn: [0.5, 64.0, 0.5],
         world_name: "xo".to_owned(),
+        time: 1_000,
+        daylight_cycle: false,
         max_chunk_radius,
         catalog: SpawnCatalog::default(),
     }
@@ -90,6 +92,7 @@ fn walks_the_full_spawn_sequence_in_order() {
     assert_eq!(start.player_position, [0.5, 64.0 + PLAYER_EYE_HEIGHT, 0.5]);
     assert_eq!(start.world_spawn, [0, 64, 0]);
     assert_eq!(start.world_name, "xo");
+    assert_eq!((start.time, start.daylight_cycle), (1_000, false));
     assert_eq!(start.game_version, "1.26.70");
     assert!(start.block_network_ids_are_hashes);
 

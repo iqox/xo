@@ -33,6 +33,8 @@ pub const MAX_LOADING_PLAYERS: usize = 64;
 pub const COLUMNS_LOADED_AHEAD: usize = 32;
 pub const UNLOAD_INTERVAL_TICKS: u64 = 200;
 pub const SAVE_INTERVAL_TICKS: u64 = 600;
+pub const TIME_INTERVAL_TICKS: u64 = 200;
+const LUNAR_CYCLE_TICKS: i64 = 8 * 24_000;
 
 const MESSAGE_SERVER_FULL: &str = "disconnectionScreen.serverFull";
 const MESSAGE_UNREADABLE_PLAYER: &str =
@@ -53,6 +55,8 @@ pub struct LevelSettings {
     pub game_mode: GameMode,
     pub position: [f32; 3],
     pub world_name: String,
+    pub time: i64,
+    pub daylight_cycle: bool,
     pub max_chunk_radius: i32,
     pub max_players: usize,
 }
@@ -115,6 +119,7 @@ pub struct SavedPlayer {
 pub struct UnsavedLevel {
     pub columns: Vec<UnsavedColumn>,
     pub players: Vec<UnsavedPlayer>,
+    pub time: i64,
 }
 
 #[derive(Debug)]
@@ -223,6 +228,7 @@ pub struct Level {
     ticks: u64,
     save_due: bool,
     saving: bool,
+    closed: bool,
 }
 
 impl Level {
@@ -246,6 +252,7 @@ impl Level {
             ticks: 0,
             save_due: false,
             saving: false,
+            closed: false,
         }
     }
 
@@ -262,6 +269,11 @@ impl Level {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.members.is_empty()
+    }
+
+    #[must_use]
+    pub fn time(&self) -> i64 {
+        self.settings.time
     }
 
     #[must_use]
@@ -338,8 +350,12 @@ impl Level {
                 record: record.clone(),
             })
             .collect();
-        self.saving = !columns.is_empty() || !players.is_empty();
-        self.saving.then_some(UnsavedLevel { columns, players })
+        self.saving = self.closed || !columns.is_empty() || !players.is_empty();
+        self.saving.then_some(UnsavedLevel {
+            columns,
+            players,
+            time: self.settings.time,
+        })
     }
 
     pub fn finish_save(&mut self, columns: &[SavedColumn], players: &[SavedPlayer]) {
@@ -477,6 +493,8 @@ impl Level {
             yaw,
             world_spawn: self.settings.position,
             world_name: self.settings.world_name.clone(),
+            time: self.settings.time,
+            daylight_cycle: self.settings.daylight_cycle,
             max_chunk_radius: self.settings.max_chunk_radius,
             catalog: self.catalog.clone(),
         }));
@@ -513,6 +531,7 @@ impl Level {
 
     pub fn close(&mut self, reason: &Disconnect, out: &mut Vec<(PlayerId, LevelEvent)>) {
         self.save_due = true;
+        self.closed = true;
         self.release_buttons(u64::MAX);
         for (id, mut member) in std::mem::take(&mut self.members) {
             self.leave_container(id, &member);
@@ -630,6 +649,7 @@ impl Level {
         }
         self.show_blocks(&mut views);
         self.show_effects(&mut views);
+        self.pass_time(&mut views);
         for (id, packets) in views {
             push_packets(id, packets, out);
         }
@@ -640,6 +660,26 @@ impl Level {
         if self.ticks.is_multiple_of(SAVE_INTERVAL_TICKS) {
             self.save_due = true;
         }
+    }
+
+    fn pass_time(&mut self, views: &mut BTreeMap<PlayerId, Vec<GamePacket>>) {
+        if !self.settings.daylight_cycle {
+            return;
+        }
+        self.settings.time = self.settings.time.wrapping_add(1);
+        if !self.ticks.is_multiple_of(TIME_INTERVAL_TICKS) {
+            return;
+        }
+        for (&id, member) in &self.members {
+            if member.session().is_some() {
+                views.entry(id).or_default().push(self.shown_time());
+            }
+        }
+    }
+
+    fn shown_time(&self) -> GamePacket {
+        let time = self.settings.time.rem_euclid(LUNAR_CYCLE_TICKS);
+        GamePacket::SetTime(i32::try_from(time).unwrap_or_default())
     }
 
     fn connect_old_blocks(&mut self, [x, z]: [i32; 2]) {
@@ -886,6 +926,7 @@ impl Level {
                     push_packets(id, std::mem::take(&mut packets), out);
                     out.push((id, LevelEvent::Spawned));
                     session.start(&mut packets);
+                    packets.push(self.shown_time());
                     member.state = MemberState::Playing(Box::new(session));
                     spawned = true;
                 }

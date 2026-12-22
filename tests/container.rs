@@ -86,6 +86,8 @@ impl Server {
             game_mode: GameMode::Creative,
             position: [0.5, 64.0, 0.5],
             world_name: "xo".to_owned(),
+            time: 1_000,
+            daylight_cycle: true,
             max_chunk_radius: 4,
             max_players: 8,
         };

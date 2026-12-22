@@ -40,6 +40,7 @@ use crate::player::{
 pub const ID_RESOURCE_PACKS_INFO: u16 = 6;
 pub const ID_RESOURCE_PACK_STACK: u16 = 7;
 pub const ID_RESOURCE_PACK_CLIENT_RESPONSE: u16 = 8;
+pub const ID_SET_TIME: u16 = 10;
 pub const ID_START_GAME: u16 = 11;
 pub const ID_ADD_PLAYER: u16 = 12;
 pub const ID_REMOVE_ACTOR: u16 = 14;
@@ -77,6 +78,8 @@ pub const ID_ITEM_STACK_RESPONSE: u16 = 148;
 pub const ID_ITEM_REGISTRY: u16 = 162;
 pub const ID_JIGSAW_STRUCTURE_DATA: u16 = 313;
 pub const ID_VOXEL_SHAPES: u16 = 337;
+const DAYLIGHT_CYCLE_RULE: &str = "dodaylightcycle";
+const BOOLEAN_RULE: u32 = 1;
 
 pub const MAX_PACK_RESPONSE_NAME_BYTES: usize = 64;
 pub const MAX_PACKS_TO_DOWNLOAD: usize = 256;
@@ -167,6 +170,7 @@ pub struct StartGame {
     pub world_spawn: [i32; 3],
     pub achievements_disabled: bool,
     pub day_cycle_lock_time: i32,
+    pub daylight_cycle: bool,
     pub multiplayer_game: bool,
     pub lan_broadcast: bool,
     pub xbox_live_broadcast_mode: i32,
@@ -234,6 +238,7 @@ pub enum GamePacket {
     VoxelShapes(Arc<VoxelShapes>),
     BiomeDefinitionList(Arc<[BiomeDefinition]>),
     StartGame(Box<StartGame>),
+    SetTime(i32),
     ItemRegistry(Arc<[ItemEntry]>),
     RequestChunkRadius(RequestChunkRadius),
     ChunkRadiusUpdated(ChunkRadiusUpdated),
@@ -283,6 +288,7 @@ impl GamePacket {
             Self::VoxelShapes(_) => ID_VOXEL_SHAPES,
             Self::BiomeDefinitionList(_) => ID_BIOME_DEFINITION_LIST,
             Self::StartGame(_) => ID_START_GAME,
+            Self::SetTime(_) => ID_SET_TIME,
             Self::ItemRegistry(_) => ID_ITEM_REGISTRY,
             Self::RequestChunkRadius(_) => ID_REQUEST_CHUNK_RADIUS,
             Self::ChunkRadiusUpdated(_) => ID_CHUNK_RADIUS_UPDATED,
@@ -333,6 +339,7 @@ impl GamePacket {
             Self::VoxelShapes(shapes) => write_voxel_shapes(&mut writer, shapes)?,
             Self::BiomeDefinitionList(biomes) => write_biome_definitions(&mut writer, biomes)?,
             Self::StartGame(start) => write_start_game(&mut writer, start)?,
+            Self::SetTime(time) => writer.write_var_i32(*time),
             Self::ItemRegistry(items) => write_item_registry(&mut writer, items)?,
             Self::ChunkRadiusUpdated(update) => writer.write_var_i32(update.radius),
             Self::NetworkChunkPublisherUpdate(update) => {
@@ -491,7 +498,7 @@ fn write_start_game(writer: &mut Writer<'_>, start: &StartGame) -> Result<(), Pr
     writer.write_var_i32(start.platform_broadcast_mode);
     writer.write_bool(start.commands_enabled);
     writer.write_bool(start.texture_packs_required);
-    writer.write_var_u32(0);
+    write_game_rules(writer, start)?;
     writer.write_u32_le(0);
     writer.write_bool(false);
     writer.write_bool(false);
@@ -540,6 +547,19 @@ fn write_start_game(writer: &mut Writer<'_>, start: &StartGame) -> Result<(), Pr
     for _ in 0..4 {
         writer.write_str("")?;
     }
+    Ok(())
+}
+
+fn write_game_rules(writer: &mut Writer<'_>, start: &StartGame) -> Result<(), ProtocolError> {
+    if start.daylight_cycle {
+        writer.write_var_u32(0);
+        return Ok(());
+    }
+    writer.write_var_u32(1);
+    writer.write_str(DAYLIGHT_CYCLE_RULE)?;
+    writer.write_bool(false);
+    writer.write_var_u32(BOOLEAN_RULE);
+    writer.write_bool(false);
     Ok(())
 }
 

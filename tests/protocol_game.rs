@@ -61,6 +61,7 @@ fn fixture_start_game() -> StartGame {
         world_spawn: [0, 64, 0],
         achievements_disabled: true,
         day_cycle_lock_time: 0,
+        daylight_cycle: true,
         multiplayer_game: true,
         lan_broadcast: true,
         xbox_live_broadcast_mode: 0,
@@ -127,6 +128,7 @@ fn server_packets_match_gophertunnel_bytes() {
             }),
             "7900800100800100000000",
         ),
+        (GamePacket::SetTime(6_000), "0ae05d"),
         (GamePacket::VoxelShapes(Arc::default()), "d10200000000"),
         (GamePacket::ItemRegistry(Arc::from(Vec::new())), "a20100"),
         (
@@ -159,6 +161,22 @@ fn jigsaw_structure_data_carries_four_empty_sorted_lists() {
     }
     expected.push(0x00);
     assert_eq!(encode(&GamePacket::JigsawStructureData), expected);
+}
+
+#[test]
+fn a_stopped_daylight_cycle_is_a_game_rule() {
+    let mut start = fixture_start_game();
+    start.daylight_cycle = false;
+    let mut rule = vec![0x0f];
+    rule.extend_from_slice(b"dodaylightcycle");
+    rule.extend_from_slice(&[0x00, 0x01, 0x00]);
+    let stopped = encode(&GamePacket::StartGame(Box::new(start)));
+    let running = hex(START_GAME);
+    let shared = stopped.iter().zip(&running).take_while(|(a, b)| a == b);
+    let shared = shared.count();
+    assert_eq!(stopped[shared], 0x01);
+    assert_eq!(stopped[shared + 1..][..rule.len()], rule);
+    assert_eq!(stopped[shared + 1 + rule.len()..], running[shared + 1..]);
 }
 
 #[test]

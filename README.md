@@ -37,6 +37,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - The creative inventory, armour, and the offhand
 - Doors, trapdoors, fence gates, levers, buttons, chests, barrels, and signs
 - Seeing other players, their skins, movement, and equipment
+- Day and night, with the same time for everyone
 - Saving the world and the players every 30 seconds and on shutdown
 
 **What does not exist yet**

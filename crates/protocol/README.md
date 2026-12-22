@@ -53,6 +53,8 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
   - `Skin::from_client_data` reads the skin from the verified `ClientData` JSON: image, resource patch, geometry, animations, cape, arm size, colour, persona pieces, and piece tints. Every image must hold exactly width x height x 4 bytes, at most `MAX_SKIN_SIDE` (512) pixels per side, with at most `MAX_SKIN_ANIMATIONS`, `MAX_PERSONA_PIECES`, and `MAX_PIECE_TINTS` (64 each) entries, known animation and expression types, and finite non-negative frame counts; anything else is `ProtocolError::InvalidSkin`. The whole document is already bounded by the 2 MiB `Login` limit.
   - Writes skins in the current codec: numeric persona piece types, pack UUIDs, the wire names of piece tints, and colours in the byte order gophertunnel uses.
   - Encodes `UpdateBlock`, `BlockActorData` (the NBT of a block), and `LevelChunk` columns with a caller-provided payload of at most 64 sub-chunks.
+- **World time**:
+  - Encodes `SetTime`, and `StartGame::daylight_cycle` as the `dodaylightcycle` game rule, sent only when it is off because the client assumes it is on.
 - **World effects**:
   - Encodes `OpenSign`, and decodes the `BlockActorData` a client answers with, at most `MAX_BLOCK_ACTOR_DATA_BYTES` (65,536).
   - Encodes `BlockEvent`, with `BLOCK_EVENT_LID` for the lid of a chest.

@@ -30,6 +30,8 @@ pub struct LevelData {
     pub name: String,
     pub spawn: [i32; 3],
     pub layers: Vec<String>,
+    pub time: i64,
+    pub daylight_cycle: bool,
 }
 
 impl LevelData {
@@ -53,6 +55,8 @@ impl LevelData {
                 .to_owned(),
             spawn: [int("SpawnX")?, int("SpawnY")?, int("SpawnZ")?],
             layers: layers.unwrap_or_default(),
+            time: root.get("Time").and_then(NbtTag::as_i64).unwrap_or(0),
+            daylight_cycle: root.get("dodaylightcycle").and_then(NbtTag::as_i8) != Some(0),
         })
     }
 }

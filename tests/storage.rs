@@ -67,7 +67,7 @@ fn save(storage: &mut Storage, position: [i32; 2], column: Column) {
         revision: 7,
         column,
     };
-    let Ok(report) = storage.save(&[unsaved], &[]) else {
+    let Ok(report) = storage.save(&[unsaved], &[], 0) else {
         unreachable!("the column must be saved");
     };
     let saved = SavedColumn {
@@ -128,7 +128,7 @@ fn a_column_that_cannot_be_stored_does_not_stop_the_others() {
         revision: 1,
         column: column(&[([0, 0, 0], block)]),
     });
-    let Ok(report) = storage.save(&unsaved, &[]) else {
+    let Ok(report) = storage.save(&unsaved, &[], 0) else {
         unreachable!("the save must succeed");
     };
     assert_eq!(report.saved, [unsaved[1].saved()]);
@@ -200,8 +200,12 @@ fn players_and_columns_of_a_save_survive_closing_the_world() {
         column: column(&[([0, 0, 0], block("minecraft:stone"))]),
     };
     let players = [player(b"xuid:1", b"first"), player(b"xuid:12", b"other")];
-    assert!(storage.save(&[unsaved], &players).is_ok());
-    assert!(storage.save(&[], &[player(b"xuid:1", b"second")]).is_ok());
+    assert!(storage.save(&[unsaved], &players, 0).is_ok());
+    assert!(
+        storage
+            .save(&[], &[player(b"xuid:1", b"second")], 0)
+            .is_ok()
+    );
     drop(storage);
     let mut storage = folder.open();
     let mut read = |key| load_player(&mut storage, key);
@@ -277,11 +281,11 @@ fn saving_works_again_once_the_disk_recovers() {
     let mut storage = disk.storage();
     let stone = block("minecraft:stone");
     save(&mut storage, [0, 0], column(&[([0, 0, 0], stone)]));
-    assert!(storage.save(&[], &[player(b"xuid:1", b"first")]).is_ok());
+    assert!(storage.save(&[], &[player(b"xuid:1", b"first")], 0).is_ok());
 
     disk.fill(true);
     for _ in 0..3 {
-        let refused = storage.save(&[], &[player(b"xuid:1", b"second")]);
+        let refused = storage.save(&[], &[player(b"xuid:1", b"second")], 0);
         assert!(matches!(refused, Err(StorageError::Database(_))));
     }
 
@@ -291,7 +295,11 @@ fn saving_works_again_once_the_disk_recovers() {
         load_player(&mut storage, b"xuid:1").as_deref(),
         Some(b"first".as_slice())
     );
-    assert!(storage.save(&[], &[player(b"xuid:1", b"second")]).is_ok());
+    assert!(
+        storage
+            .save(&[], &[player(b"xuid:1", b"second")], 0)
+            .is_ok()
+    );
     drop(storage);
     let mut storage = disk.storage();
     assert_eq!(
@@ -299,4 +307,17 @@ fn saving_works_again_once_the_disk_recovers() {
         Some(b"second".as_slice())
     );
     assert_eq!(loaded(&mut storage, [0, 0]).block([0, 0, 0]), stone);
+}
+
+#[test]
+fn the_time_is_kept_with_the_world() {
+    let folder = Folder::new("time");
+    let mut storage = folder.open();
+    assert!(matches!(storage.time(), Ok(None)));
+    for time in [i64::MIN, 13_000] {
+        assert!(storage.save(&[], &[], time).is_ok());
+        drop(storage);
+        storage = folder.open();
+        assert!(matches!(storage.time(), Ok(Some(stored)) if stored == time));
+    }
 }

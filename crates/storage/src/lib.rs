@@ -19,6 +19,7 @@ const COLUMNS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("columns");
 const PLAYERS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("players");
 const OTHER_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("other_records");
 const LEVEL_DATA: &[u8] = b"level.dat";
+const TIME: &[u8] = b"xo:time";
 pub const CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 const LONGEST_SUFFIX: [u8; 2] = [u8::MAX; 2];
@@ -35,6 +36,8 @@ pub enum StorageError {
     Column(#[from] DiskError),
     #[error(transparent)]
     LevelData(#[from] LevelDataError),
+    #[error("the stored time is damaged")]
+    Time,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -114,6 +117,14 @@ impl Storage {
         Ok(bytes.map(|bytes| LevelData::decode(&bytes)).transpose()?)
     }
 
+    pub fn time(&mut self) -> Result<Option<i64>, StorageError> {
+        let Some(bytes) = self.read(OTHER_RECORDS, TIME)? else {
+            return Ok(None);
+        };
+        let bytes = bytes.try_into().map_err(|_| StorageError::Time)?;
+        Ok(Some(i64::from_le_bytes(bytes)))
+    }
+
     pub fn load_player(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, StorageError> {
         Ok(self.read(PLAYERS, key)?)
     }
@@ -122,6 +133,7 @@ impl Storage {
         &mut self,
         columns: &[UnsavedColumn],
         players: &[StoredPlayer],
+        time: i64,
     ) -> Result<SaveReport, StorageError> {
         let mut report = SaveReport::default();
         let mut records = Vec::new();
@@ -149,6 +161,8 @@ impl Storage {
                 for player in players {
                     table.insert(player.key.as_slice(), player.value.as_slice())?;
                 }
+                let mut table = transaction.open_table(OTHER_RECORDS)?;
+                table.insert(TIME, time.to_le_bytes().as_slice())?;
             }
             Ok(transaction.commit()?)
         })?;

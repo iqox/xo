@@ -8,8 +8,8 @@ use xo_player::{
     AccountKey, CHUNKS_PER_TICK, COLUMNS_LOADED_AHEAD, LOW_POSE_HEIGHT, Level, LevelEvent,
     LevelSettings, LoadedPlayer, MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK,
     MAX_LOADING_PLAYERS, PlayerId, PlayerProfile, PlayerRecord, SAVE_INTERVAL_TICKS,
-    SNEAKING_HEIGHT, STONE_BUTTON_TICKS, SavedPlayer, UNLOAD_INTERVAL_TICKS, UnsavedPlayer,
-    WOODEN_BUTTON_TICKS, keep_last_movements,
+    SNEAKING_HEIGHT, STONE_BUTTON_TICKS, SavedPlayer, TIME_INTERVAL_TICKS, UNLOAD_INTERVAL_TICKS,
+    UnsavedPlayer, WOODEN_BUTTON_TICKS, keep_last_movements,
 };
 use xo_protocol::{
     ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, BLOCK_ACTION_PREDICT_DESTROY,
@@ -138,6 +138,8 @@ fn settings() -> LevelSettings {
         game_mode: GameMode::Creative,
         position: [0.5, 64.0, 0.5],
         world_name: "xo".to_owned(),
+        time: 1_000,
+        daylight_cycle: true,
         max_chunk_radius: 8,
         max_players: 64,
     }
@@ -2111,4 +2113,65 @@ fn fences_of_an_older_game_connect_once_their_neighbours_are_loaded() {
         connections(&level, [16, 64, 3]),
         [true, false, false, false]
     );
+}
+
+fn shown_times(out: &Events) -> Vec<(PlayerId, i32)> {
+    packets(out)
+        .filter_map(|(id, packet)| match packet {
+            GamePacket::SetTime(time) => Some((id, *time)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn everyone_sees_the_time_of_the_level() {
+    let mut level = level();
+    for _ in 0..50 {
+        level.tick(&mut Vec::new());
+    }
+    let mut out = load(&mut level, 1);
+    level.handle(1, initialised(1), &mut out);
+    assert_eq!(shown_times(&out), [(1, 1_050)]);
+    spawn(&mut level, 2);
+    out.clear();
+    while level.time() < 1_200 {
+        level.tick(&mut out);
+    }
+    assert_eq!(shown_times(&out), [(1, 1_200), (2, 1_200)]);
+    assert_eq!(level.time(), 1_200);
+}
+
+#[test]
+fn a_stopped_time_does_not_pass() {
+    let settings = LevelSettings {
+        time: -1,
+        daylight_cycle: false,
+        ..settings()
+    };
+    let catalog = SpawnCatalog {
+        blocks: palette(),
+        ..SpawnCatalog::default()
+    };
+    let mut level = Server::new(world(), catalog, settings);
+    let mut out = load(&mut level, 1);
+    level.handle(1, initialised(1), &mut out);
+    for _ in 0..TIME_INTERVAL_TICKS {
+        level.tick(&mut out);
+    }
+    assert_eq!(shown_times(&out), [(1, 191_999)]);
+    assert_eq!(level.time(), -1);
+}
+
+#[test]
+fn closing_saves_the_time_and_can_be_repeated() {
+    let mut level = level();
+    level.tick(&mut Vec::new());
+    level.close(&Disconnect::new(68, "closed"), &mut Vec::new());
+    for _ in 0..2 {
+        assert!(matches!(level.take_unsaved(), Some(unsaved) if unsaved.time == 1_001));
+        level.0.finish_save(&[], &[]);
+        assert!(!level.is_saving() && level.take_unsaved().is_none());
+        level.request_save();
+    }
 }

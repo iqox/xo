@@ -26,7 +26,8 @@ pub use level::{
     COLUMNS_LOADED_AHEAD, Level, LevelEvent, LevelSettings, LoadedPlayer,
     MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK, MAX_LOADING_COLUMNS,
     MAX_LOADING_PLAYERS, PlayerId, PlayerProfile, SAVE_INTERVAL_TICKS, SavedPlayer,
-    TICKS_PER_SECOND, UNLOAD_INTERVAL_TICKS, UnsavedLevel, UnsavedPlayer, keep_last_movements,
+    TICKS_PER_SECOND, TIME_INTERVAL_TICKS, UNLOAD_INTERVAL_TICKS, UnsavedLevel, UnsavedPlayer,
+    keep_last_movements,
 };
 pub use placement::{
     Placing, REPLACEABLE_BLOCKS, completed_slab, hinged_door, is_replaceable, merged_slab,
