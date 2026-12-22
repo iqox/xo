@@ -1,0 +1,23 @@
+[package]
+name = "xo-server"
+version = "0.0.1"
+license = "MIT"
+readme = "README.md"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bytes = "1"
+getrandom = { version = "0.3", features = ["std"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+xo-auth = { path = "../auth" }
+xo-config = { path = "../config" }
+xo-nethernet = { path = "../nethernet" }
+xo-player = { path = "../player" }
+xo-protocol = { path = "../protocol" }
+xo-raknet = { path = "../raknet" }
+xo-storage = { path = "../storage" }
+xo-vanilla = { path = "../vanilla" }
+xo-world = { path = "../world" }

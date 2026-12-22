@@ -2600,15 +2600,12 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "flate2",
- "getrandom 0.3.4",
  "p384",
  "redb",
  "serde_json",
  "sha2",
  "str0m",
  "tokio",
- "tracing",
- "tracing-subscriber",
  "xo-auth",
  "xo-binary",
  "xo-command",
@@ -2619,6 +2616,7 @@ dependencies = [
  "xo-player",
  "xo-protocol",
  "xo-raknet",
+ "xo-server",
  "xo-storage",
  "xo-vanilla",
  "xo-world",
@@ -2743,6 +2741,26 @@ dependencies = [
  "tokio",
  "tracing",
  "xo-binary",
+]
+
+[[package]]
+name = "xo-server"
+version = "0.0.1"
+dependencies = [
+ "bytes",
+ "getrandom 0.3.4",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "xo-auth",
+ "xo-config",
+ "xo-nethernet",
+ "xo-player",
+ "xo-protocol",
+ "xo-raknet",
+ "xo-storage",
+ "xo-vanilla",
+ "xo-world",
 ]
 
 [[package]]

@@ -12,27 +12,15 @@ name = "xo"
 path = "crates/core/main.rs"
 
 [workspace]
-members = ["crates/auth", "crates/binary", "crates/command", "crates/config", "crates/leveldb", "crates/nbt", "crates/nethernet", "crates/player", "crates/protocol", "crates/raknet", "crates/storage", "crates/vanilla", "crates/world"]
+members = ["crates/auth", "crates/binary", "crates/command", "crates/config", "crates/leveldb", "crates/nbt", "crates/nethernet", "crates/player", "crates/protocol", "crates/raknet", "crates/server", "crates/storage", "crates/vanilla", "crates/world"]
 
 [workspace.package]
 edition = "2024"
 rust-version = "1.100"
 
 [dependencies]
-bytes = "1"
-getrandom = { version = "0.3", features = ["std"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-xo-auth = { path = "crates/auth" }
-xo-config = { path = "crates/config" }
-xo-nethernet = { path = "crates/nethernet" }
-xo-player = { path = "crates/player" }
-xo-protocol = { path = "crates/protocol" }
-xo-raknet = { path = "crates/raknet" }
-xo-storage = { path = "crates/storage" }
-xo-vanilla = { path = "crates/vanilla" }
-xo-world = { path = "crates/world" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+xo-server = { path = "crates/server" }
 
 [dev-dependencies]
 base64 = "0.22"
@@ -50,6 +38,7 @@ xo-command = { path = "crates/command" }
 xo-config = { path = "crates/config" }
 xo-leveldb = { path = "crates/leveldb" }
 xo-nbt = { path = "crates/nbt" }
+xo-nethernet = { path = "crates/nethernet" }
 xo-player = { path = "crates/player" }
 xo-protocol = { path = "crates/protocol" }
 xo-raknet = { path = "crates/raknet" }
