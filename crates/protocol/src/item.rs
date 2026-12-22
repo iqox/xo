@@ -8,6 +8,7 @@ use xo_nbt::{NbtEncoding, NbtTag};
 use crate::biome::BiomeDefinition;
 use crate::error::ProtocolError;
 use crate::item_upgrade::ItemUpgrades;
+use crate::mining::MiningTable;
 
 const USER_DATA_NBT_MARKER: i16 = -1;
 const USER_DATA_NBT_VERSION: u8 = 1;
@@ -141,6 +142,7 @@ pub struct SpawnCatalog {
     pub blocks: Arc<BlockPalette>,
     pub collision: Arc<CollisionShapes>,
     pub item_upgrades: Arc<ItemUpgrades>,
+    pub mining: Arc<MiningTable>,
 }
 
 pub const DEFAULT_MAX_STACK_SIZE: u8 = 64;
@@ -263,6 +265,14 @@ impl BlockPalette {
         self.by_name.get(name)?.first().copied()
     }
 
+    pub fn states_of(&self, name: &str) -> impl Iterator<Item = &BlockState> {
+        self.by_name
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter_map(|hash| self.states.get(hash))
+    }
+
     #[must_use]
     pub fn hash(&self, name: &str, states: &BTreeMap<String, NbtTag>) -> Option<u32> {
         self.by_name.get(name)?.iter().copied().find(|hash| {
@@ -285,6 +295,7 @@ impl Default for SpawnCatalog {
             blocks: Arc::default(),
             collision: Arc::default(),
             item_upgrades: Arc::default(),
+            mining: Arc::default(),
         }
     }
 }

@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod mining;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -14,6 +16,8 @@ use xo_protocol::{
     ItemRenames, ItemStack, ItemStackSizes, ItemUpgrades, SpawnCatalog, VoxelCells, VoxelShape,
     VoxelShapes,
 };
+
+pub use mining::{BLOCK_DROPS, BLOCK_MINING, TOOLS, mining_table};
 
 pub const VANILLA_ITEMS_NBT: &[u8] = include_bytes!("../data/vanilla_items.nbt");
 pub const CREATIVE_ITEMS_NBT: &[u8] = include_bytes!("../data/creative_items.nbt");
@@ -50,6 +54,10 @@ pub enum VanillaError {
     UnknownItem(String),
     #[error("item `{0}` is listed more than once")]
     DuplicateItem(String),
+    #[error("block `{0}` is not in the block palette")]
+    UnknownBlock(String),
+    #[error("block `{0}` is listed more than once")]
+    DuplicateBlock(String),
     #[error("the collision shapes belong to another block palette")]
     PaletteMismatch,
     #[error("block state `{state}` of `{block}` has an unsupported tag type")]
@@ -67,6 +75,8 @@ pub fn load() -> Result<SpawnCatalog, VanillaError> {
     let blocks = block_palette(BLOCK_STATES_NBT)?;
     let collision = collision_shapes(COLLISION_SHAPES_NBT, &blocks)?;
     let item_upgrades = item_upgrades(ITEM_UPGRADES_NBT)?;
+    let tables = [BLOCK_MINING, BLOCK_DROPS, TOOLS];
+    let mining = mining_table(&items, &creative, &blocks, tables)?;
     Ok(SpawnCatalog {
         items: Arc::from(items),
         creative: Arc::new(creative),
@@ -77,6 +87,7 @@ pub fn load() -> Result<SpawnCatalog, VanillaError> {
         blocks: Arc::new(blocks),
         collision: Arc::new(collision),
         item_upgrades: Arc::new(item_upgrades),
+        mining: Arc::new(mining),
     })
 }
 

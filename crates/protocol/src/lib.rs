@@ -19,6 +19,7 @@ mod item;
 mod item_upgrade;
 mod jwt;
 mod login;
+mod mining;
 mod player;
 mod skin;
 mod spawn;
@@ -122,6 +123,9 @@ pub use item_upgrade::{ItemRenames, ItemUpgrades};
 pub use login::{
     DISCONNECT_REASON_NO_REASON, DISCONNECT_REASON_NOT_AUTHENTICATED, LoginAction, LoginRejection,
     LoginSequence, LoginSettings,
+};
+pub use mining::{
+    BlockDrop, BlockMining, DropCase, DropCondition, DropCount, MiningTable, Tool, ToolKind,
 };
 pub use player::{
     ANIMATE_SWING_ARM, AddPlayer, Animate, BUILD_PLATFORM_UNKNOWN, HeldItemUpdate,
