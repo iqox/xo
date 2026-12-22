@@ -1,3 +1,5 @@
+use crate::access::MAX_LISTED_PLAYERS;
+
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ConfigError {
     #[error("{0}")]
@@ -26,6 +28,8 @@ pub enum ConfigError {
     UnknownGameMode(String),
     #[error("the XUID \"{0}\" is not the number of an Xbox account")]
     InvalidXuid(String),
-    #[error("the operator with XUID {0} is written twice")]
-    RepeatedOperator(String),
+    #[error("the player with {player} is written twice in `{list}`")]
+    RepeatedPlayer { list: &'static str, player: String },
+    #[error("`{0}` has more than {MAX_LISTED_PLAYERS} players")]
+    TooManyPlayers(&'static str),
 }

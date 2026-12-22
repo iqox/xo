@@ -6,7 +6,10 @@ mod error;
 mod options;
 mod server;
 
-pub use access::AccessList;
+pub use access::{
+    AccessList, BAN_REASON_CHARACTERS, BannedPlayer, ListedPlayer, MAX_LISTED_PLAYERS,
+    PLAYER_NAME_CHARACTERS,
+};
 pub use error::ConfigError;
 pub use server::{
     CHUNK_RADIUS, CONNECTIONS_PER_ADDRESS, DEFAULT_FILE, DESCRIPTION_CHARACTERS, NAME_CHARACTERS,

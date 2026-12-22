@@ -8,10 +8,11 @@ use xo_config::AccessList;
 
 pub(crate) const ACCESS_PATH: &str = "access.toml";
 const UNFINISHED_PATH: &str = "access.toml.new";
+const MAX_ACCESS_BYTES: u64 = 32 * 1024 * 1024;
 
 pub(crate) fn read_access() -> Result<AccessList, io::Error> {
     let path = Path::new(ACCESS_PATH);
-    let source = match crate::read_settings(path) {
+    let source = match crate::read_settings(path, MAX_ACCESS_BYTES) {
         Ok(source) => source,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(AccessList::default()),
         Err(err) => return Err(err),
@@ -23,9 +24,11 @@ pub(crate) async fn keep_access(mut changes: watch::Receiver<AccessList>) {
     while changes.changed().await.is_ok() {
         let access = changes.borrow_and_update().to_toml();
         match spawn_blocking(move || write_access(&access)).await {
-            Ok(Ok(())) => tracing::info!(path = ACCESS_PATH, "operators saved"),
-            Ok(Err(err)) => tracing::error!(%err, "operators not saved, a restart loses them"),
-            Err(err) => tracing::error!(%err, "operators not saved, a restart loses them"),
+            Ok(Ok(())) => tracing::info!(path = ACCESS_PATH, "access list saved"),
+            Ok(Err(err)) => {
+                tracing::error!(%err, "access list not saved, a restart loses the changes")
+            }
+            Err(err) => tracing::error!(%err, "access list not saved, a restart loses the changes"),
         }
     }
 }

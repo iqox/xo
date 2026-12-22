@@ -64,6 +64,7 @@ const WORLD_NAME: &str = "xo";
 const NOON: i64 = 6_000;
 const CONFIG_PATH: &str = "xo.toml";
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
+const ALLOWLIST_WITHOUT_ACCOUNTS: &str = "the allowlist in access.toml is on, but it needs `xbox_auth = true` in xo.toml to know who joins";
 const USAGE: &str = "usage: xo [import <world folder>]";
 const STORAGE_REQUESTS: usize = MAX_LOADING_COLUMNS + MAX_LOADING_PLAYERS + 1;
 const IDENTITY_KEY_PATH: &str = "nethernet_identity.key";
@@ -211,8 +212,11 @@ async fn run() -> Result<(), io::Error> {
     if let Some(world) = world_to_import {
         return import_world(&world, &config.world_file);
     }
+    let access_list = access::read_access()?;
     let operators = if config.require_xbox_auth {
-        Some(access::read_access()?.operators)
+        Some(access_list.operators.clone())
+    } else if access_list.is_allowlist_enabled {
+        return Err(io::Error::other(ALLOWLIST_WITHOUT_ACCOUNTS));
     } else {
         tracing::warn!(
             "xbox_auth is off, anyone can join under any name and nobody is an operator"
@@ -315,7 +319,7 @@ async fn run() -> Result<(), io::Error> {
         }
         shared_level.set_operators(operators);
     }
-    let (access_tx, access) = watch::channel(AccessList::default());
+    let (access_tx, access) = watch::channel(access_list);
     let access_task = tokio::spawn(access::keep_access(access));
     let mut level_task = tokio::spawn(run_level(
         shared_level,
@@ -452,7 +456,7 @@ async fn run() -> Result<(), io::Error> {
         }
     }
     if access_task.await.is_err() {
-        tracing::error!("the operators may not be saved");
+        tracing::error!("the access list may not be saved");
     }
     if storage_thread.join().is_err() {
         tracing::error!("the storage stopped before the world was closed");
@@ -483,16 +487,16 @@ fn read_config(path: &Path) -> Result<ServerConfig, io::Error> {
         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
         Err(err) => return Err(err),
     }
-    ServerConfig::parse(&read_settings(path)?)
+    ServerConfig::parse(&read_settings(path, MAX_CONFIG_BYTES)?)
         .map_err(|err| io::Error::other(format!("{}: {err}", path.display())))
 }
 
-fn read_settings(path: &Path) -> Result<String, io::Error> {
+fn read_settings(path: &Path, max_bytes: u64) -> Result<String, io::Error> {
     let mut source = String::new();
     File::open(path)?
-        .take(MAX_CONFIG_BYTES + 1)
+        .take(max_bytes + 1)
         .read_to_string(&mut source)?;
-    if source.len() as u64 > MAX_CONFIG_BYTES {
+    if source.len() as u64 > max_bytes {
         return Err(io::Error::other(format!("{} is too large", path.display())));
     }
     Ok(source)
@@ -956,7 +960,7 @@ async fn run_level(
             }
         }
         if let Some(operators) = level.take_changed_operators() {
-            access.send_replace(AccessList { operators });
+            access.send_modify(|access| access.operators = operators);
         }
         if level.take_stop() {
             let _ = stop.try_send(());
