@@ -11,6 +11,7 @@ bytes = "1"
 thiserror = "2"
 xo-binary = { path = "../binary" }
 xo-command = { path = "../command" }
+xo-config = { path = "../config" }
 xo-nbt = { path = "../nbt" }
 xo-protocol = { path = "../protocol" }
 xo-world = { path = "../world" }

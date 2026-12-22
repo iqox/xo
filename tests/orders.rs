@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 
 use xo_command::CommandSet;
+use xo_config::AccessList;
 use xo_player::{
     CHAT_BURST, COMMAND_BURST, JournalEntry, Level, LevelEvent, LevelSettings, LoadedPlayer,
     MAX_CHAT_CHARACTERS, PlayerId, PlayerProfile, PlayerRecord, vanilla_commands,
@@ -54,7 +55,10 @@ impl Server {
         layers.push(block("minecraft:stone"));
         let mut level = Level::new(World::flat(air, &layers), CATALOG.clone(), settings);
         level.set_commands(commands());
-        level.set_operators(BTreeMap::from([("1".to_owned(), "Ana".to_owned())]));
+        level.set_access(AccessList {
+            operators: BTreeMap::from([("1".to_owned(), "Ana".to_owned())]),
+            ..AccessList::default()
+        });
         Self {
             level,
             sent: BTreeMap::new(),
@@ -216,6 +220,11 @@ impl Server {
     }
 }
 
+fn changed_operators(server: &mut Server) -> Option<BTreeMap<String, String>> {
+    let changed = server.level.take_changed_access();
+    changed.map(|access| access.operators)
+}
+
 fn origin() -> CommandOrigin {
     CommandOrigin {
         kind: "player".to_owned(),
@@ -265,7 +274,7 @@ fn only_operators_may_use_and_see_their_commands() {
     server.spawn(LUIS, "Luis Dos", LoadedPlayer::New);
     let (ana, luis) = (server.take(ANA), server.take(LUIS));
     assert_eq!(listed(&luis), ["list", "tell"]);
-    assert_eq!(listed(&ana).len(), 11);
+    assert_eq!(listed(&ana).len(), 15);
     let operator = |packets| {
         abilities(packets).map(|(values, level)| (values & ABILITY_OPERATOR_COMMANDS != 0, level))
     };
@@ -565,17 +574,17 @@ fn a_kick_carries_its_reason() {
 #[test]
 fn operators_are_named_by_their_account() {
     let mut server = Server::playing(GameMode::Survival);
-    assert_eq!(server.level.take_changed_operators(), None);
+    assert_eq!(changed_operators(&mut server), None);
     assert_eq!(server.console("op luis dos").len(), 1);
     assert_eq!(server.console("op \"luis dos\""), ["Opped: Luis Dos"]);
     let both = BTreeMap::from([
         ("1".to_owned(), "Ana".to_owned()),
         ("2".to_owned(), "Luis Dos".to_owned()),
     ]);
-    assert_eq!(server.level.take_changed_operators(), Some(both));
-    assert_eq!(server.level.take_changed_operators(), None);
+    assert_eq!(changed_operators(&mut server), Some(both));
+    assert_eq!(changed_operators(&mut server), None);
     let packets = server.take(LUIS);
-    assert_eq!(listed(&packets).len(), 11);
+    assert_eq!(listed(&packets).len(), 15);
     assert_eq!(abilities(&packets).map(|(_, level)| level), Some(2));
     assert_eq!(
         server.console("op \"Luis Dos\""),
@@ -588,7 +597,7 @@ fn operators_are_named_by_their_account() {
     assert_eq!(listed(&server.take(ANA)), ["list", "tell"]);
     server.level.leave(LUIS, &mut Vec::new());
     assert_eq!(server.console("deop \"LUIS DOS\""), ["De-opped: Luis Dos"]);
-    assert_eq!(server.level.take_changed_operators(), Some(BTreeMap::new()));
+    assert_eq!(changed_operators(&mut server), Some(BTreeMap::new()));
     assert_eq!(server.console("deop Eva"), ["That player cannot be found"]);
 }
 
@@ -608,7 +617,7 @@ fn nobody_is_an_operator_without_verified_accounts() {
     server.level.set_commands(commands());
     server.spawn(ANA, "Ana", LoadedPlayer::New);
     assert_eq!(server.console("op Ana"), ["Could not op: Ana"]);
-    assert_eq!(server.level.take_changed_operators(), None);
+    assert_eq!(changed_operators(&mut server), None);
     assert_eq!(
         server.run(ANA, "/stop"),
         failed("%commands.generic.unknown|stop")
@@ -651,7 +660,7 @@ fn help_shows_only_what_the_caller_may_use() {
     let mut server = Server::playing(GameMode::Survival);
     let lines = server.run(LUIS, "/help");
     assert_eq!(lines.len(), 3);
-    assert_eq!(server.run(ANA, "/?").len(), 12);
+    assert_eq!(server.run(ANA, "/?").len(), 16);
     let lines = server.run(LUIS, "/help tell");
     assert_eq!(lines[1].1, "/tell <player: target> <message: text>");
     assert_eq!(

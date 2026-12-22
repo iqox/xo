@@ -1,6 +1,5 @@
-use std::collections::BTreeMap;
-
 use xo_command::{Access, Argument, Call, Command, CommandSet, Coordinate, Target};
+use xo_config::MAX_LISTED_PLAYERS;
 use xo_protocol::{
     AuthoredText, AvailableCommand, CommandOutput, CommandRequest, DISCONNECT_KICKED, Disconnect,
     GameMode, GamePacket, ItemStack, Text,
@@ -25,11 +24,11 @@ const OPPED: &str = "%commands.op.message";
 const DEOPPED: &str = "%commands.deop.message";
 const MODE_CHANGED: &str = "%gameMode.changed";
 
-const NO_TARGET: Phrase = Phrase::new(
+pub(super) const NO_TARGET: Phrase = Phrase::new(
     "%commands.generic.noTargetMatch",
     "No targets matched selector",
 );
-const TOO_MANY_TARGETS: Phrase = Phrase::new(
+pub(super) const TOO_MANY_TARGETS: Phrase = Phrase::new(
     "%commands.generic.tooManyTargets",
     "Too many targets matched selector",
 );
@@ -46,7 +45,7 @@ const WHISPER_TO_SELF: Phrase = Phrase::new(
     "%commands.message.sameTarget",
     "You can't send a private message to yourself!",
 );
-const INVALID_MESSAGE: Phrase =
+pub(super) const INVALID_MESSAGE: Phrase =
     Phrase::new("%commands.generic.invalidMessage", "Invalid message length");
 const OWN_MODE: Phrase = Phrase::new("%commands.gamemode.success.self", "Set own game mode to {}");
 const OTHER_MODE: Phrase = Phrase::new(
@@ -84,10 +83,10 @@ const DEOP_DONE: Phrase = Phrase::new("%commands.deop.success", "De-opped: {}");
 const DEOP_FAILED: Phrase = Phrase::new("%commands.deop.failed", "Could not de-op: {}");
 const STOPPING: Phrase = Phrase::new("%commands.stop.start", "Stopping the server");
 
-type Events = Vec<(PlayerId, LevelEvent)>;
+pub(super) type Events = Vec<(PlayerId, LevelEvent)>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Caller {
+pub(super) enum Caller {
     Console,
     Player(PlayerId),
 }
@@ -110,16 +109,6 @@ impl Level {
         self.commands = commands;
     }
 
-    pub fn set_operators(&mut self, operators: BTreeMap<String, String>) {
-        self.operators = Some(operators);
-    }
-
-    pub fn take_changed_operators(&mut self) -> Option<BTreeMap<String, String>> {
-        std::mem::take(&mut self.operators_changed)
-            .then(|| self.operators.clone())
-            .flatten()
-    }
-
     pub fn take_stop(&mut self) -> bool {
         std::mem::take(&mut self.stop_requested)
     }
@@ -130,8 +119,8 @@ impl Level {
 
     pub(super) fn is_operator(&self, member: &Member) -> bool {
         let xuid = &member.profile.xuid;
-        let operators = self.operators.as_ref();
-        !xuid.is_empty() && operators.is_some_and(|operators| operators.contains_key(xuid))
+        let access = self.access.as_ref();
+        !xuid.is_empty() && access.is_some_and(|access| access.operators.contains_key(xuid))
     }
 
     pub(super) fn command_list(&self, is_operator: bool) -> Vec<AvailableCommand> {
@@ -249,6 +238,19 @@ impl Level {
             }
             ("op", Some(Argument::Player(target)), ..) => self.promote(caller, &target, out),
             ("deop", Some(Argument::Player(target)), ..) => self.demote(caller, &target, out),
+            ("ban", Some(Argument::Player(target)), reason, _) => {
+                let reason = match &reason {
+                    Some(Argument::Text(reason)) => reason,
+                    _ => "",
+                };
+                self.ban(caller, &target, reason, out)
+            }
+            ("unban", Some(Argument::Player(target)), ..) => self.unban(caller, &target),
+            ("banlist", ..) => self.list_bans(),
+            ("allowlist", Some(Argument::Choice(action)), Some(Argument::Player(target)), _) => {
+                self.change_allowlist(caller, action, &target)
+            }
+            ("allowlist", Some(Argument::Choice(action)), ..) => self.turn_allowlist(action),
             ("stop", ..) => {
                 self.stop_requested = true;
                 Ok(vec![Reply::success(STOPPING, [])])
@@ -257,7 +259,7 @@ impl Level {
         }
     }
 
-    fn name_of(&self, caller: Caller) -> String {
+    pub(super) fn name_of(&self, caller: Caller) -> String {
         let member = match caller {
             Caller::Console => None,
             Caller::Player(id) => self.members.get(&id),
@@ -574,17 +576,22 @@ impl Level {
             let Some(profile) = self.members.get(&id).map(|member| member.profile.clone()) else {
                 continue;
             };
-            let is_new = match &mut self.operators {
-                Some(operators) if !profile.xuid.is_empty() => operators
-                    .insert(profile.xuid, profile.name.clone())
-                    .is_none(),
+            let operators = self.access.as_mut().map(|access| &mut access.operators);
+            let is_new = match operators {
+                Some(operators)
+                    if !profile.xuid.is_empty() && operators.len() < MAX_LISTED_PLAYERS =>
+                {
+                    operators
+                        .insert(profile.xuid, profile.name.clone())
+                        .is_none()
+                }
                 _ => false,
             };
             if !is_new {
                 replies.push(Reply::failure(OP_FAILED, [profile.name]));
                 continue;
             }
-            self.operators_changed = true;
+            self.access_changed = true;
             self.show_access(id, OPPED, out);
             replies.push(Reply::success(OP_DONE, [profile.name]));
         }
@@ -604,10 +611,11 @@ impl Level {
                 accounts.push((member.profile.xuid.clone(), member.profile.name.clone()));
             }
         }
-        if let (Target::Named(name), Some(operators), true) =
-            (target, &self.operators, accounts.is_empty())
+        if let (Target::Named(name), Some(access), true) =
+            (target, &self.access, accounts.is_empty())
         {
-            let known = operators
+            let known = access
+                .operators
                 .iter()
                 .filter(|(_, known)| known.eq_ignore_ascii_case(name));
             accounts.extend(known.map(|(xuid, known)| (xuid.clone(), known.clone())));
@@ -617,13 +625,14 @@ impl Level {
         }
         let mut replies = Vec::new();
         for (xuid, name) in accounts {
-            let operators = self.operators.as_mut();
-            let was_operator = operators.is_some_and(|known| known.remove(&xuid).is_some());
+            let access = self.access.as_mut();
+            let was_operator =
+                access.is_some_and(|access| access.operators.remove(&xuid).is_some());
             if !was_operator {
                 replies.push(Reply::failure(DEOP_FAILED, [name]));
                 continue;
             }
-            self.operators_changed = true;
+            self.access_changed = true;
             let member = self
                 .members
                 .iter()

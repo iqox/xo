@@ -39,11 +39,11 @@ pub use inventory::{
     OFFHAND_PROTOCOL_SLOT, PlayerInventory,
 };
 pub use level::{
-    COLUMNS_LOADED_AHEAD, JournalEntry, Level, LevelEvent, LevelSettings, LoadedPlayer,
-    MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK, MAX_LOADING_COLUMNS,
-    MAX_LOADING_PLAYERS, PlayerId, PlayerProfile, SAVE_INTERVAL_TICKS, SavedPlayer,
-    TICKS_PER_SECOND, TIME_INTERVAL_TICKS, UNLOAD_INTERVAL_TICKS, UnsavedLevel, UnsavedPlayer,
-    keep_last_movements,
+    COLUMNS_LOADED_AHEAD, JournalEntry, LISTED_PLAYERS_SHOWN, Level, LevelEvent, LevelSettings,
+    LoadedPlayer, MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK, MAX_LOADING_COLUMNS,
+    MAX_LOADING_PLAYERS, MAX_RECENT_PLAYERS, PlayerId, PlayerProfile, SAVE_INTERVAL_TICKS,
+    SavedPlayer, TICKS_PER_SECOND, TIME_INTERVAL_TICKS, UNLOAD_INTERVAL_TICKS, UnsavedLevel,
+    UnsavedPlayer, keep_last_movements,
 };
 pub use mining::{
     MAX_BLOCKS_PER_INPUT, MAX_LATE_INPUTS, MiningConditions, TICKS_BETWEEN_HITS, progress_per_tick,

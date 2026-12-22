@@ -29,15 +29,20 @@ Pure, deterministic player and level state for Minecraft: Bedrock Edition `1.26.
   - A player may send `CHAT_BURST` (5) messages at once and then `CHAT_PER_SECOND` (1). Past that, the message is not sent and only its author is told; nobody is kicked for writing fast.
   - Arrivals and departures are told to everyone in the language of each client. `take_journal` returns what was said, for the log of the server.
 - **Commands (`vanilla_commands`, `Level::set_commands`)**:
-  - Everyone may use `/help`, `/list`, and `/tell`. Operators may also use `/gamemode`, `/give`, `/tp`, `/time`, `/kick`, `/say`, `/op`, `/deop`, and `/stop`. A level has no commands until it receives a `CommandSet`, so a server can offer its own.
+  - Everyone may use `/help`, `/list`, and `/tell`. Operators may also use `/gamemode`, `/give`, `/tp`, `/time`, `/kick`, `/say`, `/op`, `/deop`, `/ban`, `/unban`, `/banlist`, `/allowlist`, and `/stop`. A level has no commands until it receives a `CommandSet`, so a server can offer its own.
   - The server checks the permission each time. A command that the caller may not use gets the same answer as one that does not exist, and the client is never told about it.
   - Answers and notices are shown in the language of each client, except the reason of a kick, because the client does not translate the disconnection screen. The console receives the same `Reply` in English.
   - A player may run `COMMAND_BURST` (10) commands at once and then `COMMANDS_PER_SECOND` (2). `/tell` also counts as a chat message, with the same limits.
   - `/give` accepts up to `MAX_GIVEN_ITEMS` (2304) of an item and drops what does not fit. `/tp` refuses positions outside the world, and later movement is ignored until the client confirms the new position.
   - A game mode set with `/gamemode` is stored with the player only while it differs from the one of the server. A spectator flies through blocks and is not shown to other players.
-- **Operators (`Level::set_operators`, `Level::run_console`)**:
-  - An operator is known by its XUID, never by its name. Without `set_operators` nobody can be one, which is what a server that does not verify accounts needs.
-  - The console may run every command. `take_changed_operators` returns the list when it must be stored, `take_stop` tells that `/stop` was used, and `take_journal` returns the commands that operators ran. Private messages are never in it.
+- **Operators (`Level::set_access`, `Level::run_console`)**:
+  - An operator is known by its XUID, never by its name. Without `set_access` nobody can be one, which is what a server that does not verify accounts needs.
+  - The console may run every command. `take_changed_access` returns the `AccessList` when it must be stored, `take_stop` tells that `/stop` was used, and `take_journal` returns the commands that operators ran. Private messages are never in it.
+- **Bans and the allowlist**:
+  - `join` turns a player away if the account is banned, then if the allowlist is on and the account is neither in it nor an operator, and only then if the level is full. This happens before a session of the same account is replaced and before any stored data is read.
+  - Both lists follow the XUID, so changing name does not lift a ban, unlike in PocketMine-MP and Nukkit, which compare names. The stored name is updated when the account joins.
+  - A player that is not connected can be listed too. The last `MAX_RECENT_PLAYERS` (1000) visitors are recognised by account. Any other name waits in the list and is bound to the first account that joins with it, so a player banned only by name can avoid it by changing name before that.
+  - An operator cannot be banned without losing the permission first. Turning the allowlist on, or removing a player from it, does not disconnect anyone.
 - **Server-authoritative inventory (`PlayerInventory`)**:
   - Holds the 36 hotbar and inventory slots, the four armour slots, the offhand slot, the cursor, and the creative output slot, assigning a unique stack network ID to every new stack.
   - Applies each `StackRequest` to a staged copy and commits it only when every action succeeds, so a rejected request never leaves a partial change.

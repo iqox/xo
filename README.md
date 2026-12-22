@@ -37,7 +37,8 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - The creative inventory, armour, and the offhand
 - Doors, trapdoors, fence gates, levers, buttons, chests, barrels, and signs
 - Chatting, with limits against spam and forged messages
-- Twelve commands with completion, for players, operators, and the console
+- Commands with completion, for players, operators, and the console
+- Bans and an allowlist that follow the Xbox account
 - Seeing other players, their skins, movement, and equipment
 - Dropping items, picking them up, and saving them with the world
 - Day and night, with the same time for everyone
@@ -47,7 +48,6 @@ This project is not driven by money. Nothing is being sold here, and there is no
 
 - The rest of survival: crafting, health, hunger, experience, and combat
 - Mobs, redstone, terrain generation, the Nether, and the End
-- Permanent bans and a list of allowed players
 - A plugin API
 
 `xo` has been tested mainly on Windows, with few players, and by clients on the same computer. Do not run it as a public server yet.
@@ -75,7 +75,7 @@ The server creates these files in the folder you run it from:
 | File | Contents |
 | --- | --- |
 | `xo.toml` | The settings. It is created once and never overwritten. |
-| `access.toml` | The operators. It is created when you add the first one. |
+| `access.toml` | The operators, the banned players, and the allowlist. It is created with the first change. |
 | `world.redb` | The world and its players. Copy it while the server is stopped to make a backup. |
 | `nethernet_identity.key` | The private key that identifies the server. Never share it. |
 
@@ -87,7 +87,7 @@ Type commands in the terminal of the server, without `/`. To make a connected pl
 op "Player Name"
 ```
 
-Operators are kept by Xbox account in `access.toml`, so changing name does not affect them. Type `help` to see every command, and `stop` to save the world and stop. If `xbox_auth` is `false`, only the terminal can run operator commands, because names are not verified.
+Operators are kept by Xbox account in `access.toml`, so changing name does not affect them. Type `help` to see every command, and `stop` to save the world and stop. Use `ban "Player Name" reason` and `unban` to keep a player out, and `allowlist on` with `allowlist add` to admit only the players you choose. If `xbox_auth` is `false`, bans and the allowlist are not available, and only the terminal can run operator commands, because names are not verified.
 
 ### Importing a World
 

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use xo_command::CommandSet;
+use xo_config::{AccessList, ListedPlayer};
 use xo_protocol::{
     ACTOR_FLAG_ALWAYS_SHOW_NAME, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_CRAWLING,
     ACTOR_FLAG_GLIDING, ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_SHOW_NAME, ACTOR_FLAG_SNEAKING,
@@ -29,9 +30,11 @@ use crate::session::{
     WINDOW_OFFHAND, block_updates, neighbour,
 };
 
+mod admission;
 mod orders;
 mod speech;
 
+pub use admission::{LISTED_PLAYERS_SHOWN, MAX_RECENT_PLAYERS};
 pub use speech::JournalEntry;
 
 pub const TICKS_PER_SECOND: u32 = 20;
@@ -245,8 +248,9 @@ pub struct Level {
     journal: Vec<JournalEntry>,
     commands: CommandSet,
     item_names: Arc<[String]>,
-    operators: Option<BTreeMap<String, String>>,
-    operators_changed: bool,
+    access: Option<AccessList>,
+    access_changed: bool,
+    recent: VecDeque<ListedPlayer>,
     stop_requested: bool,
 }
 
@@ -280,8 +284,9 @@ impl Level {
             journal: Vec::new(),
             commands: CommandSet::default(),
             item_names: Arc::default(),
-            operators: None,
-            operators_changed: false,
+            access: None,
+            access_changed: false,
+            recent: VecDeque::new(),
             stop_requested: false,
         }
     }
@@ -474,6 +479,10 @@ impl Level {
         out: &mut Vec<(PlayerId, LevelEvent)>,
     ) {
         if self.members.contains_key(&id) {
+            return;
+        }
+        if let Some(reason) = self.refusal(&profile) {
+            out.push((id, LevelEvent::Kick(reason)));
             return;
         }
         let replaced: Vec<PlayerId> = self

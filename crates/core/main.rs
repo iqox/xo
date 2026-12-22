@@ -213,16 +213,14 @@ async fn run() -> Result<(), io::Error> {
         return import_world(&world, &config.world_file);
     }
     let access_list = access::read_access()?;
-    let operators = if config.require_xbox_auth {
-        Some(access_list.operators.clone())
-    } else if access_list.is_allowlist_enabled {
-        return Err(io::Error::other(ALLOWLIST_WITHOUT_ACCOUNTS));
-    } else {
+    if !config.require_xbox_auth {
+        if access_list.is_allowlist_enabled {
+            return Err(io::Error::other(ALLOWLIST_WITHOUT_ACCOUNTS));
+        }
         tracing::warn!(
-            "xbox_auth is off, anyone can join under any name and nobody is an operator"
+            "xbox_auth is off: anyone can join under any name, without operators or bans"
         );
-        None
-    };
+    }
     let max_players = u32::from(config.max_players);
     let max_connections_per_ip = usize::from(config.max_connections_per_address);
     let mut advertisement = ServerAdvertisement {
@@ -313,11 +311,11 @@ async fn run() -> Result<(), io::Error> {
         },
     );
     shared_level.set_commands(vanilla_commands().map_err(io::Error::other)?);
-    if let Some(operators) = operators {
-        if operators.is_empty() {
+    if config.require_xbox_auth {
+        if access_list.operators.is_empty() {
             tracing::info!("no operators yet, type `op \"Player Name\"` here to add one");
         }
-        shared_level.set_operators(operators);
+        shared_level.set_access(access_list.clone());
     }
     let (access_tx, access) = watch::channel(access_list);
     let access_task = tokio::spawn(access::keep_access(access));
@@ -959,8 +957,8 @@ async fn run_level(
                 JournalEntry::Ran { name, line } => tracing::info!(%name, %line, "command"),
             }
         }
-        if let Some(operators) = level.take_changed_operators() {
-            access.send_modify(|access| access.operators = operators);
+        if let Some(changed) = level.take_changed_access() {
+            access.send_replace(changed);
         }
         if level.take_stop() {
             let _ = stop.try_send(());

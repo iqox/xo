@@ -25,6 +25,14 @@ const TIMES: Kind = Kind::Choice {
     name: "TimeQuery",
     values: &["daytime", "day", "gametime"],
 };
+const ALLOWLIST_ACTIONS: Kind = Kind::Choice {
+    name: "AllowlistAction",
+    values: &["on", "off", "list"],
+};
+const ALLOWLIST_CHANGES: Kind = Kind::Choice {
+    name: "AllowlistChange",
+    values: &["add", "remove"],
+};
 const SET: Kind = Kind::Choice {
     name: "TimeSet",
     values: &["set"],
@@ -131,6 +139,25 @@ pub fn vanilla_commands() -> Result<CommandSet, CommandSetError> {
             "deop",
             "Takes the operator permission from a player",
             vec![vec![player()]],
+        ),
+        operator(
+            "ban",
+            "Disconnects a player and keeps it from joining again",
+            vec![vec![player(), Parameter::optional("reason", Kind::Text)]],
+        ),
+        operator(
+            "unban",
+            "Lets a banned player join again",
+            vec![vec![player()]],
+        ),
+        operator("banlist", "Lists the banned players", vec![vec![]]),
+        operator(
+            "allowlist",
+            "Chooses who may join while the allowlist is on",
+            vec![
+                vec![Parameter::required("action", ALLOWLIST_ACTIONS)],
+                vec![Parameter::required("change", ALLOWLIST_CHANGES), player()],
+            ],
         ),
         operator("stop", "Saves the world and stops the server", vec![vec![]]),
     ])
