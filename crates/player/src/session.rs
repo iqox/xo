@@ -62,6 +62,8 @@ pub const MAX_CLICK_DRIFT: f32 = 1.0;
 const WINDOW_NOT_OPENED: u8 = 0xff;
 const MAX_WINDOW: u8 = 99;
 const THROW_HEIGHT: f32 = 1.3;
+const PICKUP_MARGIN: f32 = 1.0;
+const PICKUP_MARGIN_UP: f32 = 0.5;
 const BODY_MARGIN: f32 = 1e-4;
 const FACE_UP: u8 = 1;
 
@@ -463,6 +465,45 @@ impl PlaySession {
         }
     }
 
+    pub(crate) fn pickup_area(&self) -> Option<[[f32; 3]; 2]> {
+        if self.game_mode == GameMode::Spectator {
+            return None;
+        }
+        let [x, y, z] = self.position;
+        let side = PLAYER_HALF_WIDTH + PICKUP_MARGIN;
+        Some([
+            [x - side, y - PICKUP_MARGIN_UP, z - side],
+            [
+                x + side,
+                y + self.pose.height() + PICKUP_MARGIN_UP,
+                z + side,
+            ],
+        ])
+    }
+
+    pub(crate) fn pick_up(&mut self, stack: &ItemStack, out: &mut Vec<GamePacket>) -> u16 {
+        let picked = self.inventory.pick_up(stack);
+        if picked.is_offhand_changed {
+            out.push(self.window(WINDOW_OFFHAND, vec![self.inventory.offhand()]));
+        }
+        let slots = self.inventory.instances();
+        for (slot, item) in (0..).zip(slots) {
+            if usize::try_from(slot).is_ok_and(|slot| picked.slots.contains(&slot)) {
+                out.push(self.inventory_slot(slot, item));
+            }
+        }
+        picked.count
+    }
+
+    fn inventory_slot(&self, slot: u32, item: ItemInstance) -> GamePacket {
+        GamePacket::InventorySlot(Box::new(InventorySlot {
+            window: WINDOW_INVENTORY,
+            slot,
+            item,
+            shield_runtime_id: self.inventory.shield_runtime_id(),
+        }))
+    }
+
     fn drop_room(&self, world: &World, dropped: &DroppedItems) -> usize {
         if self.game_mode == GameMode::Spectator {
             return 0;
@@ -495,12 +536,7 @@ impl PlaySession {
             return;
         };
         self.throw(world, dropped, stack);
-        out.push(GamePacket::InventorySlot(Box::new(InventorySlot {
-            window: WINDOW_INVENTORY,
-            slot: item.slot,
-            item: left,
-            shield_runtime_id: self.inventory.shield_runtime_id(),
-        })));
+        out.push(self.inventory_slot(item.slot, left));
     }
 
     fn return_cursor(&mut self, world: &World, dropped: &mut DroppedItems) {

@@ -11,7 +11,7 @@ use xo_protocol::{
     METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_NAME,
     METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue, MobArmourEquipment, MoveActorAbsolute,
     PLAYER_EYE_HEIGHT, PlayerList, PlayerListEntry, RemoveActor, SetActorData, Skin, SpawnAction,
-    SpawnCatalog, SpawnSequence, SpawnSettings,
+    SpawnCatalog, SpawnSequence, SpawnSettings, TakeItemActor,
 };
 use xo_world::{Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 
@@ -695,6 +695,21 @@ impl Level {
         self.dropped.tick(&self.world, &|chunk| {
             members.values().any(|member| member.has_chunk(chunk))
         });
+        for (&id, member) in &mut self.members {
+            let MemberState::Playing(session) = &mut member.state else {
+                continue;
+            };
+            let Some(area) = session.pickup_area() else {
+                continue;
+            };
+            let mut packets = Vec::new();
+            self.dropped
+                .pick_up(id, area, |stack| session.pick_up(stack, &mut packets));
+            if !packets.is_empty() {
+                member.touched = true;
+                views.entry(id).or_default().extend(packets);
+            }
+        }
         let changes = self.dropped.take_changes();
         for (&id, member) in &mut self.members {
             if member.session().is_none() {
@@ -705,7 +720,7 @@ impl Level {
                 show_items(member, &self.dropped, &mut packets);
             }
             for change in &changes {
-                show_item_change(member, &self.dropped, *change, &mut packets);
+                show_item_change(id, member, &self.dropped, *change, &mut packets);
             }
             if !packets.is_empty() {
                 views.entry(id).or_default().extend(packets);
@@ -1129,6 +1144,7 @@ fn hide_item(member: &mut Member, id: u64, out: &mut Vec<GamePacket>) {
 }
 
 fn show_item_change(
+    viewer: PlayerId,
     member: &mut Member,
     dropped: &DroppedItems,
     change: ItemChange,
@@ -1136,7 +1152,17 @@ fn show_item_change(
 ) {
     match change {
         ItemChange::Removed(id) => hide_item(member, id, out),
-        ItemChange::Added(id) | ItemChange::Moved(id) => {
+        ItemChange::Taken { id, taker } => {
+            let sees_taker = taker == viewer || member.visible.contains(&taker);
+            if sees_taker && member.visible_items.contains(&id) {
+                out.push(GamePacket::TakeItemActor(TakeItemActor {
+                    item_runtime_id: id,
+                    taker_runtime_id: taker,
+                }));
+            }
+            hide_item(member, id, out);
+        }
+        ItemChange::Added(id) | ItemChange::Moved(id) | ItemChange::Resized(id) => {
             let Some(item) = dropped.get(id) else {
                 return;
             };
@@ -1144,8 +1170,12 @@ fn show_item_change(
                 hide_item(member, id, out);
             } else if !member.visible_items.contains(&id) {
                 show_item(member, dropped, id, out);
-            } else if matches!(change, ItemChange::Moved(_)) {
-                out.extend(item.movement(id));
+            } else {
+                match change {
+                    ItemChange::Moved(_) => out.extend(item.movement(id)),
+                    ItemChange::Resized(_) => out.push(item.resize(id)),
+                    _ => {}
+                }
             }
         }
     }

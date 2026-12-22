@@ -8,10 +8,11 @@ use xo_player::{
     PlayerRecord, UNLOAD_INTERVAL_TICKS, keep_last_movements,
 };
 use xo_protocol::{
-    CONTAINER_CURSOR, CONTAINER_HOTBAR, ContainerClose, GameMode, GamePacket, HeldItem,
-    InventoryTransaction, ItemDrop, ItemStack, MoveActorAbsolute, PackResponse, PlayerAuthInput,
-    RequestChunkRadius, ResourcePackClientResponse, SetActorMotion, SetLocalPlayerAsInitialised,
-    Skin, SlotRef, SpawnCatalog, StackAction, StackOutcome, StackRequest,
+    ACTOR_EVENT_STACK_SIZE, CONTAINER_CURSOR, CONTAINER_HOTBAR, ContainerClose, GameMode,
+    GamePacket, HeldItem, InventoryTransaction, ItemDrop, ItemStack, MoveActorAbsolute,
+    PackResponse, PlayerAuthInput, RequestChunkRadius, ResourcePackClientResponse, SetActorMotion,
+    SetLocalPlayerAsInitialised, Skin, SlotRef, SpawnCatalog, StackAction, StackOutcome,
+    StackRequest, TakeItemActor,
 };
 use xo_world::{Column, UnsavedColumn, World};
 
@@ -797,4 +798,272 @@ fn item_ids_never_meet_player_ids() {
         .collect();
     assert_eq!(ids.len(), 2);
     assert!(ids.iter().all(|id| *id > u64::from(u32::MAX)));
+}
+
+fn slots_sent(sent: &[GamePacket]) -> Vec<(u32, u16)> {
+    let slots = sent.iter().filter_map(|packet| match packet {
+        GamePacket::InventorySlot(update) => Some((update.slot, update.item.stack.count)),
+        _ => None,
+    });
+    slots.collect()
+}
+
+#[test]
+fn a_thrown_item_can_be_picked_up_after_its_delay() {
+    let stone = item("stone", 5);
+    let mut server = Server::new(flat(&[]));
+    server.spawn_at(
+        1,
+        hotbar(std::slice::from_ref(&stone)),
+        [0.5, FLOOR, 0.5],
+        [90.0, 0.0, 0.0],
+    );
+    server.spawn_at(2, InventoryItems::default(), [5.5, FLOOR, 0.5], [0.0; 3]);
+    server.press_drop(1, 0, &stone, 5);
+    server.ticks(39);
+    assert_eq!((server.items().len(), server.held(1, 0)), (1, 0));
+    let (id, _) = server
+        .level
+        .dropped_items()
+        .iter()
+        .next()
+        .unwrap_or_else(|| unreachable!());
+    server.sent.clear();
+    server.tick();
+    assert_eq!((server.items().len(), server.held(1, 0)), (0, 5));
+    let taken = GamePacket::TakeItemActor(TakeItemActor {
+        item_runtime_id: id,
+        taker_runtime_id: 1,
+    });
+    let own = server.take_sent(1);
+    assert_eq!(slots_sent(&own), [(0, 5)]);
+    for sent in [own, server.take_sent(2)] {
+        let at = sent.iter().position(|packet| *packet == taken);
+        assert!(
+            at.is_some_and(|at| matches!(sent.get(at + 1), Some(GamePacket::RemoveActor(_)))),
+            "{sent:?}"
+        );
+    }
+}
+
+#[test]
+fn picked_items_join_equal_stacks_before_free_slots() {
+    let mut items = hotbar(&[item("dirt", 1), item("stone", 60), item("stone", 64)]);
+    items.offhand = Some(item("stone", 63));
+    let ground = vec![dropped_entity("stone", 64, [1.0, FLOOR, 0.5], [0.0; 3])];
+    let mut server = Server::new(with_entities(flat(&[]), ground));
+    server.spawn(1, items);
+    let held = [0, 1, 2, 3].map(|slot| server.held(1, slot));
+    assert_eq!(held, [1, 64, 64, 59]);
+    let player = server.level.player(1);
+    assert!(player.is_some_and(|player| player.inventory().offhand().stack.count == 64));
+    assert_eq!(server.items(), []);
+}
+
+#[test]
+fn what_does_not_fit_stays_on_the_ground() {
+    let mut stacks = vec![item("dirt", 64); INVENTORY_SLOTS];
+    stacks[4] = item("diamond", 60);
+    let ground = vec![
+        dropped_entity("diamond", 10, [1.0, FLOOR, 0.5], [0.0; 3]),
+        dropped_entity("stone", 10, [0.0, FLOOR, 0.5], [0.0; 3]),
+    ];
+    let mut server = Server::new(with_entities(flat(&[]), ground));
+    server.spawn(1, hotbar(&stacks));
+    assert_eq!(server.held(1, 4), 64);
+    let mut counts: Vec<u16> = server
+        .items()
+        .iter()
+        .map(|item| item.stack().count)
+        .collect();
+    counts.sort_unstable();
+    assert_eq!(counts, [6, 10]);
+    server.settle();
+    server.ticks(5);
+    server.sent.clear();
+    server.ticks(20);
+    assert_eq!(server.take_sent(1), []);
+}
+
+#[test]
+fn spectators_and_distant_players_pick_up_nothing() {
+    let ground = || vec![dropped_entity("diamond", 1, [2.5, FLOOR, 0.5], [0.0; 3])];
+    let mut server = Server::in_mode(with_entities(flat(&[]), ground()), GameMode::Spectator);
+    server.spawn_at(1, InventoryItems::default(), [2.5, FLOOR, 0.5], [0.0; 3]);
+    assert_eq!(server.items().len(), 1);
+
+    let mut server = Server::with_player(
+        with_entities(flat(&[]), ground()),
+        InventoryItems::default(),
+    );
+    assert_eq!(server.items().len(), 1);
+    server.walk(1, [1.2, FLOOR, 0.5]);
+    server.tick();
+    assert_eq!((server.items().len(), server.held(1, 0)), (0, 1));
+}
+
+#[test]
+fn equal_stacks_at_rest_become_one() {
+    let near_by = |name: &str, count, x| dropped_entity(name, count, [x, FLOOR, 4.5], [0.0; 3]);
+    let ground = vec![
+        near_by("diamond", 10, 4.0),
+        near_by("diamond", 20, 4.5),
+        near_by("diamond", 40, 4.3),
+        near_by("stone", 5, 4.2),
+        near_by("diamond", 1, 8.0),
+    ];
+    let mut server = Server::new(with_entities(flat(&[]), ground));
+    server.spawn_at(1, InventoryItems::default(), [40.5, FLOOR, 0.5], [0.0; 3]);
+    server.settle();
+    let mut counts: Vec<u16> = server
+        .items()
+        .iter()
+        .map(|item| item.stack().count)
+        .collect();
+    counts.sort_unstable();
+    assert_eq!(counts, [1, 5, 30, 40]);
+}
+
+#[test]
+fn a_joined_stack_shows_its_new_size() {
+    let stone = item("stone", 10);
+    let mut server = Server::with_player(flat(&[]), hotbar(std::slice::from_ref(&stone)));
+    server.press_drop(1, 0, &stone, 1);
+    server.settle();
+    server.press_drop(1, 0, &item("stone", 9), 2);
+    server.sent.clear();
+    server.settle();
+    assert_eq!(server.only_item().stack().count, 3);
+    let resized = server.take_sent(1).into_iter().any(|packet| {
+        matches!(packet, GamePacket::ActorEvent(event)
+            if event.event == ACTOR_EVENT_STACK_SIZE && event.data == 3)
+    });
+    assert!(resized);
+}
+
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % sides
+    }
+}
+
+fn totals(server: &Server) -> BTreeMap<i32, u64> {
+    let mut totals = BTreeMap::new();
+    let ground = server.items().into_iter().map(|item| item.stack().clone());
+    let mut stacks: Vec<ItemStack> = ground.collect();
+    for id in [1, 2] {
+        if let Some(player) = server.level.player(id) {
+            let inventory = player.inventory();
+            stacks.extend(inventory.instances().into_iter().map(|slot| slot.stack));
+            stacks.push(inventory.offhand().stack);
+            stacks.extend(inventory.cursor().cloned());
+        }
+    }
+    for stack in stacks.into_iter().filter(|stack| stack.count > 0) {
+        *totals.entry(stack.network_id).or_default() += u64::from(stack.count);
+    }
+    totals
+}
+
+#[test]
+fn nothing_is_lost_or_created_by_random_play() {
+    for seed in 1..=8 {
+        let mut dice = Dice(seed * 0x9e37_79b9);
+        let stacks = [
+            item("stone", 64),
+            item("diamond", 30),
+            item("ender_pearl", 16),
+            item("iron_sword", 1),
+        ];
+        let mut items = hotbar(&vec![stacks.to_vec(); 9].concat());
+        items.offhand = Some(item("stone", 20));
+        let mut server = Server::new(flat(&[([3, 64, 3], block("oak_fence"))]));
+        server.spawn(1, items);
+        server.spawn(2, hotbar(&stacks));
+        let before = totals(&server);
+        for _ in 0..1_500 {
+            let id = dice.roll(2) + 1;
+            let index = u8::try_from(dice.roll(36)).unwrap_or_default();
+            let count = u16::try_from(dice.roll(65)).unwrap_or_default();
+            match dice.roll(6) {
+                0 | 1 => {
+                    let player = server.level.player(id);
+                    let slots = player.map(|player| player.inventory().instances());
+                    let slots = slots.unwrap_or_default();
+                    if let Some(held) = slots.get(usize::from(index)) {
+                        server.press_drop(id, u32::from(index), &held.stack.clone(), count);
+                    }
+                }
+                2 => {
+                    let player = server.level.player(id);
+                    let slots = player.map(|player| player.inventory().instances());
+                    let slots = slots.unwrap_or_default();
+                    if let Some(held) = slots.get(usize::from(index % 9)) {
+                        let source = slot(CONTAINER_HOTBAR, index % 9, held.stack_id);
+                        server.drop_from(id, source, u8::try_from(count).unwrap_or(1));
+                    }
+                }
+                3 => {
+                    let place = |roll: u64| roll as f32 / 4.0 + 0.5;
+                    let position = [place(dice.roll(16)), FLOOR, place(dice.roll(16))];
+                    server.walk(id, position);
+                }
+                _ => server.ticks(2),
+            }
+            assert_eq!(totals(&server), before, "seed {seed}");
+        }
+        assert!(!server.items().is_empty());
+    }
+}
+
+#[test]
+fn a_picked_item_does_not_return_with_its_chunk() {
+    let mut server = physics(&[], [4.5, FLOOR, 4.5], [0.0; 3]);
+    server.settle();
+    server.save();
+    assert!(
+        server
+            .disk
+            .get(&[0, 0])
+            .is_some_and(|column| column.entities().len() == 1)
+    );
+    for x in [30.0, 17.0, 5.0] {
+        server.walk(1, [x, FLOOR, 4.5]);
+        server.tick();
+    }
+    assert_eq!((server.items().len(), server.held(1, 0)), (0, 1));
+    for x in [17.0, 30.0, 45.0, 60.0, 75.0, 90.0, 105.0] {
+        server.walk(1, [x, FLOOR, 4.5]);
+        server.tick();
+    }
+    server.ticks(UNLOAD_INTERVAL_TICKS);
+    for x in [90.0, 75.0, 60.0, 45.0, 30.0, 17.0] {
+        server.walk(1, [x, FLOOR, 4.5]);
+        server.ticks(10);
+    }
+    assert_eq!(server.items(), []);
+}
+
+#[test]
+fn items_of_a_protected_chunk_stay_out_of_reach() {
+    let source = with_entities(
+        flat(&[]),
+        vec![dropped_entity("diamond", 1, [1.0, FLOOR, 0.5], [0.0; 3])],
+    );
+    let mut column = source.generate([0, 0]);
+    if let Some(unsaved) = source.unsaved_columns().first() {
+        column = unsaved.column.clone();
+    }
+    assert_eq!(column.entities().len(), 1);
+    let mut server = Server::new(flat(&[]));
+    server.disk.insert([0, 0], column.protect());
+    server.spawn(1, hotbar(&[item("stone", 1)]));
+    assert_eq!((server.items().len(), server.held(1, 1)), (0, 0));
+    server.press_drop(1, 0, &item("stone", 1), 1);
+    assert_eq!((server.items().len(), server.held(1, 0)), (0, 1));
 }

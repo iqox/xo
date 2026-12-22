@@ -3,13 +3,14 @@ use std::sync::Arc;
 
 use xo_nbt::NbtTag;
 use xo_protocol::{
-    ACTOR_FLAG_HAS_COLLISION, ACTOR_FLAG_HAS_GRAVITY, ActorMetadata, AddItemActor, BlockPalette,
-    CollisionBox, CollisionShapes, GamePacket, ItemInstance, ItemStack, METADATA_HEIGHT,
-    METADATA_WIDTH, MOVE_FLAG_ON_GROUND, MetadataValue, MoveActorAbsolute, SetActorMotion,
-    SpawnCatalog,
+    ACTOR_EVENT_STACK_SIZE, ACTOR_FLAG_HAS_COLLISION, ACTOR_FLAG_HAS_GRAVITY, ActorEvent,
+    ActorMetadata, AddItemActor, BlockPalette, CollisionBox, CollisionShapes, GamePacket,
+    ItemInstance, ItemStack, METADATA_HEIGHT, METADATA_WIDTH, MOVE_FLAG_ON_GROUND, MetadataValue,
+    MoveActorAbsolute, SetActorMotion, SpawnCatalog,
 };
 use xo_world::{MIN_Y, World, column_position};
 
+use crate::inventory::same_item;
 use crate::record::RecordError;
 use crate::stored_item::{StoredStack, read_stored, write_item};
 
@@ -36,6 +37,7 @@ const CONTACT: f64 = 1e-6;
 const GROUND_PROBE: f64 = 0.1;
 const TALLEST_OVERHANG: f64 = 0.5;
 const DEFAULT_SLIPPERINESS: f64 = 0.6;
+const MERGE_REACH: f64 = 0.5;
 const HEALTH: i16 = 5;
 
 const IDENTIFIER: &str = "identifier";
@@ -62,7 +64,9 @@ pub struct DroppedItem {
 pub(crate) enum ItemChange {
     Added(u64),
     Moved(u64),
+    Resized(u64),
     Removed(u64),
+    Taken { id: u64, taker: u64 },
 }
 
 #[derive(Debug)]
@@ -166,6 +170,14 @@ impl DroppedItem {
                 velocity: self.velocity(),
             }),
         ]
+    }
+
+    pub(crate) fn resize(&self, id: u64) -> GamePacket {
+        GamePacket::ActorEvent(ActorEvent {
+            runtime_id: id,
+            event: ACTOR_EVENT_STACK_SIZE,
+            data: i32::from(self.stack.count),
+        })
     }
 
     fn from_entity(entity: &NbtTag, chunk: [i32; 2], catalog: &SpawnCatalog) -> Option<Self> {
@@ -375,11 +387,90 @@ impl DroppedItems {
         id
     }
 
-    fn remove(&mut self, id: u64) {
-        if let Some(item) = self.items.remove(&id) {
-            self.leave_chunk(id, item.chunk());
-            self.unsaved.insert(item.chunk());
-            self.changes.push(ItemChange::Removed(id));
+    fn remove(&mut self, id: u64, change: ItemChange) -> Option<DroppedItem> {
+        let item = self.items.remove(&id)?;
+        self.leave_chunk(id, item.chunk());
+        self.unsaved.insert(item.chunk());
+        self.changes.push(change);
+        Some(item)
+    }
+
+    fn within(&self, area: Body) -> Vec<u64> {
+        let [low, high] = [area.low, area.high].map(chunk_of);
+        let mut found = Vec::new();
+        for x in low[0]..=high[0] {
+            for z in low[1]..=high[1] {
+                let ids = self.chunks.get(&[x, z]).into_iter().flatten();
+                found.extend(ids.copied().filter(|id| {
+                    self.items.get(id).is_some_and(|item| {
+                        let body = item.body();
+                        (0..3).all(|axis| area.overlaps(&body, axis))
+                    })
+                }));
+            }
+        }
+        found
+    }
+
+    pub(crate) fn pick_up(
+        &mut self,
+        taker: u64,
+        area: [[f32; 3]; 2],
+        mut take: impl FnMut(&ItemStack) -> u16,
+    ) {
+        let side = f64::from(DROPPED_ITEM_SIZE);
+        let [low, high] = area.map(|corner| corner.map(f64::from));
+        let reachable = self.within(Body { low, high }.grown(side));
+        for id in reachable {
+            let Some(item) = self.items.get(&id).filter(|item| {
+                let body = item.body();
+                item.pickup_delay == 0
+                    && (0..3).all(|axis| Body { low, high }.overlaps(&body, axis))
+            }) else {
+                continue;
+            };
+            let taken = take(&item.stack);
+            if taken == 0 {
+                continue;
+            }
+            if let Some(mut left) = self.remove(id, ItemChange::Taken { id, taker }) {
+                left.stack.count = left.stack.count.saturating_sub(taken);
+                if left.stack.count > 0 {
+                    self.add(left);
+                }
+            }
+        }
+    }
+
+    fn merge(&mut self, id: u64) {
+        let Some(item) = self.items.get(&id) else {
+            return;
+        };
+        let max = u16::from(self.catalog.stack_sizes.max(item.stack.network_id));
+        let mut kept = (id, item.clone());
+        for other_id in self.within(item.body().grown(MERGE_REACH)) {
+            let Some(other) = self.items.get(&other_id).filter(|other| {
+                other_id != kept.0
+                    && other.is_resting
+                    && same_item(&other.stack, &kept.1.stack)
+                    && other.stack.count.saturating_add(kept.1.stack.count) <= max
+            }) else {
+                continue;
+            };
+            let other = (other_id, other.clone());
+            let (larger, smaller) = if other.1.stack.count > kept.1.stack.count {
+                (other, kept)
+            } else {
+                (kept, other)
+            };
+            self.remove(smaller.0, ItemChange::Removed(smaller.0));
+            kept = larger;
+            kept.1.stack.count += smaller.1.stack.count;
+            kept.1.age = kept.1.age.min(smaller.1.age);
+            kept.1.pickup_delay = kept.1.pickup_delay.max(smaller.1.pickup_delay);
+            self.unsaved.insert(kept.1.chunk());
+            self.changes.push(ItemChange::Resized(kept.0));
+            self.items.insert(kept.0, kept.1.clone());
         }
     }
 
@@ -479,7 +570,7 @@ impl DroppedItems {
         };
         item.grow_older();
         if item.is_over() {
-            self.remove(id);
+            self.remove(id, ItemChange::Removed(id));
             return;
         }
         if item.is_resting {
@@ -503,7 +594,11 @@ impl DroppedItems {
             self.chunks.entry(item.chunk()).or_default().insert(id);
             self.unsaved.insert(item.chunk());
         }
+        let is_resting = item.is_resting;
         self.items.insert(id, item);
+        if is_resting {
+            self.merge(id);
+        }
     }
 
     pub(crate) fn shield_runtime_id(&self) -> i32 {
@@ -521,6 +616,13 @@ impl Body {
         Self {
             low: shift(self.low),
             high: shift(self.high),
+        }
+    }
+
+    fn grown(self, margin: f64) -> Self {
+        Self {
+            low: self.low.map(|axis| axis - margin),
+            high: self.high.map(|axis| axis + margin),
         }
     }
 

@@ -98,6 +98,32 @@ impl ContainerItems {
     }
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct PickedUp {
+    pub(crate) count: u16,
+    pub(crate) slots: Vec<usize>,
+    pub(crate) is_offhand_changed: bool,
+}
+
+impl PickedUp {
+    fn changed(&mut self, slot: Option<usize>) {
+        match slot {
+            Some(slot) => self.slots.push(slot),
+            None => self.is_offhand_changed = true,
+        }
+    }
+}
+
+impl Contents {
+    fn next_id(&mut self) -> i32 {
+        let id = self.next_stack_id;
+        self.next_stack_id = Some(id + 1)
+            .filter(|next| *next < FIRST_CONTAINER_STACK_ID)
+            .unwrap_or(1);
+        id
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct InventoryItems {
     pub slots: [Option<ItemStack>; INVENTORY_SLOTS],
@@ -328,6 +354,48 @@ impl PlayerInventory {
             None => self.contents.cursor = Some(held),
         }
         true
+    }
+
+    pub(crate) fn pick_up(&mut self, stack: &ItemStack) -> PickedUp {
+        let max = u16::from(self.stack_sizes.max(stack.network_id));
+        let mut left = stack.count;
+        let mut picked = PickedUp::default();
+        let contents = &mut self.contents;
+        for (index, slot) in std::iter::once((None, &mut contents.offhand)).chain(
+            contents
+                .slots
+                .iter_mut()
+                .enumerate()
+                .map(|(index, slot)| (Some(index), slot)),
+        ) {
+            let Some(slot) = slot.as_mut().filter(|slot| same_item(&slot.item, stack)) else {
+                continue;
+            };
+            let moved = left.min(max.saturating_sub(slot.item.count));
+            if moved > 0 {
+                slot.item.count += moved;
+                left -= moved;
+                picked.changed(index);
+            }
+        }
+        while left > 0
+            && let Some(index) = self.contents.slots.iter().position(Option::is_none)
+        {
+            let count = left.min(max.max(1));
+            let id = self.contents.next_id();
+            self.contents.slots[index] = Some(Slot {
+                item: ItemStack {
+                    count,
+                    ..stack.clone()
+                },
+                id,
+            });
+            self.last_requests.remove(&Location::Slot(index));
+            left -= count;
+            picked.changed(Some(index));
+        }
+        picked.count = stack.count - left;
+        picked
     }
 
     pub(crate) fn limit_drops(&mut self, room: usize) {
@@ -652,11 +720,7 @@ impl Transaction<'_> {
         if owner.is_container() {
             return self.beside.next_id();
         }
-        let id = self.contents.next_stack_id;
-        self.contents.next_stack_id = Some(id + 1)
-            .filter(|next| *next < FIRST_CONTAINER_STACK_ID)
-            .unwrap_or(1);
-        id
+        self.contents.next_id()
     }
 
     fn touch(&mut self, reference: SlotRef, location: Location) {
@@ -742,7 +806,7 @@ fn shrink(mut slot: Slot, count: u8) -> Option<Slot> {
     (slot.item.count > 0).then_some(slot)
 }
 
-fn same_item(left: &ItemStack, right: &ItemStack) -> bool {
+pub(crate) fn same_item(left: &ItemStack, right: &ItemStack) -> bool {
     left.network_id == right.network_id
         && left.metadata == right.metadata
         && left.block_runtime_id == right.block_runtime_id

@@ -37,6 +37,8 @@ Pure, deterministic player and level state for Minecraft: Bedrock Edition `1.26.
 - **Dropped items (`DroppedItems`, `DroppedItem`)**:
   - Throws an item where the player looks when the drop key is pressed or a stack leaves the inventory window. The server throws its own copy of the stack: a request that names another item, an empty slot, or more than the slot holds is refused and the inventory is sent again.
   - Moves every item on the server with the real collision boxes of the blocks: gravity, friction by the block below (ice, blue ice, and slime slide further), walls, water that lifts items to its surface, and a push out of a block that covers them. An item that stops needs no more work and no more packets until a block beside it changes.
+  - Gives an item to any player beside it, except spectators, once its pickup delay has passed: first to the offhand if it holds the same item, then to equal stacks, then to free slots. What does not fit stays on the ground.
+  - Joins two stacks of the same item that rest within half a block, when together they do not exceed the maximum stack size.
   - Moves only the items of chunks that some player has; the rest wait, as the chunk itself does. An item disappears after `DROPPED_ITEM_LIFE_TICKS` (5 minutes) or below the world.
   - Holds at most `MAX_DROPPED_ITEMS_PER_CHUNK` (256) items in each chunk. What does not fit stays in the inventory, and items do not move into a full, protected, or unloaded chunk.
   - Saves the items with their chunk, in the format of the game (`Item`, `Pos`, `Motion`, `Age`, `PickupDelay`). An entity it does not know, such as an animal of an imported world, is written back exactly as it was.
