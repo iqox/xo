@@ -726,6 +726,13 @@ fn load_player(
         return Ok(LoadedPlayer::New);
     };
     let record = PlayerRecord::from_disk(&bytes, catalog)?;
+    if !record.set_aside.is_empty() {
+        tracing::warn!(
+            ?account,
+            items = record.set_aside.len(),
+            "keeping items this version cannot use"
+        );
+    }
     Ok(LoadedPlayer::Saved(Box::new(record)))
 }
 

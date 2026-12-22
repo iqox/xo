@@ -3,7 +3,10 @@ use std::sync::Arc;
 use xo_nbt::NbtTag;
 use xo_protocol::{ItemStack, SpawnCatalog};
 
-use crate::record::{BLOCK, COUNT, DAMAGE, NAME, RecordError, SLOT, TAG, read_block, write_stack};
+use crate::record::{
+    BLOCK, COUNT, DAMAGE, NAME, RecordError, SLOT, TAG, created_block, current_item, stored_block,
+    write_stack,
+};
 
 const ITEMS: &str = "Items";
 const WAS_PICKED_UP: &str = "WasPickedUp";
@@ -46,21 +49,16 @@ fn known_stack(stored: &NbtTag, catalog: &SpawnCatalog) -> Option<ItemStack> {
     }
     let name = stored.get(NAME).and_then(NbtTag::as_str)?;
     let metadata = stored.get(DAMAGE).and_then(NbtTag::as_i16).unwrap_or(0);
-    let (name, metadata) = catalog.item_upgrades.upgrade(name, i32::from(metadata));
-    let entry = catalog.items.iter().find(|entry| entry.name == name)?;
-    let network_id = i32::from(entry.runtime_id);
+    let (network_id, metadata) = current_item(name, i32::from(metadata), catalog)?;
     let count = u16::try_from(stored.get(COUNT).and_then(NbtTag::as_i8)?).ok()?;
     if count > u16::from(catalog.stack_sizes.max(network_id)) {
         return None;
     }
     let metadata = u32::try_from(metadata).ok()?;
-    let mut created = catalog.creative.items.iter().map(|entry| &entry.item);
-    let block_runtime_id = created
-        .find(|item| item.network_id == network_id && item.metadata == metadata)
-        .map(|item| item.block_runtime_id)
+    let block_runtime_id = created_block(network_id, metadata, catalog)
         .or_else(|| {
-            let block = read_block(stored.get(BLOCK)?, catalog).ok()?;
-            Some(block.cast_signed())
+            let (name, states) = stored_block(stored.get(BLOCK)?).ok()?;
+            Some(catalog.blocks.hash(name, states)?.cast_signed())
         })
         .unwrap_or(0);
     Some(ItemStack {

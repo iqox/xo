@@ -7,9 +7,10 @@ use xo_nbt::{NbtEncoding, NbtError, NbtTag};
 use xo_protocol::{EquipmentSlot, ItemStack, SpawnCatalog};
 use xo_world::BLOCK_STATE_VERSION;
 
-use crate::inventory::{ARMOUR_SLOTS, HOTBAR_SLOTS, INVENTORY_SLOTS, InventoryItems};
+use crate::inventory::{HOTBAR_SLOTS, InventoryItems};
 
-pub const RECORD_VERSION: i32 = 1;
+pub const RECORD_VERSION: i32 = 2;
+const FIRST_RECORD_VERSION: i32 = 1;
 
 const VERSION: &str = "FormatVersion";
 const POSITION: &str = "Pos";
@@ -19,6 +20,7 @@ const INVENTORY: &str = "Inventory";
 const ARMOUR: &str = "Armor";
 const OFFHAND: &str = "Offhand";
 const CURSOR: &str = "Cursor";
+const SET_ASIDE: &str = "SetAside";
 pub(crate) const SLOT: &str = "Slot";
 pub(crate) const NAME: &str = "Name";
 pub(crate) const COUNT: &str = "Count";
@@ -36,18 +38,12 @@ pub enum RecordError {
     InvalidField(&'static str),
     #[error("the catalog has no item {0}")]
     UnknownItemId(i32),
-    #[error("the catalog has no item named {0}")]
-    UnknownItem(String),
     #[error("the block palette has no block {0:#010x}")]
     UnknownBlock(u32),
-    #[error("the block palette has no state of {0} with the stored properties")]
-    UnknownState(String),
     #[error("slot {slot} of `{list}` is repeated or does not exist")]
     InvalidSlot { list: &'static str, slot: i8 },
     #[error("a stack of {count} {name} is not possible")]
     InvalidCount { name: String, count: i32 },
-    #[error("{0} is worn in the wrong slot")]
-    WrongEquipment(String),
     #[error("{0} bytes after the player")]
     TrailingBytes(usize),
 }
@@ -73,6 +69,7 @@ pub struct PlayerRecord {
     pub position: [f32; 3],
     pub rotation: [f32; 3],
     pub items: InventoryItems,
+    pub set_aside: Vec<NbtTag>,
 }
 
 impl PlayerRecord {
@@ -97,6 +94,7 @@ impl PlayerRecord {
                 CURSOR,
                 write_stacks(std::slice::from_ref(&items.cursor), catalog)?,
             ),
+            (SET_ASIDE, NbtTag::List(self.set_aside.clone())),
         ]);
         let mut bytes = BytesMut::new();
         xo_nbt::encode(
@@ -115,22 +113,30 @@ impl PlayerRecord {
             return Err(RecordError::TrailingBytes(reader.remaining()));
         }
         let version = field(&root, VERSION, NbtTag::as_i32)?;
-        if version != RECORD_VERSION {
+        if !(FIRST_RECORD_VERSION..=RECORD_VERSION).contains(&version) {
             return Err(RecordError::UnsupportedVersion(version));
         }
         let held_slot = u8::try_from(field(&root, HELD_SLOT, NbtTag::as_i8)?)
             .ok()
             .filter(|slot| *slot < HOTBAR_SLOTS)
             .ok_or(RecordError::InvalidField(HELD_SLOT))?;
-        let slots = read_stacks::<INVENTORY_SLOTS>(&root, INVENTORY, catalog, |_, _| true)?;
-        let armour = read_stacks::<ARMOUR_SLOTS>(&root, ARMOUR, catalog, |index, stack| {
+        let mut unusable = match root.get(SET_ASIDE) {
+            Some(stored) => stored
+                .as_list()
+                .ok_or(RecordError::InvalidField(SET_ASIDE))?
+                .to_vec(),
+            None => Vec::new(),
+        };
+        let mut slots = read_stacks(&root, INVENTORY, catalog, &mut unusable, |_, _| true)?;
+        let armour = read_stacks(&root, ARMOUR, catalog, &mut unusable, |index, stack| {
             let slot = catalog.equipment.slot(stack.network_id);
             stack.count == 1 && slot.and_then(EquipmentSlot::armour_index) == Some(index)
         })?;
-        let [offhand] = read_stacks::<1>(&root, OFFHAND, catalog, |_, stack| {
+        let [offhand] = read_stacks(&root, OFFHAND, catalog, &mut unusable, |_, stack| {
             catalog.equipment.slot(stack.network_id) == Some(EquipmentSlot::Offhand)
         })?;
-        let [cursor] = read_stacks::<1>(&root, CURSOR, catalog, |_, _| true)?;
+        let [cursor] = read_stacks(&root, CURSOR, catalog, &mut unusable, |_, _| true)?;
+        let set_aside = return_to_free_slots(unusable, &mut slots, catalog)?;
         Ok(Self {
             position: read_floats(&root, POSITION)?,
             rotation: read_floats(&root, ROTATION)?,
@@ -141,6 +147,7 @@ impl PlayerRecord {
                 cursor,
                 held_slot,
             },
+            set_aside,
         })
     }
 }
@@ -227,65 +234,98 @@ fn read_stacks<const N: usize>(
     root: &NbtTag,
     list: &'static str,
     catalog: &SpawnCatalog,
+    unusable: &mut Vec<NbtTag>,
     fits: impl Fn(usize, &ItemStack) -> bool,
 ) -> Result<[Option<ItemStack>; N], RecordError> {
+    let mut seen = [false; N];
     let mut stacks = std::array::from_fn(|_| None);
     for stored in field(root, list, NbtTag::as_list)? {
         let slot = field(stored, SLOT, NbtTag::as_i8)?;
         let index = usize::try_from(slot)
             .ok()
-            .filter(|index| matches!(stacks.get(*index), Some(None)))
+            .filter(|index| seen.get(*index) == Some(&false))
             .ok_or(RecordError::InvalidSlot { list, slot })?;
-        let (name, stack) = read_stack(stored, catalog)?;
-        if !fits(index, &stack) {
-            return Err(RecordError::WrongEquipment(name.to_owned()));
+        seen[index] = true;
+        match read_stack(stored, catalog)? {
+            Some(stack) if fits(index, &stack) => stacks[index] = Some(stack),
+            _ => unusable.push(stored.clone()),
         }
-        stacks[index] = Some(stack);
     }
     Ok(stacks)
 }
 
-fn read_stack<'a>(
-    stored: &'a NbtTag,
+fn return_to_free_slots(
+    unusable: Vec<NbtTag>,
+    slots: &mut [Option<ItemStack>],
     catalog: &SpawnCatalog,
-) -> Result<(&'a str, ItemStack), RecordError> {
+) -> Result<Vec<NbtTag>, RecordError> {
+    let mut set_aside = Vec::new();
+    for stored in unusable {
+        let stack = read_stack(&stored, catalog)?;
+        let free = slots.iter_mut().find(|slot| slot.is_none());
+        match (stack, free) {
+            (Some(stack), Some(slot)) => *slot = Some(stack),
+            _ => set_aside.push(stored),
+        }
+    }
+    Ok(set_aside)
+}
+
+fn read_stack(stored: &NbtTag, catalog: &SpawnCatalog) -> Result<Option<ItemStack>, RecordError> {
     let name = field(stored, NAME, NbtTag::as_str)?;
-    let network_id = catalog
-        .items
-        .iter()
-        .find(|entry| entry.name == name)
-        .map(|entry| i32::from(entry.runtime_id))
-        .ok_or_else(|| RecordError::UnknownItem(name.to_owned()))?;
+    let damage = field(stored, DAMAGE, NbtTag::as_i32)?;
     let count = field(stored, COUNT, NbtTag::as_i32)?;
-    let count = u16::try_from(count)
+    let count = u8::try_from(count)
         .ok()
-        .filter(|count| (1..=u16::from(catalog.stack_sizes.max(network_id))).contains(count))
+        .filter(|count| *count > 0)
         .ok_or_else(|| RecordError::InvalidCount {
             name: name.to_owned(),
             count,
         })?;
-    let block_runtime_id = match stored.get(BLOCK) {
-        Some(block) => read_block(block, catalog)?.cast_signed(),
+    let block = stored.get(BLOCK).map(stored_block).transpose()?;
+    let Some((network_id, damage)) = current_item(name, damage, catalog) else {
+        return Ok(None);
+    };
+    if count > catalog.stack_sizes.max(network_id) {
+        return Ok(None);
+    }
+    let metadata = damage.cast_unsigned();
+    let block_runtime_id = match block {
+        Some((name, states)) => {
+            let block = catalog.blocks.hash(name, states).map(u32::cast_signed);
+            match block.or_else(|| created_block(network_id, metadata, catalog)) {
+                Some(block) => block,
+                None => return Ok(None),
+            }
+        }
         None => 0,
     };
-    let stack = ItemStack {
+    Ok(Some(ItemStack {
         network_id,
-        count,
-        metadata: field(stored, DAMAGE, NbtTag::as_i32)?.cast_unsigned(),
+        count: u16::from(count),
+        metadata,
         block_runtime_id,
         nbt: stored.get(TAG).cloned().map(Arc::new),
-    };
-    Ok((name, stack))
+    }))
 }
 
-pub(crate) fn read_block(block: &NbtTag, catalog: &SpawnCatalog) -> Result<u32, RecordError> {
+pub(crate) fn current_item(name: &str, damage: i32, catalog: &SpawnCatalog) -> Option<(i32, i32)> {
+    let (name, damage) = catalog.item_upgrades.upgrade(name, damage);
+    let entry = catalog.items.iter().find(|entry| entry.name == name)?;
+    Some((i32::from(entry.runtime_id), damage))
+}
+
+pub(crate) fn created_block(network_id: i32, metadata: u32, catalog: &SpawnCatalog) -> Option<i32> {
+    let mut created = catalog.creative.items.iter().map(|entry| &entry.item);
+    created
+        .find(|item| item.network_id == network_id && item.metadata == metadata)
+        .map(|item| item.block_runtime_id)
+}
+
+type StoredBlock<'a> = (&'a str, &'a BTreeMap<String, NbtTag>);
+
+pub(crate) fn stored_block(block: &NbtTag) -> Result<StoredBlock<'_>, RecordError> {
     let name = block.get("name").and_then(NbtTag::as_str);
     let states = block.get("states").and_then(NbtTag::as_compound);
-    let (Some(name), Some(states)) = (name, states) else {
-        return Err(RecordError::InvalidField(BLOCK));
-    };
-    catalog
-        .blocks
-        .hash(name, states)
-        .ok_or_else(|| RecordError::UnknownState(name.to_owned()))
+    name.zip(states).ok_or(RecordError::InvalidField(BLOCK))
 }

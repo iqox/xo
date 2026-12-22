@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use xo_nbt::NbtTag;
 use xo_protocol::{
     ABILITY_ALL, ABILITY_ATTACK_MOBS, ABILITY_ATTACK_PLAYERS, ABILITY_BUILD,
     ABILITY_DOORS_AND_SWITCHES, ABILITY_FLYING, ABILITY_INSTANT_BUILD, ABILITY_INVULNERABLE,
@@ -193,6 +194,7 @@ pub struct PlaySession {
     last_use: Option<([i32; 3], u8)>,
     items: Arc<[ItemEntry]>,
     written_sign: Option<OpenSign>,
+    set_aside: Vec<NbtTag>,
 }
 
 impl PlaySession {
@@ -221,6 +223,7 @@ impl PlaySession {
             last_use: None,
             items: Arc::clone(&catalog.items),
             written_sign: None,
+            set_aside: Vec::new(),
         };
         session.chunks = ChunkView::new(
             session.chunk_position(),
@@ -245,6 +248,7 @@ impl PlaySession {
             catalog,
         );
         session.rotation = record.rotation;
+        session.set_aside = record.set_aside;
         session.inventory_outdated = record.items.cursor.is_some();
         session.inventory = PlayerInventory::with_items(catalog, settings.game_mode, record.items);
         session
@@ -256,6 +260,7 @@ impl PlaySession {
             position: self.position,
             rotation: self.rotation,
             items: self.inventory.items(),
+            set_aside: self.set_aside.clone(),
         }
     }
 
