@@ -1,0 +1,13 @@
+[package]
+name = "xo-config"
+version = "0.0.1"
+license = "MIT"
+readme = "README.md"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+toml = { version = "0.8", default-features = false, features = ["parse"] }
+xo-protocol = { path = "../protocol" }

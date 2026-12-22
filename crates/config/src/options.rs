@@ -1,0 +1,63 @@
+use serde::Deserialize;
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Options {
+    pub(crate) server: ServerOptions,
+    pub(crate) world: WorldOptions,
+    pub(crate) view: ViewOptions,
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct ServerOptions {
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) port: i64,
+    pub(crate) max_players: i64,
+    pub(crate) xbox_auth: bool,
+    pub(crate) max_connections_per_address: i64,
+}
+
+impl Default for ServerOptions {
+    fn default() -> Self {
+        Self {
+            name: "A xo server".to_owned(),
+            description: concat!("https:/", "/github.com/iqox/xo").to_owned(),
+            port: 19_132,
+            max_players: 20,
+            xbox_auth: true,
+            max_connections_per_address: 8,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct WorldOptions {
+    pub(crate) file: String,
+    pub(crate) game_mode: String,
+}
+
+impl Default for WorldOptions {
+    fn default() -> Self {
+        Self {
+            file: "world.redb".to_owned(),
+            game_mode: "creative".to_owned(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct ViewOptions {
+    pub(crate) max_chunk_radius: i64,
+}
+
+impl Default for ViewOptions {
+    fn default() -> Self {
+        Self {
+            max_chunk_radius: 8,
+        }
+    }
+}

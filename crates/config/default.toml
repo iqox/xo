@@ -1,0 +1,29 @@
+# Settings of the xo server. Restart the server to apply a change.
+# An option that is missing uses the value shown here.
+
+[server]
+# Name shown in the server list, from 1 to 64 characters.
+name = "A xo server"
+# Second line of the server list, up to 64 characters.
+description = "https://github.com/iqox/xo"
+# Port used for both TCP and UDP.
+port = 19132
+# Players allowed at the same time, from 1 to 256.
+max_players = 20
+# Require an Xbox account. If this is false, anyone can join under any name.
+xbox_auth = true
+# Connections allowed from one IP address, from 1 to 256.
+# Raise it if players reach the server through a proxy.
+max_connections_per_address = 8
+
+[world]
+# File that keeps the world and its players. Separate folders with /, not \.
+file = "world.redb"
+# "creative", "survival", "adventure", or "spectator".
+# Survival is unfinished: blocks cannot be broken in it yet.
+game_mode = "creative"
+
+[view]
+# Greatest distance, in chunks, that a player can see, from 4 to 12.
+# A higher value needs more memory and more bandwidth.
+max_chunk_radius = 8

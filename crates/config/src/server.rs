@@ -1,0 +1,110 @@
+use std::ops::RangeInclusive;
+use std::path::PathBuf;
+
+use xo_protocol::GameMode;
+
+use crate::error::ConfigError;
+use crate::options::Options;
+
+pub const DEFAULT_FILE: &str = include_str!("../default.toml");
+pub const NAME_CHARACTERS: RangeInclusive<usize> = 1..=64;
+pub const DESCRIPTION_CHARACTERS: RangeInclusive<usize> = 0..=64;
+pub const PORTS: RangeInclusive<u16> = 1..=u16::MAX;
+pub const PLAYERS: RangeInclusive<u16> = 1..=256;
+pub const CONNECTIONS_PER_ADDRESS: RangeInclusive<u16> = 1..=256;
+pub const CHUNK_RADIUS: RangeInclusive<u16> = 4..=12;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ServerConfig {
+    pub name: String,
+    pub description: String,
+    pub port: u16,
+    pub max_players: u16,
+    pub require_xbox_auth: bool,
+    pub max_connections_per_address: u16,
+    pub world_file: PathBuf,
+    pub game_mode: GameMode,
+    pub max_chunk_radius: u16,
+}
+
+impl ServerConfig {
+    pub fn parse(source: &str) -> Result<Self, ConfigError> {
+        let Options {
+            server,
+            world,
+            view,
+        } = toml::from_str(source)?;
+        if world.file.is_empty() {
+            return Err(ConfigError::NoWorldFile);
+        }
+        Ok(Self {
+            name: text("server.name", server.name, &NAME_CHARACTERS)?,
+            description: text(
+                "server.description",
+                server.description,
+                &DESCRIPTION_CHARACTERS,
+            )?,
+            port: number("server.port", server.port, &PORTS)?,
+            max_players: number("server.max_players", server.max_players, &PLAYERS)?,
+            require_xbox_auth: server.xbox_auth,
+            max_connections_per_address: number(
+                "server.max_connections_per_address",
+                server.max_connections_per_address,
+                &CONNECTIONS_PER_ADDRESS,
+            )?,
+            world_file: world.file.into(),
+            game_mode: game_mode(world.game_mode)?,
+            max_chunk_radius: number(
+                "view.max_chunk_radius",
+                view.max_chunk_radius,
+                &CHUNK_RADIUS,
+            )?,
+        })
+    }
+}
+
+fn number(
+    option: &'static str,
+    value: i64,
+    allowed: &RangeInclusive<u16>,
+) -> Result<u16, ConfigError> {
+    u16::try_from(value)
+        .ok()
+        .filter(|value| allowed.contains(value))
+        .ok_or_else(|| ConfigError::OutOfRange {
+            option,
+            value,
+            min: i64::from(*allowed.start()),
+            max: i64::from(*allowed.end()),
+        })
+}
+
+fn text(
+    option: &'static str,
+    value: String,
+    allowed: &RangeInclusive<usize>,
+) -> Result<String, ConfigError> {
+    let length = value.chars().count();
+    if !allowed.contains(&length) {
+        return Err(ConfigError::WrongLength {
+            option,
+            length,
+            min: *allowed.start(),
+            max: *allowed.end(),
+        });
+    }
+    if value.chars().any(char::is_control) {
+        return Err(ConfigError::ControlCharacter(option));
+    }
+    Ok(value)
+}
+
+fn game_mode(name: String) -> Result<GameMode, ConfigError> {
+    match name.as_str() {
+        "creative" => Ok(GameMode::Creative),
+        "survival" => Ok(GameMode::Survival),
+        "adventure" => Ok(GameMode::Adventure),
+        "spectator" => Ok(GameMode::Spectator),
+        _ => Err(ConfigError::UnknownGameMode(name)),
+    }
+}

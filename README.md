@@ -105,6 +105,7 @@ Each crate has its own README that explains what it does.
 | [`storage`](crates/storage) | Saving the world to disk and importing worlds |
 | [`vanilla`](crates/vanilla) | Items, blocks, and other data of the game |
 | [`player`](crates/player) | Players, inventories, and everything they do in the level |
+| [`config`](crates/config) | The format of the settings file |
 | [`core`](crates/core) | The `xo` server itself |
 
 ## Community
