@@ -24,4 +24,8 @@ pub enum ConfigError {
         "`world.game_mode` is \"{0}\", but it must be \"creative\", \"survival\", \"adventure\", or \"spectator\""
     )]
     UnknownGameMode(String),
+    #[error("the XUID \"{0}\" is not the number of an Xbox account")]
+    InvalidXuid(String),
+    #[error("the operator with XUID {0} is written twice")]
+    RepeatedOperator(String),
 }

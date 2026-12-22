@@ -20,7 +20,7 @@ max_connections_per_address = 8
 # File that keeps the world and its players. Separate folders with /, not \.
 file = "world.redb"
 # "creative", "survival", "adventure", or "spectator".
-# Survival is unfinished: blocks cannot be broken in it yet.
+# A player whose mode was changed with /gamemode keeps it.
 game_mode = "creative"
 
 [view]

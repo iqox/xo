@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod access;
+mod console;
 mod shutdown;
 
 use std::collections::BTreeMap;
@@ -19,12 +21,12 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 use xo_auth::{OidcKeys, RefresherConfig, spawn_key_refresher};
-use xo_config::{DEFAULT_FILE, ServerConfig};
+use xo_config::{AccessList, DEFAULT_FILE, ServerConfig};
 use xo_nethernet::{MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus, Signaling};
 use xo_player::{
     AccountKey, JournalEntry, Level, LevelEvent, LevelSettings, LoadedPlayer, MAX_LOADING_COLUMNS,
     MAX_LOADING_PLAYERS, PlayerId, PlayerProfile, PlayerRecord, SavedPlayer, TICKS_PER_SECOND,
-    UnsavedLevel, UnsavedPlayer, keep_last_movements, vanilla_commands,
+    UnsavedLevel, UnsavedPlayer, clean_message, keep_last_movements, vanilla_commands,
 };
 use xo_protocol::{
     BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, BatchCodec, BatchLimits, BatchMode,
@@ -82,6 +84,7 @@ enum LevelCommand {
     Leave {
         id: PlayerId,
     },
+    Console(String),
     Close,
 }
 
@@ -208,9 +211,14 @@ async fn run() -> Result<(), io::Error> {
     if let Some(world) = world_to_import {
         return import_world(&world, &config.world_file);
     }
-    if !config.require_xbox_auth {
-        tracing::warn!("xbox_auth is off, anyone can join under any name");
-    }
+    let operators = if config.require_xbox_auth {
+        Some(access::read_access()?.operators)
+    } else {
+        tracing::warn!(
+            "xbox_auth is off, anyone can join under any name and nobody is an operator"
+        );
+        None
+    };
     let max_players = u32::from(config.max_players);
     let max_connections_per_ip = usize::from(config.max_connections_per_address);
     let mut advertisement = ServerAdvertisement {
@@ -301,6 +309,14 @@ async fn run() -> Result<(), io::Error> {
         },
     );
     shared_level.set_commands(vanilla_commands().map_err(io::Error::other)?);
+    if let Some(operators) = operators {
+        if operators.is_empty() {
+            tracing::info!("no operators yet, type `op \"Player Name\"` here to add one");
+        }
+        shared_level.set_operators(operators);
+    }
+    let (access_tx, access) = watch::channel(AccessList::default());
+    let access_task = tokio::spawn(access::keep_access(access));
     let mut level_task = tokio::spawn(run_level(
         shared_level,
         level_commands,
@@ -308,7 +324,9 @@ async fn run() -> Result<(), io::Error> {
         storage_replies,
         online_tx,
         stop_tx,
+        access_tx,
     ));
+    console::read_console(level.downgrade())?;
     let mut next_id: PlayerId = 0;
 
     let mut listener_config = ListenerConfig::new(advertisement.clone());
@@ -433,6 +451,9 @@ async fn run() -> Result<(), io::Error> {
             tracing::error!("the level stopped before the world was saved");
         }
     }
+    if access_task.await.is_err() {
+        tracing::error!("the operators may not be saved");
+    }
     if storage_thread.join().is_err() {
         tracing::error!("the storage stopped before the world was closed");
     }
@@ -462,6 +483,11 @@ fn read_config(path: &Path) -> Result<ServerConfig, io::Error> {
         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
         Err(err) => return Err(err),
     }
+    ServerConfig::parse(&read_settings(path)?)
+        .map_err(|err| io::Error::other(format!("{}: {err}", path.display())))
+}
+
+fn read_settings(path: &Path) -> Result<String, io::Error> {
     let mut source = String::new();
     File::open(path)?
         .take(MAX_CONFIG_BYTES + 1)
@@ -469,8 +495,7 @@ fn read_config(path: &Path) -> Result<ServerConfig, io::Error> {
     if source.len() as u64 > MAX_CONFIG_BYTES {
         return Err(io::Error::other(format!("{} is too large", path.display())));
     }
-    ServerConfig::parse(&source)
-        .map_err(|err| io::Error::other(format!("{}: {err}", path.display())))
+    Ok(source)
 }
 
 fn import_world(world: &Path, destination: &Path) -> Result<(), io::Error> {
@@ -831,6 +856,7 @@ async fn run_level(
     mut replies: mpsc::Receiver<StorageReply>,
     online: watch::Sender<u32>,
     stop: mpsc::Sender<()>,
+    access: watch::Sender<AccessList>,
 ) {
     let mut players: BTreeMap<PlayerId, mpsc::Sender<LevelEvent>> = BTreeMap::new();
     let mut out = Vec::new();
@@ -883,6 +909,16 @@ async fn run_level(
                     players.remove(&id);
                     level.leave(id, &mut out);
                 }
+                Some(LevelCommand::Console(line)) => {
+                    for reply in level.run_console(&line, &mut out) {
+                        let text = clean_message(&reply.in_english());
+                        if reply.is_success {
+                            tracing::info!("{text}");
+                        } else {
+                            tracing::warn!("{text}");
+                        }
+                    }
+                }
                 Some(LevelCommand::Close) | None => {
                     level.close(&server_closed(), &mut out);
                     closing = true;
@@ -918,6 +954,9 @@ async fn run_level(
                 JournalEntry::Said { name, message } => tracing::info!(%name, %message, "chat"),
                 JournalEntry::Ran { name, line } => tracing::info!(%name, %line, "command"),
             }
+        }
+        if let Some(operators) = level.take_changed_operators() {
+            access.send_replace(AccessList { operators });
         }
         if level.take_stop() {
             let _ = stop.try_send(());

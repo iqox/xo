@@ -79,7 +79,7 @@ fn number(
         })
 }
 
-fn text(
+pub(crate) fn text(
     option: &'static str,
     value: String,
     allowed: &RangeInclusive<usize>,
