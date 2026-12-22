@@ -4,6 +4,7 @@
 mod chunks;
 mod connection;
 mod container;
+mod dropped_item;
 mod interaction;
 mod inventory;
 mod level;
@@ -17,6 +18,10 @@ mod support;
 pub use chunks::{CHUNKS_PER_TICK, ChunkView};
 pub use connection::connected_block;
 pub use container::{CONTAINER_SLOTS, Containers};
+pub use dropped_item::{
+    DROPPED_ITEM_LIFE_TICKS, DROPPED_ITEM_SIZE, DroppedItem, DroppedItems, FIRST_DROPPED_ITEM_ID,
+    MAX_DROPPED_ITEMS_PER_CHUNK, THROWN_PICKUP_DELAY,
+};
 pub use interaction::{STONE_BUTTON_TICKS, UsedBlock, WOODEN_BUTTON_TICKS, used_block};
 pub use inventory::{
     ARMOUR_SLOTS, CREATED_OUTPUT_SLOT, HOTBAR_SLOTS, INVENTORY_SLOTS, InventoryItems,

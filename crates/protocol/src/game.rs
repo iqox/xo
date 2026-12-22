@@ -6,8 +6,9 @@ use xo_binary::{Reader, Writer};
 use xo_nbt::{NbtEncoding, NbtTag};
 
 use crate::actor::{
-    SetActorData, UpdateAbilities, UpdateAttributes, write_ability_data, write_set_actor_data,
-    write_update_attributes,
+    ActorEvent, AddItemActor, SetActorData, SetActorMotion, TakeItemActor, UpdateAbilities,
+    UpdateAttributes, write_ability_data, write_actor_event, write_add_item_actor,
+    write_set_actor_data, write_set_actor_motion, write_take_item_actor, write_update_attributes,
 };
 use crate::biome::{BiomeDefinition, write_biome_definitions};
 use crate::effect::{
@@ -44,6 +45,10 @@ pub const ID_SET_TIME: u16 = 10;
 pub const ID_START_GAME: u16 = 11;
 pub const ID_ADD_PLAYER: u16 = 12;
 pub const ID_REMOVE_ACTOR: u16 = 14;
+pub const ID_ADD_ITEM_ACTOR: u16 = 15;
+pub const ID_TAKE_ITEM_ACTOR: u16 = 17;
+pub const ID_ACTOR_EVENT: u16 = 27;
+pub const ID_SET_ACTOR_MOTION: u16 = 40;
 pub const ID_MOVE_ACTOR_ABSOLUTE: u16 = 18;
 pub const ID_MOVE_PLAYER: u16 = 19;
 pub const ID_MOB_ARMOUR_EQUIPMENT: u16 = 32;
@@ -266,6 +271,10 @@ pub enum GamePacket {
     AddPlayer(Box<AddPlayer>),
     MoveActorAbsolute(MoveActorAbsolute),
     RemoveActor(RemoveActor),
+    AddItemActor(Box<AddItemActor>),
+    TakeItemActor(TakeItemActor),
+    ActorEvent(ActorEvent),
+    SetActorMotion(SetActorMotion),
     Animate(Animate),
     HeldItemUpdate(Box<HeldItemUpdate>),
     MobArmourEquipment(Box<MobArmourEquipment>),
@@ -316,6 +325,10 @@ impl GamePacket {
             Self::AddPlayer(_) => ID_ADD_PLAYER,
             Self::MoveActorAbsolute(_) => ID_MOVE_ACTOR_ABSOLUTE,
             Self::RemoveActor(_) => ID_REMOVE_ACTOR,
+            Self::AddItemActor(_) => ID_ADD_ITEM_ACTOR,
+            Self::TakeItemActor(_) => ID_TAKE_ITEM_ACTOR,
+            Self::ActorEvent(_) => ID_ACTOR_EVENT,
+            Self::SetActorMotion(_) => ID_SET_ACTOR_MOTION,
             Self::Animate(_) => ID_ANIMATE,
             Self::HeldItemUpdate(_) => ID_MOB_EQUIPMENT,
             Self::MobArmourEquipment(_) => ID_MOB_ARMOUR_EQUIPMENT,
@@ -361,6 +374,10 @@ impl GamePacket {
             Self::AddPlayer(player) => write_add_player(&mut writer, player)?,
             Self::MoveActorAbsolute(movement) => write_move_actor_absolute(&mut writer, movement),
             Self::RemoveActor(remove) => writer.write_var_i64(remove.unique_id),
+            Self::AddItemActor(actor) => write_add_item_actor(&mut writer, actor)?,
+            Self::TakeItemActor(take) => write_take_item_actor(&mut writer, take),
+            Self::ActorEvent(event) => write_actor_event(&mut writer, event),
+            Self::SetActorMotion(motion) => write_set_actor_motion(&mut writer, motion),
             Self::Animate(animate) => write_animate(&mut writer, animate),
             Self::HeldItemUpdate(update) => write_held_item_update(&mut writer, update)?,
             Self::MobArmourEquipment(equipment) => {

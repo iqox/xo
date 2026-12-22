@@ -5,9 +5,9 @@ use xo_protocol::{
     CONTAINER_ARMOUR, CONTAINER_BARREL, CONTAINER_COMBINED_HOTBAR_AND_INVENTORY,
     CONTAINER_CREATED_OUTPUT, CONTAINER_CURSOR, CONTAINER_HOTBAR, CONTAINER_INVENTORY,
     CONTAINER_LEVEL_ENTITY, CONTAINER_OFFHAND, ContainerSlots, CreativeContent,
-    DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots, GameMode, ItemInstance, ItemStack,
-    ItemStackSizes, SlotInfo, SlotRef, SpawnCatalog, StackAction, StackOutcome, StackRequest,
-    StackResponse,
+    DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots, GameMode, ItemDrop, ItemInstance,
+    ItemStack, ItemStackSizes, SlotInfo, SlotRef, SpawnCatalog, StackAction, StackOutcome,
+    StackRequest, StackResponse,
 };
 
 pub const INVENTORY_SLOTS: usize = 36;
@@ -138,6 +138,8 @@ pub struct PlayerInventory {
     stack_sizes: Arc<ItemStackSizes>,
     equipment: Arc<EquipmentSlots>,
     game_mode: GameMode,
+    drop_room: usize,
+    dropped: Vec<ItemStack>,
 }
 
 struct Transaction<'a> {
@@ -149,6 +151,8 @@ struct Transaction<'a> {
     stack_sizes: &'a ItemStackSizes,
     equipment: &'a EquipmentSlots,
     creative_mode: bool,
+    drop_room: usize,
+    dropped: Vec<ItemStack>,
     request_id: i32,
     touched: Vec<SlotRef>,
     changed: Vec<Location>,
@@ -172,6 +176,8 @@ impl PlayerInventory {
             stack_sizes: Arc::clone(&catalog.stack_sizes),
             equipment: Arc::clone(&catalog.equipment),
             game_mode,
+            drop_room: usize::MAX,
+            dropped: Vec::new(),
         }
     }
 
@@ -324,6 +330,44 @@ impl PlayerInventory {
         true
     }
 
+    pub(crate) fn limit_drops(&mut self, room: usize) {
+        self.drop_room = room;
+    }
+
+    pub fn take_dropped(&mut self) -> Vec<ItemStack> {
+        std::mem::take(&mut self.dropped)
+    }
+
+    pub(crate) fn take_cursor(&mut self) -> Option<ItemStack> {
+        self.last_requests.remove(&Location::Cursor);
+        self.contents.cursor.take().map(|slot| slot.item)
+    }
+
+    pub(crate) fn drop_from_slot(
+        &mut self,
+        drop: &ItemDrop,
+        request_id: i32,
+    ) -> Option<(ItemStack, ItemInstance)> {
+        let index = usize::try_from(drop.slot).ok()?;
+        let count = u8::try_from(drop.count).ok().filter(|count| *count > 0)?;
+        let slot = self.contents.slots.get_mut(index)?;
+        let held = slot.as_ref().filter(|held| {
+            held.item.count >= drop.count
+                && held.item.network_id == drop.held.network_id
+                && held.item.metadata == drop.held.metadata
+        })?;
+        let dropped = ItemStack {
+            count: drop.count,
+            ..held.item.clone()
+        };
+        *slot = shrink(held.clone(), count);
+        let left = instance(slot);
+        if request_id < 0 {
+            self.last_requests.insert(Location::Slot(index), request_id);
+        }
+        Some((dropped, left))
+    }
+
     fn wearable_index(&self, network_id: i32) -> Option<usize> {
         self.equipment
             .slot(network_id)
@@ -357,6 +401,8 @@ impl PlayerInventory {
             stack_sizes: &self.stack_sizes,
             equipment: &self.equipment,
             creative_mode: self.game_mode == GameMode::Creative,
+            drop_room: self.drop_room,
+            dropped: Vec::new(),
             request_id: request.id,
             touched: Vec::new(),
             changed: Vec::new(),
@@ -371,6 +417,7 @@ impl PlayerInventory {
                 let containers = transaction.report();
                 let changed = transaction.changed;
                 self.contents = transaction.contents;
+                self.dropped.extend(transaction.dropped);
                 *beside = transaction.beside;
                 for location in changed {
                     if let Location::Container(index) = location {
@@ -409,12 +456,16 @@ impl Transaction<'_> {
                 source,
                 destination,
             } => self.swap(source, destination),
-            StackAction::Drop { count, source } | StackAction::Consume { count, source } => {
-                self.remove(count, source)
+            StackAction::Drop { count, source } => {
+                self.drop_room = self.drop_room.checked_sub(1)?;
+                let item = self.remove(count, source)?;
+                self.dropped.push(item);
+                Some(())
             }
+            StackAction::Consume { count, source } => self.remove(count, source).map(drop),
             StackAction::Destroy { count, source } => {
                 self.creative_mode.then_some(())?;
-                self.remove(count, source)
+                self.remove(count, source).map(drop)
             }
             StackAction::CraftCreative { creative_id, .. } => {
                 self.creative_mode.then_some(())?;
@@ -521,15 +572,19 @@ impl Transaction<'_> {
         Some(())
     }
 
-    fn remove(&mut self, count: u8, source: SlotRef) -> Option<()> {
+    fn remove(&mut self, count: u8, source: SlotRef) -> Option<ItemStack> {
         let from = self.locate(source)?;
         let slot = self.get(from).clone()?;
         if count == 0 || u8::try_from(slot.item.count).ok()? < count {
             return None;
         }
+        let removed = ItemStack {
+            count: u16::from(count),
+            ..slot.item.clone()
+        };
         *self.get_mut(from) = shrink(slot, count);
         self.touch(source, from);
-        Some(())
+        Some(removed)
     }
 
     fn fits(&self, location: Location, item: &ItemStack, count: u8) -> bool {

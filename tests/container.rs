@@ -3,8 +3,8 @@ use std::sync::{Arc, LazyLock};
 
 use xo_nbt::NbtTag;
 use xo_player::{
-    CONTAINER_SLOTS, Containers, Level, LevelEvent, LevelSettings, LoadedPlayer, PlaySession,
-    PlaySettings, PlayerId, PlayerProfile,
+    CONTAINER_SLOTS, Containers, DroppedItems, Level, LevelEvent, LevelSettings, LoadedPlayer,
+    PlaySession, PlaySettings, PlayerId, PlayerProfile,
 };
 use xo_protocol::{
     BLOCK_EVENT_LID, BlockEvent, CONTAINER_BARREL, CONTAINER_CREATED_OUTPUT, CONTAINER_CURSOR,
@@ -200,9 +200,7 @@ impl Server {
         };
         self.handle(
             id,
-            GamePacket::InventoryTransaction(InventoryTransaction {
-                use_item: Some(use_item),
-            }),
+            GamePacket::InventoryTransaction(InventoryTransaction::UseItem(use_item)),
         );
     }
 
@@ -850,31 +848,37 @@ fn a_chest_with_a_half_out_of_view_stays_shut() {
     };
     let mut session = PlaySession::new(settings, catalog());
     let mut containers = Containers::new(catalog().clone());
+    let mut dropped = DroppedItems::new(catalog().clone());
     let empty = ItemInstance::empty().stack;
-    let click = GamePacket::InventoryTransaction(InventoryTransaction {
-        use_item: Some(UseItem {
-            action: USE_ITEM_CLICK_BLOCK,
-            trigger: 1,
-            position: edge,
-            face: 1,
-            hotbar_slot: 0,
-            hand: 0,
-            held: HeldItem {
-                network_id: empty.network_id,
-                count: 0,
-                metadata: 0,
-                block_runtime_id: 0,
-                stack_id: 0,
-            },
-            player_position: [12.5, 65.62, 3.5],
-            clicked_position: [0.5, 1.0, 0.5],
+    let click = GamePacket::InventoryTransaction(InventoryTransaction::UseItem(UseItem {
+        action: USE_ITEM_CLICK_BLOCK,
+        trigger: 1,
+        position: edge,
+        face: 1,
+        hotbar_slot: 0,
+        hand: 0,
+        held: HeldItem {
+            network_id: empty.network_id,
+            count: 0,
+            metadata: 0,
             block_runtime_id: 0,
-            prediction: 1,
-        }),
-    });
+            stack_id: 0,
+        },
+        player_position: [12.5, 65.62, 3.5],
+        clicked_position: [0.5, 1.0, 0.5],
+        block_runtime_id: 0,
+        prediction: 1,
+    }));
     let nobody = |_, _: &[CollisionBox]| false;
     let mut out = Vec::new();
-    session.handle(&mut world, &mut containers, &nobody, click, &mut out);
+    session.handle(
+        &mut world,
+        &mut containers,
+        &mut dropped,
+        &nobody,
+        click,
+        &mut out,
+    );
     assert!(windows(&out).is_empty());
     assert_eq!(session.open_container(), None);
 }

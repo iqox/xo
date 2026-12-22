@@ -224,27 +224,25 @@ fn spawn(level: &mut Server, id: PlayerId) -> Events {
 }
 
 fn break_block(position: [i32; 3]) -> GamePacket {
-    GamePacket::InventoryTransaction(InventoryTransaction {
-        use_item: Some(UseItem {
-            action: USE_ITEM_BREAK_BLOCK,
-            trigger: 1,
-            position,
-            face: 1,
-            hotbar_slot: 0,
-            hand: 0,
-            held: HeldItem {
-                network_id: 0,
-                count: 0,
-                metadata: 0,
-                block_runtime_id: 0,
-                stack_id: 0,
-            },
-            player_position: [0.5, 65.62, 0.5],
-            clicked_position: [0.5, 1.0, 0.5],
+    GamePacket::InventoryTransaction(InventoryTransaction::UseItem(UseItem {
+        action: USE_ITEM_BREAK_BLOCK,
+        trigger: 1,
+        position,
+        face: 1,
+        hotbar_slot: 0,
+        hand: 0,
+        held: HeldItem {
+            network_id: 0,
+            count: 0,
+            metadata: 0,
             block_runtime_id: 0,
-            prediction: 1,
-        }),
-    })
+            stack_id: 0,
+        },
+        player_position: [0.5, 65.62, 0.5],
+        clicked_position: [0.5, 1.0, 0.5],
+        block_runtime_id: 0,
+        prediction: 1,
+    }))
 }
 
 fn walk(position: [f32; 3]) -> GamePacket {
@@ -313,7 +311,7 @@ fn place_beside(clicked: [i32; 3]) -> GamePacket {
     let GamePacket::InventoryTransaction(mut transaction) = break_block(clicked) else {
         unreachable!("break_block builds a transaction");
     };
-    if let Some(use_item) = &mut transaction.use_item {
+    if let InventoryTransaction::UseItem(use_item) = &mut transaction {
         use_item.action = USE_ITEM_CLICK_BLOCK;
         use_item.held.network_id = STONE_ITEM;
         use_item.face = 5;
@@ -1050,7 +1048,7 @@ fn place_on_top(clicked: [i32; 3]) -> GamePacket {
     let GamePacket::InventoryTransaction(mut transaction) = place_beside(clicked) else {
         unreachable!("place_beside builds a transaction");
     };
-    if let Some(use_item) = &mut transaction.use_item {
+    if let InventoryTransaction::UseItem(use_item) = &mut transaction {
         use_item.face = 1;
     }
     GamePacket::InventoryTransaction(transaction)
@@ -1102,7 +1100,7 @@ fn the_pose_of_other_players_decides_the_space_they_take() {
     let GamePacket::InventoryTransaction(mut transaction) = place_beside([0, 65, 1]) else {
         unreachable!("place_beside builds a transaction");
     };
-    if let Some(use_item) = &mut transaction.use_item {
+    if let InventoryTransaction::UseItem(use_item) = &mut transaction {
         use_item.face = 2;
     }
     let above_feet = GamePacket::InventoryTransaction(transaction);
@@ -1466,27 +1464,25 @@ fn place(creative_id: u32, ground: [i32; 3], stands: [f32; 3]) -> u32 {
         ],
     };
     level.handle(1, GamePacket::ItemStackRequest(vec![pick]), &mut out);
-    let click = GamePacket::InventoryTransaction(InventoryTransaction {
-        use_item: Some(UseItem {
-            action: 0,
-            trigger: 1,
-            position: ground,
-            face: 1,
-            hotbar_slot: 0,
-            hand: 0,
-            held: HeldItem {
-                network_id: creative_id.cast_signed(),
-                count: 1,
-                metadata: 0,
-                block_runtime_id: 0,
-                stack_id: 1,
-            },
-            player_position: eye([3.5, 64.0, 0.5]),
-            clicked_position: [0.5, 1.0, 0.5],
+    let click = GamePacket::InventoryTransaction(InventoryTransaction::UseItem(UseItem {
+        action: 0,
+        trigger: 1,
+        position: ground,
+        face: 1,
+        hotbar_slot: 0,
+        hand: 0,
+        held: HeldItem {
+            network_id: creative_id.cast_signed(),
+            count: 1,
+            metadata: 0,
             block_runtime_id: 0,
-            prediction: 1,
-        }),
-    });
+            stack_id: 1,
+        },
+        player_position: eye([3.5, 64.0, 0.5]),
+        clicked_position: [0.5, 1.0, 0.5],
+        block_runtime_id: 0,
+        prediction: 1,
+    }));
     level.handle(1, click, &mut out);
     level.block([ground[0], ground[1] + 1, ground[2]])
 }

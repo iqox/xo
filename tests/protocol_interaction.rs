@@ -1,8 +1,8 @@
 use bytes::BytesMut;
 use xo_protocol::{
-    BlockAction, GamePacket, HeldItem, InventoryTransaction, MAX_INPUT_FLAGS, MOVE_MODE_RESET,
-    MovePlayer, PlayerAuthInput, ProtocolError, SlotRef, StackAction, StackRequest,
-    UPDATE_BLOCK_NETWORK, UpdateBlock, UseItem,
+    BlockAction, GamePacket, HeldItem, InventoryTransaction, ItemDrop, MAX_INPUT_FLAGS,
+    MOVE_MODE_RESET, MovePlayer, PlayerAuthInput, ProtocolError, SlotRef, StackAction,
+    StackRequest, UPDATE_BLOCK_NETWORK, UpdateBlock, UseItem,
 };
 
 const STONE: i32 = -2_144_268_767;
@@ -74,30 +74,28 @@ fn decodes_inventory_transactions_from_gophertunnel_bytes() {
                 "0000000000000000003f713d83420000003f0000803e0000803f0000403fa19cc48108",
                 "0100",
             ),
-            Some(use_item(0)),
+            InventoryTransaction::UseItem(use_item(0)),
         ),
         (
             concat!(
                 "1e00000400000601004000000104a19cc481080a000000000000000000000000803f00",
                 "0000400000404000",
             ),
-            None,
+            InventoryTransaction::Other,
         ),
         (
             concat!(
                 "1e000003000702040000000000000000000000803f0000004000004040000080400000",
                 "a0400000c040",
             ),
-            None,
+            InventoryTransaction::Other,
         ),
-        ("1e00000000", None),
+        ("1e00000000", InventoryTransaction::Mismatch),
     ];
     for (bytes, expected) in cases {
         assert_eq!(
             GamePacket::decode(&hex(bytes)),
-            Ok(GamePacket::InventoryTransaction(InventoryTransaction {
-                use_item: expected
-            }))
+            Ok(GamePacket::InventoryTransaction(expected))
         );
     }
 }
@@ -203,4 +201,53 @@ fn encodes_move_player_like_gophertunnel() {
         out.as_ref(),
         hex("13010000003f713d8342000040c0000020410000b4c20000b4c201000000d209").as_slice()
     );
+}
+
+#[test]
+fn reads_the_drop_key_and_nothing_else_as_a_drop() {
+    let world = "02000100000000000000000000010001000000a19cc481080a00000000000000000000";
+    let stack = concat!(
+        "01004000000104a19cc481080a00000000000000000000",
+        "01003f00000104a19cc481080a00000000000000000000",
+    );
+    let decode = |head: &str, actions: &[String]| {
+        let bytes = format!("1e{head}{:02x}{}", actions.len(), actions.concat());
+        GamePacket::decode(&hex(&bytes))
+    };
+    let hotbar = format!("0001000004{stack}");
+    let drop = |request_id| {
+        Ok(GamePacket::InventoryTransaction(
+            InventoryTransaction::Drop {
+                request_id,
+                item: ItemDrop {
+                    slot: 4,
+                    held: stone(),
+                    count: 1,
+                },
+            },
+        ))
+    };
+    let requested = "0701011c010400";
+    assert_eq!(
+        decode(requested, &[world.to_owned(), hotbar.clone()]),
+        drop(-4)
+    );
+    assert_eq!(
+        decode("000000", &[hotbar.clone(), world.to_owned()]),
+        drop(0)
+    );
+
+    let mismatch = Ok(GamePacket::InventoryTransaction(
+        InventoryTransaction::Mismatch,
+    ));
+    let offhand = format!("0001770004{stack}");
+    for actions in [
+        vec![world.to_owned()],
+        vec![world.to_owned(), world.to_owned()],
+        vec![hotbar.clone(), hotbar.clone()],
+        vec![world.to_owned(), offhand],
+        vec![world.to_owned(), hotbar.clone(), hotbar],
+    ] {
+        assert_eq!(decode("000000", &actions), mismatch);
+    }
 }

@@ -3,7 +3,8 @@ use std::sync::LazyLock;
 use bytes::BytesMut;
 use xo_nbt::NbtTag;
 use xo_player::{
-    Containers, InventoryItems, MAX_SIGN_CHARACTERS, PlaySession, PlaySettings, PlayerRecord,
+    Containers, DroppedItems, InventoryItems, MAX_SIGN_CHARACTERS, PlaySession, PlaySettings,
+    PlayerRecord,
 };
 use xo_protocol::{
     BlockActorData, CollisionBox, GameMode, GamePacket, HeldItem, INPUT_START_SNEAKING,
@@ -48,6 +49,7 @@ fn stack(name: &str) -> ItemStack {
 struct Player {
     session: PlaySession,
     containers: Containers,
+    dropped: DroppedItems,
     world: World,
     held: Option<ItemStack>,
     out: Vec<GamePacket>,
@@ -78,6 +80,7 @@ impl Player {
         Self {
             session: PlaySession::with_record(settings, catalog(), record),
             containers: Containers::new(catalog().clone()),
+            dropped: DroppedItems::new(catalog().clone()),
             world,
             held,
             out: Vec::new(),
@@ -90,6 +93,7 @@ impl Player {
         self.session.handle(
             &mut self.world,
             &mut self.containers,
+            &mut self.dropped,
             &nobody,
             packet,
             &mut self.out,
@@ -101,8 +105,8 @@ impl Player {
 
     fn act(&mut self, action: i32, position: [i32; 3], face: u8) {
         let held = self.held.clone();
-        self.handle(GamePacket::InventoryTransaction(InventoryTransaction {
-            use_item: Some(UseItem {
+        self.handle(GamePacket::InventoryTransaction(
+            InventoryTransaction::UseItem(UseItem {
                 action,
                 trigger: 1,
                 position,
@@ -121,7 +125,7 @@ impl Player {
                 block_runtime_id: 0,
                 prediction: 1,
             }),
-        }));
+        ));
     }
 
     fn click(&mut self, position: [i32; 3], face: u8) {

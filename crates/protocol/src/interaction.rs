@@ -43,6 +43,11 @@ pub const UPDATE_BLOCK_NETWORK: u32 = 2;
 pub const MOVE_MODE_NORMAL: u8 = 0;
 pub const MOVE_MODE_RESET: u8 = 1;
 
+const SOURCE_CONTAINER: u32 = 0;
+const SOURCE_WORLD: u32 = 2;
+const WINDOW_INVENTORY: u8 = 0;
+const WORLD_SLOT_DROP: u32 = 0;
+
 const TRANSACTION_NORMAL: u32 = 0;
 const TRANSACTION_MISMATCH: u32 = 1;
 const TRANSACTION_USE_ITEM: u32 = 2;
@@ -93,9 +98,28 @@ impl PlayerAuthInput {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ItemDrop {
+    pub slot: u32,
+    pub held: HeldItem,
+    pub count: u16,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct InventoryTransaction {
-    pub use_item: Option<UseItem>,
+pub enum InventoryTransaction {
+    Mismatch,
+    Drop { request_id: i32, item: ItemDrop },
+    UseItem(UseItem),
+    Other,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct TransactionAction {
+    source: u32,
+    window: Option<u8>,
+    slot: u32,
+    old: HeldItem,
+    new: HeldItem,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -164,7 +188,7 @@ pub(crate) fn read_player_auth_input(
         if reader.read_bool()? {
             skip_legacy_slots(reader)?;
         }
-        skip_transaction_actions(reader)?;
+        read_transaction_actions(reader)?;
         Some(read_use_item(reader)?)
     } else {
         None
@@ -211,15 +235,19 @@ pub(crate) fn read_player_auth_input(
 pub(crate) fn read_inventory_transaction(
     reader: &mut Reader<'_>,
 ) -> Result<InventoryTransaction, ProtocolError> {
-    reader.read_var_i32()?;
+    let request_id = reader.read_var_i32()?;
     if reader.read_bool()? {
         skip_legacy_slots(reader)?;
     }
     let kind = reader.read_var_u32()?;
-    skip_transaction_actions(reader)?;
-    let use_item = match kind {
-        TRANSACTION_NORMAL | TRANSACTION_MISMATCH => None,
-        TRANSACTION_USE_ITEM => Some(read_use_item(reader)?),
+    let actions = read_transaction_actions(reader)?;
+    let transaction = match kind {
+        TRANSACTION_NORMAL => dropped_item(&actions)
+            .map_or(InventoryTransaction::Mismatch, |item| {
+                InventoryTransaction::Drop { request_id, item }
+            }),
+        TRANSACTION_MISMATCH => InventoryTransaction::Mismatch,
+        TRANSACTION_USE_ITEM => InventoryTransaction::UseItem(read_use_item(reader)?),
         TRANSACTION_USE_ITEM_ON_ENTITY => {
             reader.read_var_u64()?;
             reader.read_var_i32()?;
@@ -227,7 +255,7 @@ pub(crate) fn read_inventory_transaction(
             reader.read_u8()?;
             read_held_item(reader)?;
             skip_f32s(reader, 6)?;
-            None
+            InventoryTransaction::Other
         }
         TRANSACTION_RELEASE_ITEM => {
             reader.read_var_i32()?;
@@ -235,11 +263,33 @@ pub(crate) fn read_inventory_transaction(
             read_held_item(reader)?;
             skip_f32s(reader, 3)?;
             reader.read_u8()?;
-            None
+            InventoryTransaction::Other
         }
         other => return Err(ProtocolError::UnknownTransactionType(other)),
     };
-    Ok(InventoryTransaction { use_item })
+    Ok(transaction)
+}
+
+fn dropped_item(actions: &[TransactionAction]) -> Option<ItemDrop> {
+    let [first, second] = actions else {
+        return None;
+    };
+    let (world, inventory) = if first.source == SOURCE_WORLD {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let is_drop = world.source == SOURCE_WORLD
+        && world.slot == WORLD_SLOT_DROP
+        && world.old.count == 0
+        && world.new.count > 0
+        && inventory.source == SOURCE_CONTAINER
+        && inventory.window == Some(WINDOW_INVENTORY);
+    is_drop.then_some(ItemDrop {
+        slot: inventory.slot,
+        held: inventory.old,
+        count: world.new.count,
+    })
 }
 
 pub(crate) fn write_move_player(writer: &mut Writer<'_>, movement: &MovePlayer) {
@@ -331,21 +381,30 @@ fn skip_legacy_slots(reader: &mut Reader<'_>) -> Result<(), ProtocolError> {
     Ok(())
 }
 
-fn skip_transaction_actions(reader: &mut Reader<'_>) -> Result<(), ProtocolError> {
+fn read_transaction_actions(
+    reader: &mut Reader<'_>,
+) -> Result<Vec<TransactionAction>, ProtocolError> {
     let count = read_bounded_len(reader, MAX_TRANSACTION_ACTIONS)?;
+    let mut actions = Vec::with_capacity(count);
     for _ in 0..count {
-        reader.read_var_u32()?;
-        if reader.read_bool()? {
-            reader.read_u8()?;
-        }
+        let source = reader.read_var_u32()?;
+        let window = if reader.read_bool()? {
+            Some(reader.read_u8()?)
+        } else {
+            None
+        };
         if reader.read_bool()? {
             reader.read_var_u32()?;
         }
-        reader.read_var_u32()?;
-        read_held_item(reader)?;
-        read_held_item(reader)?;
+        actions.push(TransactionAction {
+            source,
+            window,
+            slot: reader.read_var_u32()?,
+            old: read_held_item(reader)?,
+            new: read_held_item(reader)?,
+        });
     }
-    Ok(())
+    Ok(actions)
 }
 
 fn read_block_pos(reader: &mut Reader<'_>) -> Result<[i32; 3], ProtocolError> {

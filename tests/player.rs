@@ -3,9 +3,9 @@ use std::ops::Deref;
 use std::sync::{Arc, LazyLock};
 
 use xo_player::{
-    CHUNKS_PER_TICK, ChunkView, Containers, INTERFACE_SLOTS, INVENTORY_SLOTS, MAX_MOVE_DISTANCE,
-    PlayOutcome, PlaySession, PlaySettings, PlayerInventory, Pose, WINDOW_ARMOUR, WINDOW_INTERFACE,
-    WINDOW_INVENTORY, WINDOW_OFFHAND,
+    CHUNKS_PER_TICK, ChunkView, Containers, DroppedItems, INTERFACE_SLOTS, INVENTORY_SLOTS,
+    MAX_MOVE_DISTANCE, PlayOutcome, PlaySession, PlaySettings, PlayerInventory, Pose,
+    WINDOW_ARMOUR, WINDOW_INTERFACE, WINDOW_INVENTORY, WINDOW_OFFHAND,
 };
 use xo_protocol::{
     ABILITY_BUILD, ABILITY_FLYING, ABILITY_INVULNERABLE, ABILITY_MAY_FLY, ACTOR_FLAG_BREATHING,
@@ -32,6 +32,7 @@ const OFFHAND: u8 = 34;
 struct Player {
     session: PlaySession,
     containers: Containers,
+    dropped: DroppedItems,
     world: World,
 }
 
@@ -40,6 +41,7 @@ impl Player {
         Self {
             session: PlaySession::new(settings, catalog),
             containers: Containers::new(catalog.clone()),
+            dropped: DroppedItems::new(catalog.clone()),
             world,
         }
     }
@@ -48,6 +50,7 @@ impl Player {
         self.session.handle(
             &mut self.world,
             &mut self.containers,
+            &mut self.dropped,
             &|_, _| false,
             packet,
             out,
@@ -533,27 +536,25 @@ fn stone_session() -> Player {
 }
 
 fn use_item(action: i32, position: [i32; 3], face: u8, network_id: i32) -> GamePacket {
-    GamePacket::InventoryTransaction(InventoryTransaction {
-        use_item: Some(UseItem {
-            action,
-            trigger: 1,
-            position,
-            face,
-            hotbar_slot: 0,
-            hand: 0,
-            held: HeldItem {
-                network_id,
-                count: 64,
-                metadata: 0,
-                block_runtime_id: STONE,
-                stack_id: 2,
-            },
-            player_position: [0.5, 65.62, 0.5],
-            clicked_position: [0.5, 1.0, 0.5],
-            block_runtime_id: STONE_HASH,
-            prediction: 1,
-        }),
-    })
+    GamePacket::InventoryTransaction(InventoryTransaction::UseItem(UseItem {
+        action,
+        trigger: 1,
+        position,
+        face,
+        hotbar_slot: 0,
+        hand: 0,
+        held: HeldItem {
+            network_id,
+            count: 64,
+            metadata: 0,
+            block_runtime_id: STONE,
+            stack_id: 2,
+        },
+        player_position: [0.5, 65.62, 0.5],
+        clicked_position: [0.5, 1.0, 0.5],
+        block_runtime_id: STONE_HASH,
+        prediction: 1,
+    }))
 }
 
 fn input(position: [f32; 3], block_actions: Vec<BlockAction>) -> GamePacket {
@@ -1122,7 +1123,7 @@ fn tracks_flight_and_corrects_flight_that_is_not_allowed() {
 fn click_from(player_eye: [f32; 3]) -> GamePacket {
     let mut packet = use_item(0, [1, 63, 0], 1, 1);
     if let GamePacket::InventoryTransaction(transaction) = &mut packet
-        && let Some(use_item) = &mut transaction.use_item
+        && let InventoryTransaction::UseItem(use_item) = transaction
     {
         use_item.player_position = player_eye;
     }

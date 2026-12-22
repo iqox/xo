@@ -86,7 +86,7 @@ pub struct RemoveActor {
     pub unique_id: i64,
 }
 
-fn write_vec3(writer: &mut Writer<'_>, vector: [f32; 3]) {
+pub(crate) fn write_vec3(writer: &mut Writer<'_>, vector: [f32; 3]) {
     for axis in vector {
         writer.write_f32_le(axis);
     }

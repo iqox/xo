@@ -2,7 +2,8 @@ use std::sync::{Arc, LazyLock};
 
 use xo_nbt::NbtTag;
 use xo_player::{
-    BlockEffect, Containers, PlayOutcome, PlaySession, PlaySettings, TICKS_BETWEEN_USES, used_block,
+    BlockEffect, Containers, DroppedItems, PlayOutcome, PlaySession, PlaySettings,
+    TICKS_BETWEEN_USES, used_block,
 };
 use xo_protocol::{
     CreativeContent, CreativeItem, GameMode, GamePacket, HeldItem, INPUT_START_SNEAKING,
@@ -66,6 +67,7 @@ fn floor() -> Vec<u32> {
 struct Player {
     session: PlaySession,
     containers: Containers,
+    dropped: DroppedItems,
     world: World,
     out: Vec<GamePacket>,
 }
@@ -106,6 +108,7 @@ impl Player {
         Self {
             session: PlaySession::new(settings, &catalog),
             containers: Containers::new(catalog.clone()),
+            dropped: DroppedItems::new(catalog.clone()),
             world,
             out: Vec::new(),
         }
@@ -116,6 +119,7 @@ impl Player {
         self.session.handle(
             &mut self.world,
             &mut self.containers,
+            &mut self.dropped,
             &|_, _| false,
             packet,
             &mut self.out,
@@ -221,8 +225,8 @@ impl Player {
             .inventory()
             .held()
             .map_or(0, |held| held.network_id);
-        self.handle(GamePacket::InventoryTransaction(InventoryTransaction {
-            use_item: Some(UseItem {
+        self.handle(GamePacket::InventoryTransaction(
+            InventoryTransaction::UseItem(UseItem {
                 action,
                 trigger,
                 position,
@@ -241,7 +245,7 @@ impl Player {
                 block_runtime_id: 0,
                 prediction: 1,
             }),
-        }))
+        ))
     }
 
     fn click(&mut self, position: [i32; 3]) -> PlayOutcome {

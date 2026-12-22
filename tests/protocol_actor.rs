@@ -2,12 +2,14 @@ use bytes::BytesMut;
 use xo_protocol::{
     ABILITY_ALL, ABILITY_ATTACK_MOBS, ABILITY_ATTACK_PLAYERS, ABILITY_BUILD,
     ABILITY_DOORS_AND_SWITCHES, ABILITY_INSTANT_BUILD, ABILITY_INVULNERABLE, ABILITY_LAYER_BASE,
-    ABILITY_MAY_FLY, ABILITY_MINE, ABILITY_OPEN_CONTAINERS, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB,
-    ACTOR_FLAG_HAS_GRAVITY, ATTRIBUTE_MOVEMENT, AbilityLayer, ActorMetadata, Attribute,
+    ABILITY_MAY_FLY, ABILITY_MINE, ABILITY_OPEN_CONTAINERS, ACTOR_EVENT_STACK_SIZE,
+    ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_COLLISION, ACTOR_FLAG_HAS_GRAVITY,
+    ATTRIBUTE_MOVEMENT, AbilityLayer, ActorEvent, ActorMetadata, AddItemActor, Attribute,
     BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED, COMMAND_PERMISSION_ANY, GamePacket,
-    INPUT_START_FLYING, INPUT_STOP_FLYING, METADATA_AIR_SUPPLY, METADATA_FLAGS, METADATA_FLAGS_TWO,
-    METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue,
-    PERMISSION_MEMBER, ProtocolError, SetActorData, UpdateAbilities, UpdateAttributes,
+    INPUT_START_FLYING, INPUT_STOP_FLYING, ItemInstance, ItemStack, METADATA_AIR_SUPPLY,
+    METADATA_FLAGS, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
+    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue, PERMISSION_MEMBER, ProtocolError,
+    SetActorData, SetActorMotion, TakeItemActor, UpdateAbilities, UpdateAttributes,
 };
 
 fn hex(text: &str) -> Vec<u8> {
@@ -165,5 +167,61 @@ fn decodes_flight_input_flags() {
     assert_eq!(
         GamePacket::decode(&auth_input_with_flags("0101")),
         Err(ProtocolError::InvalidInputFlag(-1))
+    );
+}
+
+#[test]
+fn encodes_dropped_items_like_gophertunnel() {
+    let runtime_id = (1 << 32) + 5;
+    let velocity = [0.25, 0.5, -0.125];
+    let mut metadata = ActorMetadata::default();
+    metadata.set_flag(ACTOR_FLAG_HAS_COLLISION);
+    metadata.set_flag(ACTOR_FLAG_HAS_GRAVITY);
+    metadata
+        .0
+        .extend([METADATA_WIDTH, METADATA_HEIGHT].map(|side| (side, MetadataValue::Float(0.25))));
+    let added = GamePacket::AddItemActor(Box::new(AddItemActor {
+        runtime_id,
+        item: ItemInstance {
+            stack: ItemStack {
+                network_id: 1,
+                count: 3,
+                metadata: 0,
+                block_runtime_id: -2_144_268_767,
+                nbt: None,
+            },
+            stack_id: 0,
+        },
+        shield_runtime_id: 0,
+        position: [0.5, 65.25, -1.5],
+        velocity,
+        metadata,
+    }));
+    assert_eq!(
+        encoded(&added),
+        hex(concat!(
+            "0f8a808080208580808010010003000000a19cc481080a000000000000000000000000003f00",
+            "8082420000c0bf0000803e0000003f000000be0300070780808080808080033503030000803e",
+            "3603030000803e00"
+        ))
+    );
+    let taken = GamePacket::TakeItemActor(TakeItemActor {
+        item_runtime_id: runtime_id,
+        taker_runtime_id: 2,
+    });
+    assert_eq!(encoded(&taken), hex("11858080801002"));
+    let resized = GamePacket::ActorEvent(ActorEvent {
+        runtime_id,
+        event: ACTOR_EVENT_STACK_SIZE,
+        data: 64,
+    });
+    assert_eq!(encoded(&resized), hex("1b858080801045800100"));
+    let moved = GamePacket::SetActorMotion(SetActorMotion {
+        runtime_id,
+        velocity,
+    });
+    assert_eq!(
+        encoded(&moved),
+        hex("2885808080100000803e0000003f000000be00")
     );
 }

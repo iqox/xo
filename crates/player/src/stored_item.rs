@@ -91,6 +91,14 @@ pub(crate) fn with_stored(
     Ok(NbtTag::Compound(fields))
 }
 
+pub(crate) fn write_item(stack: &ItemStack, catalog: &SpawnCatalog) -> Result<NbtTag, RecordError> {
+    let NbtTag::Compound(mut fields) = write_stored(0, stack, catalog)? else {
+        return Err(RecordError::InvalidField(ITEMS));
+    };
+    fields.remove(SLOT);
+    Ok(NbtTag::Compound(fields))
+}
+
 fn write_stored(
     slot: usize,
     stack: &ItemStack,

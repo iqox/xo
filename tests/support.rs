@@ -2,8 +2,8 @@ use std::sync::{Arc, LazyLock};
 
 use xo_nbt::NbtTag;
 use xo_player::{
-    BlockEffect, Containers, Placing, PlayOutcome, PlaySession, PlaySettings, attached_block,
-    hinged_door, is_supported, oriented_block, upper_half,
+    BlockEffect, Containers, DroppedItems, Placing, PlayOutcome, PlaySession, PlaySettings,
+    attached_block, hinged_door, is_supported, oriented_block, upper_half,
 };
 use xo_protocol::{
     CreativeContent, CreativeItem, GameMode, GamePacket, HeldItem, InventoryTransaction, ItemStack,
@@ -197,6 +197,7 @@ fn torches_turn_to_the_side_that_holds_them() {
 struct Player {
     session: PlaySession,
     containers: Containers,
+    dropped: DroppedItems,
     world: World,
     out: Vec<GamePacket>,
 }
@@ -242,6 +243,7 @@ impl Player {
         let mut player = Self {
             session: PlaySession::new(settings, &catalog),
             containers: Containers::new(catalog.clone()),
+            dropped: DroppedItems::new(catalog.clone()),
             world,
             out: Vec::new(),
         };
@@ -274,6 +276,7 @@ impl Player {
         self.session.handle(
             &mut self.world,
             &mut self.containers,
+            &mut self.dropped,
             &|_, _| false,
             packet,
             &mut self.out,
@@ -281,8 +284,8 @@ impl Player {
     }
 
     fn use_item(&mut self, action: i32, position: [i32; 3], face: u8) -> PlayOutcome {
-        self.handle(GamePacket::InventoryTransaction(InventoryTransaction {
-            use_item: Some(UseItem {
+        self.handle(GamePacket::InventoryTransaction(
+            InventoryTransaction::UseItem(UseItem {
                 action,
                 trigger: 1,
                 position,
@@ -301,7 +304,7 @@ impl Player {
                 block_runtime_id: 0,
                 prediction: 1,
             }),
-        }))
+        ))
     }
 
     fn place(&mut self, clicked: [i32; 3], face: u8) -> PlayOutcome {

@@ -3,8 +3,8 @@ use std::sync::{Arc, LazyLock};
 
 use xo_nbt::NbtTag;
 use xo_player::{
-    BlockEffect, Containers, Placing, PlayOutcome, PlaySession, PlaySettings, is_replaceable,
-    merged_slab, oriented_block,
+    BlockEffect, Containers, DroppedItems, Placing, PlayOutcome, PlaySession, PlaySettings,
+    is_replaceable, merged_slab, oriented_block,
 };
 use xo_protocol::{
     BlockPalette, CreativeContent, CreativeItem, GameMode, GamePacket, HeldItem,
@@ -18,6 +18,7 @@ const CREATED: u8 = 60;
 struct Player {
     session: PlaySession,
     containers: Containers,
+    dropped: DroppedItems,
     world: World,
 }
 
@@ -26,6 +27,7 @@ impl Player {
         Self {
             session: PlaySession::new(settings, catalog),
             containers: Containers::new(catalog.clone()),
+            dropped: DroppedItems::new(catalog.clone()),
             world,
         }
     }
@@ -34,6 +36,7 @@ impl Player {
         self.session.handle(
             &mut self.world,
             &mut self.containers,
+            &mut self.dropped,
             &|_, _| false,
             packet,
             out,
@@ -333,27 +336,25 @@ fn session(held: u32, edits: &[([i32; 3], u32)]) -> Player {
 }
 
 fn click(position: [i32; 3], face: u8, clicked_y: f32, held: u32) -> GamePacket {
-    GamePacket::InventoryTransaction(InventoryTransaction {
-        use_item: Some(UseItem {
-            action: 0,
-            trigger: 1,
-            position,
-            face,
-            hotbar_slot: 0,
-            hand: 0,
-            held: HeldItem {
-                network_id: 5,
-                count: 1,
-                metadata: 0,
-                block_runtime_id: i32::from_ne_bytes(held.to_ne_bytes()),
-                stack_id: 2,
-            },
-            player_position: [0.5, 65.62, 0.5],
-            clicked_position: [0.5, clicked_y, 0.5],
-            block_runtime_id: 0,
-            prediction: 1,
-        }),
-    })
+    GamePacket::InventoryTransaction(InventoryTransaction::UseItem(UseItem {
+        action: 0,
+        trigger: 1,
+        position,
+        face,
+        hotbar_slot: 0,
+        hand: 0,
+        held: HeldItem {
+            network_id: 5,
+            count: 1,
+            metadata: 0,
+            block_runtime_id: i32::from_ne_bytes(held.to_ne_bytes()),
+            stack_id: 2,
+        },
+        player_position: [0.5, 65.62, 0.5],
+        clicked_position: [0.5, clicked_y, 0.5],
+        block_runtime_id: 0,
+        prediction: 1,
+    }))
 }
 
 #[test]

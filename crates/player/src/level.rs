@@ -17,6 +17,7 @@ use xo_world::{Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 
 use crate::connection::connected_block;
 use crate::container::Containers;
+use crate::dropped_item::{DroppedItems, ItemChange};
 use crate::interaction::{pressed_ticks, released_button};
 use crate::inventory::ARMOUR_SLOTS;
 use crate::record::{AccountKey, PlayerRecord};
@@ -164,6 +165,7 @@ struct Member {
     record: Option<PlayerRecord>,
     state: MemberState,
     visible: BTreeSet<PlayerId>,
+    visible_items: BTreeSet<u64>,
     shown: Option<Appearance>,
     touched: bool,
     swung: bool,
@@ -213,6 +215,7 @@ impl Member {
 pub struct Level {
     world: World,
     containers: Containers,
+    dropped: DroppedItems,
     catalog: SpawnCatalog,
     settings: LevelSettings,
     members: BTreeMap<PlayerId, Member>,
@@ -234,9 +237,14 @@ pub struct Level {
 impl Level {
     #[must_use]
     pub fn new(world: World, catalog: SpawnCatalog, settings: LevelSettings) -> Self {
+        let mut dropped = DroppedItems::new(catalog.clone());
+        for chunk in world.positions() {
+            dropped.load(&world, chunk);
+        }
         Self {
             world,
             containers: Containers::new(catalog.clone()),
+            dropped,
             catalog,
             settings,
             members: BTreeMap::new(),
@@ -259,6 +267,11 @@ impl Level {
     #[must_use]
     pub fn world(&self) -> &World {
         &self.world
+    }
+
+    #[must_use]
+    pub fn dropped_items(&self) -> &DroppedItems {
+        &self.dropped
     }
 
     #[must_use]
@@ -340,6 +353,7 @@ impl Level {
             self.keep_record(member);
         }
         self.members = members;
+        self.dropped.store_unsaved(&mut self.world);
         let columns = self.world.unsaved_columns();
         let players: Vec<UnsavedPlayer> = self
             .unsaved
@@ -411,6 +425,7 @@ impl Level {
             return;
         }
         self.world.load(position, column);
+        self.dropped.load(&self.world, position);
         self.connect_old_blocks(position);
         let waiting: Vec<PlayerId> = self
             .members
@@ -462,6 +477,7 @@ impl Level {
             profile,
             state: MemberState::Loading,
             visible: BTreeSet::new(),
+            visible_items: BTreeSet::new(),
             shown: None,
             touched: false,
             swung: false,
@@ -538,6 +554,7 @@ impl Level {
             self.keep_record(&mut member);
             out.push((id, LevelEvent::Kick(reason.clone())));
         }
+        self.dropped.store_chunks(&mut self.world, |_| true);
         self.changes.clear();
         self.effects.clear();
     }
@@ -596,6 +613,7 @@ impl Level {
                 let outcome = session.handle(
                     &mut self.world,
                     &mut self.containers,
+                    &mut self.dropped,
                     &occupied,
                     packet,
                     &mut packets,
@@ -629,7 +647,12 @@ impl Level {
                     views.insert(id, chunks);
                 }
                 let mut windows = Vec::new();
-                session.check_container(&mut self.world, &mut self.containers, &mut windows);
+                session.check_container(
+                    &mut self.world,
+                    &mut self.containers,
+                    &mut self.dropped,
+                    &mut windows,
+                );
                 session.resend_inventory(&self.containers, &mut windows);
                 if !windows.is_empty() {
                     views.entry(id).or_default().extend(windows);
@@ -644,6 +667,7 @@ impl Level {
             }
         }
         self.show_players(&mut relocated, &mut views);
+        self.tick_items(&relocated, &mut views);
         for id in relocated {
             self.refresh_visibility(id, &mut views);
         }
@@ -659,6 +683,33 @@ impl Level {
         }
         if self.ticks.is_multiple_of(SAVE_INTERVAL_TICKS) {
             self.save_due = true;
+        }
+    }
+
+    fn tick_items(
+        &mut self,
+        relocated: &BTreeSet<PlayerId>,
+        views: &mut BTreeMap<PlayerId, Vec<GamePacket>>,
+    ) {
+        let members = &self.members;
+        self.dropped.tick(&self.world, &|chunk| {
+            members.values().any(|member| member.has_chunk(chunk))
+        });
+        let changes = self.dropped.take_changes();
+        for (&id, member) in &mut self.members {
+            if member.session().is_none() {
+                continue;
+            }
+            let mut packets = Vec::new();
+            if relocated.contains(&id) {
+                show_items(member, &self.dropped, &mut packets);
+            }
+            for change in &changes {
+                show_item_change(member, &self.dropped, *change, &mut packets);
+            }
+            if !packets.is_empty() {
+                views.entry(id).or_default().extend(packets);
+            }
         }
     }
 
@@ -712,6 +763,7 @@ impl Level {
     }
 
     fn record_change(&mut self, position: [i32; 3], author: Option<PlayerId>) {
+        self.dropped.wake(position);
         self.changes
             .entry(block_chunk(position))
             .or_default()
@@ -778,7 +830,11 @@ impl Level {
         }
         used.extend(self.containers.blocks().map(block_chunk));
         used.extend(self.pressed.keys().copied().map(block_chunk));
+        self.dropped.store_unsaved(&mut self.world);
+        self.dropped
+            .store_chunks(&mut self.world, |chunk| !used.contains(&chunk));
         self.world.unload_unused(&used);
+        self.dropped.forget_unloaded(&self.world);
     }
 
     fn show_players(
@@ -1027,11 +1083,72 @@ pub fn keep_last_movements(packets: &mut Vec<GamePacket>) {
         .iter()
         .rev()
         .map(|packet| match packet {
-            GamePacket::MoveActorAbsolute(movement) => seen.insert(movement.runtime_id),
+            GamePacket::MoveActorAbsolute(movement) => seen.insert((movement.runtime_id, false)),
+            GamePacket::SetActorMotion(motion) => seen.insert((motion.runtime_id, true)),
             _ => true,
         })
         .collect();
     packets.retain(|_| kept.pop().unwrap_or(true));
+}
+
+fn show_items(member: &mut Member, dropped: &DroppedItems, out: &mut Vec<GamePacket>) {
+    let hidden: Vec<u64> = member
+        .visible_items
+        .iter()
+        .copied()
+        .filter(|id| {
+            dropped
+                .get(*id)
+                .is_some_and(|item| !member.has_chunk(item.chunk()))
+        })
+        .collect();
+    for id in hidden {
+        hide_item(member, id, out);
+    }
+    let shown: Vec<u64> = dropped
+        .in_chunks(|chunk| member.has_chunk(chunk))
+        .map(|(id, _)| id)
+        .collect();
+    for id in shown {
+        show_item(member, dropped, id, out);
+    }
+}
+
+fn show_item(member: &mut Member, dropped: &DroppedItems, id: u64, out: &mut Vec<GamePacket>) {
+    if let Some(item) = dropped.get(id)
+        && member.visible_items.insert(id)
+    {
+        out.push(item.appearance(id, dropped.shield_runtime_id()));
+    }
+}
+
+fn hide_item(member: &mut Member, id: u64, out: &mut Vec<GamePacket>) {
+    if member.visible_items.remove(&id) {
+        out.push(GamePacket::RemoveActor(remove_actor(id)));
+    }
+}
+
+fn show_item_change(
+    member: &mut Member,
+    dropped: &DroppedItems,
+    change: ItemChange,
+    out: &mut Vec<GamePacket>,
+) {
+    match change {
+        ItemChange::Removed(id) => hide_item(member, id, out),
+        ItemChange::Added(id) | ItemChange::Moved(id) => {
+            let Some(item) = dropped.get(id) else {
+                return;
+            };
+            if !member.has_chunk(item.chunk()) {
+                hide_item(member, id, out);
+            } else if !member.visible_items.contains(&id) {
+                show_item(member, dropped, id, out);
+            } else if matches!(change, ItemChange::Moved(_)) {
+                out.extend(item.movement(id));
+            }
+        }
+    }
 }
 
 fn chunk_to_send(action: &SpawnAction) -> Option<[i32; 2]> {

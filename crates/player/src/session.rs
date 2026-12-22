@@ -15,14 +15,15 @@ use xo_protocol::{
     INPUT_START_GLIDING, INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING,
     INPUT_STOP_CRAWLING, INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING,
     INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent,
-    InventorySlot, ItemEntry, ItemInstance, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO,
-    METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH,
-    MOVE_MODE_RESET, MetadataValue, MovePlayer, NetworkChunkPublisherUpdate, OpenSign,
-    PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius, SOUND_PLACE,
-    SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, StackOutcome, StackRequest, StackResponse,
-    TRIGGER_SIMULATION_TICK, UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR,
-    USE_ITEM_CLICK_BLOCK, UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem,
-    WORLD_EVENT_DESTROY_BLOCK, WorldEvent, WorldSound, clamp_chunk_radius,
+    InventorySlot, InventoryTransaction, ItemDrop, ItemEntry, ItemInstance, ItemStack,
+    METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
+    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MovePlayer,
+    NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER, PLAYER_EYE_HEIGHT, PlayerAuthInput,
+    RequestChunkRadius, SOUND_PLACE, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, StackOutcome,
+    StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, UPDATE_BLOCK_NETWORK,
+    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UpdateAbilities,
+    UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK, WorldEvent, WorldSound,
+    clamp_chunk_radius,
 };
 use xo_world::{World, visible_block_data};
 
@@ -31,6 +32,7 @@ use crate::connection::connected_block;
 use crate::container::{
     ContainerKind, Containers, join_chest, new_block_data, partner, separate_chest,
 };
+use crate::dropped_item::{DROPPED_ITEM_SIZE, DroppedItems};
 use crate::interaction::{is_other_half, opened_like, used_block};
 use crate::inventory::{ARMOUR_SLOTS, PlayerInventory};
 use crate::placement::{
@@ -59,6 +61,7 @@ pub const TICKS_BETWEEN_USES: u8 = 2;
 pub const MAX_CLICK_DRIFT: f32 = 1.0;
 const WINDOW_NOT_OPENED: u8 = 0xff;
 const MAX_WINDOW: u8 = 99;
+const THROW_HEIGHT: f32 = 1.3;
 const BODY_MARGIN: f32 = 1e-4;
 const FACE_UP: u8 = 1;
 
@@ -357,6 +360,7 @@ impl PlaySession {
         &mut self,
         world: &mut World,
         containers: &mut Containers,
+        dropped: &mut DroppedItems,
         occupied: &dyn Fn([i32; 3], &[CollisionBox]) -> bool,
         packet: GamePacket,
         out: &mut Vec<GamePacket>,
@@ -384,7 +388,7 @@ impl PlaySession {
                 }
                 if is_any || open.is_some() {
                     self.inventory_open = false;
-                    self.inventory_outdated |= self.inventory.return_cursor();
+                    self.return_cursor(world, dropped);
                 }
                 out.push(GamePacket::ContainerClose(ContainerClose {
                     window: close.window,
@@ -400,18 +404,25 @@ impl PlaySession {
             GamePacket::ItemStackRequest(requests) => {
                 let responses = requests
                     .iter()
-                    .map(|request| self.answer_stack_request(world, containers, request))
+                    .map(|request| self.answer_stack_request(world, containers, dropped, request))
                     .collect();
                 out.push(GamePacket::ItemStackResponse(responses));
             }
-            GamePacket::PlayerAuthInput(input) => self.on_input(world, containers, *input, out),
+            GamePacket::PlayerAuthInput(input) => {
+                self.on_input(world, containers, dropped, *input, out);
+            }
             GamePacket::BlockActorData(written) => self.write_sign(world, &written, out),
             GamePacket::RequestChunkRadius(request) => self.on_chunk_radius(request, out),
-            GamePacket::InventoryTransaction(transaction) => {
-                if let Some(use_item) = transaction.use_item {
-                    self.on_use_item(world, containers, occupied, &use_item, out);
+            GamePacket::InventoryTransaction(transaction) => match transaction {
+                InventoryTransaction::UseItem(use_item) => {
+                    self.on_use_item(world, containers, dropped, occupied, &use_item, out);
                 }
-            }
+                InventoryTransaction::Drop { request_id, item } => {
+                    self.drop_from_slot(world, dropped, request_id, &item, out);
+                }
+                InventoryTransaction::Mismatch => self.inventory_outdated = true,
+                InventoryTransaction::Other => {}
+            },
             _ => {}
         }
         out.extend(self.effects.iter().map(|effect| effect.packet()));
@@ -440,6 +451,7 @@ impl PlaySession {
         &mut self,
         world: &mut World,
         containers: &mut Containers,
+        dropped: &mut DroppedItems,
         out: &mut Vec<GamePacket>,
     ) {
         let is_lost = self.container.is_some_and(|open| {
@@ -447,7 +459,57 @@ impl PlaySession {
                 || !self.within_reach(open.container)
         });
         if is_lost {
-            self.close_container(world, containers, out);
+            self.close_container(world, containers, dropped, out);
+        }
+    }
+
+    fn drop_room(&self, world: &World, dropped: &DroppedItems) -> usize {
+        if self.game_mode == GameMode::Spectator {
+            return 0;
+        }
+        dropped.room(world, self.chunk_position())
+    }
+
+    fn throw(&mut self, world: &World, dropped: &mut DroppedItems, stack: ItemStack) {
+        let [x, y, z] = self.position;
+        let height = THROW_HEIGHT.min(self.pose.height() - DROPPED_ITEM_SIZE);
+        let [pitch, yaw, _] = self.rotation;
+        self.swung |= dropped.throw(world, [x, y + height, z], [pitch, yaw], stack);
+    }
+
+    fn drop_from_slot(
+        &mut self,
+        world: &World,
+        dropped: &mut DroppedItems,
+        request_id: i32,
+        item: &ItemDrop,
+        out: &mut Vec<GamePacket>,
+    ) {
+        let taken = if self.drop_room(world, dropped) > 0 {
+            self.inventory.drop_from_slot(item, request_id)
+        } else {
+            None
+        };
+        let Some((stack, left)) = taken else {
+            self.inventory_outdated = true;
+            return;
+        };
+        self.throw(world, dropped, stack);
+        out.push(GamePacket::InventorySlot(Box::new(InventorySlot {
+            window: WINDOW_INVENTORY,
+            slot: item.slot,
+            item: left,
+            shield_runtime_id: self.inventory.shield_runtime_id(),
+        })));
+    }
+
+    fn return_cursor(&mut self, world: &World, dropped: &mut DroppedItems) {
+        self.inventory_outdated |= self.inventory.return_cursor();
+        if self.inventory.cursor().is_some()
+            && self.drop_room(world, dropped) > 0
+            && let Some(stack) = self.inventory.take_cursor()
+        {
+            self.throw(world, dropped, stack);
         }
     }
 
@@ -455,11 +517,12 @@ impl PlaySession {
         &mut self,
         world: &mut World,
         containers: &mut Containers,
+        dropped: &mut DroppedItems,
         out: &mut Vec<GamePacket>,
     ) {
         if let Some(open) = self.container.take() {
             containers.leave(world, open.container, self.runtime_id);
-            self.inventory_outdated |= self.inventory.return_cursor();
+            self.return_cursor(world, dropped);
             out.push(GamePacket::ContainerClose(ContainerClose {
                 window: open.window,
                 container_type: CONTAINER_TYPE_CHEST,
@@ -497,6 +560,7 @@ impl PlaySession {
         &mut self,
         world: &mut World,
         containers: &mut Containers,
+        dropped: &mut DroppedItems,
         use_item: &UseItem,
         out: &mut Vec<GamePacket>,
     ) -> bool {
@@ -516,7 +580,7 @@ impl PlaySession {
             return true;
         }
         self.last_use = Some((position, TICKS_BETWEEN_USES));
-        self.close_container(world, containers, out);
+        self.close_container(world, containers, dropped, out);
         let opened = containers.enter(world, position, self.runtime_id);
         self.show_containers(world, containers, out);
         if let Some(container) = opened {
@@ -661,8 +725,10 @@ impl PlaySession {
         &mut self,
         world: &mut World,
         containers: &mut Containers,
+        dropped: &mut DroppedItems,
         request: &StackRequest,
     ) -> StackResponse {
+        self.inventory.limit_drops(self.drop_room(world, dropped));
         let response = match self.container {
             Some(open) => containers.answer(
                 world,
@@ -674,6 +740,9 @@ impl PlaySession {
             None => self.inventory.handle(request),
         };
         self.inventory_outdated |= response.outcome == StackOutcome::Rejected;
+        for stack in self.inventory.take_dropped() {
+            self.throw(world, dropped, stack);
+        }
         response
     }
 
@@ -800,6 +869,7 @@ impl PlaySession {
         &mut self,
         world: &mut World,
         containers: &mut Containers,
+        dropped: &mut DroppedItems,
         input: PlayerAuthInput,
         out: &mut Vec<GamePacket>,
     ) {
@@ -817,7 +887,7 @@ impl PlaySession {
             self.publish_chunks(out);
         }
         if let Some(request) = input.stack_request {
-            let response = self.answer_stack_request(world, containers, &request);
+            let response = self.answer_stack_request(world, containers, dropped, &request);
             out.push(GamePacket::ItemStackResponse(vec![response]));
         }
         if let Some(use_item) = input.use_item
@@ -897,6 +967,7 @@ impl PlaySession {
         &mut self,
         world: &mut World,
         containers: &mut Containers,
+        dropped: &mut DroppedItems,
         occupied: &dyn Fn([i32; 3], &[CollisionBox]) -> bool,
         use_item: &UseItem,
         out: &mut Vec<GamePacket>,
@@ -907,7 +978,7 @@ impl PlaySession {
                 if let Ok(hotbar_slot) = u8::try_from(use_item.hotbar_slot) {
                     self.inventory.select(hotbar_slot);
                 }
-                if !self.use_container(world, containers, use_item, out)
+                if !self.use_container(world, containers, dropped, use_item, out)
                     && !self.use_sign(world, use_item, out)
                     && !self.use_block(world, use_item, out)
                 {

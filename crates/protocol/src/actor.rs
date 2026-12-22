@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use xo_binary::Writer;
 
 use crate::error::ProtocolError;
+use crate::inventory::{ItemInstance, write_item_instance};
 use crate::item::write_len;
+use crate::player::write_vec3;
 
 pub const METADATA_FLAGS: u32 = 0;
 pub const METADATA_NAME: u32 = 4;
@@ -22,6 +24,7 @@ pub const ACTOR_FLAG_ALWAYS_SHOW_NAME: u32 = 15;
 pub const ACTOR_FLAG_CLIMB: u32 = 19;
 pub const ACTOR_FLAG_BREATHING: u32 = 35;
 pub const ACTOR_FLAG_GLIDING: u32 = 32;
+pub const ACTOR_FLAG_HAS_COLLISION: u32 = 48;
 pub const ACTOR_FLAG_HAS_GRAVITY: u32 = 49;
 pub const ACTOR_FLAG_SWIMMING: u32 = 57;
 pub const ACTOR_FLAG_CRAWLING: u32 = 114;
@@ -43,6 +46,8 @@ pub const COMMAND_PERMISSION_ANY: u8 = 0;
 pub const BASE_FLY_SPEED: f32 = 0.05;
 pub const BASE_VERTICAL_FLY_SPEED: f32 = 1.0;
 pub const BASE_WALK_SPEED: f32 = 0.1;
+
+pub const ACTOR_EVENT_STACK_SIZE: u8 = 69;
 
 pub const ATTRIBUTE_MOVEMENT: &str = "minecraft:movement";
 
@@ -87,6 +92,35 @@ pub struct SetActorData {
     pub runtime_id: u64,
     pub metadata: ActorMetadata,
     pub tick: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AddItemActor {
+    pub runtime_id: u64,
+    pub item: ItemInstance,
+    pub shield_runtime_id: i32,
+    pub position: [f32; 3],
+    pub velocity: [f32; 3],
+    pub metadata: ActorMetadata,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TakeItemActor {
+    pub item_runtime_id: u64,
+    pub taker_runtime_id: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ActorEvent {
+    pub runtime_id: u64,
+    pub event: u8,
+    pub data: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SetActorMotion {
+    pub runtime_id: u64,
+    pub velocity: [f32; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -135,6 +169,38 @@ pub(crate) fn write_set_actor_data(
     writer.write_var_u32(0);
     writer.write_var_u64(data.tick);
     Ok(())
+}
+
+pub(crate) fn write_add_item_actor(
+    writer: &mut Writer<'_>,
+    actor: &AddItemActor,
+) -> Result<(), ProtocolError> {
+    writer.write_var_i64(i64::try_from(actor.runtime_id).unwrap_or(i64::MAX));
+    writer.write_var_u64(actor.runtime_id);
+    write_item_instance(writer, &actor.item, actor.shield_runtime_id)?;
+    write_vec3(writer, actor.position);
+    write_vec3(writer, actor.velocity);
+    write_metadata(writer, &actor.metadata)?;
+    writer.write_bool(false);
+    Ok(())
+}
+
+pub(crate) fn write_take_item_actor(writer: &mut Writer<'_>, take: &TakeItemActor) {
+    writer.write_var_u64(take.item_runtime_id);
+    writer.write_var_u64(take.taker_runtime_id);
+}
+
+pub(crate) fn write_actor_event(writer: &mut Writer<'_>, event: &ActorEvent) {
+    writer.write_var_u64(event.runtime_id);
+    writer.write_u8(event.event);
+    writer.write_var_i32(event.data);
+    writer.write_bool(false);
+}
+
+pub(crate) fn write_set_actor_motion(writer: &mut Writer<'_>, motion: &SetActorMotion) {
+    writer.write_var_u64(motion.runtime_id);
+    write_vec3(writer, motion.velocity);
+    writer.write_var_u64(0);
 }
 
 pub(crate) fn write_metadata(
