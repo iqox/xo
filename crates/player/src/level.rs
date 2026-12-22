@@ -38,10 +38,10 @@ pub const SAVE_INTERVAL_TICKS: u64 = 600;
 pub const TIME_INTERVAL_TICKS: u64 = 200;
 const LUNAR_CYCLE_TICKS: i64 = 8 * 24_000;
 
-const MESSAGE_SERVER_FULL: &str = "disconnectionScreen.serverFull";
+const MESSAGE_SERVER_FULL: &str = "The server is full";
 const MESSAGE_UNREADABLE_PLAYER: &str =
     "Your player data could not be read. It has not been changed; contact the server owner.";
-const MESSAGE_LOGGED_IN_ELSEWHERE: &str = "disconnectionScreen.loggedinOtherLocation";
+const MESSAGE_LOGGED_IN_ELSEWHERE: &str = "You logged in from another location";
 
 pub type PlayerId = u64;
 
