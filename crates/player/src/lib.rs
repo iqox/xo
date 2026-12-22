@@ -9,6 +9,7 @@ mod commands;
 mod connection;
 mod container;
 mod dropped_item;
+mod fact;
 mod interaction;
 mod inventory;
 mod level;
@@ -36,17 +37,18 @@ pub use dropped_item::{
     DROPPED_ITEM_LIFE_TICKS, DROPPED_ITEM_SIZE, DroppedItem, DroppedItems, FIRST_DROPPED_ITEM_ID,
     MAX_DROPPED_ITEMS_PER_CHUNK, SCATTERED_PICKUP_DELAY, THROWN_PICKUP_DELAY,
 };
+pub use fact::Click;
 pub use interaction::{STONE_BUTTON_TICKS, UsedBlock, WOODEN_BUTTON_TICKS, used_block};
 pub use inventory::{
     ARMOUR_SLOTS, CREATED_OUTPUT_SLOT, HOTBAR_SLOTS, INVENTORY_SLOTS, InventoryItems,
     OFFHAND_PROTOCOL_SLOT, PlayerInventory,
 };
 pub use level::{
-    COLUMNS_LOADED_AHEAD, JournalEntry, LISTED_PLAYERS_SHOWN, Level, LevelEvent, LevelSettings,
-    LoadedPlayer, MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK, MAX_LOADING_COLUMNS,
-    MAX_LOADING_PLAYERS, MAX_RECENT_PLAYERS, PlayerId, PlayerProfile, SAVE_INTERVAL_TICKS,
-    SavedPlayer, TICKS_PER_SECOND, TIME_INTERVAL_TICKS, UNLOAD_INTERVAL_TICKS, UnsavedLevel,
-    UnsavedPlayer, keep_last_movements,
+    COLUMNS_LOADED_AHEAD, Control, EditError, JournalEntry, LISTED_PLAYERS_SHOWN, Level,
+    LevelEvent, LevelSettings, LoadedPlayer, MAX_BLOCK_EFFECTS_PER_TICK,
+    MAX_BLOCK_UPDATES_PER_CHUNK, MAX_LOADING_COLUMNS, MAX_LOADING_PLAYERS, MAX_RECENT_PLAYERS,
+    PlayerControl, PlayerId, PlayerProfile, SAVE_INTERVAL_TICKS, SavedPlayer, TICKS_PER_SECOND,
+    TIME_INTERVAL_TICKS, UNLOAD_INTERVAL_TICKS, UnsavedLevel, UnsavedPlayer, keep_last_movements,
 };
 pub use mining::{
     MAX_BLOCKS_PER_INPUT, MAX_LATE_INPUTS, MiningConditions, TICKS_BETWEEN_HITS, progress_per_tick,

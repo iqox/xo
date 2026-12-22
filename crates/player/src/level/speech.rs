@@ -3,6 +3,7 @@ use xo_protocol::{AuthoredText, GamePacket, Text};
 use super::{Level, LevelEvent, PlayerId};
 use crate::attempt::{Attempt, ChatLine};
 use crate::chat::{MAX_CHAT_CHARACTERS, clean_message};
+use crate::fact::Fact;
 use crate::module::Decision;
 
 const MILLIS_PER_TICK: u64 = 50;
@@ -69,7 +70,12 @@ impl Level {
             name: said.name.clone(),
             message: said.message.clone(),
         });
+        let line = ChatLine {
+            name: said.name.clone(),
+            message: said.message.clone(),
+        };
         self.broadcast(&Text::Chat(said), out);
+        self.facts.push_back((id, Fact::Said(line)));
     }
 
     pub(super) fn tell(&self, id: PlayerId, text: Text, out: &mut Vec<(PlayerId, LevelEvent)>) {

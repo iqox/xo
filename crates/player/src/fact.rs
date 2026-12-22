@@ -1,0 +1,32 @@
+use xo_protocol::{GameMode, ItemStack};
+
+use crate::attempt::{BlockBreak, BlockPlacement, ChatLine};
+use crate::level::PlayerProfile;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Click {
+    pub block: Option<[i32; 3]>,
+    pub face: u8,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Fact {
+    Joined,
+    Left(Box<PlayerProfile>),
+    Said(ChatLine),
+    Moved([f32; 3]),
+    Jumped,
+    Sneaked(bool),
+    Sprinted(bool),
+    Flew(bool),
+    Held(u8),
+    ChangedMode(GameMode),
+    Clicked(Click),
+    Broke(BlockBreak),
+    Placed(BlockPlacement),
+    Dropped(ItemStack),
+    PickedUp(ItemStack),
+    Opened([i32; 3]),
+    Closed([i32; 3]),
+    WroteSign([i32; 3]),
+}

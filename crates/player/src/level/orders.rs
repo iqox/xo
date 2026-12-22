@@ -1,11 +1,10 @@
 use xo_command::{Access, Argument, Call, Command, CommandSet, Coordinate, Target};
 use xo_config::MAX_LISTED_PLAYERS;
 use xo_protocol::{
-    AuthoredText, AvailableCommand, CommandOutput, CommandRequest, DISCONNECT_KICKED, Disconnect,
-    GameMode, GamePacket, Text,
+    AuthoredText, AvailableCommand, CommandOutput, CommandRequest, GameMode, GamePacket, Text,
 };
-use xo_world::MIN_Y;
 
+use super::control::is_inside;
 use super::{
     JournalEntry, Level, LevelEvent, Member, MemberState, NAMESPACE, PlayerId, push_packets,
 };
@@ -17,8 +16,6 @@ use crate::reply::{Phrase, Reply};
 const CONSOLE: &str = "Server";
 const HELP: &str = "help";
 const TICKS_PER_DAY: i64 = 24_000;
-const FARTHEST: f32 = 30_000_000.0;
-const HIGHEST: f32 = 4_096.0;
 const MESSAGE_KICKED: &str = "You were kicked from the game";
 const ANNOUNCEMENT: &str = "%chat.type.announcement";
 const WHISPERED: &str = "%commands.message.display.incoming";
@@ -116,7 +113,9 @@ impl Level {
     }
 
     pub fn run_console(&mut self, line: &str, out: &mut Events) -> Vec<Reply> {
-        self.run(Caller::Console, line, out)
+        let replies = self.run(Caller::Console, line, out);
+        self.report(out);
+        replies
     }
 
     pub(super) fn is_operator(&self, member: &Member) -> bool {
@@ -393,24 +392,8 @@ impl Level {
         let targets = self.targets(caller, target)?;
         let mut replies = Vec::new();
         for id in targets {
-            let Some(member) = self.members.get_mut(&id) else {
-                continue;
-            };
-            member.touched = true;
-            member.shown = None;
-            if let MemberState::Playing(session) = &mut member.state {
-                let mut packets = Vec::new();
-                session.close_container(
-                    &mut self.world,
-                    &mut self.containers,
-                    &mut self.dropped,
-                    &mut packets,
-                );
-                session.stop_digging();
-                session.set_game_mode(mode, &mut packets);
-                push_packets(id, packets, out);
-            }
-            let name = member.profile.name.clone();
+            self.set_mode(id, mode, out);
+            let name = self.member_name(id);
             if caller == Caller::Player(id) {
                 replies.push(Reply::success(OWN_MODE, [mode.name().to_owned()]));
             } else {
@@ -420,7 +403,6 @@ impl Level {
                 replies.push(Reply::success(OTHER_MODE, [mode.name().to_owned(), name]));
             }
         }
-        self.show_containers();
         Ok(replies)
     }
 
@@ -438,12 +420,7 @@ impl Level {
         let mut replies = Vec::new();
         for id in targets {
             let name = self.member_name(id);
-            let Some(MemberState::Playing(session)) =
-                self.members.get_mut(&id).map(|member| &mut member.state)
-            else {
-                continue;
-            };
-            let given = session.receive(&self.world, &mut self.dropped, stack.clone());
+            let given = self.give_item(id, stack.clone());
             let item = short_name(item).to_owned();
             replies.push(Reply::success(GIVEN, [item, given.to_string(), name]));
         }
@@ -480,16 +457,7 @@ impl Level {
         let mut replies = Vec::new();
         for id in targets {
             let name = self.member_name(id);
-            let Some(member) = self.members.get_mut(&id) else {
-                continue;
-            };
-            member.touched = true;
-            if let MemberState::Playing(session) = &mut member.state {
-                let mut packets = Vec::new();
-                session.stop_digging();
-                session.teleport(position, &mut packets);
-                push_packets(id, packets, out);
-            }
+            self.move_player(id, position, out);
             replies.push(match goal {
                 Some(goal) => Reply::success(TELEPORTED, [name, self.member_name(goal)]),
                 None => {
@@ -525,13 +493,21 @@ impl Level {
             }
             _ => return Reply::success(GAMETIME, [self.ticks.to_string()]),
         };
-        self.save_due = true;
-        for (&id, member) in &self.members {
-            if member.session().is_some() {
-                push_packets(id, vec![self.shown_time()], out);
-            }
-        }
+        self.show_time(out);
         reply
+    }
+
+    pub(super) fn set_time(&mut self, time: i64, out: &mut Events) {
+        self.settings.time = time;
+        self.show_time(out);
+    }
+
+    fn show_time(&mut self, out: &mut Events) {
+        self.save_due = true;
+        let ids: Vec<PlayerId> = self.playing().collect();
+        for id in ids {
+            push_packets(id, vec![self.shown_time()], out);
+        }
     }
 
     fn kick(
@@ -551,9 +527,7 @@ impl Level {
                 let parameters = [name, reason.to_owned()];
                 (reason, Reply::success(KICKED_WITH_REASON, parameters))
             };
-            let farewell = Disconnect::new(DISCONNECT_KICKED, message);
-            out.push((id, LevelEvent::Kick(farewell)));
-            self.leave(id, out);
+            self.expel(id, message, out);
             replies.push(reply);
         }
         Ok(replies)
@@ -692,8 +666,5 @@ fn absolute(coordinates: &[Coordinate; 3], origin: [f32; 3]) -> Option<[f32; 3]>
             coordinate.value
         };
     }
-    let [x, y, z] = position;
-    let is_inside =
-        x.abs() <= FARTHEST && z.abs() <= FARTHEST && (MIN_Y as f32..=HIGHEST).contains(&y);
-    is_inside.then_some(position)
+    is_inside(position).then_some(position)
 }

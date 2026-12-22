@@ -865,6 +865,7 @@ async fn run_level(
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut closing = false;
     let mut failed_saves = 0;
+    level.start(&mut out);
     loop {
         tokio::select! {
             reply = replies.recv() => match reply {

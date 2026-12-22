@@ -13,20 +13,20 @@ use xo_protocol::{
     BlockPalette, COMMAND_PERMISSION_ANY, COMMAND_PERMISSION_GAME_DIRECTORS, CONTAINER_TYPE_CHEST,
     CONTAINER_TYPE_INVENTORY, ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose,
     ContainerOpen, GameMode, GamePacket, HeldItemUpdate, INPUT_MISSED_SWING, INPUT_START_CRAWLING,
-    INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_SNEAKING, INPUT_START_SPRINTING,
-    INPUT_START_SWIMMING, INPUT_STOP_CRAWLING, INPUT_STOP_FLYING, INPUT_STOP_GLIDING,
-    INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY,
-    InventoryContent, InventorySlot, InventoryTransaction, ItemDrop, ItemEntry, ItemInstance,
-    ItemStack, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
-    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MiningTable, MovePlayer,
-    NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER, PERMISSION_OPERATOR,
-    PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius, SOUND_HIT, SOUND_PLACE,
-    SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, StackAction, StackOutcome,
-    StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, ToolKind, UPDATE_BLOCK_NETWORK,
-    USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UpdateAbilities,
-    UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK, WORLD_EVENT_HIT_BLOCK,
-    WORLD_EVENT_START_CRACKS, WORLD_EVENT_STOP_CRACKS, WORLD_EVENT_UPDATE_CRACKS, WorldEvent,
-    WorldSound, clamp_chunk_radius,
+    INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_JUMPING, INPUT_START_SNEAKING,
+    INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING, INPUT_STOP_FLYING,
+    INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING,
+    INTERACT_OPEN_INVENTORY, InventoryContent, InventorySlot, InventoryTransaction, ItemDrop,
+    ItemEntry, ItemInstance, ItemStack, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT,
+    METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue,
+    MiningTable, MovePlayer, NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER,
+    PERMISSION_OPERATOR, PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius, SOUND_HIT,
+    SOUND_PLACE, SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, StackAction,
+    StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, ToolKind,
+    UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK,
+    UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK,
+    WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS, WORLD_EVENT_STOP_CRACKS,
+    WORLD_EVENT_UPDATE_CRACKS, WorldEvent, WorldSound, clamp_chunk_radius,
 };
 use xo_world::{World, column_position, visible_block_data};
 
@@ -38,8 +38,9 @@ use crate::container::{
     ContainerKind, Containers, join_chest, new_block_data, partner, separate_chest,
 };
 use crate::dropped_item::{DROPPED_ITEM_SIZE, DroppedItems, Terrain};
+use crate::fact::{Click, Fact};
 use crate::interaction::{is_other_half, opened_like, used_block};
-use crate::inventory::{ARMOUR_SLOTS, PlayerInventory};
+use crate::inventory::{ARMOUR_SLOTS, ItemPlace, PlayerInventory};
 use crate::mining::{
     Dig, Digging, MiningConditions, Prediction, Target, damage_of, efficiency, has_aqua_affinity,
     progress_per_tick, wear,
@@ -280,6 +281,11 @@ pub struct PlaySession {
     fallen: Vec<([i32; 3], u32)>,
     predicted_damage: Option<(u8, i32)>,
     worn: Option<(u8, i32)>,
+    facts: Vec<Fact>,
+    last_click: u8,
+    is_flight_allowed: bool,
+    walk_speed: f32,
+    fly_speed: f32,
 }
 
 impl PlaySession {
@@ -316,6 +322,11 @@ impl PlaySession {
             fallen: Vec::new(),
             predicted_damage: None,
             worn: None,
+            facts: Vec::new(),
+            last_click: 0,
+            is_flight_allowed: false,
+            walk_speed: BASE_WALK_SPEED,
+            fly_speed: BASE_FLY_SPEED,
         };
         session.chunks = ChunkView::new(
             session.chunk_position(),
@@ -412,31 +423,84 @@ impl PlaySession {
     pub fn start(&self, out: &mut Vec<GamePacket>) {
         out.push(GamePacket::SetActorData(self.actor_data()));
         out.push(GamePacket::UpdateAbilities(self.abilities()));
-        out.push(GamePacket::UpdateAttributes(UpdateAttributes {
+        out.push(self.attributes());
+        out.push(self.window(WINDOW_INVENTORY, self.inventory.instances()));
+        out.push(self.window(WINDOW_OFFHAND, vec![self.inventory.offhand()]));
+        out.push(self.window(WINDOW_ARMOUR, self.inventory.armour().to_vec()));
+        if self.inventory.held_slot() != 0 {
+            out.push(self.held_item());
+        }
+    }
+
+    fn attributes(&self) -> GamePacket {
+        GamePacket::UpdateAttributes(UpdateAttributes {
             runtime_id: self.runtime_id,
             attributes: vec![Attribute {
                 name: ATTRIBUTE_MOVEMENT.to_owned(),
                 min: 0.0,
                 max: f32::MAX,
-                value: BASE_WALK_SPEED,
+                value: self.walk_speed,
                 default_min: 0.0,
                 default_max: f32::MAX,
-                default: BASE_WALK_SPEED,
+                default: self.walk_speed,
             }],
             tick: 0,
-        }));
-        out.push(self.window(WINDOW_INVENTORY, self.inventory.instances()));
-        out.push(self.window(WINDOW_OFFHAND, vec![self.inventory.offhand()]));
-        out.push(self.window(WINDOW_ARMOUR, self.inventory.armour().to_vec()));
-        let held_slot = self.inventory.held_slot();
-        if held_slot != 0 {
-            out.push(GamePacket::HeldItemUpdate(Box::new(HeldItemUpdate {
-                runtime_id: self.runtime_id,
-                item: self.inventory.held_instance(),
-                shield_runtime_id: self.inventory.shield_runtime_id(),
-                hotbar_slot: held_slot,
-                window: 0,
-            })));
+        })
+    }
+
+    fn held_item(&self) -> GamePacket {
+        GamePacket::HeldItemUpdate(Box::new(HeldItemUpdate {
+            runtime_id: self.runtime_id,
+            item: self.inventory.held_instance(),
+            shield_runtime_id: self.inventory.shield_runtime_id(),
+            hotbar_slot: self.inventory.held_slot(),
+            window: 0,
+        }))
+    }
+
+    pub(crate) fn take_facts(&mut self) -> Vec<Fact> {
+        std::mem::take(&mut self.facts)
+    }
+
+    fn select(&mut self, hotbar_slot: u8) {
+        let previous = self.inventory.held_slot();
+        if self.inventory.select(hotbar_slot) && previous != hotbar_slot {
+            self.facts.push(Fact::Held(hotbar_slot));
+        }
+    }
+
+    pub(crate) fn hold(&mut self, hotbar_slot: u8, out: &mut Vec<GamePacket>) {
+        self.select(hotbar_slot);
+        out.push(self.held_item());
+    }
+
+    pub(crate) fn set_item(&mut self, place: ItemPlace, item: Option<ItemStack>) {
+        self.inventory.set_item(place, item);
+        self.inventory_outdated = true;
+    }
+
+    pub(crate) fn clear_items(&mut self) {
+        self.inventory.clear();
+        self.inventory_outdated = true;
+    }
+
+    pub(crate) fn allow_flight(&mut self, is_allowed: bool, out: &mut Vec<GamePacket>) {
+        self.is_flight_allowed = is_allowed;
+        self.flying &= self.may_fly();
+        out.push(GamePacket::UpdateAbilities(self.abilities()));
+    }
+
+    pub(crate) fn set_walk_speed(&mut self, speed: f32, out: &mut Vec<GamePacket>) {
+        if speed.is_finite() {
+            self.walk_speed = speed.max(0.0);
+            out.push(self.attributes());
+        }
+    }
+
+    pub(crate) fn set_fly_speed(&mut self, speed: f32, out: &mut Vec<GamePacket>) {
+        if speed.is_finite() {
+            self.fly_speed = speed.max(0.0);
+            out.push(GamePacket::UpdateAbilities(self.abilities()));
         }
     }
 
@@ -475,6 +539,7 @@ impl PlaySession {
                     .container
                     .take_if(|open| is_any || open.window == close.window);
                 if let Some(open) = open {
+                    self.facts.push(Fact::Closed(open.container));
                     containers.leave(world, open.container, self.runtime_id);
                     self.show_containers(world, containers, out);
                 }
@@ -491,7 +556,7 @@ impl PlaySession {
             GamePacket::MobEquipment(equipment)
                 if equipment.runtime_id == self.runtime_id && equipment.window == 0 =>
             {
-                self.inventory.select(equipment.hotbar_slot);
+                self.select(equipment.hotbar_slot);
             }
             GamePacket::ItemStackRequest(requests) => {
                 let responses = requests
@@ -531,6 +596,7 @@ impl PlaySession {
 
     pub fn tick(&mut self, world: &World, out: &mut Vec<GamePacket>) {
         self.digging.pass_tick();
+        self.last_click = self.last_click.saturating_sub(1);
         self.last_use = self
             .last_use
             .and_then(|(position, ticks)| Some((position, ticks.checked_sub(1)?)))
@@ -635,6 +701,7 @@ impl PlaySession {
             return;
         };
         self.inventory = next;
+        self.facts.push(Fact::Dropped(stack.clone()));
         self.throw(world, dropped, stack);
         out.push(self.inventory_slot(item.slot, left));
     }
@@ -657,6 +724,7 @@ impl PlaySession {
         out: &mut Vec<GamePacket>,
     ) {
         if let Some(open) = self.container.take() {
+            self.facts.push(Fact::Closed(open.container));
             containers.leave(world, open.container, self.runtime_id);
             self.return_cursor(world, dropped);
             out.push(GamePacket::ContainerClose(ContainerClose {
@@ -727,6 +795,7 @@ impl PlaySession {
             let window = self.last_window % MAX_WINDOW + 1;
             self.last_window = window;
             self.container = Some(OpenWindow { container, window });
+            self.facts.push(Fact::Opened(container));
             out.push(GamePacket::ContainerOpen(ContainerOpen {
                 window,
                 container_type: CONTAINER_TYPE_CHEST,
@@ -822,6 +891,7 @@ impl PlaySession {
             && world.set_block_data(position, next).is_ok()
         {
             self.written_sign = None;
+            self.facts.push(Fact::WroteSign(position));
             self.changed.push(position);
         }
         send_block(world, position, out);
@@ -928,6 +998,7 @@ impl PlaySession {
             }
         }
         for stack in self.inventory.take_dropped() {
+            self.facts.push(Fact::Dropped(stack.clone()));
             self.throw(world, dropped, stack);
         }
         response
@@ -966,6 +1037,10 @@ impl PlaySession {
     }
 
     fn may_fly(&self) -> bool {
+        self.is_flight_allowed || self.is_invulnerable()
+    }
+
+    fn is_invulnerable(&self) -> bool {
         matches!(self.game_mode, GameMode::Creative | GameMode::Spectator)
     }
 
@@ -975,6 +1050,7 @@ impl PlaySession {
 
     pub(crate) fn set_game_mode(&mut self, game_mode: GameMode, out: &mut Vec<GamePacket>) {
         self.game_mode = game_mode;
+        self.is_flight_allowed = false;
         self.inventory.set_game_mode(game_mode);
         self.flying = match game_mode {
             GameMode::Spectator => true,
@@ -1031,8 +1107,11 @@ impl PlaySession {
         if self.is_operator {
             values |= ABILITY_OPERATOR_COMMANDS | ABILITY_TELEPORT;
         }
+        if self.is_invulnerable() {
+            values |= ABILITY_INVULNERABLE;
+        }
         if self.may_fly() {
-            values |= ABILITY_MAY_FLY | ABILITY_INVULNERABLE;
+            values |= ABILITY_MAY_FLY;
             if self.flying {
                 values |= ABILITY_FLYING;
             }
@@ -1050,7 +1129,7 @@ impl PlaySession {
                 kind: ABILITY_LAYER_BASE,
                 abilities: ABILITY_ALL,
                 values,
-                fly_speed: BASE_FLY_SPEED,
+                fly_speed: self.fly_speed,
                 vertical_fly_speed: BASE_VERTICAL_FLY_SPEED,
                 walk_speed: BASE_WALK_SPEED,
             }],
@@ -1058,6 +1137,7 @@ impl PlaySession {
     }
 
     fn on_flight(&mut self, input: &PlayerAuthInput, out: &mut Vec<GamePacket>) {
+        let was_flying = self.flying;
         if input.has_flag(INPUT_START_FLYING) {
             if self.may_fly() {
                 self.flying = true;
@@ -1072,9 +1152,13 @@ impl PlaySession {
                 out.push(GamePacket::UpdateAbilities(self.abilities()));
             }
         }
+        if self.flying != was_flying {
+            self.facts.push(Fact::Flew(self.flying));
+        }
     }
 
     fn on_pose(&mut self, input: &PlayerAuthInput) {
+        let previous = self.pose;
         for (start, stop, state) in [
             (
                 INPUT_START_SNEAKING,
@@ -1111,6 +1195,15 @@ impl PlaySession {
         }
         if input.has_flag(INPUT_MISSED_SWING) {
             self.swung = true;
+        }
+        if input.has_flag(INPUT_START_JUMPING) {
+            self.facts.push(Fact::Jumped);
+        }
+        if self.pose.sneaking != previous.sneaking {
+            self.facts.push(Fact::Sneaked(self.pose.sneaking));
+        }
+        if self.pose.sprinting != previous.sprinting {
+            self.facts.push(Fact::Sprinted(self.pose.sprinting));
         }
     }
 
@@ -1224,8 +1317,9 @@ impl PlaySession {
             USE_ITEM_CLICK_BLOCK => {
                 self.swung = true;
                 if let Ok(hotbar_slot) = u8::try_from(use_item.hotbar_slot) {
-                    self.inventory.select(hotbar_slot);
+                    self.select(hotbar_slot);
                 }
+                self.click(use_item);
                 if !self.use_container(world, containers, dropped, around, use_item, out)
                     && !self.use_sign(world, around, use_item, out)
                     && !self.use_block(world, around, use_item, out)
@@ -1236,9 +1330,26 @@ impl PlaySession {
             USE_ITEM_BREAK_BLOCK => {
                 self.finish_break(world, dropped, around, use_item.position, out);
             }
-            USE_ITEM_CLICK_AIR => self.wear_held(use_item, out),
+            USE_ITEM_CLICK_AIR => {
+                self.wear_held(use_item, out);
+                self.click(use_item);
+            }
             _ => {}
         }
+    }
+
+    fn click(&mut self, use_item: &UseItem) {
+        let block = (use_item.action == USE_ITEM_CLICK_BLOCK).then_some(use_item.position);
+        let is_near = block.is_none_or(|block| self.within_reach(block));
+        let is_same_press = match block {
+            Some(_) => use_item.trigger == TRIGGER_SIMULATION_TICK,
+            None => self.last_click > 0,
+        };
+        if is_near && !is_same_press {
+            let face = use_item.face;
+            self.facts.push(Fact::Clicked(Click { block, face }));
+        }
+        self.last_click = TICKS_BETWEEN_USES;
     }
 
     fn wear_held(&mut self, use_item: &UseItem, out: &mut Vec<GamePacket>) {
@@ -1246,7 +1357,7 @@ impl PlaySession {
             return;
         }
         if let Ok(hotbar_slot) = u8::try_from(use_item.hotbar_slot) {
-            self.inventory.select(hotbar_slot);
+            self.select(hotbar_slot);
         }
         if self
             .inventory
@@ -1351,20 +1462,18 @@ impl PlaySession {
                     && !around.is_occupied(*position, boxes)
             })
             && let Some(&(position, block)) = parts.first()
-            && around.allows(
-                self,
-                world,
-                Attempt::Place(&BlockPlacement {
-                    position,
-                    block,
-                    positions: parts.iter().map(|(position, _)| *position).collect(),
-                }),
-            )
+            && let placed = (BlockPlacement {
+                position,
+                block,
+                positions: parts.iter().map(|(position, _)| *position).collect(),
+            })
+            && around.allows(self, world, Attempt::Place(&placed))
         {
             self.set_blocks(world, &parts, out);
-            is_placed = parts
-                .first()
-                .is_some_and(|(position, part)| world.block(*position) == Some(*part));
+            is_placed = world.block(position) == Some(block);
+            if is_placed {
+                self.facts.push(Fact::Placed(placed));
+            }
             placed_sign = parts
                 .iter()
                 .find(|(_, part)| is_sign(&self.blocks, *part))
@@ -1766,7 +1875,7 @@ impl PlaySession {
                 }
                 return;
             }
-            let drops = broken.drops;
+            let drops = broken.drops.clone();
             let needed = contents.len() + drops.len();
             let is_crowded = dropped.room(world, column_position(position)) < needed;
             if is_crowded && !drops.is_empty() && !self.inventory.has_room_for(&drops) {
@@ -1784,6 +1893,7 @@ impl PlaySession {
             .collect();
             self.set_blocks(world, &parts, out);
             if world.block(position) == Some(air) {
+                self.facts.push(Fact::Broke(broken));
                 self.wear_tool(block, dropped);
                 dropped.scatter(position, contents);
                 if is_crowded {

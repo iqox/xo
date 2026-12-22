@@ -98,6 +98,13 @@ impl ContainerItems {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ItemPlace {
+    Slot(usize),
+    Armour(usize),
+    Offhand,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct PickedUp {
     pub(crate) count: u16,
@@ -401,6 +408,34 @@ impl PlayerInventory {
         }
         picked.count = stack.count - left;
         picked
+    }
+
+    pub(crate) fn set_item(&mut self, place: ItemPlace, item: Option<ItemStack>) {
+        let id = self.contents.next_id();
+        let contents = &mut self.contents;
+        let (slot, location) = match place {
+            ItemPlace::Slot(index) => (contents.slots.get_mut(index), Location::Slot(index)),
+            ItemPlace::Armour(index) => (contents.armour.get_mut(index), Location::Armour(index)),
+            ItemPlace::Offhand => (Some(&mut contents.offhand), Location::Offhand),
+        };
+        if let Some(slot) = slot {
+            let item = item.filter(|item| item.network_id != 0 && item.count > 0);
+            *slot = item.map(|item| Slot { item, id });
+            self.last_requests.remove(&location);
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        let next_stack_id = self.contents.next_id();
+        self.contents = Contents {
+            slots: std::array::from_fn(|_| None),
+            armour: std::array::from_fn(|_| None),
+            offhand: None,
+            cursor: None,
+            created: None,
+            next_stack_id,
+        };
+        self.last_requests.clear();
     }
 
     pub(crate) fn max_stack(&self, network_id: i32) -> u16 {

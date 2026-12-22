@@ -7,14 +7,14 @@ use xo_protocol::{
     ACTOR_FLAG_ALWAYS_SHOW_NAME, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_CRAWLING,
     ACTOR_FLAG_GLIDING, ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_SHOW_NAME, ACTOR_FLAG_SNEAKING,
     ACTOR_FLAG_SPRINTING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, ActorMetadata, AddPlayer,
-    Animate, CollisionBox, DISCONNECT_BAD_PACKET, DISCONNECT_LOGGED_IN_ELSEWHERE,
-    DISCONNECT_NOT_ALLOWED, DISCONNECT_REASON_NO_REASON, DISCONNECT_SERVER_FULL, Disconnect,
-    GameMode, GamePacket, HeldItemUpdate, ItemInstance, ItemStack, METADATA_AIR_SUPPLY,
-    METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
-    METADATA_NAME, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue, MobArmourEquipment,
-    MoveActorAbsolute, PLAYER_EYE_HEIGHT, PacketBudget, PlayerList, PlayerListEntry, RemoveActor,
-    SetActorData, Skin, SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings, TakeItemActor,
-    Text,
+    Animate, CollisionBox, DISCONNECT_BAD_PACKET, DISCONNECT_KICKED,
+    DISCONNECT_LOGGED_IN_ELSEWHERE, DISCONNECT_NOT_ALLOWED, DISCONNECT_REASON_NO_REASON,
+    DISCONNECT_SERVER_FULL, Disconnect, GameMode, GamePacket, HeldItemUpdate, ItemInstance,
+    ItemStack, METADATA_AIR_SUPPLY, METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS_TWO, METADATA_HEIGHT,
+    METADATA_MAX_AIR_SUPPLY, METADATA_NAME, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue,
+    MobArmourEquipment, MoveActorAbsolute, PLAYER_EYE_HEIGHT, PacketBudget, PlayerList,
+    PlayerListEntry, RemoveActor, SetActorData, Skin, SpawnAction, SpawnCatalog, SpawnSequence,
+    SpawnSettings, TakeItemActor, Text,
 };
 use xo_world::{Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 
@@ -23,6 +23,7 @@ use crate::chat::{CHAT_BURST, CHAT_PER_SECOND, COMMAND_BURST, COMMANDS_PER_SECON
 use crate::connection::connected_block;
 use crate::container::Containers;
 use crate::dropped_item::{DroppedItems, ItemChange};
+use crate::fact::Fact;
 use crate::interaction::{pressed_ticks, released_button};
 use crate::inventory::ARMOUR_SLOTS;
 use crate::mining::without_damage;
@@ -36,10 +37,12 @@ use crate::session::{
 use crate::stored_item::item_named;
 
 mod admission;
+mod control;
 mod orders;
 mod speech;
 
 pub use admission::{LISTED_PLAYERS_SHOWN, MAX_RECENT_PLAYERS};
+pub use control::{Control, EditError, PlayerControl};
 pub use speech::JournalEntry;
 
 pub const TICKS_PER_SECOND: u32 = 20;
@@ -190,6 +193,7 @@ struct Member {
     chat: PacketBudget,
     orders: PacketBudget,
     refusals: PacketBudget,
+    position: Option<[f32; 3]>,
 }
 
 impl Member {
@@ -261,6 +265,8 @@ pub struct Level {
     recent: VecDeque<ListedPlayer>,
     stop_requested: bool,
     modules: InstalledModules,
+    facts: VecDeque<(PlayerId, Fact)>,
+    is_reporting: bool,
 }
 
 struct Scene<'a> {
@@ -332,6 +338,8 @@ impl Level {
             recent: VecDeque::new(),
             stop_requested: false,
             modules: InstalledModules::default(),
+            facts: VecDeque::new(),
+            is_reporting: false,
         }
     }
 
@@ -534,6 +542,7 @@ impl Level {
                 self.continue_spawn(id, member, out);
             }
         }
+        self.report(out);
     }
 
     pub fn join(
@@ -586,6 +595,7 @@ impl Level {
             chat: PacketBudget::new(CHAT_BURST, CHAT_PER_SECOND, self.now_millis()),
             orders: PacketBudget::new(COMMAND_BURST, COMMANDS_PER_SECOND, self.now_millis()),
             refusals: PacketBudget::new(1, REFUSALS_PER_SECOND, self.now_millis()),
+            position: None,
         };
         if member.record.is_some() {
             self.start_spawn(id, member, out);
@@ -593,6 +603,7 @@ impl Level {
             self.members.insert(id, member);
             self.waiting.push_back(id);
         }
+        self.report(out);
     }
 
     fn start_spawn(
@@ -640,7 +651,6 @@ impl Level {
             self.effects.extend(mended);
         }
         self.keep_record(&mut member);
-        self.modules.forget(id);
         let was_playing = member.session().is_some();
         for (&viewer, other) in &mut self.members {
             let mut packets = Vec::new();
@@ -655,11 +665,90 @@ impl Level {
         }
         if was_playing {
             self.tell_left(&member.profile.name, out);
+            self.record_exit(id, member);
         }
+        self.report(out);
         true
     }
 
+    pub(crate) fn expel(
+        &mut self,
+        id: PlayerId,
+        reason: &str,
+        out: &mut Vec<(PlayerId, LevelEvent)>,
+    ) {
+        if self.members.contains_key(&id) {
+            let reason = Disconnect::new(DISCONNECT_KICKED, reason);
+            out.push((id, LevelEvent::Kick(reason)));
+            self.leave(id, out);
+        }
+    }
+
+    pub fn start(&mut self, out: &mut Vec<(PlayerId, LevelEvent)>) {
+        self.with_modules(out, |modules, level, out| modules.started(level, out));
+    }
+
+    fn with_modules(
+        &mut self,
+        out: &mut Vec<(PlayerId, LevelEvent)>,
+        run: impl FnOnce(&mut InstalledModules, &mut Self, &mut Vec<(PlayerId, LevelEvent)>),
+    ) {
+        let mut modules = std::mem::take(&mut self.modules);
+        self.is_reporting = true;
+        run(&mut modules, self, out);
+        self.is_reporting = false;
+        self.modules = modules;
+        self.note_failures();
+    }
+
+    fn report(&mut self, out: &mut Vec<(PlayerId, LevelEvent)>) {
+        if self.is_reporting {
+            return;
+        }
+        if self.modules.is_empty() {
+            self.facts.clear();
+            return;
+        }
+        let facts: Vec<(PlayerId, Fact)> = self.facts.drain(..).collect();
+        if facts.is_empty() {
+            return;
+        }
+        self.with_modules(out, |modules, level, out| {
+            for (id, fact) in &facts {
+                modules.tell(level, out, *id, fact);
+            }
+        });
+    }
+
+    fn record_exit(&mut self, id: PlayerId, member: Member) {
+        let MemberState::Playing(mut session) = member.state else {
+            return;
+        };
+        let closed = session.open_container().map(Fact::Closed);
+        let left = Fact::Left(Box::new(member.profile));
+        let facts = session.take_facts().into_iter().chain(closed);
+        self.facts
+            .extend(facts.chain([left]).map(|fact| (id, fact)));
+    }
+
+    fn collect_facts(&mut self) {
+        for (&id, member) in &mut self.members {
+            let MemberState::Playing(session) = &mut member.state else {
+                continue;
+            };
+            let position = session.position();
+            if let Some(previous) = member.position.replace(position)
+                && previous != position
+            {
+                self.facts.push_back((id, Fact::Moved(previous)));
+            }
+            let facts = session.take_facts().into_iter();
+            self.facts.extend(facts.map(|fact| (id, fact)));
+        }
+    }
+
     pub fn close(&mut self, reason: &Disconnect, out: &mut Vec<(PlayerId, LevelEvent)>) {
+        self.with_modules(out, |modules, level, out| modules.stopping(level, out));
         self.save_due = true;
         self.closed = true;
         self.release_buttons(u64::MAX);
@@ -667,7 +756,9 @@ impl Level {
             self.leave_container(id, &member);
             self.keep_record(&mut member);
             out.push((id, LevelEvent::Kick(reason.clone())));
+            self.record_exit(id, member);
         }
+        self.report(out);
         self.dropped.store_chunks(&mut self.world, |_| true);
         self.changes.clear();
         self.effects.clear();
@@ -697,10 +788,12 @@ impl Level {
     ) {
         if let GamePacket::Text(text) = packet {
             self.hear(id, text, out);
+            self.report(out);
             return;
         }
         if let GamePacket::CommandRequest(request) = packet {
             self.obey(id, *request, out);
+            self.report(out);
             return;
         }
         let Some(mut member) = self.members.remove(&id) else {
@@ -744,6 +837,8 @@ impl Level {
                     &mut packets,
                 );
                 let refusal = scene.refusal;
+                let facts = session.take_facts().into_iter();
+                self.facts.extend(facts.map(|fact| (id, fact)));
                 push_packets(id, packets, out);
                 for position in outcome.changed {
                     self.record_change(position, Some(id));
@@ -759,6 +854,7 @@ impl Level {
             }
         }
         self.note_failures();
+        self.report(out);
     }
 
     fn tell_refusal(
@@ -810,6 +906,11 @@ impl Level {
         let mut relocated = BTreeSet::new();
         self.ticks += 1;
         self.release_buttons(self.ticks);
+        if !self.modules.is_empty() {
+            self.collect_facts();
+            self.report(out);
+            self.with_modules(out, |modules, level, out| modules.ticked(level, out));
+        }
         for (&id, member) in &mut self.members {
             if let MemberState::Playing(session) = &mut member.state {
                 let mut chunks = Vec::new();
@@ -860,6 +961,7 @@ impl Level {
         if self.ticks.is_multiple_of(SAVE_INTERVAL_TICKS) {
             self.save_due = true;
         }
+        self.report(out);
     }
 
     fn tick_items(
@@ -894,7 +996,15 @@ impl Level {
                 };
                 let attempt = Attempt::PickUp(stack);
                 match self.modules.decide(author, &self.world, attempt) {
-                    Decision::Allow => session.pick_up(stack, &mut packets),
+                    Decision::Allow => {
+                        let count = session.pick_up(stack, &mut packets);
+                        let picked = ItemStack {
+                            count,
+                            ..stack.clone()
+                        };
+                        self.facts.push_back((id, Fact::PickedUp(picked)));
+                        count
+                    }
                     Decision::Refuse(reason) => {
                         refused.push((id, reason));
                         0
@@ -1151,6 +1261,7 @@ impl Level {
         self.members.insert(id, member);
         if spawned {
             self.announce(id, out);
+            self.facts.push_back((id, Fact::Joined));
         }
     }
 

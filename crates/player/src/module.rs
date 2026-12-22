@@ -3,11 +3,12 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use xo_protocol::{ItemStack, StackRequest};
+use xo_protocol::{GameMode, ItemStack, StackRequest};
 use xo_world::World;
 
 use crate::attempt::{Attempt, BlockBreak, BlockPlacement, ChatLine};
-use crate::level::{PlayerId, PlayerProfile};
+use crate::fact::{Click, Fact};
+use crate::level::{Control, Level, LevelEvent, PlayerId, PlayerProfile};
 use crate::session::PlaySession;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -110,6 +111,58 @@ pub trait Module: Send + Sized + 'static {
     ) -> Decision {
         Decision::Allow
     }
+
+    fn started(&mut self, _level: &mut Control<'_, Self>) {}
+
+    fn ticked(&mut self, _level: &mut Control<'_, Self>) {}
+
+    fn stopping(&mut self, _level: &mut Control<'_, Self>) {}
+
+    fn joined(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId) {}
+
+    fn left(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _profile: &PlayerProfile) {}
+
+    fn said(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _line: &ChatLine) {}
+
+    fn moved(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _from: [f32; 3]) {}
+
+    fn jumped(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId) {}
+
+    fn sneaked(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _is_sneaking: bool) {}
+
+    fn sprinted(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _is_sprinting: bool) {}
+
+    fn flew(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _is_flying: bool) {}
+
+    fn held(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _hotbar_slot: u8) {}
+
+    fn changed_mode(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _mode: GameMode) {}
+
+    fn clicked(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _click: Click) {}
+
+    fn broke(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _broken: &BlockBreak) {}
+
+    fn placed(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _placed: &BlockPlacement) {}
+
+    fn dropped(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _stack: &ItemStack) {}
+
+    fn picked_up(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _stack: &ItemStack) {}
+
+    fn opened(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _position: [i32; 3]) {}
+
+    fn closed(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _position: [i32; 3]) {}
+
+    fn wrote_sign(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _position: [i32; 3]) {}
+}
+
+type Events = Vec<(PlayerId, LevelEvent)>;
+
+#[derive(Clone, Copy)]
+enum Moment<'a> {
+    Started,
+    Ticked,
+    Stopping,
+    Told(PlayerId, &'a Fact),
 }
 
 #[derive(Clone, Copy)]
@@ -124,7 +177,7 @@ pub(crate) struct Author<'a> {
 trait Installed: Send {
     fn admit(&mut self, profile: &PlayerProfile) -> Decision;
     fn decide(&mut self, author: Author<'_>, world: &World, attempt: &mut Attempt<'_>) -> Decision;
-    fn forget(&mut self, id: PlayerId);
+    fn live(&mut self, level: &mut Level, out: &mut Events, moment: Moment<'_>);
 }
 
 struct Installation<M: Module> {
@@ -159,8 +212,42 @@ impl<M: Module> Installed for Installation<M> {
         }
     }
 
-    fn forget(&mut self, id: PlayerId) {
-        self.players.remove(&id);
+    fn live(&mut self, level: &mut Level, out: &mut Events, moment: Moment<'_>) {
+        let Self { module, players } = self;
+        let control = &mut Control {
+            level,
+            out,
+            players,
+        };
+        let (id, fact) = match moment {
+            Moment::Started => return module.started(control),
+            Moment::Ticked => return module.ticked(control),
+            Moment::Stopping => return module.stopping(control),
+            Moment::Told(id, fact) => (id, fact),
+        };
+        match fact {
+            Fact::Joined => module.joined(control, id),
+            Fact::Left(profile) => {
+                module.left(control, id, profile);
+                self.players.remove(&id);
+            }
+            Fact::Said(line) => module.said(control, id, line),
+            Fact::Moved(from) => module.moved(control, id, *from),
+            Fact::Jumped => module.jumped(control, id),
+            Fact::Sneaked(is_sneaking) => module.sneaked(control, id, *is_sneaking),
+            Fact::Sprinted(is_sprinting) => module.sprinted(control, id, *is_sprinting),
+            Fact::Flew(is_flying) => module.flew(control, id, *is_flying),
+            Fact::Held(hotbar_slot) => module.held(control, id, *hotbar_slot),
+            Fact::ChangedMode(mode) => module.changed_mode(control, id, *mode),
+            Fact::Clicked(click) => module.clicked(control, id, *click),
+            Fact::Broke(broken) => module.broke(control, id, broken),
+            Fact::Placed(placed) => module.placed(control, id, placed),
+            Fact::Dropped(stack) => module.dropped(control, id, stack),
+            Fact::PickedUp(stack) => module.picked_up(control, id, stack),
+            Fact::Opened(position) => module.opened(control, id, *position),
+            Fact::Closed(position) => module.closed(control, id, *position),
+            Fact::WroteSign(position) => module.wrote_sign(control, id, *position),
+        }
     }
 }
 
@@ -223,9 +310,29 @@ impl InstalledModules {
         Decision::Allow
     }
 
-    pub(crate) fn forget(&mut self, id: PlayerId) {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub(crate) fn started(&mut self, level: &mut Level, out: &mut Events) {
+        self.live(level, out, Moment::Started);
+    }
+
+    pub(crate) fn ticked(&mut self, level: &mut Level, out: &mut Events) {
+        self.live(level, out, Moment::Ticked);
+    }
+
+    pub(crate) fn stopping(&mut self, level: &mut Level, out: &mut Events) {
+        self.live(level, out, Moment::Stopping);
+    }
+
+    pub(crate) fn tell(&mut self, level: &mut Level, out: &mut Events, id: PlayerId, fact: &Fact) {
+        self.live(level, out, Moment::Told(id, fact));
+    }
+
+    fn live(&mut self, level: &mut Level, out: &mut Events, moment: Moment<'_>) {
         for entry in &mut self.entries {
-            entry.call((), |installed| installed.forget(id));
+            entry.call((), |installed| installed.live(level, out, moment));
         }
     }
 

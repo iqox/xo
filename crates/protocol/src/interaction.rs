@@ -13,6 +13,7 @@ pub const INPUT_START_SNEAKING: u32 = 27;
 pub const INPUT_STOP_SNEAKING: u32 = 28;
 pub const INPUT_START_SWIMMING: u32 = 29;
 pub const INPUT_STOP_SWIMMING: u32 = 30;
+pub const INPUT_START_JUMPING: u32 = 31;
 pub const INPUT_START_GLIDING: u32 = 32;
 pub const INPUT_STOP_GLIDING: u32 = 33;
 pub const INPUT_MISSED_SWING: u32 = 39;
