@@ -32,7 +32,9 @@ use xo_protocol::{
     PACKET_BUDGET_PER_SECOND, PROTOCOL_VERSION, PacketBudget, SctpRecoveryProfile, Skin,
     SpawnCatalog, StackOutcome, VerifiedLogin, public_key_spki_from_scalar,
 };
-use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
+use xo_raknet::{
+    Connection, DEFAULT_MAX_CONNECTIONS_PER_IP, ListenerConfig, RakNetListener, ServerAdvertisement,
+};
 use xo_storage::{LevelData, Storage, StoredPlayer};
 use xo_world::{BlockUpgrades, Column, MAX_Y, MIN_Y, SavedColumn, World};
 
@@ -318,6 +320,7 @@ async fn main() -> Result<(), io::Error> {
             verifier: Arc::new(verifier),
             identity: Arc::new(server_identity),
             require_identity: REQUIRE_XBOX_AUTH,
+            max_connections_per_ip: DEFAULT_MAX_CONNECTIONS_PER_IP,
             accept: nethernet_tx,
         },
     ));

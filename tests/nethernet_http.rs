@@ -7,11 +7,13 @@ use tokio::net::TcpStream;
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 use xo_nethernet::{
-    HttpError, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_SIGNALING_CONNECTIONS_PER_IP,
-    NetherNetConnection, Parsed, ServerIdentity, ServerStatus, Signaling, SignalingRequest,
-    TLS_HANDSHAKE_RECORD, bind, encode_response, parse_request, serve,
+    HttpError, MAX_BODY_BYTES, MAX_HEADER_BYTES, NetherNetConnection, Parsed, ServerIdentity,
+    ServerStatus, Signaling, SignalingRequest, TLS_HANDSHAKE_RECORD, bind, encode_response,
+    parse_request, serve,
 };
 use xo_protocol::{LoginVerifier, OidcTokenVerifier};
+
+const MAX_CONNECTIONS_PER_IP: usize = 3;
 
 struct FakeOidc;
 
@@ -36,6 +38,7 @@ fn signaling(
         verifier: Arc::new(LoginVerifier::new(FakeOidc).unwrap()),
         identity: Arc::new(ServerIdentity::new(&scalar, "self").unwrap()),
         require_identity: true,
+        max_connections_per_ip: MAX_CONNECTIONS_PER_IP,
         accept,
     };
     (signaling, accepted)
@@ -219,7 +222,7 @@ async fn listener_limits_connections_per_address() {
     let server = tokio::spawn(serve(listener, signaling));
 
     let mut held = Vec::new();
-    for _ in 0..MAX_SIGNALING_CONNECTIONS_PER_IP {
+    for _ in 0..MAX_CONNECTIONS_PER_IP {
         held.push(TcpStream::connect(addr).await.unwrap());
     }
     let mut refused = TcpStream::connect(addr).await.unwrap();

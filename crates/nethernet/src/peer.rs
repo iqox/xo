@@ -12,7 +12,6 @@ use crate::identity::ClientIdentity;
 use crate::rtc::{PeerEvent, PeerSession};
 
 pub const MAX_PEERS: usize = 256;
-pub const MAX_PEERS_PER_IP: usize = 8;
 pub const PEER_QUEUE: usize = 256;
 
 const MAX_DATAGRAM_BYTES: usize = 2048;
@@ -72,14 +71,16 @@ impl Drop for PeerSlot {
 
 pub(crate) struct PeerSlots {
     held: HashMap<IpAddr, usize>,
+    max_per_ip: usize,
     released: mpsc::Sender<IpAddr>,
 }
 
 impl PeerSlots {
-    pub(crate) fn new() -> (Self, mpsc::Receiver<IpAddr>) {
+    pub(crate) fn new(max_per_ip: usize) -> (Self, mpsc::Receiver<IpAddr>) {
         let (released, releases) = mpsc::channel(MAX_PEERS);
         let slots = Self {
             held: HashMap::new(),
+            max_per_ip,
             released,
         };
         (slots, releases)
@@ -88,7 +89,7 @@ impl PeerSlots {
     pub(crate) fn take(&mut self, ip: IpAddr) -> Option<PeerSlot> {
         let network = network_of(ip);
         let held = self.held.get(&network).copied().unwrap_or(0);
-        if held >= MAX_PEERS_PER_IP || self.held.values().sum::<usize>() >= MAX_PEERS {
+        if held >= self.max_per_ip || self.held.values().sum::<usize>() >= MAX_PEERS {
             return None;
         }
         self.held.insert(network, held + 1);

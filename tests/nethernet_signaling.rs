@@ -16,12 +16,14 @@ use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 use xo_nethernet::{
-    Channel, MAX_PEERS_PER_IP, NetherNetConnection, Reassembler, ServerIdentity, ServerStatus,
-    Signaling, canonical_fingerprints, encode_segments, parse_offer, serve,
+    Channel, NetherNetConnection, Reassembler, ServerIdentity, ServerStatus, Signaling,
+    canonical_fingerprints, encode_segments, parse_offer, serve,
 };
 use xo_protocol::{LoginVerifier, OIDC_AUDIENCE, OidcTokenVerifier, public_key_spki_from_scalar};
 
 const ISSUER: &str = "test-issuer";
+
+const MAX_CONNECTIONS_PER_IP: usize = 3;
 
 struct FakeOidc;
 
@@ -112,6 +114,7 @@ async fn start_server() -> (SocketAddr, mpsc::Receiver<NetherNetConnection>) {
             verifier: Arc::new(LoginVerifier::new(FakeOidc).unwrap()),
             identity: Arc::new(ServerIdentity::new(&scalar(3), "self").unwrap()),
             require_identity: true,
+            max_connections_per_ip: MAX_CONNECTIONS_PER_IP,
             accept,
         },
     ));
@@ -290,7 +293,7 @@ async fn refuses_more_peers_than_one_address_may_hold() {
     let sdp = offer.to_sdp_string();
     let signed = with_identity(&sdp, &identity_attribute(&scalar(7), &sdp));
 
-    for _ in 0..MAX_PEERS_PER_IP {
+    for _ in 0..MAX_CONNECTIONS_PER_IP {
         let reply = post_offer(server, &signed).await;
         assert!(reply.starts_with("HTTP/1.1 200 OK\r\n"), "{reply}");
     }

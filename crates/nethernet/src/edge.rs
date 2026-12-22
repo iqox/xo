@@ -19,7 +19,6 @@ use crate::rtc::PeerSession;
 use crate::sdp::parse_offer;
 
 pub const MAX_SIGNALING_CONNECTIONS: usize = 256;
-pub const MAX_SIGNALING_CONNECTIONS_PER_IP: usize = 8;
 pub const SIGNALING_TIMEOUT: Duration = Duration::from_secs(10);
 
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(50);
@@ -33,6 +32,7 @@ pub struct Signaling<V> {
     pub verifier: Arc<LoginVerifier<V>>,
     pub identity: Arc<ServerIdentity>,
     pub require_identity: bool,
+    pub max_connections_per_ip: usize,
     pub accept: mpsc::Sender<NetherNetConnection>,
 }
 
@@ -55,7 +55,8 @@ where
     V: OidcTokenVerifier + Send + Sync + 'static,
 {
     let (slot_tx, mut slot_requests) = mpsc::channel::<SlotRequest>(MAX_SIGNALING_CONNECTIONS);
-    let (mut slots, mut slot_releases) = PeerSlots::new();
+    let max_connections_per_ip = signaling.max_connections_per_ip;
+    let (mut slots, mut slot_releases) = PeerSlots::new(max_connections_per_ip);
     let shared = Arc::new(Shared {
         signaling,
         slots: slot_tx,
@@ -72,7 +73,7 @@ where
                 let ip = peer.ip();
                 let held = per_ip.get(&ip).copied().unwrap_or(0);
                 if connections.len() < MAX_SIGNALING_CONNECTIONS
-                    && held < MAX_SIGNALING_CONNECTIONS_PER_IP
+                    && held < max_connections_per_ip
                 {
                     per_ip.insert(ip, held + 1);
                     connections.spawn(answer(stream, peer, Arc::clone(&shared)));
