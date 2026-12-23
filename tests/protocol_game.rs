@@ -4,8 +4,8 @@ use bytes::{Bytes, BytesMut};
 use xo_protocol::{
     BiomeDefinition, ChunkRadiusUpdated, GameMode, GamePacket, ID_START_GAME, LevelChunk,
     NetworkChunkPublisherUpdate, PackResponse, PlayStatus, PlayStatusKind, ProtocolError,
-    RequestChunkRadius, ResourcePackClientResponse, ResourcePackStack, ResourcePacksInfo,
-    SetLocalPlayerAsInitialised, StartGame,
+    RawPacket, RequestChunkRadius, ResourcePackClientResponse, ResourcePackStack,
+    ResourcePacksInfo, SetLocalPlayerAsInitialised, StartGame,
 };
 
 const START_GAME: &str = concat!(
@@ -231,11 +231,16 @@ fn decodes_send_packs_and_skips_the_pack_list() {
 }
 
 #[test]
-fn unknown_packets_are_reported_without_reading_the_body() {
-    assert_eq!(
-        GamePacket::decode(&hex("8101ffffff")),
-        Ok(GamePacket::Unhandled(129))
-    );
+fn unknown_packets_keep_their_payload_and_can_be_sent() {
+    let bytes = hex("8101ffffff");
+    let raw = GamePacket::Raw(RawPacket {
+        id: 129,
+        payload: Bytes::from_static(&[0xFF; 3]),
+    });
+    assert_eq!(GamePacket::decode(&bytes), Ok(raw.clone()));
+    let mut encoded = BytesMut::new();
+    assert_eq!(raw.encode(&mut encoded), Ok(()));
+    assert_eq!(encoded[..], bytes[..]);
 }
 
 #[test]

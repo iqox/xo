@@ -66,6 +66,7 @@ const CONFIG_PATH: &str = "xo.toml";
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 const ALLOWLIST_WITHOUT_ACCOUNTS: &str = "the allowlist in access.toml is on, but it needs `xbox_auth = true` in xo.toml to know who joins";
 const USAGE: &str = "usage: xo [import <world folder>]";
+const MAX_RAW_PAYLOAD: usize = 65_536;
 const STORAGE_REQUESTS: usize = MAX_LOADING_COLUMNS + MAX_LOADING_PLAYERS + 1;
 const IDENTITY_KEY_PATH: &str = "nethernet_identity.key";
 const IDENTITY_DOMAIN: &str = "self";
@@ -1064,7 +1065,7 @@ async fn play(
                 }
                 for payload in &payloads {
                     match GamePacket::decode(payload) {
-                        Ok(GamePacket::Unhandled(ID_DISCONNECT)) => {
+                        Ok(GamePacket::Raw(raw)) if raw.id == ID_DISCONNECT => {
                             match HandshakePacket::decode(payload) {
                                 Ok((_, HandshakePacket::Disconnect(disconnect))) => {
                                     tracing::info!(%peer, reason = disconnect.reason, message = %disconnect.message, "client disconnected");
@@ -1074,7 +1075,12 @@ async fn play(
                             return;
                         }
                         Ok(packet) => {
-                            if !matches!(packet, GamePacket::Unhandled(_)) {
+                            if let GamePacket::Raw(raw) = &packet {
+                                if raw.payload.len() > MAX_RAW_PAYLOAD {
+                                    tracing::debug!(%peer, id = raw.id, "ignored large packet");
+                                    continue;
+                                }
+                            } else {
                                 tracing::debug!(%peer, id = packet.packet_id(), "game packet");
                             }
                             if level.send(LevelCommand::Packet { id, packet }).await.is_err() {

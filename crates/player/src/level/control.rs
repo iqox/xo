@@ -3,14 +3,18 @@ use std::collections::btree_map::Entry;
 use std::ops::Deref;
 
 use thiserror::Error;
+use xo_command::Target;
 use xo_protocol::{GameMode, GamePacket, ItemStack, Text};
 use xo_world::{MAX_Y, MIN_Y, WorldError, column_position};
 
-use super::{Level, LevelEvent, Member, MemberState, PlayerId, PlayerProfile, push_packets};
+use super::{
+    Caller, Level, LevelEvent, Member, MemberState, PlayerId, PlayerProfile, push_packets,
+};
 use crate::container::new_block_data;
 use crate::fact::{Fact, News};
 use crate::inventory::ItemPlace;
 use crate::module::Module;
+use crate::reply::Reply;
 use crate::session::PlaySession;
 use crate::timer::{TimerId, Timers, Work};
 use crate::zone::Zone;
@@ -79,6 +83,10 @@ impl<M: Module> Control<'_, M> {
     pub fn broadcast(&mut self, message: impl Into<String>) {
         self.level
             .broadcast(&Text::System(message.into()), self.out);
+    }
+
+    pub fn targets(&self, caller: Caller, target: &Target) -> Result<Vec<PlayerId>, Reply> {
+        self.level.targets(caller, target)
     }
 
     pub fn set_block(&mut self, position: [i32; 3], block: u32) -> Result<(), EditError> {

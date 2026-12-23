@@ -89,7 +89,7 @@ pub use game::{
     ID_UPDATE_ABILITIES, ID_UPDATE_ATTRIBUTES, ID_UPDATE_BLOCK, ID_VOXEL_SHAPES, ID_WORLD_EVENT,
     ID_WORLD_SOUND, LevelChunk, MAX_PACK_ID_BYTES, MAX_PACK_RESPONSE_NAME_BYTES,
     MAX_PACKS_TO_DOWNLOAD, MAX_SUB_CHUNK_COUNT, NetworkChunkPublisherUpdate, PLAINS_BIOME,
-    PackResponse, RequestChunkRadius, ResourcePackClientResponse, ResourcePackStack,
+    PackResponse, RawPacket, RequestChunkRadius, ResourcePackClientResponse, ResourcePackStack,
     ResourcePacksInfo, SUB_CHUNKS_PER_COLUMN, SetLocalPlayerAsInitialised, StartGame,
 };
 pub use handshake::{

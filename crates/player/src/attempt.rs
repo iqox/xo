@@ -1,4 +1,4 @@
-use xo_protocol::{CollisionBox, ItemStack, StackRequest};
+use xo_protocol::{CollisionBox, GamePacket, ItemStack, StackRequest};
 use xo_world::World;
 
 use crate::session::PlaySession;
@@ -33,6 +33,7 @@ pub enum Attempt<'a> {
     Use([i32; 3]),
     Drop(&'a ItemStack),
     PickUp(&'a ItemStack),
+    Receive(&'a GamePacket),
     MoveItems(&'a StackRequest),
 }
 

@@ -136,7 +136,10 @@ impl Module for Recorder {
 fn recorded(game_mode: GameMode) -> (TestServer, PlayerId, Log) {
     let mut server = server(game_mode);
     let log = Log::default();
-    server.level_mut().install(Recorder(Arc::clone(&log)));
+    assert_eq!(
+        server.level_mut().install(Recorder(Arc::clone(&log))),
+        Ok(())
+    );
     let ana = server.join("Ana");
     assert_eq!(take(&log), ["joined"]);
     (server, ana, log)
@@ -270,7 +273,7 @@ fn scripted(
     act: impl FnMut(&mut Control<'_, Script>, PlayerId) + Send + 'static,
 ) -> (TestServer, PlayerId) {
     let mut server = server(game_mode);
-    server.level_mut().install(Script(Box::new(act)));
+    assert_eq!(server.level_mut().install(Script(Box::new(act))), Ok(()));
     let ana = server.join("Ana");
     server.packets(ana);
     (server, ana)
@@ -417,8 +420,11 @@ impl Module for Bouncer {
 fn a_kick_inside_a_fact_reaches_the_other_modules() {
     let mut server = server(GameMode::Survival);
     let log = Log::default();
-    server.level_mut().install(Bouncer);
-    server.level_mut().install(Recorder(Arc::clone(&log)));
+    assert_eq!(server.level_mut().install(Bouncer), Ok(()));
+    assert_eq!(
+        server.level_mut().install(Recorder(Arc::clone(&log))),
+        Ok(())
+    );
     let ana = server.join("Ana");
     server.ticks(2);
     let reason = server.kicked(ana).map(|kick| kick.message.clone());
@@ -443,7 +449,7 @@ fn a_module_that_answers_itself_does_not_loop() {
         }
     }
     let mut server = server(GameMode::Survival);
-    server.level_mut().install(Echo);
+    assert_eq!(server.level_mut().install(Echo), Ok(()));
     let ana = server.join("Ana");
     server.console("gamemode creative Ana");
     server.ticks(20);

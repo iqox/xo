@@ -255,6 +255,12 @@ pub struct SetLocalPlayerAsInitialised {
     pub runtime_id: u64,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RawPacket {
+    pub id: u16,
+    pub payload: Bytes,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum GamePacket {
     ResourcePacksInfo(ResourcePacksInfo),
@@ -309,7 +315,7 @@ pub enum GamePacket {
     AvailableCommands(Vec<AvailableCommand>),
     CommandRequest(Box<CommandRequest>),
     CommandOutput(Box<CommandOutput>),
-    Unhandled(u16),
+    Raw(RawPacket),
 }
 
 impl GamePacket {
@@ -368,7 +374,7 @@ impl GamePacket {
             Self::AvailableCommands(_) => ID_AVAILABLE_COMMANDS,
             Self::CommandRequest(_) => ID_COMMAND_REQUEST,
             Self::CommandOutput(_) => ID_COMMAND_OUTPUT,
-            Self::Unhandled(id) => *id,
+            Self::Raw(raw) => raw.id,
         }
     }
 
@@ -428,6 +434,7 @@ impl GamePacket {
             Self::ItemStackResponse(responses) => {
                 write_item_stack_response(&mut writer, responses)?;
             }
+            Self::Raw(raw) => writer.write_slice(&raw.payload),
             Self::ResourcePackClientResponse(_)
             | Self::RequestChunkRadius(_)
             | Self::SetLocalPlayerAsInitialised(_)
@@ -436,8 +443,7 @@ impl GamePacket {
             | Self::ItemStackRequest(_)
             | Self::PlayerAuthInput(_)
             | Self::InventoryTransaction(_)
-            | Self::CommandRequest(_)
-            | Self::Unhandled(_) => {
+            | Self::CommandRequest(_) => {
                 return Err(ProtocolError::UnencodablePacket(self.packet_id()));
             }
         }
@@ -476,7 +482,10 @@ impl GamePacket {
             ID_INVENTORY_TRANSACTION => {
                 Self::InventoryTransaction(read_inventory_transaction(&mut reader)?)
             }
-            other => return Ok(Self::Unhandled(other)),
+            id => {
+                let payload = Bytes::copy_from_slice(reader.read_remaining());
+                Self::Raw(RawPacket { id, payload })
+            }
         };
         let remaining = reader.remaining();
         if remaining > 0 {

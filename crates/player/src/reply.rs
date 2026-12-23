@@ -44,6 +44,14 @@ pub struct Reply {
 }
 
 impl Reply {
+    pub fn done(text: impl Into<String>) -> Self {
+        Self::success(Phrase::PLAIN, [text.into()])
+    }
+
+    pub fn failed(text: impl Into<String>) -> Self {
+        Self::failure(Phrase::PLAIN, [text.into()])
+    }
+
     pub(crate) fn success<const N: usize>(phrase: Phrase, parameters: [String; N]) -> Self {
         Self {
             is_success: true,

@@ -15,6 +15,7 @@ mod inventory;
 mod level;
 mod mining;
 mod module;
+mod modules;
 mod placement;
 mod record;
 mod reply;
@@ -48,7 +49,7 @@ pub use inventory::{
     OFFHAND_PROTOCOL_SLOT, PlayerInventory,
 };
 pub use level::{
-    COLUMNS_LOADED_AHEAD, Control, EditError, JournalEntry, LISTED_PLAYERS_SHOWN, Level,
+    COLUMNS_LOADED_AHEAD, Caller, Control, EditError, JournalEntry, LISTED_PLAYERS_SHOWN, Level,
     LevelEvent, LevelSettings, LoadedPlayer, MAX_BLOCK_EFFECTS_PER_TICK,
     MAX_BLOCK_UPDATES_PER_CHUNK, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, MAX_LOADING_COLUMNS,
     MAX_LOADING_PLAYERS, MAX_RECENT_PLAYERS, PlayerControl, PlayerId, PlayerProfile,
@@ -59,6 +60,7 @@ pub use mining::{
     MAX_BLOCKS_PER_INPUT, MAX_LATE_INPUTS, MiningConditions, TICKS_BETWEEN_HITS, progress_per_tick,
 };
 pub use module::{Decision, Module, PlayerView};
+pub use modules::Modules;
 pub use placement::{
     Placing, REPLACEABLE_BLOCKS, completed_slab, hinged_door, is_replaceable, merged_slab,
     oriented_block, upper_half,

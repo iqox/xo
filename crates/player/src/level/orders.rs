@@ -85,7 +85,7 @@ const STOPPING: Phrase = Phrase::new("%commands.stop.start", "Stopping the serve
 pub(super) type Events = Vec<(PlayerId, LevelEvent)>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Caller {
+pub enum Caller {
     Console,
     Player(PlayerId),
 }
@@ -113,9 +113,7 @@ impl Level {
     }
 
     pub fn run_console(&mut self, line: &str, out: &mut Events) -> Vec<Reply> {
-        let replies = self.run(Caller::Console, line, out);
-        self.report(out);
-        replies
+        self.settle(out, |level, out| level.run(Caller::Console, line, out))
     }
 
     pub(super) fn is_operator(&self, member: &Member) -> bool {
@@ -176,8 +174,16 @@ impl Level {
                 line: clean_message(line),
             });
         }
-        self.execute(caller, access, call, out)
-            .unwrap_or_else(|reply| vec![reply])
+        let result = if self.modules.owns(call.command) {
+            let mut result = Ok(Vec::new());
+            self.with_modules(out, |modules, level, out| {
+                result = modules.run(level, out, caller, &call);
+            });
+            result
+        } else {
+            self.execute(caller, access, call, out)
+        };
+        result.unwrap_or_else(|reply| vec![reply])
     }
 
     fn execute(
@@ -273,7 +279,7 @@ impl Level {
         self.name_of(Caller::Player(id))
     }
 
-    fn targets(&self, caller: Caller, target: &Target) -> Result<Vec<PlayerId>, Reply> {
+    pub(super) fn targets(&self, caller: Caller, target: &Target) -> Result<Vec<PlayerId>, Reply> {
         let playing = self
             .members
             .iter()

@@ -29,8 +29,8 @@ fn arena(rules: ZoneRules) -> (TestServer, PlayerId) {
         Err(err) => unreachable!("{err}"),
     };
     let zones = Zones::default().with(Zone::between(ARENA.0, ARENA.1), rules);
-    server.level_mut().install(zones);
-    server.level_mut().install(Refill);
+    assert_eq!(server.level_mut().install(zones), Ok(()));
+    assert_eq!(server.level_mut().install(Refill), Ok(()));
     let ana = server.join("Ana");
     server.packets(ana);
     (server, ana)
@@ -110,7 +110,7 @@ fn the_last_zone_wins_and_operators_are_free() {
         Ok(server) => server,
         Err(err) => unreachable!("{err}"),
     };
-    other.level_mut().install(zones);
+    assert_eq!(other.level_mut().install(zones), Ok(()));
     let luis = other.join("Luis");
     other.break_block(luis, FLOOR);
     other.break_block(luis, [3, GROUND, 2]);

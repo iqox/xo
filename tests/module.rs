@@ -106,7 +106,7 @@ impl Module for Guard {
 fn breaking_and_placing_ask_before_the_world_changes() {
     let mut server = server(GameMode::Creative);
     let (guard, asked) = Guard::refusing(&["break", "place"]);
-    server.level_mut().install(guard);
+    assert_eq!(server.level_mut().install(guard), Ok(()));
     let ana = server.join("Ana");
     assert!(server.hold(ana, "stone", 1));
     server.packets(ana);
@@ -127,7 +127,7 @@ fn breaking_and_placing_ask_before_the_world_changes() {
 fn impossible_actions_are_never_asked() {
     let mut server = server(GameMode::Adventure);
     let (guard, asked) = Guard::refusing(&[]);
-    server.level_mut().install(guard);
+    assert_eq!(server.level_mut().install(guard), Ok(()));
     let ana = server.join("Ana");
     server.hold(ana, "stone", 1);
     take(&asked);
@@ -143,7 +143,7 @@ fn impossible_actions_are_never_asked() {
 fn both_halves_of_a_door_are_asked_for_together() {
     let mut server = server(GameMode::Creative);
     let (guard, asked) = Guard::refusing(&["break"]);
-    server.level_mut().install(guard);
+    assert_eq!(server.level_mut().install(guard), Ok(()));
     let ana = server.join("Ana");
     assert!(server.hold(ana, "wooden_door", 1));
     take(&asked);
@@ -161,7 +161,7 @@ fn both_halves_of_a_door_are_asked_for_together() {
 fn a_refused_use_opens_nothing() {
     let mut server = server(GameMode::Creative);
     let (guard, asked) = Guard::refusing(&["use"]);
-    server.level_mut().install(guard);
+    assert_eq!(server.level_mut().install(guard), Ok(()));
     let ana = server.join("Ana");
     assert!(server.hold(ana, "chest", 1));
     server.click_block(ana, FLOOR);
@@ -181,7 +181,7 @@ fn a_refused_use_opens_nothing() {
 fn a_refused_drop_keeps_the_item() {
     let mut server = server(GameMode::Survival);
     let (guard, asked) = Guard::refusing(&["drop"]);
-    server.level_mut().install(guard);
+    assert_eq!(server.level_mut().install(guard), Ok(()));
     let ana = server.join("Ana");
     assert!(server.hold(ana, "stone", 5));
     take(&asked);
@@ -198,7 +198,7 @@ fn a_refused_drop_keeps_the_item() {
 fn a_refused_pick_up_leaves_the_item_on_the_ground() {
     let mut server = server(GameMode::Survival);
     let (guard, asked) = Guard::refusing(&["pick up"]);
-    server.level_mut().install(guard);
+    assert_eq!(server.level_mut().install(guard), Ok(()));
     let ana = server.join("Ana");
     assert!(server.hold(ana, "stone", 5));
     server.drop_held(ana);
@@ -220,7 +220,7 @@ fn a_refused_pick_up_leaves_the_item_on_the_ground() {
 #[test]
 fn chat_can_be_changed_or_refused_and_players_keep_their_own_data() {
     let mut server = server(GameMode::Survival);
-    server.level_mut().install(Guard::refusing(&[]).0);
+    assert_eq!(server.level_mut().install(Guard::refusing(&[]).0), Ok(()));
     let ana = server.join("Ana");
     let luis = server.join("Luis");
     server.packets(luis);
@@ -234,11 +234,17 @@ fn chat_can_be_changed_or_refused_and_players_keep_their_own_data() {
 #[test]
 fn commands_and_joining_can_be_refused() {
     let mut server = server(GameMode::Survival);
-    server.level_mut().install(Guard::refusing(&["run"]).0);
+    assert_eq!(
+        server.level_mut().install(Guard::refusing(&["run"]).0),
+        Ok(())
+    );
     let ana = server.join("Ana");
     assert_eq!(server.run(ana, "/list"), ["no run"]);
 
-    server.level_mut().install(Guard::refusing(&["join"]).0);
+    assert_eq!(
+        server.level_mut().install(Guard::refusing(&["join"]).0),
+        Ok(())
+    );
     let luis = server.join("Luis");
     let reason = server.kicked(luis).map(|kick| kick.message.clone());
     assert_eq!(reason.as_deref(), Some("no join"));
@@ -250,8 +256,8 @@ fn the_first_refusal_wins_and_later_modules_are_not_asked() {
     let mut server = server(GameMode::Creative);
     let (first, first_asked) = Guard::refusing(&["break"]);
     let (second, second_asked) = Guard::refusing(&[]);
-    server.level_mut().install(first);
-    server.level_mut().install(second);
+    assert_eq!(server.level_mut().install(first), Ok(()));
+    assert_eq!(server.level_mut().install(second), Ok(()));
     let ana = server.join("Ana");
     take(&first_asked);
     take(&second_asked);
@@ -281,7 +287,7 @@ impl Module for Gift {
 #[test]
 fn drops_can_be_changed() {
     let mut server = server(GameMode::Survival);
-    server.level_mut().install(Gift);
+    assert_eq!(server.level_mut().install(Gift), Ok(()));
     let ana = server.join("Ana");
     server.console("gamemode creative Ana");
     assert!(server.hold(ana, "torch", 1));
@@ -319,7 +325,7 @@ impl Module for Broken {
 #[test]
 fn a_module_that_panics_refuses_and_stops_the_server() {
     let mut server = server(GameMode::Creative);
-    server.level_mut().install(Broken);
+    assert_eq!(server.level_mut().install(Broken), Ok(()));
     let ana = server.join("Ana");
     assert!(!server.level_mut().take_stop());
     server.break_block(ana, FLOOR);

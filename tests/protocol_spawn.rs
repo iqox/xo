@@ -1,6 +1,7 @@
+use bytes::Bytes;
 use xo_protocol::{
     GameMode, GamePacket, PLAYER_EYE_HEIGHT, PackResponse, PlayStatus, PlayStatusKind,
-    ProtocolError, RequestChunkRadius, ResourcePackClientResponse, SPAWN_CHUNK_RADIUS,
+    ProtocolError, RawPacket, RequestChunkRadius, ResourcePackClientResponse, SPAWN_CHUNK_RADIUS,
     SetLocalPlayerAsInitialised, SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings,
 };
 
@@ -70,7 +71,11 @@ fn walks_the_full_spawn_sequence_in_order() {
     assert_eq!(ids(&out), [6]);
 
     out.clear();
-    assert_eq!(spawn.handle(GamePacket::Unhandled(129), &mut out), Ok(()));
+    let raw = GamePacket::Raw(RawPacket {
+        id: 129,
+        payload: Bytes::new(),
+    });
+    assert_eq!(spawn.handle(raw, &mut out), Ok(()));
     assert_eq!(
         spawn.handle(pack(PackResponse::HaveAllPacks), &mut out),
         Ok(())

@@ -3,12 +3,14 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use xo_protocol::{BlockPalette, GameMode, ItemStack, StackRequest};
+use xo_command::{Call, Command};
+use xo_protocol::{BlockPalette, GameMode, GamePacket, ItemStack, StackRequest};
 use xo_world::World;
 
 use crate::attempt::{Attempt, BlockBreak, BlockPlacement, ChatLine};
 use crate::fact::{Click, Fact, News};
-use crate::level::{Control, Level, LevelEvent, PlayerId, PlayerProfile};
+use crate::level::{Caller, Control, Level, LevelEvent, PlayerId, PlayerProfile};
+use crate::reply::Reply;
 use crate::session::PlaySession;
 use crate::terrain::Terrain;
 use crate::timer::{Timers, Work};
@@ -115,6 +117,31 @@ pub trait Module: Send + Sized + 'static {
         Decision::Allow
     }
 
+    fn may_receive(
+        &mut self,
+        _player: &mut PlayerView<'_, Self::Player>,
+        _packet: &GamePacket,
+    ) -> Decision {
+        Decision::Allow
+    }
+
+    fn may_send(&mut self, _id: PlayerId, _packet: &mut GamePacket) -> bool {
+        true
+    }
+
+    fn commands(&self) -> Vec<Command> {
+        Vec::new()
+    }
+
+    fn run(
+        &mut self,
+        _level: &mut Control<'_, Self>,
+        _caller: Caller,
+        call: &Call,
+    ) -> Result<Vec<Reply>, Reply> {
+        Err(Reply::failed(format!("/{} does nothing", call.command)))
+    }
+
     fn started(&mut self, _level: &mut Control<'_, Self>) {}
 
     fn ticked(&mut self, _level: &mut Control<'_, Self>) {}
@@ -184,6 +211,14 @@ trait Installed: Send {
     fn admit(&mut self, profile: &PlayerProfile) -> Decision;
     fn decide(&mut self, author: Author<'_>, world: &World, attempt: &mut Attempt<'_>) -> Decision;
     fn live(&mut self, level: &mut Level, out: &mut Events, moment: Moment<'_>);
+    fn screen(&mut self, sent: &mut [(PlayerId, LevelEvent)]);
+    fn obey(
+        &mut self,
+        level: &mut Level,
+        out: &mut Events,
+        caller: Caller,
+        call: &Call,
+    ) -> Result<Vec<Reply>, Reply>;
 }
 
 struct Installation<M: Module> {
@@ -193,19 +228,19 @@ struct Installation<M: Module> {
 }
 
 impl<M: Module> Installation<M> {
-    fn run(
+    fn run<R>(
         &mut self,
         level: &mut Level,
         out: &mut Events,
-        work: impl FnOnce(&mut M, &mut Control<'_, M>),
-    ) {
+        work: impl FnOnce(&mut M, &mut Control<'_, M>) -> R,
+    ) -> R {
         let control = &mut Control {
             level,
             out,
             players: &mut self.players,
             timers: &mut self.timers,
         };
-        work(&mut self.module, control);
+        work(&mut self.module, control)
     }
 
     fn run_timers(&mut self, level: &mut Level, out: &mut Events) {
@@ -277,6 +312,7 @@ impl<M: Module> Installed for Installation<M> {
             Attempt::Use(position) => module.may_use(player, terrain, *position),
             Attempt::Drop(stack) => module.may_drop(player, stack),
             Attempt::PickUp(stack) => module.may_pick_up(player, stack),
+            Attempt::Receive(packet) => module.may_receive(player, packet),
             Attempt::MoveItems(request) => module.may_move_items(player, request),
         }
     }
@@ -295,10 +331,31 @@ impl<M: Module> Installed for Installation<M> {
             }
         }
     }
+
+    fn screen(&mut self, sent: &mut [(PlayerId, LevelEvent)]) {
+        for (id, event) in sent {
+            if let LevelEvent::Packets(packets) = event {
+                packets.retain_mut(|packet| self.module.may_send(*id, packet));
+            }
+        }
+    }
+
+    fn obey(
+        &mut self,
+        level: &mut Level,
+        out: &mut Events,
+        caller: Caller,
+        call: &Call,
+    ) -> Result<Vec<Reply>, Reply> {
+        self.run(level, out, |module, control| {
+            module.run(control, caller, call)
+        })
+    }
 }
 
 struct Entry {
     name: &'static str,
+    commands: Vec<&'static str>,
     installed: Box<dyn Installed>,
     has_failed: bool,
 }
@@ -322,9 +379,10 @@ pub(crate) struct InstalledModules {
 }
 
 impl InstalledModules {
-    pub(crate) fn add<M: Module>(&mut self, module: M) {
+    pub(crate) fn add<M: Module>(&mut self, module: M, commands: Vec<&'static str>) {
         self.entries.push(Entry {
             name: type_name::<M>(),
+            commands,
             installed: Box::new(Installation {
                 module,
                 players: BTreeMap::new(),
@@ -380,6 +438,32 @@ impl InstalledModules {
     fn live(&mut self, level: &mut Level, out: &mut Events, moment: Moment<'_>) {
         for entry in &mut self.entries {
             entry.call((), |installed| installed.live(level, out, moment));
+        }
+    }
+
+    pub(crate) fn owns(&self, command: &str) -> bool {
+        let mut commands = self.entries.iter().flat_map(|entry| &entry.commands);
+        commands.any(|owned| *owned == command)
+    }
+
+    pub(crate) fn run(
+        &mut self,
+        level: &mut Level,
+        out: &mut Events,
+        caller: Caller,
+        call: &Call,
+    ) -> Result<Vec<Reply>, Reply> {
+        let failed = Err(Reply::failed("The command failed"));
+        let mut entries = self.entries.iter_mut();
+        match entries.find(|entry| entry.commands.contains(&call.command)) {
+            Some(entry) => entry.call(failed, |module| module.obey(level, out, caller, call)),
+            None => failed,
+        }
+    }
+
+    pub(crate) fn screen(&mut self, sent: &mut [(PlayerId, LevelEvent)]) {
+        for entry in &mut self.entries {
+            entry.call((), |installed| installed.screen(sent));
         }
     }
 

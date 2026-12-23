@@ -40,12 +40,13 @@ fn clock(act: Act) -> (TestServer, PlayerId, Log) {
         Err(err) => unreachable!("{err}"),
     };
     let log = Log::default();
-    server.level_mut().install(Clock {
+    let clock = Clock {
         log: Arc::clone(&log),
         act,
         timer: None,
         count: 0,
-    });
+    };
+    assert_eq!(server.level_mut().install(clock), Ok(()));
     let ana = server.join("Ana");
     (server, ana, log)
 }

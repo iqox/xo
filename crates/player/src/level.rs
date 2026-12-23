@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use xo_command::CommandSet;
+use xo_command::{CommandSet, CommandSetError};
 use xo_config::{AccessList, ListedPlayer};
 use xo_protocol::{
     ACTOR_FLAG_ALWAYS_SHOW_NAME, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_CRAWLING,
@@ -39,11 +39,13 @@ use crate::terrain::Terrain;
 
 mod admission;
 mod control;
+mod gate;
 mod orders;
 mod speech;
 
 pub use admission::{LISTED_PLAYERS_SHOWN, MAX_RECENT_PLAYERS};
 pub use control::{Control, EditError, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, PlayerControl};
+pub use orders::Caller;
 pub use speech::JournalEntry;
 
 pub const TICKS_PER_SECOND: u32 = 20;
@@ -269,7 +271,6 @@ pub struct Level {
     modules: InstalledModules,
     facts: VecDeque<News>,
     kept: BTreeMap<[i32; 2], usize>,
-    is_reporting: bool,
 }
 
 #[derive(Debug)]
@@ -351,12 +352,15 @@ impl Level {
             modules: InstalledModules::default(),
             facts: VecDeque::new(),
             kept: BTreeMap::new(),
-            is_reporting: false,
         }
     }
 
-    pub fn install<M: Module>(&mut self, module: M) {
-        self.modules.add(module);
+    pub fn install<M: Module>(&mut self, module: M) -> Result<(), CommandSetError> {
+        let commands = module.commands();
+        let names = commands.iter().map(|command| command.name).collect();
+        self.commands = self.commands.with(commands)?;
+        self.modules.add(module, names);
+        Ok(())
     }
 
     #[must_use]
@@ -443,7 +447,7 @@ impl Level {
         requests
     }
 
-    pub fn load_player(
+    fn add_record(
         &mut self,
         id: PlayerId,
         loaded: LoadedPlayer,
@@ -539,7 +543,7 @@ impl Level {
         self.saving || self.save_due
     }
 
-    pub fn load(
+    fn add_column(
         &mut self,
         position: [i32; 2],
         column: Column,
@@ -567,10 +571,9 @@ impl Level {
                 self.continue_spawn(id, member, out);
             }
         }
-        self.report(out);
     }
 
-    pub fn join(
+    fn admit(
         &mut self,
         id: PlayerId,
         profile: PlayerProfile,
@@ -600,7 +603,7 @@ impl Level {
             let reason =
                 Disconnect::new(DISCONNECT_LOGGED_IN_ELSEWHERE, MESSAGE_LOGGED_IN_ELSEWHERE);
             out.push((other, LevelEvent::Kick(reason)));
-            self.leave(other, out);
+            self.remove(other, out);
         }
         if self.members.len() >= self.settings.max_players {
             let reason = Disconnect::new(DISCONNECT_SERVER_FULL, MESSAGE_SERVER_FULL);
@@ -628,7 +631,6 @@ impl Level {
             self.members.insert(id, member);
             self.waiting.push_back(id);
         }
-        self.report(out);
     }
 
     fn start_spawn(
@@ -666,7 +668,7 @@ impl Level {
         self.continue_spawn(id, member, out);
     }
 
-    pub fn leave(&mut self, id: PlayerId, out: &mut Vec<(PlayerId, LevelEvent)>) -> bool {
+    fn remove(&mut self, id: PlayerId, out: &mut Vec<(PlayerId, LevelEvent)>) -> bool {
         let Some(mut member) = self.members.remove(&id) else {
             return false;
         };
@@ -692,7 +694,6 @@ impl Level {
             self.tell_left(&member.profile.name, out);
             self.record_exit(id, member);
         }
-        self.report(out);
         true
     }
 
@@ -705,12 +706,8 @@ impl Level {
         if self.members.contains_key(&id) {
             let reason = Disconnect::new(DISCONNECT_KICKED, reason);
             out.push((id, LevelEvent::Kick(reason)));
-            self.leave(id, out);
+            self.remove(id, out);
         }
-    }
-
-    pub fn start(&mut self, out: &mut Vec<(PlayerId, LevelEvent)>) {
-        self.with_modules(out, |modules, level, out| modules.started(level, out));
     }
 
     fn with_modules(
@@ -719,17 +716,12 @@ impl Level {
         run: impl FnOnce(&mut InstalledModules, &mut Self, &mut Vec<(PlayerId, LevelEvent)>),
     ) {
         let mut modules = std::mem::take(&mut self.modules);
-        self.is_reporting = true;
         run(&mut modules, self, out);
-        self.is_reporting = false;
         self.modules = modules;
         self.note_failures();
     }
 
     fn report(&mut self, out: &mut Vec<(PlayerId, LevelEvent)>) {
-        if self.is_reporting {
-            return;
-        }
         if self.modules.is_empty() {
             self.facts.clear();
             return;
@@ -774,7 +766,7 @@ impl Level {
         }
     }
 
-    pub fn close(&mut self, reason: &Disconnect, out: &mut Vec<(PlayerId, LevelEvent)>) {
+    fn shut(&mut self, reason: &Disconnect, out: &mut Vec<(PlayerId, LevelEvent)>) {
         self.with_modules(out, |modules, level, out| modules.stopping(level, out));
         self.save_due = true;
         self.closed = true;
@@ -785,7 +777,6 @@ impl Level {
             out.push((id, LevelEvent::Kick(reason.clone())));
             self.record_exit(id, member);
         }
-        self.report(out);
         self.dropped.store_chunks(&mut self.world, |_| true);
         self.changes.clear();
         self.effects.clear();
@@ -807,20 +798,17 @@ impl Level {
             .extend(effects.into_iter().map(|effect| (None, effect)));
     }
 
-    pub fn handle(
-        &mut self,
-        id: PlayerId,
-        packet: GamePacket,
-        out: &mut Vec<(PlayerId, LevelEvent)>,
-    ) {
+    fn receive(&mut self, id: PlayerId, packet: GamePacket, out: &mut Vec<(PlayerId, LevelEvent)>) {
+        match self.ask(id, Attempt::Receive(&packet)) {
+            Decision::Allow => {}
+            Decision::Refuse(reason) => return self.tell_refusal(id, Some(reason), out),
+        }
         if let GamePacket::Text(text) = packet {
             self.hear(id, text, out);
-            self.report(out);
             return;
         }
         if let GamePacket::CommandRequest(request) = packet {
             self.obey(id, *request, out);
-            self.report(out);
             return;
         }
         let Some(mut member) = self.members.remove(&id) else {
@@ -882,7 +870,6 @@ impl Level {
             }
         }
         self.note_failures();
-        self.report(out);
     }
 
     fn tell_refusal(
@@ -909,7 +896,8 @@ impl Level {
     }
 
     fn ask(&mut self, id: PlayerId, attempt: Attempt<'_>) -> Decision {
-        let Some(member) = self.members.get(&id) else {
+        let member = self.members.get(&id);
+        let Some(member) = member.filter(|_| !self.modules.is_empty()) else {
             return Decision::Allow;
         };
         let Some(session) = member.session() else {
@@ -930,7 +918,7 @@ impl Level {
         decision
     }
 
-    pub fn tick(&mut self, out: &mut Vec<(PlayerId, LevelEvent)>) {
+    fn pass_tick(&mut self, out: &mut Vec<(PlayerId, LevelEvent)>) {
         let mut views: BTreeMap<PlayerId, Vec<GamePacket>> = BTreeMap::new();
         let mut relocated = BTreeSet::new();
         self.ticks += 1;
@@ -990,7 +978,6 @@ impl Level {
         if self.ticks.is_multiple_of(SAVE_INTERVAL_TICKS) {
             self.save_due = true;
         }
-        self.report(out);
     }
 
     fn tick_items(

@@ -60,6 +60,10 @@ impl CommandSet {
         Ok(Self { commands })
     }
 
+    pub fn with(&self, more: Vec<Command>) -> Result<Self, CommandSetError> {
+        Self::new(self.commands.iter().cloned().chain(more).collect())
+    }
+
     pub fn commands(&self, access: Access) -> impl Iterator<Item = &Command> {
         self.commands
             .iter()
