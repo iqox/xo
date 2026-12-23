@@ -237,7 +237,7 @@ impl SpawnSequence {
             game_version: GAME_VERSION.to_owned(),
             client_side_generation: false,
             block_network_ids_are_hashes: true,
-            server_authoritative_sound: false,
+            server_authoritative_sound: true,
         }
     }
 }

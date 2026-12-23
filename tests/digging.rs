@@ -543,11 +543,13 @@ fn others_see_the_cracks_the_hits_and_the_end() {
     let (seen, others) = hits(server.events(WITNESS));
     assert_eq!(others, cracks);
     assert_eq!(seen, 1);
-    let sounds = server.sent.get(&WITNESS).into_iter().flatten();
-    let sounds = sounds.filter(|packet| {
-        matches!(packet, GamePacket::WorldSound(sound) if sound.sound == SOUND_HIT && sound.data == dirt)
-    });
-    assert_eq!(sounds.count(), 1);
+    for viewer in [MINER, WITNESS] {
+        let sounds = server.sent.get(&viewer).into_iter().flatten();
+        let sounds = sounds.filter(|packet| {
+            matches!(packet, GamePacket::WorldSound(sound) if sound.sound == SOUND_HIT && sound.data == dirt)
+        });
+        assert_eq!(sounds.count(), 1);
+    }
 }
 
 #[test]

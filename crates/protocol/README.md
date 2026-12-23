@@ -57,6 +57,7 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
   - Encodes `UpdateBlock`, `BlockActorData` (the NBT of a block), and `LevelChunk` columns with a caller-provided payload of at most 64 sub-chunks.
 - **World time**:
   - Encodes `SetTime`, and `StartGame::daylight_cycle` as the `dodaylightcycle` game rule, sent only when it is off because the client assumes it is on.
+  - Turns on server-authoritative sound in `StartGame`, as PocketMine-MP, Nukkit, and MiNET do. The client still plays its own sounds for the attacks of its player.
 - **World effects**:
   - Encodes `OpenSign`, and decodes the `BlockActorData` a client answers with, at most `MAX_BLOCK_ACTOR_DATA_BYTES` (65,536).
   - Encodes `BlockEvent`, with `BLOCK_EVENT_LID` for the lid of a chest.

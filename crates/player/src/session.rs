@@ -175,8 +175,12 @@ impl BlockEffect {
     }
 
     #[must_use]
-    pub const fn is_for_others(self) -> bool {
-        matches!(self, Self::Hit { .. })
+    pub fn packets_for_author(self) -> Vec<GamePacket> {
+        let mut packets = self.packets();
+        if matches!(self, Self::Hit { .. }) {
+            packets.retain(|packet| matches!(packet, GamePacket::WorldSound(_)));
+        }
+        packets
     }
 
     #[must_use]
@@ -1036,8 +1040,8 @@ impl PlaySession {
             _ => {}
         }
         self.scatter_fallen(dropped);
-        let own = self.effects.iter().filter(|effect| !effect.is_for_others());
-        out.extend(own.flat_map(|effect| effect.packets()));
+        let own = self.effects.iter();
+        out.extend(own.flat_map(|effect| effect.packets_for_author()));
         PlayOutcome {
             changed: std::mem::take(&mut self.changed),
             effects: std::mem::take(&mut self.effects),
