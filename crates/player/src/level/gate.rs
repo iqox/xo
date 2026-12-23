@@ -52,6 +52,7 @@ impl Level {
             self.modules.screen(sent);
             self.note_failures();
         }
+        self.reach_puppets(first, out);
         result
     }
 }

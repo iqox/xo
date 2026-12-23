@@ -823,8 +823,12 @@ impl PlaySession {
         })
     }
 
+    pub(crate) fn speed(&self) -> f32 {
+        self.walk_speed * self.active.speed_factor()
+    }
+
     fn speed_attribute(&self) -> Attribute {
-        let speed = self.walk_speed * self.active.speed_factor();
+        let speed = self.speed();
         Attribute {
             name: ATTRIBUTE_MOVEMENT.to_owned(),
             min: 0.0,
@@ -1050,6 +1054,16 @@ impl PlaySession {
     }
 
     pub fn tick(&mut self, world: &World, out: &mut Vec<GamePacket>) {
+        let batch = self.pass_tick(world);
+        out.extend(
+            batch
+                .into_iter()
+                .filter_map(|chunk| world.packet(chunk))
+                .map(GamePacket::LevelChunk),
+        );
+    }
+
+    pub(crate) fn pass_tick(&mut self, world: &World) -> Vec<[i32; 2]> {
         self.trail.push_back(self.position);
         if self.trail.len() > REMEMBERED_POSITIONS {
             self.trail.pop_front();
@@ -1060,13 +1074,17 @@ impl PlaySession {
             .last_use
             .and_then(|(position, ticks)| Some((position, ticks.checked_sub(1)?)))
             .filter(|(_, ticks)| *ticks > 0);
-        let batch = self.chunks.next_batch(|chunk| world.is_loaded(chunk));
-        out.extend(
-            batch
-                .into_iter()
-                .filter_map(|chunk| world.packet(chunk))
-                .map(GamePacket::LevelChunk),
-        );
+        self.chunks.next_batch(|chunk| world.is_loaded(chunk))
+    }
+
+    pub(crate) fn watch_from_here(&mut self, radius: i32) {
+        self.chunks = ChunkView::new(self.chunk_position(), radius, -1);
+    }
+
+    pub(crate) fn position_before(&self, ticks: u64) -> [f32; 3] {
+        let ticks = usize::try_from(ticks).unwrap_or(usize::MAX);
+        let past = self.trail.iter().rev().nth(ticks);
+        *past.or(self.trail.front()).unwrap_or(&self.position)
     }
 
     pub fn check_container(

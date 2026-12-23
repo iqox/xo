@@ -120,10 +120,13 @@ impl Level {
     }
 }
 
-fn is_reached(attacker: &PlaySession, victim: &PlaySession, combat: Combat) -> bool {
-    let reach = match attacker.game_mode() {
+pub(super) fn reach_of(attacker: &PlaySession, combat: Combat) -> f32 {
+    match attacker.game_mode() {
         GameMode::Creative => combat.reach.max(CREATIVE_REACH),
         _ => combat.reach,
-    };
-    victim.distance_from(attacker.eye()) <= reach + REACH_MARGIN
+    }
+}
+
+fn is_reached(attacker: &PlaySession, victim: &PlaySession, combat: Combat) -> bool {
+    victim.distance_from(attacker.eye()) <= reach_of(attacker, combat) + REACH_MARGIN
 }

@@ -25,6 +25,7 @@ mod mining;
 mod module;
 mod modules;
 mod placement;
+mod puppet;
 mod record;
 mod reply;
 mod scores;
@@ -85,6 +86,7 @@ pub use placement::{
     Placing, REPLACEABLE_BLOCKS, completed_slab, hinged_door, is_replaceable, merged_slab,
     oriented_block, upper_half,
 };
+pub use puppet::{FIRST_PUPPET_ID, MAX_PUPPET_DELAY, MAX_PUPPETS, Puppet, PuppetError, Steering};
 pub use record::{AccountKey, PlayerRecord, RECORD_VERSION, RecordError};
 pub use reply::{Phrase, Reply};
 pub use screen::{BarColour, BarStyle, BossBar, MAX_SIDEBAR_LINES, Sidebar, Sound, Title};

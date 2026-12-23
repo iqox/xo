@@ -340,9 +340,11 @@ impl Level {
     fn list_players(&self) -> Vec<Reply> {
         let playing = self
             .members
-            .values()
-            .filter(|member| member.session().is_some());
-        let names: Vec<&str> = playing.map(|member| member.profile.name.as_str()).collect();
+            .iter()
+            .filter(|(id, member)| !Self::is_puppet(**id) && member.session().is_some());
+        let names: Vec<&str> = playing
+            .map(|(_, member)| member.profile.name.as_str())
+            .collect();
         let limit = self.settings.max_players.to_string();
         let mut replies = vec![Reply::success(PLAYERS, [names.len().to_string(), limit])];
         if !names.is_empty() {

@@ -202,10 +202,10 @@ impl Level {
     }
 
     fn announce_death(&mut self, id: PlayerId, death: &Death, out: &mut Events) {
-        let name = self.member_name(id);
+        let name = self.shown_name(id);
         let (key, parameters) = match death.cause {
             Cause::Attack(killer) => {
-                let killer = self.member_name(killer);
+                let killer = self.shown_name(killer);
                 ("death.attack.player", vec![name, killer])
             }
             Cause::Fall => ("death.fell.accident.generic", vec![name]),
@@ -239,6 +239,11 @@ impl Level {
             GamePacket::DeathInfo(DeathInfo { cause, parameters }),
         ];
         push_packets(id, packets, out);
+    }
+
+    fn shown_name(&self, id: PlayerId) -> String {
+        let member = self.members.get(&id);
+        member.map_or_else(String::new, |member| member.name_tag().to_owned())
     }
 
     fn bury(&mut self, id: PlayerId, death: &mut Death, out: &mut Events) {

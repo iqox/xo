@@ -190,6 +190,8 @@ pub trait Module: Send + Sized + 'static {
 
     fn clicked(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _click: Click) {}
 
+    fn swung(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId) {}
+
     fn broke(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _broken: &BlockBreak) {}
 
     fn placed(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _placed: &BlockPlacement) {}
@@ -370,6 +372,7 @@ impl<M: Module> Installation<M> {
             Fact::Held(hotbar_slot) => module.held(control, id, *hotbar_slot),
             Fact::ChangedMode(mode) => module.changed_mode(control, id, *mode),
             Fact::Clicked(click) => module.clicked(control, id, *click),
+            Fact::Swung => module.swung(control, id),
             Fact::Broke(broken) => module.broke(control, id, broken),
             Fact::Placed(placed) => module.placed(control, id, placed),
             Fact::Dropped(stack) => module.dropped(control, id, stack),

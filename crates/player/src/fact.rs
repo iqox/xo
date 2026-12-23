@@ -24,6 +24,7 @@ pub(crate) enum Fact {
     Held(u8),
     ChangedMode(GameMode),
     Clicked(Click),
+    Swung,
     Broke(BlockBreak),
     Placed(BlockPlacement),
     Dropped(ItemStack),

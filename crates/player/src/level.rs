@@ -31,6 +31,7 @@ use crate::interaction::{pressed_ticks, released_button};
 use crate::inventory::ARMOUR_SLOTS;
 use crate::mining::without_damage;
 use crate::module::{Author, Decision, InstalledModules, Module};
+use crate::puppet::Strings;
 use crate::record::{AccountKey, PlayerRecord};
 use crate::scores::Scores;
 use crate::session::{
@@ -47,6 +48,7 @@ mod control;
 mod gate;
 mod harm;
 mod orders;
+mod puppets;
 mod speech;
 
 pub use admission::{LISTED_PLAYERS_SHOWN, MAX_RECENT_PLAYERS};
@@ -229,9 +231,14 @@ struct Member {
     forms: FormQueue,
     leaves_at: Option<u64>,
     latency: Option<Duration>,
+    name_tag: Option<String>,
 }
 
 impl Member {
+    fn name_tag(&self) -> &str {
+        self.name_tag.as_ref().unwrap_or(&self.profile.name)
+    }
+
     fn has_chunk(&self, chunk: [i32; 2]) -> bool {
         match &self.state {
             MemberState::Loading => false,
@@ -306,6 +313,8 @@ pub struct Level {
     combat: Option<Combat>,
     scores: Scores,
     harms: Vec<(PlayerId, Harm)>,
+    puppets: BTreeMap<PlayerId, Strings>,
+    last_puppet: PlayerId,
 }
 
 #[derive(Debug)]
@@ -391,6 +400,8 @@ impl Level {
             combat: None,
             scores: Scores::default(),
             harms: Vec::new(),
+            puppets: BTreeMap::new(),
+            last_puppet: 0,
         }
     }
 
@@ -414,12 +425,12 @@ impl Level {
 
     #[must_use]
     pub fn len(&self) -> usize {
-        self.members.len()
+        self.members.len().saturating_sub(self.puppets.len())
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.members.is_empty()
+        self.len() == 0
     }
 
     #[must_use]
@@ -458,17 +469,6 @@ impl Level {
     }
 
     #[must_use]
-    pub fn block(&self, name: &str) -> Option<u32> {
-        self.catalog.blocks.default_state(&full_name(name))
-    }
-
-    #[must_use]
-    pub fn item(&self, name: &str, count: u16) -> Option<ItemStack> {
-        let stack = item_named(&full_name(name), &self.catalog)?;
-        Some(ItemStack { count, ..stack })
-    }
-
-    #[must_use]
     pub fn ping(&self, id: PlayerId) -> Option<Duration> {
         self.members.get(&id)?.latency
     }
@@ -477,6 +477,17 @@ impl Level {
         if let Some(member) = self.members.get_mut(&id) {
             member.latency = Some(latency);
         }
+    }
+
+    #[must_use]
+    pub fn block(&self, name: &str) -> Option<u32> {
+        self.catalog.blocks.default_state(&full_name(name))
+    }
+
+    #[must_use]
+    pub fn item(&self, name: &str, count: u16) -> Option<ItemStack> {
+        let stack = item_named(&full_name(name), &self.catalog)?;
+        Some(ItemStack { count, ..stack })
     }
 
     #[must_use]
@@ -534,8 +545,8 @@ impl Level {
             return None;
         }
         let mut members = std::mem::take(&mut self.members);
-        for member in members.values_mut() {
-            self.keep_record(member);
+        for (id, member) in &mut members {
+            self.keep_record(*id, member);
         }
         self.members = members;
         self.dropped.store_unsaved(&mut self.world);
@@ -567,8 +578,8 @@ impl Level {
         }
     }
 
-    fn keep_record(&mut self, member: &mut Member) {
-        let Some(session) = member.session() else {
+    fn keep_record(&mut self, id: PlayerId, member: &mut Member) {
+        let Some(session) = member.session().filter(|_| !Self::is_puppet(id)) else {
             return;
         };
         let kept = member.kept.clone();
@@ -654,6 +665,7 @@ impl Level {
         let replaced: Vec<PlayerId> = self
             .members
             .iter()
+            .filter(|(id, _)| !Self::is_puppet(**id))
             .filter(|(_, member)| member.profile.same_account(&profile))
             .map(|(other, _)| *other)
             .collect();
@@ -663,14 +675,25 @@ impl Level {
             out.push((other, LevelEvent::Kick(reason)));
             self.remove(other, out);
         }
-        if self.members.len() >= self.settings.max_players {
+        if self.len() >= self.settings.max_players {
             let reason = Disconnect::new(DISCONNECT_SERVER_FULL, MESSAGE_SERVER_FULL);
             out.push((id, LevelEvent::Kick(reason)));
             return;
         }
         let unsaved = self.unsaved.get(&profile.account());
-        let member = Member {
-            record: unsaved.map(|(_, record)| record.clone()),
+        let record = unsaved.map(|(_, record)| record.clone());
+        let member = self.member(profile, record);
+        if member.record.is_some() {
+            self.start_spawn(id, member, out);
+        } else {
+            self.members.insert(id, member);
+            self.waiting.push_back(id);
+        }
+    }
+
+    fn member(&self, profile: PlayerProfile, record: Option<PlayerRecord>) -> Member {
+        Member {
+            record,
             profile,
             state: MemberState::Loading,
             visible: BTreeSet::new(),
@@ -686,12 +709,7 @@ impl Level {
             forms: FormQueue::default(),
             leaves_at: None,
             latency: None,
-        };
-        if member.record.is_some() {
-            self.start_spawn(id, member, out);
-        } else {
-            self.members.insert(id, member);
-            self.waiting.push_back(id);
+            name_tag: None,
         }
     }
 
@@ -734,13 +752,14 @@ impl Level {
         let Some(mut member) = self.members.remove(&id) else {
             return false;
         };
+        self.puppets.remove(&id);
         self.leave_container(id, &member);
         self.scores.forget(id);
         if let MemberState::Playing(session) = &mut member.state {
             let mended = session.stop_digging().map(|effect| (None, effect));
             self.effects.extend(mended);
         }
-        self.keep_record(&mut member);
+        self.keep_record(id, &mut member);
         let was_playing = member.session().is_some();
         for (&viewer, other) in &mut self.members {
             let mut packets = Vec::new();
@@ -754,7 +773,9 @@ impl Level {
             push_packets(viewer, packets, out);
         }
         if was_playing {
-            self.tell_left(&member.profile.name, out);
+            if !Self::is_puppet(id) {
+                self.tell_left(&member.profile.name, out);
+            }
             self.record_exit(id, member);
         }
         true
@@ -775,7 +796,7 @@ impl Level {
         };
         let may_leave = is_valid && member.session().is_some();
         if may_leave {
-            self.keep_record(&mut member);
+            self.keep_record(id, &mut member);
             self.request_save();
             member.leaves_at = Some(self.ticks + TICKS_TO_LEAVE);
             push_packets(id, vec![GamePacket::Transfer(transfer)], out);
@@ -863,6 +884,8 @@ impl Level {
                 self.facts.push_back(News::Of(id, Fact::Moved(previous)));
             }
             let facts = session.take_facts().into_iter();
+            let swung = member.swung.then_some(Fact::Swung);
+            let facts = facts.chain(swung);
             self.facts.extend(facts.map(|fact| News::Of(id, fact)));
         }
     }
@@ -874,10 +897,11 @@ impl Level {
         self.release_buttons(u64::MAX);
         for (id, mut member) in std::mem::take(&mut self.members) {
             self.leave_container(id, &member);
-            self.keep_record(&mut member);
+            self.keep_record(id, &mut member);
             out.push((id, LevelEvent::Kick(reason.clone())));
             self.record_exit(id, member);
         }
+        self.puppets.clear();
         self.dropped.store_chunks(&mut self.world, |_| true);
         self.changes.clear();
         self.effects.clear();
@@ -1072,14 +1096,18 @@ impl Level {
             self.report(out);
             self.with_modules(out, |modules, level, out| modules.ticked(level, out));
         }
+        self.move_puppets(out);
         self.pass_harm(out);
         for (&id, member) in &mut self.members {
             if let MemberState::Playing(session) = &mut member.state {
-                let mut chunks = Vec::new();
-                session.tick(&self.world, &mut chunks);
+                let chunks = session.pass_tick(&self.world);
                 if !chunks.is_empty() {
                     relocated.insert(id);
-                    views.insert(id, chunks);
+                }
+                if !chunks.is_empty() && !Self::is_puppet(id) {
+                    let packets = chunks.into_iter();
+                    let packets = packets.filter_map(|chunk| self.world.packet(chunk));
+                    views.insert(id, packets.map(GamePacket::LevelChunk).collect());
                 }
                 let mut windows = Vec::new();
                 member.forms.retry(self.ticks, &mut windows);
@@ -1365,7 +1393,7 @@ impl Level {
             }
             if let Some(shown) = &member.shown {
                 let changes =
-                    appearance_updates(id, &member.profile.name, session, shown, &current, swung);
+                    appearance_updates(id, member.name_tag(), session, shown, &current, swung);
                 if !changes.is_empty() {
                     updates.push((id, changes));
                 }
@@ -1521,7 +1549,9 @@ impl Level {
             known.push(GamePacket::PlayerList(list));
         }
         push_packets(id, known, out);
-        self.tell_joined(&newcomer.profile.name, out);
+        if !Self::is_puppet(id) {
+            self.tell_joined(&newcomer.profile.name, out);
+        }
     }
 
     fn refresh_visibility(
@@ -1566,7 +1596,7 @@ impl Level {
         let events = if should_see {
             let mut events = vec![GamePacket::AddPlayer(Box::new(add_player(
                 target,
-                &target_member.profile,
+                target_member,
                 target_session,
             )))];
             let inventory = target_session.inventory();
@@ -1883,12 +1913,12 @@ fn player_metadata(name: &str, look: Look) -> ActorMetadata {
     metadata
 }
 
-fn add_player(id: PlayerId, profile: &PlayerProfile, session: &PlaySession) -> AddPlayer {
+fn add_player(id: PlayerId, member: &Member, session: &PlaySession) -> AddPlayer {
     let [pitch, yaw, head_yaw] = session.rotation();
     let held = held_update(id, session);
     AddPlayer {
-        uuid: profile.uuid,
-        name: profile.name.clone(),
+        uuid: member.profile.uuid,
+        name: member.profile.name.clone(),
         runtime_id: id,
         position: session.position(),
         pitch,
@@ -1897,7 +1927,7 @@ fn add_player(id: PlayerId, profile: &PlayerProfile, session: &PlaySession) -> A
         held: held.item,
         shield_runtime_id: held.shield_runtime_id,
         game_mode: session.game_mode(),
-        metadata: player_metadata(&profile.name, Look::of(session)),
+        metadata: player_metadata(member.name_tag(), Look::of(session)),
         abilities: session.abilities(),
     }
 }

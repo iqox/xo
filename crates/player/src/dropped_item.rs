@@ -88,9 +88,9 @@ pub struct DroppedItems {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Body {
-    low: [f64; 3],
-    high: [f64; 3],
+pub(crate) struct Body {
+    pub(crate) low: [f64; 3],
+    pub(crate) high: [f64; 3],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -658,7 +658,7 @@ impl DroppedItems {
 }
 
 impl Body {
-    fn moved(self, step: [f64; 3]) -> Self {
+    pub(crate) fn moved(self, step: [f64; 3]) -> Self {
         let shift = |corner: [f64; 3]| std::array::from_fn(|axis| corner[axis] + step[axis]);
         Self {
             low: shift(self.low),
@@ -679,7 +679,7 @@ impl Body {
 }
 
 impl Terrain<'_> {
-    fn bodies(&self, area: Body) -> Vec<Body> {
+    pub(crate) fn bodies(&self, area: Body) -> Vec<Body> {
         let low = block_at([area.low[0], area.low[1] - TALLEST_OVERHANG, area.low[2]]);
         let high = block_at(area.high);
         let mut bodies = Vec::new();
@@ -706,13 +706,13 @@ impl Terrain<'_> {
         bodies
     }
 
-    fn overlaps(&self, body: Body) -> bool {
+    pub(crate) fn overlaps(&self, body: Body) -> bool {
         self.bodies(body)
             .iter()
             .any(|other| (0..3).all(|axis| body.overlaps(other, axis)))
     }
 
-    fn clip(&self, mut body: Body, mut step: [f64; 3]) -> [f64; 3] {
+    pub(crate) fn clip(&self, mut body: Body, mut step: [f64; 3]) -> [f64; 3] {
         let target = body.moved(step);
         let obstacles = self.bodies(Body {
             low: std::array::from_fn(|axis| body.low[axis].min(target.low[axis])),
@@ -819,7 +819,7 @@ impl Terrain<'_> {
         })
     }
 
-    fn slipperiness_under(&self, [x, y, z]: [f64; 3]) -> f64 {
+    pub(crate) fn slipperiness_under(&self, [x, y, z]: [f64; 3]) -> f64 {
         let block = self.world.block(block_at([x, y - GROUND_PROBE, z]));
         let state = block.and_then(|block| self.blocks.state(block));
         match state.map(|state| state.name.as_str()) {
@@ -832,7 +832,7 @@ impl Terrain<'_> {
 }
 
 #[allow(clippy::cast_possible_truncation)]
-fn to_wire(vector: [f64; 3]) -> [f32; 3] {
+pub(crate) fn to_wire(vector: [f64; 3]) -> [f32; 3] {
     vector.map(|axis| axis as f32)
 }
 

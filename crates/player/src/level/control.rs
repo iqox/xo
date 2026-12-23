@@ -21,6 +21,7 @@ use crate::fact::{Fact, News};
 use crate::form::{Answers, Confirm, FormHandler, Menu, Questions};
 use crate::inventory::ItemPlace;
 use crate::module::Module;
+use crate::puppet::{Puppet, PuppetError, Steering};
 use crate::reply::Reply;
 use crate::scores::Scores;
 use crate::screen::{BossBar, Sidebar, Sound, Title};
@@ -212,6 +213,22 @@ impl<M: Module> Control<'_, M> {
 
     pub fn cancel(&mut self, timer: TimerId) -> bool {
         self.timers.cancel(timer)
+    }
+
+    pub fn add_puppet(&mut self, puppet: Puppet) -> Result<PlayerId, PuppetError> {
+        self.level.add_puppet(puppet, self.out)
+    }
+
+    pub fn remove_puppet(&mut self, id: PlayerId) -> bool {
+        Level::is_puppet(id) && self.level.remove(id, self.out)
+    }
+
+    pub fn steer(&mut self, id: PlayerId, steering: Steering) -> bool {
+        self.level.steer(id, steering)
+    }
+
+    pub fn click(&mut self, id: PlayerId) -> bool {
+        self.level.click(id)
     }
 
     pub fn drop_item(&mut self, position: [i32; 3], stack: ItemStack) -> bool {
