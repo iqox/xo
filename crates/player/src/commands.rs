@@ -70,6 +70,11 @@ pub fn vanilla_commands() -> Result<CommandSet, CommandSetError> {
             )
         },
         anyone("list", "Lists the players on the server", vec![vec![]]),
+        anyone(
+            "ping",
+            "Tells the network latency of a player",
+            vec![vec![Parameter::optional("player", Kind::Player)]],
+        ),
         Command {
             aliases: &["msg", "w"],
             ..anyone(

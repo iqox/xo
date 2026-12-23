@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use xo_command::CommandSet;
 use xo_config::AccessList;
@@ -273,8 +274,8 @@ fn only_operators_may_use_and_see_their_commands() {
     server.spawn(ANA, "Ana", LoadedPlayer::New);
     server.spawn(LUIS, "Luis Dos", LoadedPlayer::New);
     let (ana, luis) = (server.take(ANA), server.take(LUIS));
-    assert_eq!(listed(&luis), ["list", "tell"]);
-    assert_eq!(listed(&ana).len(), 15);
+    assert_eq!(listed(&luis), ["list", "ping", "tell"]);
+    assert_eq!(listed(&ana).len(), 16);
     let operator = |packets| {
         abilities(packets).map(|(values, level)| (values & ABILITY_OPERATOR_COMMANDS != 0, level))
     };
@@ -584,7 +585,7 @@ fn operators_are_named_by_their_account() {
     assert_eq!(changed_operators(&mut server), Some(both));
     assert_eq!(changed_operators(&mut server), None);
     let packets = server.take(LUIS);
-    assert_eq!(listed(&packets).len(), 15);
+    assert_eq!(listed(&packets).len(), 16);
     assert_eq!(abilities(&packets).map(|(_, level)| level), Some(2));
     assert_eq!(
         server.console("op \"Luis Dos\""),
@@ -594,7 +595,7 @@ fn operators_are_named_by_their_account() {
         server.run(LUIS, "/deop Ana"),
         done("%commands.deop.success|Ana")
     );
-    assert_eq!(listed(&server.take(ANA)), ["list", "tell"]);
+    assert_eq!(listed(&server.take(ANA)), ["list", "ping", "tell"]);
     server.level.leave(LUIS, &mut Vec::new());
     assert_eq!(server.console("deop \"LUIS DOS\""), ["De-opped: Luis Dos"]);
     assert_eq!(changed_operators(&mut server), Some(BTreeMap::new()));
@@ -659,8 +660,8 @@ fn the_console_runs_everything_but_has_no_place() {
 fn help_shows_only_what_the_caller_may_use() {
     let mut server = Server::playing(GameMode::Survival);
     let lines = server.run(LUIS, "/help");
-    assert_eq!(lines.len(), 3);
-    assert_eq!(server.run(ANA, "/?").len(), 16);
+    assert_eq!(lines.len(), 4);
+    assert_eq!(server.run(ANA, "/?").len(), 17);
     let lines = server.run(LUIS, "/help tell");
     assert_eq!(lines[1].1, "/tell <player: target> <message: text>");
     assert_eq!(
@@ -682,4 +683,31 @@ fn commands_have_a_limit_of_their_own() {
     }
     assert_eq!(server.run(LUIS, "/list").len(), 2);
     assert_eq!(server.run(LUIS, "/list"), refused);
+}
+
+#[test]
+fn everyone_may_ask_for_a_ping() {
+    let mut server = Server::playing(GameMode::Survival);
+    let unknown = "The ping of Ana has not been measured yet".to_owned();
+    assert_eq!(server.run(ANA, "/ping"), [(false, unknown)]);
+    server.level.set_ping(ANA, Duration::from_micros(47_900));
+    server.level.set_ping(LUIS, Duration::from_micros(300));
+    assert_eq!(server.level.ping(ANA), Some(Duration::from_micros(47_900)));
+    assert_eq!(
+        server.run(ANA, "/ping"),
+        [(true, "Your ping is 47 ms".to_owned())]
+    );
+    assert_eq!(
+        server.run(LUIS, "/ping Ana"),
+        [(true, "The ping of Ana is 47 ms".to_owned())]
+    );
+    assert_eq!(server.console("ping Ana"), ["The ping of Ana is 47 ms"]);
+    assert_eq!(
+        server.run(ANA, "/ping @a"),
+        [
+            (true, "Your ping is 47 ms".to_owned()),
+            (true, "The ping of Luis Dos is 0 ms".to_owned())
+        ]
+    );
+    assert_eq!(server.console("ping"), ["No targets matched selector"]);
 }

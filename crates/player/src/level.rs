@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
+use std::time::Duration;
 
 use xo_command::{CommandSet, CommandSetError};
 use xo_config::{AccessList, ListedPlayer};
@@ -227,6 +228,7 @@ struct Member {
     kept: Option<PlayerRecord>,
     forms: FormQueue,
     leaves_at: Option<u64>,
+    latency: Option<Duration>,
 }
 
 impl Member {
@@ -467,6 +469,17 @@ impl Level {
     }
 
     #[must_use]
+    pub fn ping(&self, id: PlayerId) -> Option<Duration> {
+        self.members.get(&id)?.latency
+    }
+
+    pub fn set_ping(&mut self, id: PlayerId, latency: Duration) {
+        if let Some(member) = self.members.get_mut(&id) {
+            member.latency = Some(latency);
+        }
+    }
+
+    #[must_use]
     pub fn sees(&self, viewer: PlayerId, target: PlayerId) -> bool {
         self.members
             .get(&viewer)
@@ -672,6 +685,7 @@ impl Level {
             kept: None,
             forms: FormQueue::default(),
             leaves_at: None,
+            latency: None,
         };
         if member.record.is_some() {
             self.start_spawn(id, member, out);

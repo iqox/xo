@@ -36,6 +36,18 @@ const PLAYER_NOT_FOUND: Phrase = Phrase::new(
     "That player cannot be found",
 );
 const PLAYERS: Phrase = Phrase::new("%commands.players.list", "There are {}/{} players online:");
+const OWN_PING: Phrase = Phrase {
+    key: None,
+    english: "Your ping is {} ms",
+};
+const OTHER_PING: Phrase = Phrase {
+    key: None,
+    english: "The ping of {} is {} ms",
+};
+const PING_UNKNOWN: Phrase = Phrase {
+    key: None,
+    english: "The ping of {} has not been measured yet",
+};
 const WHISPER: Phrase = Phrase::new(
     "%commands.message.display.outgoing",
     "You whisper to {}: {}",
@@ -208,6 +220,13 @@ impl Level {
                 Ok(found)
             }
             ("list", ..) => Ok(self.list_players()),
+            ("ping", target, ..) => {
+                let target = match target {
+                    Some(Argument::Player(target)) => target,
+                    _ => Target::Caller,
+                };
+                self.tell_ping(caller, &target)
+            }
             ("tell", Some(Argument::Player(target)), Some(Argument::Text(message)), _) => {
                 self.whisper(caller, &target, &message, out)
             }
@@ -330,6 +349,23 @@ impl Level {
             replies.push(Reply::success(Phrase::PLAIN, [names.join(", ")]));
         }
         replies
+    }
+
+    fn tell_ping(&self, caller: Caller, target: &Target) -> Result<Vec<Reply>, Reply> {
+        let measured = |id| {
+            let name = self.member_name(id);
+            let Some(ping) = self.ping(id) else {
+                return Reply::failure(PING_UNKNOWN, [name]);
+            };
+            let millis = ping.as_millis().to_string();
+            if caller == Caller::Player(id) {
+                Reply::success(OWN_PING, [millis])
+            } else {
+                Reply::success(OTHER_PING, [name, millis])
+            }
+        };
+        let targets = self.targets(caller, target)?;
+        Ok(targets.into_iter().map(measured).collect())
     }
 
     fn whisper(

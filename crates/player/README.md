@@ -29,7 +29,7 @@ Pure, deterministic player and level state for Minecraft: Bedrock Edition `1.26.
   - A player may send `CHAT_BURST` (5) messages at once and then `CHAT_PER_SECOND` (1). Past that, the message is not sent and only its author is told; nobody is kicked for writing fast.
   - Arrivals and departures are told to everyone in the language of each client. `take_journal` returns what was said, for the log of the server.
 - **Commands (`vanilla_commands`, `Level::set_commands`)**:
-  - Everyone may use `/help`, `/list`, and `/tell`. Operators may also use `/gamemode`, `/give`, `/tp`, `/time`, `/kick`, `/say`, `/op`, `/deop`, `/ban`, `/unban`, `/banlist`, `/allowlist`, and `/stop`. A level has no commands until it receives a `CommandSet`, so a server can offer its own.
+  - Everyone may use `/help`, `/list`, `/ping`, and `/tell`. `/ping` tells the round trip that the owner reports with `Level::set_ping`, and modules read it with `Control::ping`. Operators may also use `/gamemode`, `/give`, `/tp`, `/time`, `/kick`, `/say`, `/op`, `/deop`, `/ban`, `/unban`, `/banlist`, `/allowlist`, and `/stop`. A level has no commands until it receives a `CommandSet`, so a server can offer its own.
   - The server checks the permission each time. A command that the caller may not use gets the same answer as one that does not exist, and the client is never told about it.
   - Answers and notices are shown in the language of each client, except the reason of a kick, because the client does not translate the disconnection screen. The console receives the same `Reply` in English.
   - A player may run `COMMAND_BURST` (10) commands at once and then `COMMANDS_PER_SECOND` (2). `/tell` also counts as a chat message, with the same limits.

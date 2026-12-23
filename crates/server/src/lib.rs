@@ -85,6 +85,10 @@ enum LevelCommand {
         id: PlayerId,
         packet: GamePacket,
     },
+    Latency {
+        id: PlayerId,
+        latency: Duration,
+    },
     Leave {
         id: PlayerId,
     },
@@ -116,6 +120,13 @@ impl Link {
         match self {
             Self::RakNet(connection) => connection.peer(),
             Self::NetherNet(connection) => connection.peer(),
+        }
+    }
+
+    fn latency(&self) -> watch::Receiver<Option<Duration>> {
+        match self {
+            Self::RakNet(connection) => connection.latency(),
+            Self::NetherNet(connection) => connection.latency(),
         }
     }
 
@@ -913,6 +924,7 @@ async fn run_level(
                     level.join(id, *profile, &mut out);
                 }
                 Some(LevelCommand::Packet { id, packet }) => level.handle(id, packet, &mut out),
+                Some(LevelCommand::Latency { id, latency }) => level.set_ping(id, latency),
                 Some(LevelCommand::Leave { id }) => {
                     players.remove(&id);
                     level.leave(id, &mut out);
@@ -1006,6 +1018,7 @@ async fn play(
     name: &str,
 ) {
     let peer = wire.link.peer();
+    let mut latency = wire.link.latency();
     let started = Instant::now();
     let now_millis = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let mut batches = PacketBudget::new(BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, 0);
@@ -1102,6 +1115,15 @@ async fn play(
                             return;
                         }
                     }
+                }
+            }
+            Ok(()) = latency.changed() => {
+                let measured = *latency.borrow_and_update();
+                if let Some(latency) = measured
+                    && level.send(LevelCommand::Latency { id, latency }).await.is_err()
+                {
+                    kick(wire, server_closed()).await;
+                    return;
                 }
             }
             () = &mut spawn_deadline, if !spawned => {
