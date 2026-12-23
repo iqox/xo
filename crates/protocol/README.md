@@ -66,6 +66,10 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
   - Decodes `CommandRequest`, at most `MAX_COMMAND_BYTES` (4,000), and encodes `CommandOutput` with the origin of the request, so the client can match them.
   - Encodes `AvailableCommands` from plain descriptions of the commands, building the shared lists of values and their indices. `Suggested` values are completed by the client, which still accepts any other text. Aliases include the name of the command, because the client hides it otherwise.
   - Encodes `SetPlayerGameType`.
+- **Interface**:
+  - Encodes titles (`SetTitle`), the sidebar (`SetDisplayObjective`, `SetScore`, and `RemoveObjective`), `BossEvent`, `ToastRequest`, `PlaySound`, `StopSound`, `SpawnParticle`, `Transfer`, and the `Text` shown over the hotbar (`Tip`, `Popup`, and `JukeboxPopup`), byte for byte as gophertunnel does.
+  - Encodes `FormRequest` and `CloseForms`, and decodes `FormResponse`: an answer of at most `MAX_FORM_RESPONSE_BYTES` (10,240), or the reason there is none, which tells a player who closed the form from a client that was busy and never showed it.
+  - Encodes and decodes `NetworkStackLatency`, which a client answers once it has read everything sent before it.
 - **Inbound limits (`PacketBudget`)**:
   - A token bucket that takes the current time in milliseconds from the caller, refills continuously up to its capacity, never refills when the clock goes backwards, and never spends tokens on a rejected request.
   - `BATCH_BUDGET_*` (200 batches, 40 per second) and `PACKET_BUDGET_*` (2,000 packets, 400 per second) are the recommended limits for a connected player.

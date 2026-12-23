@@ -10,6 +10,8 @@ pub const MAX_TEXT_PLATFORM_BYTES: usize = 256;
 const TYPE_RAW: u8 = 0;
 const TYPE_CHAT: u8 = 1;
 const TYPE_TRANSLATION: u8 = 2;
+const TYPE_POPUP: u8 = 3;
+const TYPE_JUKEBOX_POPUP: u8 = 4;
 const TYPE_TIP: u8 = 5;
 const TYPE_SYSTEM: u8 = 6;
 const TYPE_WHISPER: u8 = 7;
@@ -31,6 +33,9 @@ pub enum Text {
     Chat(AuthoredText),
     Whisper(AuthoredText),
     System(String),
+    Tip(String),
+    Popup(String),
+    JukeboxPopup(String),
     Translation {
         key: &'static str,
         parameters: Vec<String>,
@@ -42,28 +47,48 @@ pub(crate) fn write_text(writer: &mut Writer<'_>, text: &Text) -> Result<(), Pro
     let xuid = match text {
         Text::Chat(authored) => write_authored(writer, TYPE_CHAT, authored)?,
         Text::Whisper(authored) => write_authored(writer, TYPE_WHISPER, authored)?,
-        Text::System(message) => {
-            writer.write_slice(&[MESSAGE_ONLY, TYPE_SYSTEM]);
-            writer.write_str(message)?;
-            ""
+        Text::System(message) => write_message(writer, TYPE_SYSTEM, message)?,
+        Text::Tip(message) => write_message(writer, TYPE_TIP, message)?,
+        Text::Popup(message) => write_with_parameters(writer, TYPE_POPUP, message, &[])?,
+        Text::JukeboxPopup(message) => {
+            write_with_parameters(writer, TYPE_JUKEBOX_POPUP, message, &[])?
         }
         Text::Translation { key, parameters } => {
-            writer.write_slice(&[MESSAGE_AND_PARAMETERS, TYPE_TRANSLATION]);
-            writer.write_str(key)?;
-            let count = u32::try_from(parameters.len())
-                .map_err(|_| ProtocolError::CollectionTooLarge(parameters.len()))?;
-            writer.write_var_u32(count);
-            for parameter in parameters {
-                writer.write_str(parameter)?;
-            }
-            writer.write_bool(false);
-            ""
+            write_with_parameters(writer, TYPE_TRANSLATION, key, parameters)?
         }
     };
     writer.write_str(xuid)?;
     writer.write_str("")?;
     writer.write_bool(false);
     Ok(())
+}
+
+fn write_message(
+    writer: &mut Writer<'_>,
+    kind: u8,
+    message: &str,
+) -> Result<&'static str, ProtocolError> {
+    writer.write_slice(&[MESSAGE_ONLY, kind]);
+    writer.write_str(message)?;
+    Ok("")
+}
+
+fn write_with_parameters(
+    writer: &mut Writer<'_>,
+    kind: u8,
+    message: &str,
+    parameters: &[String],
+) -> Result<&'static str, ProtocolError> {
+    writer.write_slice(&[MESSAGE_AND_PARAMETERS, kind]);
+    writer.write_str(message)?;
+    let count = u32::try_from(parameters.len())
+        .map_err(|_| ProtocolError::CollectionTooLarge(parameters.len()))?;
+    writer.write_var_u32(count);
+    for parameter in parameters {
+        writer.write_str(parameter)?;
+    }
+    writer.write_bool(false);
+    Ok("")
 }
 
 fn write_authored<'a>(

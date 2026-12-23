@@ -97,6 +97,8 @@ pub enum ProtocolError {
     TooManyBiomeTexts,
     #[error("unexpected text of layout {layout} and type {kind}")]
     UnexpectedTextType { layout: u8, kind: u8 },
+    #[error("unknown form cancel reason {0}")]
+    UnknownFormCancelReason(u8),
     #[error("unknown inventory transaction type {0}")]
     UnknownTransactionType(u32),
 }

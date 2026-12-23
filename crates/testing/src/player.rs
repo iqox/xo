@@ -55,7 +55,10 @@ impl TestServer {
             Some(match text {
                 Text::Chat(said) => format!("<{}> {}", said.name, said.message),
                 Text::Whisper(said) => format!("{} whispers: {}", said.name, said.message),
-                Text::System(message) => message,
+                Text::System(message)
+                | Text::Tip(message)
+                | Text::Popup(message)
+                | Text::JukeboxPopup(message) => message,
                 Text::Translation { key, parameters } => {
                     let parts = [key.to_owned()].into_iter().chain(parameters);
                     parts.collect::<Vec<String>>().join("|")

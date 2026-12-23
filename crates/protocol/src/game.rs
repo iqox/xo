@@ -26,6 +26,13 @@ use crate::interaction::{
     read_block_actor_data, read_inventory_transaction, read_player_auth_input,
     write_block_actor_data, write_move_player, write_open_sign, write_update_block,
 };
+use crate::interface::{
+    BossEvent, FormRequest, FormResponse, NetworkStackLatency, PlaySound, ScoreChange,
+    SetDisplayObjective, SetTitle, SpawnParticle, StopSound, ToastRequest, Transfer,
+    read_form_response, read_network_stack_latency, write_boss_event, write_form_request,
+    write_network_stack_latency, write_play_sound, write_set_display_objective, write_set_score,
+    write_set_title, write_spawn_particle, write_stop_sound, write_toast_request, write_transfer,
+};
 use crate::inventory::{
     ContainerClose, ContainerOpen, Interact, InventoryContent, InventorySlot, MobEquipment,
     StackRequest, StackResponse, read_container_close, read_interact, read_item_stack_request,
@@ -93,6 +100,20 @@ pub const ID_ITEM_STACK_RESPONSE: u16 = 148;
 pub const ID_ITEM_REGISTRY: u16 = 162;
 pub const ID_JIGSAW_STRUCTURE_DATA: u16 = 313;
 pub const ID_VOXEL_SHAPES: u16 = 337;
+pub const ID_SET_TITLE: u16 = 88;
+pub const ID_SET_DISPLAY_OBJECTIVE: u16 = 107;
+pub const ID_REMOVE_OBJECTIVE: u16 = 106;
+pub const ID_SET_SCORE: u16 = 108;
+pub const ID_BOSS_EVENT: u16 = 74;
+pub const ID_TOAST_REQUEST: u16 = 186;
+pub const ID_PLAY_SOUND: u16 = 86;
+pub const ID_STOP_SOUND: u16 = 87;
+pub const ID_SPAWN_PARTICLE: u16 = 118;
+pub const ID_TRANSFER: u16 = 85;
+pub const ID_FORM_REQUEST: u16 = 100;
+pub const ID_FORM_RESPONSE: u16 = 101;
+pub const ID_CLOSE_FORMS: u16 = 310;
+pub const ID_NETWORK_STACK_LATENCY: u16 = 115;
 const DAYLIGHT_CYCLE_RULE: &str = "dodaylightcycle";
 const BOOLEAN_RULE: u32 = 1;
 
@@ -315,6 +336,20 @@ pub enum GamePacket {
     AvailableCommands(Vec<AvailableCommand>),
     CommandRequest(Box<CommandRequest>),
     CommandOutput(Box<CommandOutput>),
+    SetTitle(SetTitle),
+    SetDisplayObjective(SetDisplayObjective),
+    RemoveObjective(&'static str),
+    SetScore(Vec<ScoreChange>),
+    BossEvent(BossEvent),
+    ToastRequest(ToastRequest),
+    PlaySound(PlaySound),
+    StopSound(StopSound),
+    SpawnParticle(SpawnParticle),
+    Transfer(Transfer),
+    FormRequest(FormRequest),
+    FormResponse(FormResponse),
+    CloseForms,
+    NetworkStackLatency(NetworkStackLatency),
     Raw(RawPacket),
 }
 
@@ -374,6 +409,20 @@ impl GamePacket {
             Self::AvailableCommands(_) => ID_AVAILABLE_COMMANDS,
             Self::CommandRequest(_) => ID_COMMAND_REQUEST,
             Self::CommandOutput(_) => ID_COMMAND_OUTPUT,
+            Self::SetTitle(_) => ID_SET_TITLE,
+            Self::SetDisplayObjective(_) => ID_SET_DISPLAY_OBJECTIVE,
+            Self::RemoveObjective(_) => ID_REMOVE_OBJECTIVE,
+            Self::SetScore(_) => ID_SET_SCORE,
+            Self::BossEvent(_) => ID_BOSS_EVENT,
+            Self::ToastRequest(_) => ID_TOAST_REQUEST,
+            Self::PlaySound(_) => ID_PLAY_SOUND,
+            Self::StopSound(_) => ID_STOP_SOUND,
+            Self::SpawnParticle(_) => ID_SPAWN_PARTICLE,
+            Self::Transfer(_) => ID_TRANSFER,
+            Self::FormRequest(_) => ID_FORM_REQUEST,
+            Self::FormResponse(_) => ID_FORM_RESPONSE,
+            Self::CloseForms => ID_CLOSE_FORMS,
+            Self::NetworkStackLatency(_) => ID_NETWORK_STACK_LATENCY,
             Self::Raw(raw) => raw.id,
         }
     }
@@ -434,6 +483,19 @@ impl GamePacket {
             Self::ItemStackResponse(responses) => {
                 write_item_stack_response(&mut writer, responses)?;
             }
+            Self::SetTitle(value) => write_set_title(&mut writer, value)?,
+            Self::SetDisplayObjective(value) => write_set_display_objective(&mut writer, value)?,
+            Self::RemoveObjective(value) => writer.write_str(value)?,
+            Self::SetScore(value) => write_set_score(&mut writer, value)?,
+            Self::BossEvent(value) => write_boss_event(&mut writer, value)?,
+            Self::ToastRequest(value) => write_toast_request(&mut writer, value)?,
+            Self::PlaySound(value) => write_play_sound(&mut writer, value)?,
+            Self::StopSound(value) => write_stop_sound(&mut writer, value)?,
+            Self::SpawnParticle(value) => write_spawn_particle(&mut writer, value)?,
+            Self::Transfer(value) => write_transfer(&mut writer, value)?,
+            Self::FormRequest(value) => write_form_request(&mut writer, value)?,
+            Self::CloseForms => {}
+            Self::NetworkStackLatency(value) => write_network_stack_latency(&mut writer, value),
             Self::Raw(raw) => writer.write_slice(&raw.payload),
             Self::ResourcePackClientResponse(_)
             | Self::RequestChunkRadius(_)
@@ -443,7 +505,8 @@ impl GamePacket {
             | Self::ItemStackRequest(_)
             | Self::PlayerAuthInput(_)
             | Self::InventoryTransaction(_)
-            | Self::CommandRequest(_) => {
+            | Self::CommandRequest(_)
+            | Self::FormResponse(_) => {
                 return Err(ProtocolError::UnencodablePacket(self.packet_id()));
             }
         }
@@ -481,6 +544,10 @@ impl GamePacket {
             }
             ID_INVENTORY_TRANSACTION => {
                 Self::InventoryTransaction(read_inventory_transaction(&mut reader)?)
+            }
+            ID_FORM_RESPONSE => Self::FormResponse(read_form_response(&mut reader)?),
+            ID_NETWORK_STACK_LATENCY => {
+                Self::NetworkStackLatency(read_network_stack_latency(&mut reader)?)
             }
             id => {
                 let payload = Bytes::copy_from_slice(reader.read_remaining());
