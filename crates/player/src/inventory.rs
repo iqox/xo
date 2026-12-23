@@ -425,6 +425,19 @@ impl PlayerInventory {
         }
     }
 
+    pub(crate) fn restore(&mut self, items: InventoryItems) {
+        self.clear();
+        for (index, item) in items.slots.into_iter().enumerate() {
+            self.set_item(ItemPlace::Slot(index), item);
+        }
+        for (index, item) in items.armour.into_iter().enumerate() {
+            self.set_item(ItemPlace::Armour(index), item);
+        }
+        self.set_item(ItemPlace::Offhand, items.offhand);
+        let id = self.contents.next_id();
+        self.contents.cursor = items.cursor.map(|item| Slot { item, id });
+    }
+
     pub(crate) fn clear(&mut self) {
         let next_stack_id = self.contents.next_id();
         self.contents = Contents {

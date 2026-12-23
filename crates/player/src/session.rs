@@ -40,7 +40,7 @@ use crate::container::{
 use crate::dropped_item::{DROPPED_ITEM_SIZE, DroppedItems, Terrain};
 use crate::fact::{Click, Fact};
 use crate::interaction::{is_other_half, opened_like, used_block};
-use crate::inventory::{ARMOUR_SLOTS, ItemPlace, PlayerInventory};
+use crate::inventory::{ARMOUR_SLOTS, InventoryItems, ItemPlace, PlayerInventory};
 use crate::mining::{
     Dig, Digging, MiningConditions, Prediction, Target, damage_of, efficiency, has_aqua_affinity,
     progress_per_tick, wear,
@@ -477,6 +477,19 @@ impl PlaySession {
     pub(crate) fn set_item(&mut self, place: ItemPlace, item: Option<ItemStack>) {
         self.inventory.set_item(place, item);
         self.inventory_outdated = true;
+    }
+
+    pub(crate) fn default_mode(&self) -> GameMode {
+        self.default_mode
+    }
+
+    pub(crate) fn restore_items(&mut self, items: InventoryItems, out: &mut Vec<GamePacket>) {
+        let held_slot = items.held_slot;
+        self.inventory.restore(items);
+        self.inventory_outdated = true;
+        self.hold(held_slot, out);
+        self.set_walk_speed(BASE_WALK_SPEED, out);
+        self.set_fly_speed(BASE_FLY_SPEED, out);
     }
 
     pub(crate) fn clear_items(&mut self) {

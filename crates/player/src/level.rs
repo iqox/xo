@@ -198,6 +198,7 @@ struct Member {
     orders: PacketBudget,
     refusals: PacketBudget,
     position: Option<[f32; 3]>,
+    kept: Option<PlayerRecord>,
 }
 
 impl Member {
@@ -514,7 +515,8 @@ impl Level {
         let Some(session) = member.session() else {
             return;
         };
-        let record = session.record();
+        let kept = member.kept.clone();
+        let record = kept.unwrap_or_else(|| session.record());
         if member.record.as_ref() != Some(&record) {
             self.revision += 1;
             self.unsaved
@@ -624,6 +626,7 @@ impl Level {
             orders: PacketBudget::new(COMMAND_BURST, COMMANDS_PER_SECOND, self.now_millis()),
             refusals: PacketBudget::new(1, REFUSALS_PER_SECOND, self.now_millis()),
             position: None,
+            kept: None,
         };
         if member.record.is_some() {
             self.start_spawn(id, member, out);

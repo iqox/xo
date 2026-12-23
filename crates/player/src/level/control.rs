@@ -206,6 +206,30 @@ impl PlayerControl<'_> {
         self.change(|session, out| session.set_fly_speed(speed, out))
     }
 
+    pub fn keep_state(&mut self) -> bool {
+        let Some(member) = self.level.members.get_mut(&self.id) else {
+            return false;
+        };
+        let Some(session) = member.session().filter(|_| member.kept.is_none()) else {
+            return false;
+        };
+        member.kept = Some(session.record());
+        true
+    }
+
+    pub fn restore_state(&mut self) -> bool {
+        let member = self.level.members.get_mut(&self.id);
+        let Some(record) = member.and_then(|member| member.kept.take()) else {
+            return false;
+        };
+        let default = self.session().map(PlaySession::default_mode);
+        if let Some(mode) = record.game_mode.or(default) {
+            self.set_game_mode(mode);
+        }
+        self.change(|session, out| session.restore_items(record.items, out));
+        self.level.move_player(self.id, record.position, self.out)
+    }
+
     pub fn give(&mut self, stack: ItemStack) -> u16 {
         self.level.give_item(self.id, stack)
     }
