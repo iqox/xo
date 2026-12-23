@@ -15,7 +15,7 @@ use xo_protocol::{
     METADATA_NAME, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue, MobArmourEquipment,
     MoveActorAbsolute, PLAYER_EYE_HEIGHT, PacketBudget, PlayerList, PlayerListEntry, RemoveActor,
     SetActorData, Skin, SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings, TakeItemActor,
-    Text,
+    Text, Transfer,
 };
 use xo_world::{Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 
@@ -59,6 +59,9 @@ pub const COLUMNS_LOADED_AHEAD: usize = 32;
 pub const UNLOAD_INTERVAL_TICKS: u64 = 200;
 pub const SAVE_INTERVAL_TICKS: u64 = 600;
 pub const TIME_INTERVAL_TICKS: u64 = 200;
+const TICKS_TO_LEAVE: u64 = 100;
+const MAX_ADDRESS_BYTES: usize = 255;
+const MESSAGE_TRANSFERRED: &str = "You were sent to another server";
 const MAX_ANSWERS_AT_ONCE: usize = 8;
 const NAMESPACE: &str = "minecraft:";
 const REFUSALS_PER_SECOND: u32 = 1;
@@ -202,6 +205,7 @@ struct Member {
     position: Option<[f32; 3]>,
     kept: Option<PlayerRecord>,
     forms: FormQueue,
+    leaves_at: Option<u64>,
 }
 
 impl Member {
@@ -633,6 +637,7 @@ impl Level {
             position: None,
             kept: None,
             forms: FormQueue::default(),
+            leaves_at: None,
         };
         if member.record.is_some() {
             self.start_spawn(id, member, out);
@@ -704,6 +709,43 @@ impl Level {
             self.record_exit(id, member);
         }
         true
+    }
+
+    pub(crate) fn transfer(
+        &mut self,
+        id: PlayerId,
+        transfer: Transfer,
+        out: &mut Vec<(PlayerId, LevelEvent)>,
+    ) -> bool {
+        let is_valid = !transfer.address.is_empty()
+            && transfer.address.len() <= MAX_ADDRESS_BYTES
+            && transfer.address.chars().all(|sign| sign.is_ascii_graphic())
+            && transfer.port != 0;
+        let Some(mut member) = self.members.remove(&id) else {
+            return false;
+        };
+        let may_leave = is_valid && member.session().is_some();
+        if may_leave {
+            self.keep_record(&mut member);
+            self.request_save();
+            member.leaves_at = Some(self.ticks + TICKS_TO_LEAVE);
+            push_packets(id, vec![GamePacket::Transfer(transfer)], out);
+        }
+        self.members.insert(id, member);
+        may_leave
+    }
+
+    fn expel_transferred(&mut self, out: &mut Vec<(PlayerId, LevelEvent)>) {
+        let is_late = |member: &Member| member.leaves_at.is_some_and(|tick| tick <= self.ticks);
+        let late: Vec<PlayerId> = self
+            .members
+            .iter()
+            .filter(|(_, member)| is_late(member))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in late {
+            self.expel(id, MESSAGE_TRANSFERRED, out);
+        }
     }
 
     pub(crate) fn expel(
@@ -1014,6 +1056,7 @@ impl Level {
             self.tell_refusal(id, Some(reason), out);
         }
         self.note_failures();
+        self.expel_transferred(out);
         self.request_missing_columns();
         if self.ticks.is_multiple_of(UNLOAD_INTERVAL_TICKS) {
             self.unload_columns();

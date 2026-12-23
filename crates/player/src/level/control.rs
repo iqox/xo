@@ -6,7 +6,7 @@ use thiserror::Error;
 use xo_command::Target;
 use xo_protocol::{
     FormRequest, GameMode, GamePacket, ItemStack, SetTitle, SpawnParticle, StopSound, Text,
-    ToastRequest,
+    ToastRequest, Transfer,
 };
 use xo_world::{MAX_Y, MIN_Y, WorldError, column_position};
 
@@ -329,6 +329,12 @@ impl PlayerControl<'_> {
             return self;
         }
         self.send(GamePacket::Text(kind(text)))
+    }
+
+    pub fn transfer(&mut self, address: impl Into<String>, port: u16) -> bool {
+        let address = address.into();
+        let transfer = Transfer { address, port };
+        self.level.transfer(self.id, transfer, self.out)
     }
 
     pub fn kick(&mut self, reason: &str) {

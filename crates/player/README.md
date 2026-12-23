@@ -73,6 +73,7 @@ Pure, deterministic player and level state for Minecraft: Bedrock Edition `1.26.
   - A window of a chest with three or six rows whose items run a closure when clicked. The level refuses every move of items while it is open, so nothing can be taken or left inside.
   - The chest is a block that only that player sees, below the feet. The real block returns when the menu closes. The window opens when the client answers that it has drawn the chest, or after half a second.
   - Showing a menu with the same title and rows while one is open changes the items without closing the window. A menu that replaces another of the same module does not run the `on_close` of the first.
+- **Transfer (`PlayerControl::transfer`)**: Asks the server to save the player and sends the client to another address. A player still connected after five seconds is removed.
 - **Zones (`Zone`, `Zones`, `ZoneRules`)**: `Zone` is a box of blocks. `Zones` is a module, ready to install, that decides inside each zone who may break, place, use, drop, and pick up. With `Breaking::OnlyPlaced` only the blocks that players placed can be broken; a block that a module puts back belongs to the map again, and a slab of the map cannot be completed to break it. The last zone that contains the block decides, and operators are free.
 - **Cooldowns (`Cooldown`)**: The tick when something can be used again, to keep in `Module::Player`.
 - **Order of the modules**:
