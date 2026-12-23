@@ -13,6 +13,7 @@ const EFFICIENCY: i16 = 15;
 const UNBREAKING: i16 = 17;
 const AQUA_AFFINITY: i16 = 8;
 const VANISHING: i16 = 28;
+const ALWAYS_WORN: f64 = 0.6;
 const MIN_PREDICTED_PROGRESS: f64 = 0.5;
 const ROUNDING: f64 = 1e-6;
 const HANDICAP: f64 = 5.0;
@@ -62,18 +63,37 @@ pub(crate) fn damage_of(item: &ItemStack) -> i32 {
     damage.unwrap_or(0).max(0)
 }
 
+pub(crate) const fn blows_of_mining(tool: &Tool) -> u32 {
+    match tool.kind {
+        ToolKind::Sword | ToolKind::Weapon => 2,
+        _ => 1,
+    }
+}
+
+pub(crate) const fn blows_of_fighting(tool: &Tool) -> u32 {
+    match tool.kind {
+        ToolKind::Sword | ToolKind::Weapon | ToolKind::Hoe => 1,
+        ToolKind::Axe | ToolKind::Pickaxe | ToolKind::Shovel => 2,
+        ToolKind::Shears => 0,
+    }
+}
+
+pub(crate) fn wear_of_tool(item: &ItemStack) -> f64 {
+    1.0 / (f64::from(enchantment_level(item, UNBREAKING)) + 1.0)
+}
+
+pub(crate) fn wear_of_armour(item: &ItemStack) -> f64 {
+    ALWAYS_WORN + (1.0 - ALWAYS_WORN) * wear_of_tool(item)
+}
+
 pub(crate) fn wear(
     item: &ItemStack,
-    tool: &Tool,
+    durability: u16,
+    (blows, chance): (u32, f64),
     roll: &mut dyn FnMut() -> f64,
 ) -> Option<ItemStack> {
     let nbt = item.nbt.as_deref();
     let is_unbreakable = nbt.and_then(|nbt| nbt.get("Unbreakable")?.as_i8()) == Some(1);
-    let blows = match tool.kind {
-        ToolKind::Sword | ToolKind::Weapon => 2,
-        _ => 1,
-    };
-    let chance = 1.0 / (f64::from(enchantment_level(item, UNBREAKING)) + 1.0);
     let harm = (0..blows).filter(|_| !is_unbreakable && roll() < chance);
     let damage = damage_of(item).saturating_add(i32::try_from(harm.count()).unwrap_or(0));
     if damage == damage_of(item) {
@@ -84,7 +104,7 @@ pub(crate) fn wear(
         .cloned()
         .unwrap_or_default();
     fields.insert(DAMAGE.to_owned(), NbtTag::Int(damage));
-    (damage < i32::from(tool.durability)).then(|| ItemStack {
+    (damage < i32::from(durability)).then(|| ItemStack {
         nbt: Some(Arc::new(NbtTag::Compound(fields))),
         ..item.clone()
     })

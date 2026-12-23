@@ -10,7 +10,7 @@ use xo_protocol::{
     Animate, BlockPalette, CollisionBox, DISCONNECT_BAD_PACKET, DISCONNECT_KICKED,
     DISCONNECT_LOGGED_IN_ELSEWHERE, DISCONNECT_NOT_ALLOWED, DISCONNECT_REASON_NO_REASON,
     DISCONNECT_SERVER_FULL, Disconnect, FormAnswer, FormRequest, FormResponse, GameMode,
-    GamePacket, HeldItemUpdate, ItemInstance, ItemStack, METADATA_AIR_SUPPLY,
+    GamePacket, HeldItemUpdate, InventoryTransaction, ItemInstance, ItemStack, METADATA_AIR_SUPPLY,
     METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
     METADATA_NAME, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue, MobArmourEquipment,
     MoveActorAbsolute, PLAYER_EYE_HEIGHT, PacketBudget, PlayerList, PlayerListEntry, RemoveActor,
@@ -41,6 +41,7 @@ use crate::stored_item::item_named;
 use crate::terrain::Terrain;
 
 mod admission;
+mod attack;
 mod control;
 mod gate;
 mod harm;
@@ -889,6 +890,13 @@ impl Level {
         }
         if self.answer_dead(id, &packet, out) {
             return;
+        }
+        if let GamePacket::InventoryTransaction(InventoryTransaction::Attack {
+            target,
+            hotbar_slot,
+        }) = packet
+        {
+            return self.attack(id, target, hotbar_slot, out);
         }
         let Some(mut member) = self.members.remove(&id) else {
             return;

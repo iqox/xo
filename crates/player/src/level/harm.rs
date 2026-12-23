@@ -36,16 +36,16 @@ impl Level {
         }
     }
 
-    pub(super) fn harm(&mut self, id: PlayerId, harm: Harm, out: &mut Events) -> bool {
+    pub(super) fn harm(&mut self, id: PlayerId, harm: Harm, out: &mut Events) -> Option<Damage> {
         let (base, mut damage, is_fresh) = match harm {
             Harm::Death => {
                 let is_alive = self.player(id).is_some_and(|session| session.is_alive());
                 if is_alive {
                     self.end_life(id, Cause::Other(""), out);
                 }
-                return is_alive;
+                return None;
             }
-            _ if !self.vulnerable(id) => return false,
+            _ if !self.vulnerable(id) => return None,
             Harm::Given { amount, cause } => {
                 let damage = Damage {
                     amount,
@@ -63,18 +63,14 @@ impl Level {
                 is_critical,
                 push,
             } => {
-                let Some(session) = self.player(id) else {
-                    return false;
-                };
-                let Some(opening) = session.vitals().opening(base, self.ticks) else {
-                    return false;
-                };
+                let session = self.player(id)?;
+                let opening = session.vitals().opening(base, self.ticks)?;
                 let damage = Damage {
                     amount: session.resist(power - opening.already_dealt, cause),
                     cause,
                     is_critical,
                     push: push.filter(|_| opening.is_fresh),
-                    immunity: self.combat.unwrap_or_default().delay,
+                    immunity: self.combat.map_or(0, |combat| combat.delay),
                 };
                 (Some(base), damage, opening.is_fresh)
             }
@@ -82,7 +78,7 @@ impl Level {
         if let Decision::Refuse(reason) = self.judge(id, &mut damage) {
             let listener = damage.cause.attacker().unwrap_or(id);
             self.tell_refusal(listener, Some(reason), out);
-            return false;
+            return None;
         }
         damage.amount = if damage.amount.is_finite() {
             damage.amount.max(0.0)
@@ -92,9 +88,7 @@ impl Level {
         let push = damage.push.take();
         damage.push = push.filter(|push| push.iter().all(|axis| axis.is_finite()));
         let now = self.ticks;
-        let Some(session) = self.session_mut(id) else {
-            return false;
-        };
+        let session = self.session_mut(id)?;
         let health = session.vitals_mut();
         if let Some(base) = base {
             health.remember(base);
@@ -129,11 +123,12 @@ impl Level {
                 self.show_to_viewers(id, &GamePacket::ActorEvent(wounded), out);
             }
         }
-        self.facts.push_back(News::Of(id, Fact::Hurt(damage)));
+        self.facts
+            .push_back(News::Of(id, Fact::Hurt(damage.clone())));
         if !survives {
             self.end_life(id, cause, out);
         }
-        true
+        Some(damage)
     }
 
     fn judge(&mut self, id: PlayerId, damage: &mut Damage) -> Decision {
@@ -360,7 +355,7 @@ impl Level {
             push: None,
         };
         let position = self.player(id).map(|session| session.position());
-        if self.harm(id, harm, out)
+        if self.harm(id, harm, out).is_some()
             && let Some(position) = position
         {
             let sound = if damage > BIG_FALL_DAMAGE {

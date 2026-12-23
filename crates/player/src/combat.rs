@@ -1,5 +1,6 @@
 use xo_protocol::{ArmourTable, ItemStack};
 
+use crate::hit::{PUSH, REACH};
 use crate::level::PlayerId;
 use crate::mining::enchantment_level;
 
@@ -17,6 +18,8 @@ const REDUCTION_PER_POINT: f32 = 0.04;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Combat {
     pub(crate) delay: u64,
+    pub(crate) push: [f32; 2],
+    pub(crate) reach: f32,
     pub(crate) has_fall_damage: bool,
     pub(crate) keeps_items: bool,
     pub(crate) respawns_at_once: bool,
@@ -26,6 +29,8 @@ impl Default for Combat {
     fn default() -> Self {
         Self {
             delay: ATTACK_DELAY_TICKS,
+            push: [PUSH, PUSH],
+            reach: REACH,
             has_fall_damage: true,
             keeps_items: false,
             respawns_at_once: false,
@@ -38,6 +43,22 @@ impl Combat {
     pub fn delay(self, ticks: u64) -> Self {
         Self {
             delay: ticks,
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn push(self, horizontal: f32, vertical: f32) -> Self {
+        Self {
+            push: [horizontal, vertical],
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn reach(self, blocks: f32) -> Self {
+        Self {
+            reach: blocks,
             ..self
         }
     }

@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use xo_nbt::NbtTag;
@@ -43,12 +44,14 @@ use crate::dropped_item::{DROPPED_ITEM_SIZE, DroppedItems, Terrain};
 use crate::fact::{Click, Fact};
 use crate::fall::{Fall, damage, is_held, softness};
 use crate::health::{DEFAULT_MAX_HEALTH, Health};
+use crate::hit::Strike;
 use crate::interaction::{is_other_half, opened_like, used_block};
 use crate::inventory::{ARMOUR_SLOTS, InventoryItems, ItemPlace, PlayerInventory};
 use crate::menu_window::{MenuWindow, clicked_slot};
 use crate::mining::{
-    Dig, Digging, MiningConditions, Prediction, Target, damage_of, efficiency, has_aqua_affinity,
-    progress_per_tick, vanishes, wear,
+    Dig, Digging, MiningConditions, Prediction, Target, blows_of_fighting, blows_of_mining,
+    damage_of, efficiency, has_aqua_affinity, progress_per_tick, vanishes, wear, wear_of_armour,
+    wear_of_tool,
 };
 use crate::placement::{
     Placing, are_halves, completed_slab, hinged_door, is_door, is_replaceable, merged_slab,
@@ -75,6 +78,8 @@ pub const RESYNC_DISTANCE: f32 = 1.0;
 pub const MAX_AIR_SUPPLY: i16 = 300;
 pub const TICKS_BETWEEN_USES: u8 = 2;
 pub const MAX_CLICK_DRIFT: f32 = 1.0;
+pub const REMEMBERED_POSITIONS: usize = 10;
+const DAMAGE_PER_ARMOUR_BLOW: f32 = 4.0;
 const WINDOW_NOT_OPENED: u8 = 0xff;
 const MAX_WINDOW: u8 = 99;
 const THROW_HEIGHT: f32 = 1.3;
@@ -301,6 +306,8 @@ pub struct PlaySession {
     health: Health,
     fall: Fall,
     landing: Option<f32>,
+    trail: VecDeque<[f32; 3]>,
+    last_strike: Option<u64>,
     respawn_point: Option<[f32; 3]>,
     respawn_place: [f32; 3],
     sees_death_screen: bool,
@@ -351,6 +358,8 @@ impl PlaySession {
             health: Health::new(None, None),
             fall: Fall::from(settings.position[1]),
             landing: None,
+            trail: VecDeque::new(),
+            last_strike: None,
             respawn_point: None,
             respawn_place: settings.position,
             sees_death_screen: false,
@@ -748,7 +757,46 @@ impl PlaySession {
         std::mem::take(&mut self.facts)
     }
 
-    fn select(&mut self, hotbar_slot: u8) {
+    pub(crate) fn begin_strike(&mut self, now: u64) -> bool {
+        self.last_strike.replace(now) != Some(now)
+    }
+
+    pub(crate) fn strike(&self) -> Strike {
+        let is_critical = !self.pose.sprinting && !self.flying && self.fall.distance() > 0.0;
+        Strike::with(self.inventory.held(), &self.mining, is_critical)
+    }
+
+    pub(crate) fn eye(&self) -> [f32; 3] {
+        let [x, y, z] = self.position;
+        [x, y + self.pose.height() * EYE_HEIGHT_RATIO, z]
+    }
+
+    pub(crate) fn distance_from(&self, point: [f32; 3]) -> f32 {
+        let positions = self.trail.iter().chain([&self.position]);
+        let nearest = |[x, y, z]: &[f32; 3]| {
+            let low = [x - PLAYER_HALF_WIDTH, *y, z - PLAYER_HALF_WIDTH];
+            let high = [
+                x + PLAYER_HALF_WIDTH,
+                y + self.pose.height(),
+                z + PLAYER_HALF_WIDTH,
+            ];
+            let nearest = std::array::from_fn(|axis| point[axis].max(low[axis]).min(high[axis]));
+            distance_squared(point, nearest)
+        };
+        positions.map(nearest).fold(f32::INFINITY, f32::min).sqrt()
+    }
+
+    pub(crate) fn knockback_resistance(&self) -> f32 {
+        let armour = self.inventory.armour();
+        let pieces = armour.iter();
+        let numbers = pieces.filter_map(|piece| self.armour.piece(piece.stack.network_id));
+        let percent: f32 = numbers
+            .map(|piece| f32::from(piece.knockback_resistance))
+            .sum();
+        (percent / 100.0).min(1.0)
+    }
+
+    pub(crate) fn select(&mut self, hotbar_slot: u8) {
         let previous = self.inventory.held_slot();
         if self.inventory.select(hotbar_slot) && previous != hotbar_slot {
             self.facts.push(Fact::Held(hotbar_slot));
@@ -901,6 +949,10 @@ impl PlaySession {
     }
 
     pub fn tick(&mut self, world: &World, out: &mut Vec<GamePacket>) {
+        self.trail.push_back(self.position);
+        if self.trail.len() > REMEMBERED_POSITIONS {
+            self.trail.pop_front();
+        }
         self.digging.pass_tick();
         self.last_click = self.last_click.saturating_sub(1);
         self.last_use = self
@@ -1395,6 +1447,7 @@ impl PlaySession {
 
     pub(crate) fn teleport(&mut self, position: [f32; 3], out: &mut Vec<GamePacket>) {
         self.position = position;
+        self.trail.clear();
         self.fall = Fall::from(position[1]);
         if self.chunks.move_to(self.chunk_position()) {
             self.publish_chunks(out);
@@ -2276,16 +2329,75 @@ impl PlaySession {
             return;
         };
         let damage = damage_of(held);
-        let worn = wear(held, tool, &mut || dropped.next_roll());
+        let blows = (blows_of_mining(tool), wear_of_tool(held));
+        let worn = wear(held, tool.durability, blows, &mut || dropped.next_roll());
         if worn.is_none() {
-            self.effects.push(BlockEffect::Used {
-                position: self.block_position(),
-                sound: SOUND_TOOL_BREAK,
-                data: 0,
-            });
+            self.effects.push(self.broken_item());
         }
         self.inventory.replace_held(worn);
         self.worn = Some((self.inventory.held_slot(), damage));
+    }
+
+    pub(crate) fn broken_item(&self) -> BlockEffect {
+        BlockEffect::Used {
+            position: self.block_position(),
+            sound: SOUND_TOOL_BREAK,
+            data: 0,
+        }
+    }
+
+    pub(crate) fn wear_weapon(
+        &mut self,
+        roll: &mut dyn FnMut() -> f64,
+        out: &mut Vec<GamePacket>,
+    ) -> bool {
+        let held = self.inventory.held().filter(|_| !self.is_invulnerable());
+        let Some((held, tool)) = held.and_then(|held| {
+            let tool = self.mining.tool(held.network_id)?;
+            Some((held, tool))
+        }) else {
+            return false;
+        };
+        let blows = (blows_of_fighting(tool), wear_of_tool(held));
+        let worn = wear(held, tool.durability, blows, roll);
+        if worn.as_ref() == Some(held) {
+            return false;
+        }
+        let is_broken = worn.is_none();
+        self.inventory.replace_held(worn);
+        self.push_slot(self.inventory.held_slot(), out);
+        is_broken
+    }
+
+    pub(crate) fn wear_armour(
+        &mut self,
+        base: f32,
+        roll: &mut dyn FnMut() -> f64,
+        out: &mut Vec<GamePacket>,
+    ) -> bool {
+        let blows = (base / DAMAGE_PER_ARMOUR_BLOW).floor().max(1.0) as u32;
+        let mut is_broken = false;
+        for (piece, worn_by) in self.inventory.armour().iter().enumerate() {
+            let stack = &worn_by.stack;
+            let Some(numbers) = self.armour.piece(stack.network_id) else {
+                continue;
+            };
+            let blows = (blows, wear_of_armour(stack));
+            let worn = wear(stack, numbers.durability, blows, roll);
+            if worn.as_ref() == Some(stack) {
+                continue;
+            }
+            is_broken |= worn.is_none();
+            self.inventory.replace_armour(piece, worn);
+            let slot = InventorySlot {
+                window: WINDOW_ARMOUR,
+                slot: u32::try_from(piece).unwrap_or_default(),
+                item: self.inventory.armour()[piece].clone(),
+                shield_runtime_id: self.inventory.shield_runtime_id(),
+            };
+            out.push(GamePacket::InventorySlot(Box::new(slot)));
+        }
+        is_broken
     }
 
     fn confirm_wear(&mut self, out: &mut Vec<GamePacket>) {

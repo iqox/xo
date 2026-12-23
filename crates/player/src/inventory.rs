@@ -474,6 +474,17 @@ impl PlayerInventory {
         }
     }
 
+    pub(crate) fn replace_armour(&mut self, piece: usize, item: Option<ItemStack>) {
+        if let Some(slot) = self.contents.armour.get_mut(piece) {
+            *slot = slot.take().and_then(|slot| {
+                Some(Slot {
+                    item: item?,
+                    ..slot
+                })
+            });
+        }
+    }
+
     pub(crate) fn has_room_for_some(&self, stack: &ItemStack) -> bool {
         let max = self.max_stack(stack.network_id);
         let slots = self.contents.slots.iter().chain([&self.contents.offhand]);

@@ -15,6 +15,7 @@ mod fact;
 mod fall;
 mod form;
 mod health;
+mod hit;
 mod interaction;
 mod inventory;
 mod level;
@@ -58,6 +59,7 @@ pub use form::{
 pub use health::{
     DEFAULT_MAX_HEALTH, HIGHEST_MAX_HEALTH, KILL_CREDIT_TICKS, RESPAWN_PROTECTION_TICKS,
 };
+pub use hit::{PUSH, REACH};
 pub use interaction::{STONE_BUTTON_TICKS, UsedBlock, WOODEN_BUTTON_TICKS, used_block};
 pub use inventory::{
     ARMOUR_SLOTS, CREATED_OUTPUT_SLOT, HOTBAR_SLOTS, INVENTORY_SLOTS, InventoryItems,
@@ -85,9 +87,9 @@ pub use reply::{Phrase, Reply};
 pub use screen::{BarColour, BarStyle, BossBar, MAX_SIDEBAR_LINES, Sidebar, Sound, Title};
 pub use session::{
     BlockEffect, INTERFACE_SLOTS, LOW_POSE_HEIGHT, MAX_AIR_SUPPLY, MAX_CLICK_DRIFT,
-    MAX_MOVE_DISTANCE, PlayOutcome, PlaySession, PlaySettings, Pose, RESYNC_DISTANCE,
-    SNEAKING_HEIGHT, TICKS_BETWEEN_USES, WINDOW_ARMOUR, WINDOW_INTERFACE, WINDOW_INVENTORY,
-    WINDOW_OFFHAND, block_updates,
+    MAX_MOVE_DISTANCE, PlayOutcome, PlaySession, PlaySettings, Pose, REMEMBERED_POSITIONS,
+    RESYNC_DISTANCE, SNEAKING_HEIGHT, TICKS_BETWEEN_USES, WINDOW_ARMOUR, WINDOW_INTERFACE,
+    WINDOW_INVENTORY, WINDOW_OFFHAND, block_updates,
 };
 pub use sign::{MAX_SIGN_CHARACTERS, sign_block};
 pub use support::{attached_block, is_supported};

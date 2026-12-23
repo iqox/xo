@@ -9,7 +9,7 @@ A server without a network, with simulated players, to test modules and minigame
   - `start` tells the modules that the server started. Install them before with `level_mut().install`.
   - Time only moves with `tick` and `ticks`, so a test of a five minute match runs at once and always gives the same result.
 - **Players**:
-  - `join` returns a player who has finished entering. `walk_to`, `press`, `break_block`, `click_block`, `click_air`, `drop_held`, `hold`, `select`, `say`, and `run` act as that player. `send` sends any packet.
+  - `join` returns a player who has finished entering. `walk_to`, `press`, `break_block`, `click_block`, `click_air`, `drop_held`, `hold`, `select`, `say`, and `run` act as that player. `attack` hits another player, `fall` climbs and falls some blocks, and `respawn` leaves the death screen. `send` sends any packet.
   - `press_button`, `answer_form`, and `close_form` answer the open form, which `form` returns. `click_chest` and `close_chest` act on the open chest menu, and `chest_item` reads it. The sidebar and the boss bar are in `player`.
   - `messages` returns the text the player has been shown since the last call, `packets` returns every packet, and `kicked` returns the reason if the server removed the player.
 - **Checks**:

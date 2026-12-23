@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use xo_protocol::ItemStack;
 
 use crate::attempt::{BlockBreak, BlockPlacement};
+use crate::combat::Damage;
 use crate::level::{Control, PlayerId};
 use crate::module::{Decision, Module, PlayerView};
 use crate::terrain::Terrain;
@@ -23,6 +24,7 @@ pub struct ZoneRules {
     pub using: bool,
     pub dropping: bool,
     pub picking_up: bool,
+    pub fighting: bool,
     pub refusal: String,
 }
 
@@ -34,6 +36,7 @@ impl Default for ZoneRules {
             using: true,
             dropping: true,
             picking_up: true,
+            fighting: true,
             refusal: String::new(),
         }
     }
@@ -48,6 +51,7 @@ impl ZoneRules {
             using: false,
             dropping: false,
             picking_up: false,
+            fighting: false,
             refusal: String::new(),
         }
     }
@@ -140,6 +144,27 @@ impl Module for Zones {
             return Decision::Allow;
         }
         self.decide_blocks(&[position], |rules, _| rules.using)
+    }
+
+    fn may_hurt(
+        &mut self,
+        victim: &mut PlayerView<'_, ()>,
+        attacker: Option<&mut PlayerView<'_, ()>>,
+        _: &mut Damage,
+    ) -> Decision {
+        let Some(attacker) = attacker else {
+            return Decision::Allow;
+        };
+        if attacker.is_operator {
+            return Decision::Allow;
+        }
+        for position in [victim.session.position(), attacker.session.position()] {
+            let rules = self.rules(|zone| zone.contains_point(position));
+            if let Some(rules) = rules.filter(|rules| !rules.fighting) {
+                return Decision::refuse(&*rules.refusal);
+            }
+        }
+        Decision::Allow
     }
 
     fn may_drop(&mut self, player: &mut PlayerView<'_, ()>, _: &ItemStack) -> Decision {
