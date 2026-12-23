@@ -144,6 +144,7 @@ fn tool_table(table: &str, items: &Items<'_>) -> Result<BTreeMap<i32, Tool>, Van
             tier: number(next()?, TOOL)?,
             speed: positive(next()?, TOOL)?,
             durability: number(next()?, TOOL)?,
+            damage: number(next()?, TOOL)?,
         };
         if tools.insert(network_id, tool).is_some() {
             return Err(VanillaError::DuplicateItem(name.to_owned()));
@@ -275,7 +276,10 @@ fn tool_kind(name: &str) -> Result<ToolKind, VanillaError> {
     })
 }
 
-fn number<T: std::str::FromStr>(text: &str, field: &'static str) -> Result<T, VanillaError> {
+pub(crate) fn number<T: std::str::FromStr>(
+    text: &str,
+    field: &'static str,
+) -> Result<T, VanillaError> {
     text.parse().map_err(|_| VanillaError::OutOfRange(field))
 }
 

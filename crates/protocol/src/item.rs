@@ -139,6 +139,7 @@ pub struct SpawnCatalog {
     pub biomes: Arc<[BiomeDefinition]>,
     pub stack_sizes: Arc<ItemStackSizes>,
     pub equipment: Arc<EquipmentSlots>,
+    pub armour: Arc<ArmourTable>,
     pub blocks: Arc<BlockPalette>,
     pub collision: Arc<CollisionShapes>,
     pub item_upgrades: Arc<ItemUpgrades>,
@@ -172,6 +173,30 @@ impl EquipmentSlot {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct EquipmentSlots {
     slots: BTreeMap<i32, EquipmentSlot>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Armour {
+    pub defence: u8,
+    pub durability: u16,
+    pub knockback_resistance: u8,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ArmourTable {
+    pieces: BTreeMap<i32, Armour>,
+}
+
+impl ArmourTable {
+    #[must_use]
+    pub fn new(pieces: BTreeMap<i32, Armour>) -> Self {
+        Self { pieces }
+    }
+
+    #[must_use]
+    pub fn piece(&self, network_id: i32) -> Option<&Armour> {
+        self.pieces.get(&network_id)
+    }
 }
 
 impl EquipmentSlots {
@@ -292,6 +317,7 @@ impl Default for SpawnCatalog {
             biomes: Arc::from(Vec::new()),
             stack_sizes: Arc::default(),
             equipment: Arc::default(),
+            armour: Arc::default(),
             blocks: Arc::default(),
             collision: Arc::default(),
             item_upgrades: Arc::default(),

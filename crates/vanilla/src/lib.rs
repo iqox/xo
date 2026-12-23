@@ -11,12 +11,13 @@ use thiserror::Error;
 use xo_binary::{Reader, Writer};
 use xo_nbt::{NbtEncoding, NbtError, NbtTag};
 use xo_protocol::{
-    BiomeDefinition, BlockPalette, BlockState, CollisionBox, CollisionShapes, CreativeContent,
-    CreativeGroup, CreativeItem, DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots, ItemEntry,
-    ItemRenames, ItemStack, ItemStackSizes, ItemUpgrades, SpawnCatalog, VoxelCells, VoxelShape,
-    VoxelShapes,
+    Armour, ArmourTable, BiomeDefinition, BlockPalette, BlockState, CollisionBox, CollisionShapes,
+    CreativeContent, CreativeGroup, CreativeItem, DEFAULT_MAX_STACK_SIZE, EquipmentSlot,
+    EquipmentSlots, ItemEntry, ItemRenames, ItemStack, ItemStackSizes, ItemUpgrades, SpawnCatalog,
+    VoxelCells, VoxelShape, VoxelShapes,
 };
 
+use mining::number;
 pub use mining::{BLOCK_DROPS, BLOCK_MINING, TOOLS, mining_table};
 
 pub const VANILLA_ITEMS_NBT: &[u8] = include_bytes!("../data/vanilla_items.nbt");
@@ -31,12 +32,15 @@ pub const MAX_STACK_SIZES: &str = include_str!("../data/max_stack_sizes.txt");
 
 pub const EQUIPMENT_SLOTS: &str = include_str!("../data/equipment_slots.txt");
 
+pub const ARMOUR: &str = include_str!("../data/armour.txt");
+
 pub const MAX_BLOCK_STATES: usize = 65_536;
 
 pub const UNKNOWN_BLOCK: &str = "minecraft:unknown";
 pub const UNKNOWN_BLOCK_HASH: u32 = 0xffff_fffe;
 pub const SHIELD: &str = "minecraft:shield";
 
+const ARMOUR_PIECE: &str = "armour";
 const FNV_OFFSET_BASIS: u32 = 0x811c_9dc5;
 const FNV_PRIME: u32 = 0x0100_0193;
 
@@ -72,6 +76,7 @@ pub fn load() -> Result<SpawnCatalog, VanillaError> {
     let biomes = biome_definitions(BIOME_DEFINITIONS_NBT)?;
     let stack_sizes = stack_sizes(&items, MAX_STACK_SIZES)?;
     let equipment = equipment_slots(&items, EQUIPMENT_SLOTS)?;
+    let armour = armour_table(&items, ARMOUR)?;
     let blocks = block_palette(BLOCK_STATES_NBT)?;
     let collision = collision_shapes(COLLISION_SHAPES_NBT, &blocks)?;
     let item_upgrades = item_upgrades(ITEM_UPGRADES_NBT)?;
@@ -84,6 +89,7 @@ pub fn load() -> Result<SpawnCatalog, VanillaError> {
         biomes: Arc::from(biomes),
         stack_sizes: Arc::new(stack_sizes),
         equipment: Arc::new(equipment),
+        armour: Arc::new(armour),
         blocks: Arc::new(blocks),
         collision: Arc::new(collision),
         item_upgrades: Arc::new(item_upgrades),
@@ -222,6 +228,32 @@ pub fn equipment_slots(items: &[ItemEntry], table: &str) -> Result<EquipmentSlot
         }
     }
     Ok(EquipmentSlots::new(slots))
+}
+
+pub fn armour_table(items: &[ItemEntry], table: &str) -> Result<ArmourTable, VanillaError> {
+    let mut pieces = BTreeMap::new();
+    for line in table.lines().filter(|line| !line.trim().is_empty()) {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let [name, defence, durability, resistance] = fields[..] else {
+            return Err(VanillaError::MissingField(ARMOUR_PIECE));
+        };
+        let item = items
+            .iter()
+            .find(|item| item.name == name)
+            .ok_or_else(|| VanillaError::UnknownItem(name.to_owned()))?;
+        let piece = Armour {
+            defence: number(defence, ARMOUR_PIECE)?,
+            durability: number(durability, ARMOUR_PIECE)?,
+            knockback_resistance: number(resistance, ARMOUR_PIECE)?,
+        };
+        if piece.durability == 0 || piece.defence > 20 || piece.knockback_resistance > 25 {
+            return Err(VanillaError::OutOfRange(ARMOUR_PIECE));
+        }
+        if pieces.insert(i32::from(item.runtime_id), piece).is_some() {
+            return Err(VanillaError::DuplicateItem(name.to_owned()));
+        }
+    }
+    Ok(ArmourTable::new(pieces))
 }
 
 pub fn block_palette(source: &[u8]) -> Result<BlockPalette, VanillaError> {

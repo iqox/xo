@@ -142,9 +142,9 @@ pub use inventory::{
     StackOutcome, StackRequest, StackResponse,
 };
 pub use item::{
-    BlockPalette, BlockState, CollisionBox, CollisionShapes, CreativeContent, CreativeGroup,
-    CreativeItem, DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots, ItemEntry, ItemStack,
-    ItemStackSizes, SpawnCatalog, VoxelCells, VoxelShape, VoxelShapes,
+    Armour, ArmourTable, BlockPalette, BlockState, CollisionBox, CollisionShapes, CreativeContent,
+    CreativeGroup, CreativeItem, DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots, ItemEntry,
+    ItemStack, ItemStackSizes, SpawnCatalog, VoxelCells, VoxelShape, VoxelShapes,
 };
 pub use item_text::Enchantment;
 pub use item_upgrade::{ItemRenames, ItemUpgrades};

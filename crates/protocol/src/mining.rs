@@ -21,6 +21,7 @@ pub struct Tool {
     pub tier: u8,
     pub speed: f32,
     pub durability: u16,
+    pub damage: u8,
 }
 
 #[derive(Clone, Debug, PartialEq)]

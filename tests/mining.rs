@@ -80,18 +80,18 @@ fn a_tool_is_fast_only_on_its_blocks_and_with_enough_tier() {
 }
 
 #[test]
-fn tools_have_their_durability() {
-    for (name, kind, durability) in [
-        ("wooden_pickaxe", ToolKind::Pickaxe, 59),
-        ("golden_axe", ToolKind::Axe, 32),
-        ("copper_shovel", ToolKind::Shovel, 190),
-        ("netherite_hoe", ToolKind::Hoe, 2_031),
-        ("diamond_sword", ToolKind::Sword, 1_561),
-        ("shears", ToolKind::Shears, 238),
-        ("trident", ToolKind::Weapon, 250),
+fn tools_have_their_durability_and_damage() {
+    for (name, kind, durability, damage) in [
+        ("wooden_pickaxe", ToolKind::Pickaxe, 59, 3),
+        ("golden_axe", ToolKind::Axe, 32, 4),
+        ("copper_shovel", ToolKind::Shovel, 190, 3),
+        ("netherite_hoe", ToolKind::Hoe, 2_031, 7),
+        ("diamond_sword", ToolKind::Sword, 1_561, 8),
+        ("shears", ToolKind::Shears, 238, 1),
+        ("trident", ToolKind::Weapon, 250, 9),
     ] {
-        let found = tool(name).map(|tool| (tool.kind, tool.durability));
-        assert_eq!(found, Some((kind, durability)), "{name}");
+        let found = tool(name).map(|tool| (tool.kind, tool.durability, tool.damage));
+        assert_eq!(found, Some((kind, durability, damage)), "{name}");
     }
     assert_eq!(tool("stick"), None);
 }
@@ -139,7 +139,7 @@ fn damaged_tables_are_refused() {
         ..
     } = catalog();
     let twice = "minecraft:stone 1.5 required pickaxe 1\n".repeat(2);
-    let pickaxes = "minecraft:iron_pickaxe pickaxe 3 6 250\n".repeat(2);
+    let pickaxes = "minecraft:iron_pickaxe pickaxe 3 6 250 5\n".repeat(2);
     let read = |tables| mining_table(items, creative, blocks, tables).err();
     let stone = "minecraft:stone 1.5 required pickaxe 1";
     let range = VanillaError::OutOfRange;
