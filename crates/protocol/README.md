@@ -70,6 +70,8 @@ Game packets in Bedrock are rarely sent one at a time. Instead, multiple encoded
   - Encodes titles (`SetTitle`), the sidebar (`SetDisplayObjective`, `SetScore`, and `RemoveObjective`), `BossEvent`, `ToastRequest`, `PlaySound`, `StopSound`, `SpawnParticle`, `Transfer`, and the `Text` shown over the hotbar (`Tip`, `Popup`, and `JukeboxPopup`), byte for byte as gophertunnel does.
   - Encodes `FormRequest` and `CloseForms`, and decodes `FormResponse`: an answer of at most `MAX_FORM_RESPONSE_BYTES` (10,240), or the reason there is none, which tells a player who closed the form from a client that was busy and never showed it.
   - Encodes and decodes `NetworkStackLatency`, which a client answers once it has read everything sent before it.
+- **Item text**:
+  - `ItemStack::named`, `lore`, `enchanted`, `unbreakable`, and `tagged` return the item with that data added and the rest of its data kept. `Enchantment` has the game's numbers. `tagged` stores a text of the server under a key, inside the compound `xo`, and `tag` reads it back.
 - **Inbound limits (`PacketBudget`)**:
   - A token bucket that takes the current time in milliseconds from the caller, refills continuously up to its capacity, never refills when the clock goes backwards, and never spends tokens on a rejected request.
   - `BATCH_BUDGET_*` (200 batches, 40 per second) and `PACKET_BUDGET_*` (2,000 packets, 400 per second) are the recommended limits for a connected player.
