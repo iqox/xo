@@ -121,6 +121,7 @@ pub struct Death {
     pub killer: Option<PlayerId>,
     pub message: Option<String>,
     pub keeps_items: bool,
+    pub respawns_at_once: bool,
     pub drops: Vec<ItemStack>,
     pub respawn: [f32; 3],
 }

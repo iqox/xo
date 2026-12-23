@@ -9,7 +9,7 @@ use super::{
     Level, LevelEvent, Member, MemberState, PlayerId, chunk_of, push_packets, remove_actor,
 };
 use crate::attempt::Attempt;
-use crate::combat::{Cause, Combat, Damage, Death, Harm};
+use crate::combat::{Cause, Damage, Death, Harm};
 use crate::fact::{Fact, News};
 use crate::module::{Author, Decision};
 
@@ -167,6 +167,7 @@ impl Level {
             killer: culprit.filter(|killer| *killer != id && self.player(*killer).is_some()),
             message: None,
             keeps_items: rules.keeps_items,
+            respawns_at_once: rules.respawns_at_once,
             drops: session.items_to_lose(),
             respawn: session.respawn_point().unwrap_or(self.settings.position),
         };
@@ -183,11 +184,12 @@ impl Level {
             death.respawn = self.settings.position;
         }
         death.keeps_items |= !has_room;
-        self.announce_death(id, &death, rules, out);
-        self.bury(id, &mut death, rules, out);
+        let respawns_at_once = death.respawns_at_once;
+        self.announce_death(id, &death, out);
+        self.bury(id, &mut death, out);
         self.facts
             .push_back(News::Of(id, Fact::Died(Box::new(death))));
-        if rules.respawns_at_once {
+        if respawns_at_once {
             self.revive(id, out);
         } else {
             let fallen = GamePacket::ActorEvent(ActorEvent {
@@ -199,7 +201,7 @@ impl Level {
         }
     }
 
-    fn announce_death(&mut self, id: PlayerId, death: &Death, rules: Combat, out: &mut Events) {
+    fn announce_death(&mut self, id: PlayerId, death: &Death, out: &mut Events) {
         let name = self.member_name(id);
         let (key, parameters) = match death.cause {
             Cause::Attack(killer) => {
@@ -221,7 +223,7 @@ impl Level {
         if let Some(line) = line {
             self.broadcast(&line, out);
         }
-        if rules.respawns_at_once {
+        if death.respawns_at_once {
             return;
         }
         let (cause, parameters) = match &death.message {
@@ -239,7 +241,7 @@ impl Level {
         push_packets(id, packets, out);
     }
 
-    fn bury(&mut self, id: PlayerId, death: &mut Death, rules: Combat, out: &mut Events) {
+    fn bury(&mut self, id: PlayerId, death: &mut Death, out: &mut Events) {
         let now = self.ticks;
         let Some(member) = self.members.get_mut(&id) else {
             return;
@@ -264,7 +266,7 @@ impl Level {
         }
         self.dropped.scatter(position, death.drops.clone());
         session.die(now, death.respawn, &mut packets);
-        if !rules.respawns_at_once {
+        if !death.respawns_at_once {
             packets.push(session.health_attribute());
             session.open_death_screen();
         }

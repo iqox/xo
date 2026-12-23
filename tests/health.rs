@@ -18,6 +18,7 @@ struct Arena {
     combat: Option<Combat>,
     log: Log,
     spares: bool,
+    revives: bool,
     message: Option<String>,
 }
 
@@ -54,6 +55,7 @@ impl Module for Arena {
 
     fn may_die(&mut self, _: &mut PlayerView<'_, ()>, death: &mut Death) -> Decision {
         death.message.clone_from(&self.message);
+        death.respawns_at_once |= self.revives;
         Decision::allow_if(!self.spares, "")
     }
 
@@ -448,6 +450,18 @@ fn items_can_be_kept_and_the_return_can_be_instant() {
     assert_eq!(held.map(|held| held.count), Some(7));
     let fallen = server.level().dropped_items().iter().count();
     assert_eq!(fallen, 0);
+}
+
+#[test]
+fn a_module_can_skip_the_death_screen_of_one_death() {
+    let (mut server, ana) = arena(Arena {
+        revives: true,
+        ..fighting()
+    });
+    server.fall(ana, 40.0);
+    assert!(is_alive(&server, ana));
+    let opens_screen = |packet: &GamePacket| matches!(packet, GamePacket::DeathInfo(_));
+    assert!(!server.packets(ana).iter().any(opens_screen));
 }
 
 #[test]
