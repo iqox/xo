@@ -979,6 +979,7 @@ impl Level {
                 }
                 let mut windows = Vec::new();
                 member.forms.retry(self.ticks, &mut windows);
+                session.tick_menu(&mut windows);
                 session.check_container(
                     &mut self.world,
                     &mut self.containers,

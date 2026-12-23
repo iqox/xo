@@ -1,9 +1,11 @@
 use serde_json::Value;
 use xo_player::{HOTBAR_SLOTS, PlaySession, PlayerId, clean_message};
 use xo_protocol::{
-    AuthoredText, BLOCK_ACTION_START_BREAK, BlockAction, CommandOrigin, CommandRequest, FormAnswer,
-    FormResponse, GamePacket, HeldItem, InventoryTransaction, ItemDrop, ItemStack, MobEquipment,
-    PLAYER_EYE_HEIGHT, PlayerAuthInput, Text, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UseItem,
+    AuthoredText, BLOCK_ACTION_START_BREAK, BlockAction, CONTAINER_CURSOR, CONTAINER_LEVEL_ENTITY,
+    CONTAINER_TYPE_CHEST, CommandOrigin, CommandRequest, ContainerClose, FormAnswer, FormResponse,
+    GamePacket, HeldItem, InventoryTransaction, ItemDrop, ItemStack, MobEquipment,
+    PLAYER_EYE_HEIGHT, PlayerAuthInput, SlotRef, StackAction, StackRequest, Text,
+    USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UseItem,
 };
 
 use crate::server::{SPAWN, TestServer};
@@ -48,6 +50,54 @@ impl TestServer {
 
     pub fn close_form(&mut self, id: PlayerId) {
         self.respond(id, FormAnswer::Closed);
+    }
+
+    #[must_use]
+    pub fn chest_item(&self, id: PlayerId, slot: usize) -> Option<&ItemStack> {
+        let (_, items) = self.player(id)?.chest_menu()?;
+        let stack = &items.get(slot)?.stack;
+        (stack.count > 0).then_some(stack)
+    }
+
+    pub fn click_chest(&mut self, id: PlayerId, slot: u8) {
+        let menu = self.player(id).and_then(PlaySession::chest_menu);
+        let clicked = menu.and_then(|(_, items)| items.get(usize::from(slot)));
+        let Some(stack_id) = clicked.map(|item| item.stack_id) else {
+            return;
+        };
+        let source = SlotRef {
+            container: CONTAINER_LEVEL_ENTITY,
+            dynamic_id: None,
+            slot,
+            stack_id,
+        };
+        let destination = SlotRef {
+            container: CONTAINER_CURSOR,
+            dynamic_id: None,
+            slot: 0,
+            stack_id: 0,
+        };
+        let request = StackRequest {
+            id: -1,
+            actions: vec![StackAction::Take {
+                count: 1,
+                source,
+                destination,
+            }],
+        };
+        self.send(id, GamePacket::ItemStackRequest(vec![request]));
+    }
+
+    pub fn close_chest(&mut self, id: PlayerId) {
+        let opened = self.player(id).and_then(PlaySession::menu_window);
+        if let Some(window) = opened {
+            let close = ContainerClose {
+                window,
+                container_type: CONTAINER_TYPE_CHEST,
+                server_side: false,
+            };
+            self.send(id, GamePacket::ContainerClose(close));
+        }
     }
 
     fn respond(&mut self, id: PlayerId, answer: FormAnswer) {

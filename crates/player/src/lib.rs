@@ -4,6 +4,7 @@
 mod attempt;
 mod block_drops;
 mod chat;
+mod chest_menu;
 mod chunks;
 mod commands;
 mod connection;
@@ -14,6 +15,7 @@ mod form;
 mod interaction;
 mod inventory;
 mod level;
+mod menu_window;
 mod mining;
 mod module;
 mod modules;
@@ -36,6 +38,7 @@ pub use chat::{
     CHAT_BURST, CHAT_PER_SECOND, COMMAND_BURST, COMMANDS_PER_SECOND, MAX_CHAT_CHARACTERS,
     clean_message,
 };
+pub use chest_menu::{ChestMenu, Rows};
 pub use chunks::{CHUNKS_PER_TICK, ChunkView};
 pub use commands::{MAX_GIVEN_ITEMS, vanilla_commands};
 pub use connection::connected_block;

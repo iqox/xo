@@ -13,6 +13,7 @@ use xo_world::{MAX_Y, MIN_Y, WorldError, column_position};
 use super::{
     Caller, Level, LevelEvent, Member, MemberState, PlayerId, PlayerProfile, chunk_of, push_packets,
 };
+use crate::chest_menu::{ChestContent, ChestHandler, ChestMenu};
 use crate::container::new_block_data;
 use crate::fact::{Fact, News};
 use crate::form::{Answers, Confirm, FormHandler, Menu, Questions};
@@ -48,6 +49,7 @@ pub struct Control<'a, M: Module> {
     pub(crate) players: &'a mut BTreeMap<PlayerId, M::Player>,
     pub(crate) timers: &'a mut Timers<M>,
     pub(crate) forms: &'a mut BTreeMap<(PlayerId, u32), FormHandler<M>>,
+    pub(crate) chests: &'a mut BTreeMap<PlayerId, ChestHandler<M>>,
 }
 
 impl<M: Module> Deref for Control<'_, M> {
@@ -136,6 +138,19 @@ impl<M: Module> Control<'_, M> {
 
     pub fn close_forms(&mut self, id: PlayerId) {
         self.level.close_forms(id, self.out);
+    }
+
+    pub fn show_chest(&mut self, id: PlayerId, menu: ChestMenu<M>) -> bool {
+        let (content, handler) = menu.into_parts();
+        let menu = self.level.show_chest(id, content, self.out);
+        if let Some(menu) = menu {
+            self.chests.insert(id, ChestHandler { menu, ..handler });
+        }
+        menu.is_some()
+    }
+
+    pub fn close_chest(&mut self, id: PlayerId) {
+        self.level.close_chest(id, self.out);
     }
 
     fn show_form(&mut self, id: PlayerId, json: String, handler: FormHandler<M>) -> bool {
@@ -420,6 +435,40 @@ impl Level {
     pub(super) fn playing(&self) -> impl Iterator<Item = PlayerId> {
         let playing = |(id, member): (&PlayerId, &Member)| member.session().map(|_| *id);
         self.members.iter().filter_map(playing)
+    }
+
+    fn show_chest(
+        &mut self,
+        id: PlayerId,
+        content: ChestContent,
+        out: &mut Vec<(PlayerId, LevelEvent)>,
+    ) -> Option<u32> {
+        let member = self.members.get_mut(&id)?;
+        let MemberState::Playing(session) = &mut member.state else {
+            return None;
+        };
+        self.last_form = self.last_form.wrapping_add(1);
+        let mut packets = Vec::new();
+        session.close_container(
+            &mut self.world,
+            &mut self.containers,
+            &mut self.dropped,
+            &mut packets,
+        );
+        let is_shown = session.show_menu(&self.world, self.last_form, content, &mut packets);
+        push_packets(id, packets, out);
+        self.show_containers();
+        is_shown.then_some(self.last_form)
+    }
+
+    fn close_chest(&mut self, id: PlayerId, out: &mut Vec<(PlayerId, LevelEvent)>) {
+        if let Some(member) = self.members.get_mut(&id)
+            && let MemberState::Playing(session) = &mut member.state
+        {
+            let mut packets = Vec::new();
+            session.close_menu(&self.world, &mut packets);
+            push_packets(id, packets, out);
+        }
     }
 
     fn show_form(

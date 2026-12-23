@@ -31,6 +31,8 @@ pub(crate) enum Fact {
     Closed([i32; 3]),
     WroteSign([i32; 3]),
     Answered(u32, Option<String>),
+    MenuClicked(u32, usize),
+    MenuClosed(u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -69,6 +69,10 @@ Pure, deterministic player and level state for Minecraft: Bedrock Edition `1.26.
   - Each button of a `Menu` has its own closure. `Questions` returns a `Question<T>` for each field, and `Answers::get` reads it with the type of the field, so a wrong type does not compile.
   - Numbers and choices are checked against the range and the options that were sent. An answer that does not match counts as closing the form.
   - A client that is busy, for example with the chat open, is asked again during `BUSY_CLIENT_PATIENCE_TICKS` (200, ten seconds). At most `MAX_PENDING_FORMS` (8) forms wait for each player; `show_menu`, `show_confirm`, and `show_questions` return `false` when there is no room.
+- **Chest menus (`ChestMenu`, `Rows`)**:
+  - A window of a chest with three or six rows whose items run a closure when clicked. The level refuses every move of items while it is open, so nothing can be taken or left inside.
+  - The chest is a block that only that player sees, below the feet. The real block returns when the menu closes. The window opens when the client answers that it has drawn the chest, or after half a second.
+  - Showing a menu with the same title and rows while one is open changes the items without closing the window. A menu that replaces another of the same module does not run the `on_close` of the first.
 - **Zones (`Zone`, `Zones`, `ZoneRules`)**: `Zone` is a box of blocks. `Zones` is a module, ready to install, that decides inside each zone who may break, place, use, drop, and pick up. With `Breaking::OnlyPlaced` only the blocks that players placed can be broken; a block that a module puts back belongs to the map again, and a slab of the map cannot be completed to break it. The last zone that contains the block decides, and operators are free.
 - **Cooldowns (`Cooldown`)**: The tick when something can be used again, to keep in `Module::Player`.
 - **Order of the modules**:

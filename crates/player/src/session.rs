@@ -32,6 +32,7 @@ use xo_world::{World, column_position, visible_block_data};
 
 use crate::attempt::{Attempt, BlockBreak, BlockPlacement, Surroundings};
 use crate::block_drops::{Harvest, drops_of, with_design};
+use crate::chest_menu::ChestContent;
 use crate::chunks::ChunkView;
 use crate::connection::connected_block;
 use crate::container::{
@@ -41,6 +42,7 @@ use crate::dropped_item::{DROPPED_ITEM_SIZE, DroppedItems, Terrain};
 use crate::fact::{Click, Fact};
 use crate::interaction::{is_other_half, opened_like, used_block};
 use crate::inventory::{ARMOUR_SLOTS, InventoryItems, ItemPlace, PlayerInventory};
+use crate::menu_window::{MenuWindow, clicked_slot};
 use crate::mining::{
     Dig, Digging, MiningConditions, Prediction, Target, damage_of, efficiency, has_aqua_affinity,
     progress_per_tick, wear,
@@ -288,6 +290,7 @@ pub struct PlaySession {
     walk_speed: f32,
     fly_speed: f32,
     screen: Screen,
+    menu: Option<MenuWindow>,
 }
 
 impl PlaySession {
@@ -330,6 +333,7 @@ impl PlaySession {
             walk_speed: BASE_WALK_SPEED,
             fly_speed: BASE_FLY_SPEED,
             screen: Screen::default(),
+            menu: None,
         };
         session.chunks = ChunkView::new(
             session.chunk_position(),
@@ -450,6 +454,96 @@ impl PlaySession {
 
     fn unique_id(&self) -> i64 {
         i64::try_from(self.runtime_id).unwrap_or(i64::MAX)
+    }
+
+    #[must_use]
+    pub fn chest_menu(&self) -> Option<(&str, &[ItemInstance])> {
+        self.menu.as_ref().map(|menu| (menu.title(), menu.items()))
+    }
+
+    #[must_use]
+    pub fn menu_window(&self) -> Option<u8> {
+        let menu = self.menu.as_ref().filter(|menu| menu.is_open())?;
+        Some(menu.window)
+    }
+
+    pub(crate) fn show_menu(
+        &mut self,
+        world: &World,
+        id: u32,
+        content: ChestContent,
+        out: &mut Vec<GamePacket>,
+    ) -> bool {
+        if let Some(menu) = &mut self.menu
+            && menu.looks_like(&content)
+        {
+            self.facts.push(Fact::MenuClosed(menu.id));
+            menu.refill(id, &content);
+            self.push_menu(out);
+            return true;
+        }
+        self.close_menu(world, out);
+        let window = self.next_window();
+        let feet = self.block_position();
+        self.menu = MenuWindow::place(id, window, content, feet, &self.blocks, out);
+        self.menu.is_some()
+    }
+
+    pub(crate) fn close_menu(&mut self, world: &World, out: &mut Vec<GamePacket>) {
+        if let Some(menu) = self.menu.take() {
+            self.facts.push(Fact::MenuClosed(menu.id));
+            out.push(menu.close());
+            menu.restore(world, out);
+        }
+    }
+
+    fn push_menu(&self, out: &mut Vec<GamePacket>) {
+        if let Some(menu) = self.menu.as_ref().filter(|menu| menu.is_open()) {
+            out.push(self.window(menu.window.into(), menu.items().to_vec()));
+        }
+    }
+
+    pub(crate) fn tick_menu(&mut self, out: &mut Vec<GamePacket>) {
+        if let Some(menu) = &mut self.menu {
+            menu.pass_tick();
+        }
+        self.open_menu_if_due(out);
+    }
+
+    fn open_menu_if_due(&mut self, out: &mut Vec<GamePacket>) {
+        if let Some(open) = self.menu.as_mut().and_then(MenuWindow::open_if_due) {
+            out.push(open);
+            self.push_menu(out);
+        }
+    }
+
+    fn on_menu_closed(&mut self, world: &World, window: u8, out: &mut Vec<GamePacket>) {
+        let Some(menu) = self.menu.as_mut().filter(|menu| menu.is_open()) else {
+            return;
+        };
+        let is_closed = match window {
+            WINDOW_NOT_OPENED => !menu.try_again(),
+            window => window == menu.window,
+        };
+        if is_closed && let Some(menu) = self.menu.take() {
+            self.facts.push(Fact::MenuClosed(menu.id));
+            menu.restore(world, out);
+        }
+    }
+
+    fn click_menu(&mut self, request: &StackRequest) -> bool {
+        let Some(menu) = self.menu.as_ref().filter(|menu| menu.is_open()) else {
+            return false;
+        };
+        if let Some(slot) = clicked_slot(request).filter(|slot| *slot < menu.items().len()) {
+            self.facts.push(Fact::MenuClicked(menu.id, slot));
+        }
+        true
+    }
+
+    fn next_window(&mut self) -> u8 {
+        self.last_window = self.last_window % MAX_WINDOW + 1;
+        self.last_window
     }
 
     pub fn start(&self, out: &mut Vec<GamePacket>) {
@@ -578,7 +672,14 @@ impl PlaySession {
                     entity_unique_id: -1,
                 }));
             }
+            GamePacket::NetworkStackLatency(latency) if !latency.needs_response => {
+                if let Some(menu) = &mut self.menu {
+                    menu.client_is_ready();
+                }
+                self.open_menu_if_due(out);
+            }
             GamePacket::ContainerClose(close) => {
+                self.on_menu_closed(world, close.window, out);
                 let is_any = matches!(close.window, 0 | WINDOW_NOT_OPENED);
                 let open = self
                     .container
@@ -826,7 +927,7 @@ impl PlaySession {
         {
             send_block(world, position, out);
         }
-        if self.is_repeated(use_item) || !self.within_reach(position) {
+        if self.menu.is_some() || self.is_repeated(use_item) || !self.within_reach(position) {
             return true;
         }
         self.last_use = Some((position, TICKS_BETWEEN_USES));
@@ -837,8 +938,7 @@ impl PlaySession {
         let opened = containers.enter(world, position, self.runtime_id);
         self.show_containers(world, containers, out);
         if let Some(container) = opened {
-            let window = self.last_window % MAX_WINDOW + 1;
-            self.last_window = window;
+            let window = self.next_window();
             self.container = Some(OpenWindow { container, window });
             self.facts.push(Fact::Opened(container));
             out.push(GamePacket::ContainerOpen(ContainerOpen {
@@ -971,6 +1071,7 @@ impl PlaySession {
             let items = containers.instances(open.container);
             out.push(self.window(u32::from(open.window), items));
         }
+        self.push_menu(out);
     }
 
     fn push_armour(&self, out: &mut Vec<GamePacket>) {
@@ -991,6 +1092,10 @@ impl PlaySession {
             request_id: request.id,
             outcome: StackOutcome::Rejected,
         };
+        if self.click_menu(request) {
+            self.inventory_outdated = true;
+            return rejected;
+        }
         let moves_items = request.actions.iter().any(|action| {
             !matches!(
                 action,

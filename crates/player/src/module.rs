@@ -8,6 +8,7 @@ use xo_protocol::{BlockPalette, GameMode, GamePacket, ItemStack, StackRequest};
 use xo_world::World;
 
 use crate::attempt::{Attempt, BlockBreak, BlockPlacement, ChatLine};
+use crate::chest_menu::ChestHandler;
 use crate::fact::{Click, Fact, News};
 use crate::form::FormHandler;
 use crate::level::{Caller, Control, Level, LevelEvent, PlayerId, PlayerProfile};
@@ -227,6 +228,7 @@ struct Installation<M: Module> {
     players: BTreeMap<PlayerId, M::Player>,
     timers: Timers<M>,
     forms: BTreeMap<(PlayerId, u32), FormHandler<M>>,
+    chests: BTreeMap<PlayerId, ChestHandler<M>>,
 }
 
 impl<M: Module> Installation<M> {
@@ -242,6 +244,7 @@ impl<M: Module> Installation<M> {
             players: &mut self.players,
             timers: &mut self.timers,
             forms: &mut self.forms,
+            chests: &mut self.chests,
         };
         work(&mut self.module, control)
     }
@@ -263,14 +266,54 @@ impl<M: Module> Installation<M> {
         }
     }
 
-    fn tell(&mut self, level: &mut Level, out: &mut Events, id: PlayerId, fact: &Fact) {
-        if let Fact::Answered(form, answer) = fact {
-            if let Some(handler) = self.forms.remove(&(id, *form)) {
-                self.run(level, out, |module, control| {
-                    handler.run(module, control, id, answer.as_deref());
-                });
-            }
+    fn answer(
+        &mut self,
+        level: &mut Level,
+        out: &mut Events,
+        id: PlayerId,
+        form: u32,
+        answer: Option<&str>,
+    ) {
+        if let Some(handler) = self.forms.remove(&(id, form)) {
+            self.run(level, out, |module, control| {
+                handler.run(module, control, id, answer);
+            });
+        }
+    }
+
+    fn chest(&mut self, id: PlayerId, menu: u32) -> Option<&mut ChestHandler<M>> {
+        self.chests.get_mut(&id).filter(|chest| chest.menu == menu)
+    }
+
+    fn click(&mut self, level: &mut Level, out: &mut Events, id: PlayerId, menu: u32, slot: usize) {
+        let chest = self.chest(id, menu);
+        let Some(mut click) = chest.and_then(|chest| chest.clicks.remove(&slot)) else {
             return;
+        };
+        self.run(level, out, |module, control| click(module, control, id));
+        if let Some(chest) = self.chest(id, menu) {
+            chest.clicks.insert(slot, click);
+        }
+    }
+
+    fn close_chest(&mut self, level: &mut Level, out: &mut Events, id: PlayerId, menu: u32) {
+        if self.chest(id, menu).is_none() {
+            return;
+        }
+        let closed = self.chests.remove(&id).and_then(|chest| chest.closed);
+        if let Some(action) = closed {
+            self.run(level, out, |module, control| action(module, control, id));
+        }
+    }
+
+    fn tell(&mut self, level: &mut Level, out: &mut Events, id: PlayerId, fact: &Fact) {
+        match fact {
+            Fact::Answered(form, answer) => {
+                return self.answer(level, out, id, *form, answer.as_deref());
+            }
+            Fact::MenuClicked(menu, slot) => return self.click(level, out, id, *menu, *slot),
+            Fact::MenuClosed(menu) => return self.close_chest(level, out, id, *menu),
+            _ => {}
         }
         self.run(level, out, |module, control| match fact {
             Fact::Joined => module.joined(control, id),
@@ -291,10 +334,11 @@ impl<M: Module> Installation<M> {
             Fact::Opened(position) => module.opened(control, id, *position),
             Fact::Closed(position) => module.closed(control, id, *position),
             Fact::WroteSign(position) => module.wrote_sign(control, id, *position),
-            Fact::Answered(..) => {}
+            Fact::Answered(..) | Fact::MenuClicked(..) | Fact::MenuClosed(_) => {}
         });
         if matches!(fact, Fact::Left(_)) {
             self.players.remove(&id);
+            self.chests.remove(&id);
             self.forms.retain(|(player, _), _| *player != id);
         }
     }
@@ -401,6 +445,7 @@ impl InstalledModules {
                 players: BTreeMap::new(),
                 timers: Timers::new(),
                 forms: BTreeMap::new(),
+                chests: BTreeMap::new(),
             }),
             has_failed: false,
         });
