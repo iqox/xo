@@ -112,7 +112,7 @@ Games are written in Rust as modules, in a program of your own that runs `xo` as
 cargo run --release --example spleef
 ```
 
-Join and type `/spleef`. Modules can be tested in milliseconds with simulated players, without opening the game.
+Join and type `/spleef`. `examples/duel` shows combat between two players: type `/duel` in both games. Modules can be tested in milliseconds with simulated players, without opening the game.
 
 ## Project Structure
 

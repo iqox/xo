@@ -87,4 +87,37 @@ fn show_score(player: &mut PlayerControl<'_>, alive: usize) {
 
 `Confirm` asks a question with two buttons, and `ChestMenu` shows items that run code when clicked. Show the sidebar and the boss bar again whenever something changes: only the difference is sent.
 
+### Fighting
+
+Nobody can be hurt until a module says so:
+
+```rust
+fn started(&mut self, level: &mut Control<'_, Self>) {
+    level.set_combat(Combat::default().push(0.4, 0.4).delay(10));
+    level.show_health_below_names("❤");
+}
+
+fn may_hurt(
+    &mut self,
+    victim: &mut PlayerView<'_, Team>,
+    attacker: Option<&mut PlayerView<'_, Team>>,
+    damage: &mut Damage,
+) -> Decision {
+    if damage.is_critical {
+        damage.amount += 1.0;
+    }
+    let is_friend = attacker.is_some_and(|attacker| attacker.data == victim.data);
+    Decision::allow_if(!is_friend, "That is your friend")
+}
+
+fn died(&mut self, level: &mut Control<'_, Self>, id: PlayerId, death: &Death) {
+    if let Some(killer) = death.killer {
+        level.set_score(killer, level.score(killer) + 1);
+    }
+    level.tell(id, "Better luck next time");
+}
+```
+
+`PlayerControl` also hurts, heals, pushes, protects, and gives effects: `player.add_effect(Effect::Speed, 2, seconds(30))`. The [`duel`](../../examples/duel) example is a fight between two players with a kit and a countdown, played in [its tests](../../tests/duel.rs).
+
 The [`spleef`](../../examples/spleef) example is a complete minigame with a command, a countdown, an arena, and winners. Run it with `cargo run --release --example spleef`, and see how [its tests](../../tests/spleef.rs) play whole matches with `xo-testing`.
