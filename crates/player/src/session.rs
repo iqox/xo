@@ -50,6 +50,7 @@ use crate::placement::{
     oriented_block, other_half_of_bed, upper_half,
 };
 use crate::record::PlayerRecord;
+use crate::screen::{BossBar, Screen, Sidebar};
 use crate::sign::{faces_front, is_sign, is_waxed, sign_block, with_text, written_text};
 use crate::support::{attached_block, is_supported};
 
@@ -286,6 +287,7 @@ pub struct PlaySession {
     is_flight_allowed: bool,
     walk_speed: f32,
     fly_speed: f32,
+    screen: Screen,
 }
 
 impl PlaySession {
@@ -327,6 +329,7 @@ impl PlaySession {
             is_flight_allowed: false,
             walk_speed: BASE_WALK_SPEED,
             fly_speed: BASE_FLY_SPEED,
+            screen: Screen::default(),
         };
         session.chunks = ChunkView::new(
             session.chunk_position(),
@@ -418,6 +421,35 @@ impl PlaySession {
     #[must_use]
     pub fn is_flying(&self) -> bool {
         self.flying
+    }
+
+    #[must_use]
+    pub fn sidebar(&self) -> Option<&Sidebar> {
+        self.screen.sidebar()
+    }
+
+    #[must_use]
+    pub fn boss_bar(&self) -> Option<&BossBar> {
+        self.screen.boss_bar()
+    }
+
+    pub(crate) fn show_sidebar(&mut self, sidebar: Option<&Sidebar>, out: &mut Vec<GamePacket>) {
+        match sidebar {
+            Some(sidebar) => self.screen.show_sidebar(sidebar, out),
+            None => self.screen.hide_sidebar(out),
+        }
+    }
+
+    pub(crate) fn show_boss_bar(&mut self, bar: Option<&BossBar>, out: &mut Vec<GamePacket>) {
+        let unique_id = self.unique_id();
+        match bar {
+            Some(bar) => self.screen.show_boss_bar(unique_id, bar, out),
+            None => self.screen.hide_boss_bar(unique_id, out),
+        }
+    }
+
+    fn unique_id(&self) -> i64 {
+        i64::try_from(self.runtime_id).unwrap_or(i64::MAX)
     }
 
     pub fn start(&self, out: &mut Vec<GamePacket>) {
@@ -1135,7 +1167,7 @@ impl PlaySession {
             (PERMISSION_MEMBER, COMMAND_PERMISSION_ANY)
         };
         UpdateAbilities {
-            unique_id: i64::try_from(self.runtime_id).unwrap_or(i64::MAX),
+            unique_id: self.unique_id(),
             player_permissions,
             command_permissions,
             layers: vec![AbilityLayer {

@@ -19,6 +19,7 @@ mod modules;
 mod placement;
 mod record;
 mod reply;
+mod screen;
 mod session;
 mod sign;
 mod stored_item;
@@ -67,6 +68,7 @@ pub use placement::{
 };
 pub use record::{AccountKey, PlayerRecord, RECORD_VERSION, RecordError};
 pub use reply::{Phrase, Reply};
+pub use screen::{BarColour, BarStyle, BossBar, MAX_SIDEBAR_LINES, Sidebar, Sound, Title};
 pub use session::{
     BlockEffect, INTERFACE_SLOTS, LOW_POSE_HEIGHT, MAX_AIR_SUPPLY, MAX_CLICK_DRIFT,
     MAX_MOVE_DISTANCE, PlayOutcome, PlaySession, PlaySettings, Pose, RESYNC_DISTANCE,

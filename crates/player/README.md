@@ -61,6 +61,10 @@ Pure, deterministic player and level state for Minecraft: Bedrock Edition `1.26.
   - `Module::commands` lists the commands of the module and `Module::run` answers them with `Reply::done` and `Reply::failed`. They appear in the client with their parameters, follow the same access rules, and `Control::targets` finds the players of an argument. `Level::install` fails if a name is already used, so it must be called after `Level::set_commands`.
   - `may_receive` sees each packet of a player who is playing before anything else and can refuse it. `may_send` sees each packet the level sends and can change it or return `false` to drop it. A packet the server does not know arrives as `GamePacket::Raw` with its number and content, and one can be sent the same way.
   - `Modules` lists how to create each module, so a server can create them again for another level.
+- **Screen (`Title`, `Sidebar`, `BossBar`, `Sound`)**:
+  - `PlayerControl` shows titles, the text above the hotbar, tips, popups, toasts, sounds, particles, one sidebar, and one boss bar. Each can also be removed.
+  - A sidebar has at most `MAX_SIDEBAR_LINES` (15) lines. Showing it again sends only the lines that changed, and equal lines stay apart. A boss bar shown again sends only what changed.
+  - `Control::play_sound` and `Control::show_particle` reach the players who have that place loaded.
 - **Zones (`Zone`, `Zones`, `ZoneRules`)**: `Zone` is a box of blocks. `Zones` is a module, ready to install, that decides inside each zone who may break, place, use, drop, and pick up. With `Breaking::OnlyPlaced` only the blocks that players placed can be broken; a block that a module puts back belongs to the map again, and a slab of the map cannot be completed to break it. The last zone that contains the block decides, and operators are free.
 - **Cooldowns (`Cooldown`)**: The tick when something can be used again, to keep in `Module::Player`.
 - **Order of the modules**:

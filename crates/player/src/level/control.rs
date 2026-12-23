@@ -4,17 +4,20 @@ use std::ops::Deref;
 
 use thiserror::Error;
 use xo_command::Target;
-use xo_protocol::{GameMode, GamePacket, ItemStack, Text};
+use xo_protocol::{
+    GameMode, GamePacket, ItemStack, SetTitle, SpawnParticle, StopSound, Text, ToastRequest,
+};
 use xo_world::{MAX_Y, MIN_Y, WorldError, column_position};
 
 use super::{
-    Caller, Level, LevelEvent, Member, MemberState, PlayerId, PlayerProfile, push_packets,
+    Caller, Level, LevelEvent, Member, MemberState, PlayerId, PlayerProfile, chunk_of, push_packets,
 };
 use crate::container::new_block_data;
 use crate::fact::{Fact, News};
 use crate::inventory::ItemPlace;
 use crate::module::Module;
 use crate::reply::Reply;
+use crate::screen::{BossBar, Sidebar, Sound, Title};
 use crate::session::PlaySession;
 use crate::timer::{TimerId, Timers, Work};
 use crate::zone::Zone;
@@ -83,6 +86,24 @@ impl<M: Module> Control<'_, M> {
     pub fn broadcast(&mut self, message: impl Into<String>) {
         self.level
             .broadcast(&Text::System(message.into()), self.out);
+    }
+
+    pub fn each_player(&mut self, mut act: impl FnMut(&mut PlayerControl<'_>)) {
+        for id in self.players() {
+            if let Some(mut player) = self.player(id) {
+                act(&mut player);
+            }
+        }
+    }
+
+    pub fn play_sound(&mut self, sound: &Sound, position: [f32; 3]) {
+        self.level
+            .show_around(position, sound.at(position), self.out);
+    }
+
+    pub fn show_particle(&mut self, name: &str, position: [f32; 3]) {
+        self.level
+            .show_around(position, particle(name, position), self.out);
     }
 
     pub fn targets(&self, caller: Caller, target: &Target) -> Result<Vec<PlayerId>, Reply> {
@@ -181,6 +202,80 @@ impl PlayerControl<'_> {
         self
     }
 
+    pub fn show_title(&mut self, title: &Title) -> &mut Self {
+        self.show(|_, out| title.push(out))
+    }
+
+    pub fn clear_title(&mut self) -> &mut Self {
+        self.send(GamePacket::SetTitle(SetTitle::Clear))
+    }
+
+    pub fn show_action_bar(&mut self, text: impl Into<String>) -> &mut Self {
+        self.send(GamePacket::SetTitle(SetTitle::ActionBar(text.into())))
+    }
+
+    pub fn show_tip(&mut self, text: impl Into<String>) -> &mut Self {
+        self.show_text(Text::Tip, text.into())
+    }
+
+    pub fn show_popup(&mut self, text: impl Into<String>) -> &mut Self {
+        self.show_text(Text::Popup, text.into())
+    }
+
+    pub fn show_jukebox_popup(&mut self, text: impl Into<String>) -> &mut Self {
+        self.show_text(Text::JukeboxPopup, text.into())
+    }
+
+    pub fn show_toast(
+        &mut self,
+        title: impl Into<String>,
+        message: impl Into<String>,
+    ) -> &mut Self {
+        self.send(GamePacket::ToastRequest(ToastRequest {
+            title: title.into(),
+            message: message.into(),
+        }))
+    }
+
+    pub fn show_sidebar(&mut self, sidebar: &Sidebar) -> &mut Self {
+        self.show(|session, out| session.show_sidebar(Some(sidebar), out))
+    }
+
+    pub fn hide_sidebar(&mut self) -> &mut Self {
+        self.show(|session, out| session.show_sidebar(None, out))
+    }
+
+    pub fn show_boss_bar(&mut self, bar: &BossBar) -> &mut Self {
+        self.show(|session, out| session.show_boss_bar(Some(bar), out))
+    }
+
+    pub fn hide_boss_bar(&mut self) -> &mut Self {
+        self.show(|session, out| session.show_boss_bar(None, out))
+    }
+
+    pub fn play_sound(&mut self, sound: &Sound) -> &mut Self {
+        self.show(|session, out| out.push(sound.at(session.position())))
+    }
+
+    pub fn stop_sound(&mut self, name: impl Into<String>) -> &mut Self {
+        self.send(GamePacket::StopSound(StopSound::Named(name.into())))
+    }
+
+    pub fn stop_all_sounds(&mut self) -> &mut Self {
+        self.send(GamePacket::StopSound(StopSound::All))
+    }
+
+    pub fn show_particle(&mut self, name: &str, position: [f32; 3]) -> &mut Self {
+        self.send(particle(name, position))
+    }
+
+    fn show_text(&mut self, kind: fn(String) -> Text, text: String) -> &mut Self {
+        if text.is_empty() {
+            return self;
+        }
+        self.send(GamePacket::Text(kind(text)))
+    }
+
     pub fn kick(&mut self, reason: &str) {
         self.level.expel(self.id, reason, self.out);
     }
@@ -255,22 +350,51 @@ impl PlayerControl<'_> {
     }
 
     fn change(&mut self, change: impl FnOnce(&mut PlaySession, &mut Vec<GamePacket>)) -> &mut Self {
+        self.show(change);
+        if let Some(member) = self.level.members.get_mut(&self.id) {
+            member.touched = true;
+        }
+        self
+    }
+
+    fn show(&mut self, show: impl FnOnce(&mut PlaySession, &mut Vec<GamePacket>)) -> &mut Self {
         if let Some(member) = self.level.members.get_mut(&self.id)
             && let MemberState::Playing(session) = &mut member.state
         {
             let mut packets = Vec::new();
-            change(session, &mut packets);
-            member.touched = true;
+            show(session, &mut packets);
             push_packets(self.id, packets, self.out);
         }
         self
     }
 }
 
+fn particle(name: &str, position: [f32; 3]) -> GamePacket {
+    GamePacket::SpawnParticle(SpawnParticle {
+        name: name.to_owned(),
+        position,
+    })
+}
+
 impl Level {
     pub(super) fn playing(&self) -> impl Iterator<Item = PlayerId> {
         let playing = |(id, member): (&PlayerId, &Member)| member.session().map(|_| *id);
         self.members.iter().filter_map(playing)
+    }
+
+    fn show_around(
+        &self,
+        position: [f32; 3],
+        packet: GamePacket,
+        out: &mut Vec<(PlayerId, LevelEvent)>,
+    ) {
+        let chunk = chunk_of(position);
+        for (&id, member) in &self.members {
+            let session = member.session();
+            if session.is_some_and(|session| session.chunks().is_sent(chunk)) {
+                push_packets(id, vec![packet.clone()], out);
+            }
+        }
     }
 
     fn fill(&mut self, zone: Zone, block: u32) -> Result<(), EditError> {
