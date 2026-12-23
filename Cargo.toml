@@ -9,7 +9,7 @@ rust-version.workspace = true
 
 [[bin]]
 name = "xo"
-path = "crates/core/main.rs"
+path = "main.rs"
 
 [workspace]
 members = ["crates/auth", "crates/binary", "crates/command", "crates/config", "crates/leveldb", "crates/nbt", "crates/nethernet", "crates/player", "crates/protocol", "crates/raknet", "crates/server", "crates/storage", "crates/testing", "crates/vanilla", "crates/world"]

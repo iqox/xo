@@ -116,7 +116,7 @@ Join and type `/spleef`. Modules can be tested in milliseconds with simulated pl
 
 ## Project Structure
 
-Each crate has its own README that explains what it does.
+The program starts in [`main.rs`](main.rs), next to the workspace file. Everything else is in `crates/`, where each crate has its own README that explains what it does.
 
 | Crate | Purpose |
 | --- | --- |
@@ -135,7 +135,6 @@ Each crate has its own README that explains what it does.
 | [`testing`](crates/testing) | A server with simulated players, to test modules |
 | [`config`](crates/config) | The format of the settings and access files |
 | [`server`](crates/server) | The server as a library: startup, connections, saving, and shutdown |
-| [`core`](crates/core) | The `xo` program, which runs the server |
 
 ## Community
 
