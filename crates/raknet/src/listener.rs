@@ -101,6 +101,7 @@ pub struct Connection {
     client_guid: i64,
     recv_rx: mpsc::Receiver<Bytes>,
     cmd_tx: mpsc::Sender<DriverCommand>,
+    latency: watch::Receiver<Option<Duration>>,
     closed: bool,
 }
 
@@ -121,6 +122,11 @@ impl Connection {
     #[inline]
     pub const fn client_guid(&self) -> i64 {
         self.client_guid
+    }
+
+    #[must_use]
+    pub fn latency(&self) -> watch::Receiver<Option<Duration>> {
+        self.latency.clone()
     }
 
     pub async fn recv(&mut self) -> Option<Bytes> {
@@ -296,6 +302,7 @@ struct SessionEntry {
     created_at_ms: u64,
     strikes: u8,
     payload_tx: Option<mpsc::Sender<Bytes>>,
+    latency: watch::Sender<Option<Duration>>,
 }
 
 struct Driver {
@@ -623,6 +630,7 @@ impl Driver {
                         created_at_ms: now_ms,
                         strikes: 0,
                         payload_tx: None,
+                        latency: watch::Sender::new(None),
                     },
                 );
                 let reply = OfflinePacket::OpenConnectionReply2 {
@@ -664,6 +672,7 @@ impl Driver {
                         client_guid: entry.client_guid,
                         recv_rx: payload_rx,
                         cmd_tx: self.cmd_tx.clone(),
+                        latency: entry.latency.subscribe(),
                         closed: false,
                     };
                     if self.accept_tx.try_send(conn).is_ok() {
@@ -671,6 +680,13 @@ impl Driver {
                     } else {
                         disconnect = true;
                         break;
+                    }
+                }
+                SessionEvent::Latency(millis) => {
+                    if let Some(entry) = self.sessions.get(&peer) {
+                        entry
+                            .latency
+                            .send_replace(Some(Duration::from_millis(millis)));
                     }
                 }
                 SessionEvent::Payload(data) => {

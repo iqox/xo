@@ -6,9 +6,10 @@ use xo_raknet::{
     AckKind, ConnectedPacket, Datagram, Frame, IDLE_TIMEOUT_MS, INITIAL_CWND,
     MAX_CONCURRENT_SPLITS, MAX_OUTBOUND_FRAMES, MAX_REASSEMBLED_BYTES, MAX_RTO_MS,
     MAX_SENT_SPLIT_PARTS, MAX_SPLITS_IN_FLIGHT, MIN_CWND, MIN_MTU, MIN_RTO_MS, NACK_DELAY_MS,
-    RakNetError, Reassembler, Reliability, SPLIT_TIMEOUT_MS, Seq24, Session, SessionEvent,
-    SessionState, SplitHeader, decode_ack, decode_connected, decode_datagram,
-    default_system_addresses, encode_ack, encode_connected, encode_datagram, split_payload,
+    PING_INTERVAL_MS, PING_TIMEOUT_MS, RakNetError, Reassembler, Reliability, SPLIT_TIMEOUT_MS,
+    Seq24, Session, SessionEvent, SessionState, SplitHeader, decode_ack, decode_connected,
+    decode_datagram, default_system_addresses, encode_ack, encode_connected, encode_datagram,
+    split_payload,
 };
 
 fn test_peer() -> SocketAddr {
@@ -865,4 +866,84 @@ fn abort_drops_queued_data_and_notifies_the_peer() {
         ConnectedPacket::DisconnectNotification
     );
     assert_eq!(session.state(), SessionState::Disconnected);
+}
+
+fn connected_at(now_ms: u64) -> Session {
+    let mut session = Session::new(test_peer(), 1400, now_ms);
+    let joined = encode_connected_bytes(&ConnectedPacket::NewIncomingConnection {
+        server_address: test_peer(),
+        system_addresses: default_system_addresses(),
+        ping_time: 0,
+        pong_time: 0,
+    });
+    let datagram = wrap_single_frame(0, 0, 0, 0, Reliability::ReliableOrdered, joined);
+    let events = session.receive_datagram(datagram, now_ms).unwrap();
+    assert_eq!(events, [SessionEvent::Connected]);
+    session
+}
+
+fn pings_sent(session: &mut Session, now_ms: u64) -> Vec<i64> {
+    let (sent, _) = session.tick(now_ms);
+    let datagrams = sent.into_iter().filter_map(|raw| decode_datagram(raw).ok());
+    let frames = datagrams.flat_map(|datagram| datagram.frames);
+    frames
+        .filter_map(|frame| match decode_connected(&frame.payload) {
+            Ok(ConnectedPacket::ConnectedPing { ping_time }) => Some(ping_time),
+            _ => None,
+        })
+        .collect()
+}
+
+fn pong(session: &mut Session, sequence: u32, ping_time: i64, now_ms: u64) -> Vec<SessionEvent> {
+    let pong = encode_connected_bytes(&ConnectedPacket::ConnectedPong {
+        ping_time,
+        pong_time: i64::MAX,
+    });
+    let datagram = wrap_single_frame(sequence, 0, 0, 0, Reliability::Unreliable, pong);
+    session.receive_datagram(datagram, now_ms).unwrap()
+}
+
+#[test]
+fn measures_the_latency_with_its_own_pings() {
+    let mut session = connected_at(0);
+    assert!(pings_sent(&mut session, PING_INTERVAL_MS - 1).is_empty());
+    let sent = PING_INTERVAL_MS;
+    assert_eq!(pings_sent(&mut session, sent), [sent as i64]);
+    assert!(pings_sent(&mut session, sent + 10).is_empty());
+
+    let answered = sent + 47;
+    assert_eq!(
+        pong(&mut session, 1, sent as i64, answered),
+        [SessionEvent::Latency(47)]
+    );
+    assert!(pings_sent(&mut session, answered + PING_INTERVAL_MS - 1).is_empty());
+    let again = answered + PING_INTERVAL_MS;
+    assert_eq!(pings_sent(&mut session, again), [again as i64]);
+}
+
+#[test]
+fn accepts_only_one_answer_to_the_ping_it_sent() {
+    let mut session = connected_at(0);
+    assert!(pong(&mut session, 1, 0, 5).is_empty());
+    let sent = PING_INTERVAL_MS;
+    assert_eq!(pings_sent(&mut session, sent), [sent as i64]);
+    assert!(pong(&mut session, 2, sent as i64 - 1, sent + 5).is_empty());
+    assert!(pong(&mut session, 3, i64::MIN, sent + 6).is_empty());
+    assert_eq!(
+        pong(&mut session, 4, sent as i64, sent + 9),
+        [SessionEvent::Latency(9)]
+    );
+    assert!(pong(&mut session, 5, sent as i64, sent + 10).is_empty());
+}
+
+#[test]
+fn sends_another_ping_when_the_answer_never_comes() {
+    let mut session = connected_at(0);
+    let sent = PING_INTERVAL_MS;
+    assert_eq!(pings_sent(&mut session, sent), [sent as i64]);
+    let alive = sent + PING_TIMEOUT_MS - 1;
+    assert!(pong(&mut session, 1, -1, alive).is_empty());
+    assert!(pings_sent(&mut session, alive).is_empty());
+    assert_eq!(pings_sent(&mut session, alive + 1), [alive as i64 + 1]);
+    assert!(pong(&mut session, 2, sent as i64, alive + 2).is_empty());
 }

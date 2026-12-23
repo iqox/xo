@@ -31,6 +31,8 @@ pub const MIN_RTO_MS: u64 = 100;
 pub const MAX_RTO_MS: u64 = 2_000;
 pub const NACK_DELAY_MS: u64 = 15;
 pub const IDLE_TIMEOUT_MS: u64 = 10_000;
+pub const PING_INTERVAL_MS: u64 = 2_000;
+pub const PING_TIMEOUT_MS: u64 = 10_000;
 
 const SLOW_START_THRESHOLD: usize = 128;
 
@@ -44,6 +46,7 @@ pub enum SessionState {
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub enum SessionEvent {
     Connected,
+    Latency(u64),
     Payload(Bytes),
     Disconnected,
 }
@@ -333,6 +336,8 @@ pub struct Session {
     resend_queue: BTreeMap<u32, SentDatagram>,
     outbound_frames: VecDeque<Frame>,
     splits_in_flight: BTreeMap<u16, u32>,
+    pending_ping_ms: Option<u64>,
+    next_ping_ms: u64,
 }
 
 impl Session {
@@ -359,6 +364,8 @@ impl Session {
             resend_queue: BTreeMap::new(),
             outbound_frames: VecDeque::new(),
             splits_in_flight: BTreeMap::new(),
+            pending_ping_ms: None,
+            next_ping_ms: 0,
         }
     }
 
@@ -524,12 +531,34 @@ impl Session {
             events.push(SessionEvent::Disconnected);
         }
 
+        self.queue_ping(now_ms);
         self.flush_ack_queue(&mut outgoing);
         self.flush_nack_queue(now_ms, &mut outgoing);
         self.flush_resends(now_ms, &mut outgoing);
         self.flush_outbound_frames(now_ms, &mut outgoing);
 
         (outgoing, events)
+    }
+
+    fn queue_ping(&mut self, now_ms: u64) {
+        if self.state != SessionState::Connected
+            || now_ms < self.next_ping_ms
+            || !self.outbound_frames.is_empty()
+        {
+            return;
+        }
+        let ping = ConnectedPacket::ConnectedPing {
+            ping_time: now_ms as i64,
+        };
+        let mut buf = BytesMut::with_capacity(9);
+        encode_connected(&ping, &mut Writer::new(&mut buf));
+        if self
+            .queue_payload(buf.freeze(), Reliability::Unreliable, 0)
+            .is_ok()
+        {
+            self.pending_ping_ms = Some(now_ms);
+            self.next_ping_ms = now_ms.saturating_add(PING_TIMEOUT_MS);
+        }
     }
 
     fn queue_payload(
@@ -669,6 +698,7 @@ impl Session {
                 ConnectedPacket::NewIncomingConnection { .. } => {
                     if self.state == SessionState::Connecting {
                         self.state = SessionState::Connected;
+                        self.next_ping_ms = now_ms.saturating_add(PING_INTERVAL_MS);
                         events.push(SessionEvent::Connected);
                     }
                 }
@@ -678,8 +708,16 @@ impl Session {
                         events.push(SessionEvent::Disconnected);
                     }
                 }
-                ConnectedPacket::ConnectedPong { .. }
-                | ConnectedPacket::ConnectionRequestAccepted { .. } => {}
+                ConnectedPacket::ConnectedPong { ping_time, .. } => {
+                    if let Some(sent) = self.pending_ping_ms
+                        && ping_time == sent as i64
+                    {
+                        self.pending_ping_ms = None;
+                        self.next_ping_ms = now_ms.saturating_add(PING_INTERVAL_MS);
+                        events.push(SessionEvent::Latency(now_ms.saturating_sub(sent)));
+                    }
+                }
+                ConnectedPacket::ConnectionRequestAccepted { .. } => {}
             }
             return Ok(());
         }
