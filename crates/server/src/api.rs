@@ -8,4 +8,6 @@ pub use xo_player::{
     PlayerControl, PlayerId, PlayerProfile, PlayerView, Question, Questions, Reply, Rows, Sidebar,
     Sound, Terrain, TimerId, Title, Zone, ZoneRules, Zones, seconds,
 };
-pub use xo_protocol::{GameMode, GamePacket, ItemStack, RawPacket, StackRequest, Text};
+pub use xo_protocol::{
+    Enchantment, GameMode, GamePacket, ItemStack, RawPacket, StackRequest, Text,
+};

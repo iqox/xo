@@ -26,6 +26,17 @@ fn held(server: &TestServer, id: PlayerId) -> Option<u16> {
     session.inventory().held().map(|held| held.count)
 }
 
+fn play(server: &mut TestServer, id: PlayerId) {
+    assert!(server.run(id, "/spleef").is_empty());
+    assert!(server.press_button(id, "Play"));
+}
+
+fn sidebar(server: &TestServer, id: PlayerId) -> Vec<String> {
+    let session = server.player(id);
+    let sidebar = session.and_then(|session| session.sidebar());
+    sidebar.map_or(Vec::new(), |sidebar| sidebar.lines().to_vec())
+}
+
 fn fall(server: &mut TestServer, id: PlayerId) {
     server.walk_to(id, FALLEN);
     server.ticks(2);
@@ -37,8 +48,9 @@ fn a_match_ends_with_a_winner_and_gives_everything_back() {
     let ana = server.join("Ana");
     let luis = server.join("Luis");
     assert!(server.hold(ana, "dirt", 40));
-    assert_eq!(server.run(ana, "/spleef"), ["You joined the match"]);
-    assert_eq!(server.run(luis, "/spleef"), ["You joined the match"]);
+    play(&mut server, ana);
+    play(&mut server, luis);
+    assert_eq!(sidebar(&server, ana), ["Players: 2"]);
     assert_eq!(server.run(ana, "/spleef"), ["Wait for the next match"]);
     assert_eq!(held(&server, ana), None);
     server.break_block(ana, FLOOR);
@@ -60,6 +72,7 @@ fn a_match_ends_with_a_winner_and_gives_everything_back() {
         server.messages(ana),
         ["Luis is out", "Ana wins! Wins today: 1"]
     );
+    assert!(sidebar(&server, ana).is_empty());
     assert_eq!(held(&server, ana), Some(40));
     let position = server.player(ana).map(|player| player.position());
     assert_eq!(position, Some([0.5, 64.0, 0.5]));
@@ -71,7 +84,7 @@ fn leaving_during_a_match_saves_the_state_from_before() {
     let mut server = server();
     let ana = server.join("Ana");
     assert!(server.hold(ana, "dirt", 40));
-    server.run(ana, "/spleef");
+    play(&mut server, ana);
     server.ticks(20 * 6);
     assert_eq!(held(&server, ana), Some(1));
     server.leave(ana);
@@ -89,10 +102,10 @@ fn leaving_during_a_match_saves_the_state_from_before() {
 fn one_player_can_practise() {
     let mut server = server();
     let ana = server.join("Ana");
-    server.run(ana, "/spleef");
+    play(&mut server, ana);
     server.ticks(20 * 6);
     fall(&mut server, ana);
-    assert_eq!(server.run(ana, "/spleef"), ["You joined the match"]);
+    play(&mut server, ana);
     fall(&mut server, ana);
     server.messages(ana);
     server.ticks(100);

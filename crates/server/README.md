@@ -56,4 +56,35 @@ async fn main() -> ExitCode {
 - `Control::player` returns `None` once the player has left, so keep the `PlayerId` and ask again instead of keeping the player.
 - Call `PlayerControl::keep_state` before changing the items of a player for a match, and `restore_state` when it ends.
 
+### Asking and showing
+
+Each button carries the code it runs, and each answer has the type of its question:
+
+```rust
+fn invite(level: &mut Control<'_, Arena>, id: PlayerId) {
+    let menu = Menu::<Arena>::new("Arena")
+        .text("What do you want to do?")
+        .button("Play", |arena, level, id| arena.enter(level, id))
+        .button("New match", |_, level, id| {
+            let mut form = Questions::<Arena>::new("New match");
+            let name = form.input("Name", "My match");
+            let size = form.slider("Players", 2..=16);
+            level.show_questions(id, form, move |arena, level, _, answers| {
+                arena.create(level, answers.get(&name), answers.get(&size));
+            });
+        })
+        .on_close(|_, level, id| level.tell(id, "Maybe later"));
+    level.show_menu(id, menu);
+}
+
+fn show_score(player: &mut PlayerControl<'_>, alive: usize) {
+    player
+        .show_sidebar(&Sidebar::new("Arena").line(format!("Alive: {alive}")))
+        .show_boss_bar(&BossBar::new("Storm").progress(0.5).colour(BarColour::Red))
+        .play_sound(&Sound::new("random.orb").pitch(1.5));
+}
+```
+
+`Confirm` asks a question with two buttons, and `ChestMenu` shows items that run code when clicked. Show the sidebar and the boss bar again whenever something changes: only the difference is sent.
+
 The [`spleef`](../../examples/spleef) example is a complete minigame with a command, a countdown, an arena, and winners. Run it with `cargo run --release --example spleef`, and see how [its tests](../../tests/spleef.rs) play whole matches with `xo-testing`.

@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 
 use xo_server::api::{
-    Access, BlockBreak, Call, Caller, Command, Control, Decision, GameMode, ItemStack, Module,
-    PlayerId, PlayerProfile, PlayerView, Reply, Terrain, TimerId, Zone, seconds,
+    Access, BlockBreak, Call, Caller, Command, Control, Decision, GameMode, ItemStack, Menu,
+    Module, PlayerId, PlayerProfile, PlayerView, Reply, Sidebar, Sound, Terrain, TimerId, Title,
+    Zone, seconds,
 };
 
 const FLOOR: ([i32; 3], [i32; 3]) = ([32, 120, 32], [47, 120, 47]);
@@ -44,8 +45,12 @@ impl Module for Spleef {
         if self.is_playing || self.players.contains(&id) {
             return Err(Reply::failed("Wait for the next match"));
         }
-        self.enter(level, id);
-        Ok(vec![Reply::done("You joined the match")])
+        let menu = Menu::new("Spleef")
+            .text(format!("Players waiting: {}", self.players.len()))
+            .button_with_image("Play", "textures/items/diamond_shovel", Self::enter)
+            .button("Not now", |_, _, _| {});
+        level.show_menu(id, menu);
+        Ok(Vec::new())
     }
 
     fn started(&mut self, level: &mut Control<'_, Self>) {
@@ -94,7 +99,10 @@ impl Module for Spleef {
 
 impl Spleef {
     fn enter(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
-        self.players.insert(id);
+        if self.is_playing || !self.players.insert(id) {
+            level.tell(id, "Wait for the next match");
+            return;
+        }
         if let Some(mut player) = level.player(id) {
             player.keep_state();
             player.clear_items().set_game_mode(GameMode::Adventure);
@@ -104,11 +112,28 @@ impl Spleef {
             self.seconds_left = COUNTDOWN;
             self.countdown = Some(level.every(seconds(1), Self::count));
         }
+        self.show_survivors(level);
+    }
+
+    fn show_survivors(&self, level: &mut Control<'_, Self>) {
+        let sidebar = Sidebar::new("§lSpleef").line(format!("Players: {}", self.players.len()));
+        for id in &self.players {
+            if let Some(mut player) = level.player(*id) {
+                player.show_sidebar(&sidebar);
+            }
+        }
     }
 
     fn count(&mut self, level: &mut Control<'_, Self>) {
         if self.seconds_left > 0 {
-            level.broadcast(format!("Spleef starts in {}", self.seconds_left));
+            let title = Title::new(self.seconds_left.to_string()).times(0, 20, 5);
+            for id in &self.players {
+                if let Some(mut player) = level.player(*id) {
+                    player
+                        .show_title(&title)
+                        .play_sound(&Sound::new("random.click"));
+                }
+            }
             self.seconds_left -= 1;
             return;
         }
@@ -116,13 +141,16 @@ impl Spleef {
         self.is_playing = true;
         self.is_alone = self.players.len() == 1;
         let shovel = level.item("diamond_shovel", 1);
+        let shovel = shovel.map(|shovel| shovel.named("§bSnow breaker").unbreakable());
+        let title = Title::new("Go!").subtitle("Break the snow under the others");
         for id in &self.players {
             if let Some(mut player) = level.player(*id) {
                 player
                     .set_game_mode(GameMode::Survival)
                     .set_item(0, shovel.clone())
                     .hold(0)
-                    .tell("Break the snow under the others!");
+                    .show_title(&title)
+                    .play_sound(&Sound::new("random.levelup"));
             }
         }
     }
@@ -131,8 +159,9 @@ impl Spleef {
         self.players.remove(&id);
         let name = level.profile(id).map(|profile| profile.name.clone());
         if let Some(mut player) = level.player(id) {
-            player.restore_state();
+            player.hide_sidebar().restore_state();
         }
+        self.show_survivors(level);
         if let Some(name) = name {
             level.broadcast(format!("{name} is out"));
         }
@@ -154,7 +183,7 @@ impl Spleef {
             });
             let name = level.profile(id).map(|profile| profile.name.clone());
             if let Some(mut player) = level.player(id) {
-                player.restore_state();
+                player.hide_sidebar().restore_state();
             }
             if let (Some(name), Some(wins)) = (name, wins) {
                 level.broadcast(format!("{name} wins! Wins today: {wins}"));
