@@ -68,6 +68,7 @@ pub enum ScoreChange {
         text: String,
     },
     SetPlayer {
+        id: i64,
         unique_id: i64,
         objective: &'static str,
         score: i32,
@@ -219,13 +220,14 @@ pub(crate) fn write_set_score(
                 writer.write_str(text)?;
             }
             ScoreChange::SetPlayer {
+                id,
                 unique_id,
                 objective,
                 score,
             } => {
                 writer.write_var_u32(SCORE_OF_PLAYER);
                 writer.write_str("changeplayer")?;
-                writer.write_var_i64(*unique_id);
+                writer.write_var_i64(*id);
                 writer.write_str(objective)?;
                 writer.write_i32_le(*score);
                 writer.write_var_i64(*unique_id);

@@ -31,6 +31,7 @@ use crate::inventory::ARMOUR_SLOTS;
 use crate::mining::without_damage;
 use crate::module::{Author, Decision, InstalledModules, Module};
 use crate::record::{AccountKey, PlayerRecord};
+use crate::scores::Scores;
 use crate::session::{
     BlockEffect, MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PlaySession, PlaySettings, Pose,
     WINDOW_OFFHAND, actor_flags, block_updates, neighbour,
@@ -301,6 +302,7 @@ pub struct Level {
     kept: BTreeMap<[i32; 2], usize>,
     last_form: u32,
     combat: Option<Combat>,
+    scores: Scores,
     harms: Vec<(PlayerId, Harm)>,
 }
 
@@ -385,6 +387,7 @@ impl Level {
             kept: BTreeMap::new(),
             last_form: 0,
             combat: None,
+            scores: Scores::default(),
             harms: Vec::new(),
         }
     }
@@ -718,6 +721,7 @@ impl Level {
             return false;
         };
         self.leave_container(id, &member);
+        self.scores.forget(id);
         if let MemberState::Playing(session) = &mut member.state {
             let mended = session.stop_digging().map(|effect| (None, effect));
             self.effects.extend(mended);
@@ -1093,6 +1097,9 @@ impl Level {
         }
         self.show_blocks(&mut views);
         self.show_effects(&mut views);
+        let playing = |(id, member): (&PlayerId, &Member)| Some((*id, member.session()?.health()));
+        let playing: Vec<_> = self.members.iter().filter_map(playing).collect();
+        self.scores.show(&playing, &mut views);
         self.pass_time(&mut views);
         for (id, packets) in views {
             push_packets(id, packets, out);

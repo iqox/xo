@@ -22,6 +22,7 @@ use crate::form::{Answers, Confirm, FormHandler, Menu, Questions};
 use crate::inventory::ItemPlace;
 use crate::module::Module;
 use crate::reply::Reply;
+use crate::scores::Scores;
 use crate::screen::{BossBar, Sidebar, Sound, Title};
 use crate::session::PlaySession;
 use crate::timer::{TimerId, Timers, Work};
@@ -219,6 +220,46 @@ impl<M: Module> Control<'_, M> {
 
     pub fn set_combat(&mut self, combat: impl Into<Option<Combat>>) {
         self.level.combat = combat.into();
+    }
+
+    pub fn show_health_below_names(&mut self, label: impl Into<String>) {
+        let label = Some(label.into());
+        self.name_board(|scores, views| scores.name_health(label, views));
+    }
+
+    pub fn hide_health_below_names(&mut self) {
+        self.name_board(|scores, views| scores.name_health(None, views));
+    }
+
+    pub fn show_scores_in_list(&mut self, title: impl Into<String>) {
+        let title = Some(title.into());
+        self.name_board(|scores, views| scores.name_list(title, views));
+    }
+
+    pub fn hide_scores_in_list(&mut self) {
+        self.name_board(|scores, views| scores.name_list(None, views));
+    }
+
+    fn name_board(
+        &mut self,
+        name: impl FnOnce(&mut Scores, &mut BTreeMap<PlayerId, Vec<GamePacket>>),
+    ) {
+        let mut views = BTreeMap::new();
+        name(&mut self.level.scores, &mut views);
+        for (id, packets) in views {
+            push_packets(id, packets, self.out);
+        }
+    }
+
+    #[must_use]
+    pub fn score(&self, id: PlayerId) -> i32 {
+        self.level.scores.get(id)
+    }
+
+    pub fn set_score(&mut self, id: PlayerId, score: i32) {
+        if self.level.player(id).is_some() {
+            self.level.scores.set(id, score);
+        }
     }
 
     pub fn set_time(&mut self, time: i64) {

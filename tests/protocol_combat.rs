@@ -47,6 +47,7 @@ fn encodes_combat_packets_like_gophertunnel() {
         ..effect
     };
     let score = ScoreChange::SetPlayer {
+        id: 5,
         unique_id: 5,
         objective: "xo",
         score: 20,

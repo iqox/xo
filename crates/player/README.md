@@ -83,6 +83,8 @@ Pure, deterministic player and level state for Minecraft: Bedrock Edition `1.26.
   - `PlayerControl` shows titles, the text above the hotbar, tips, popups, toasts, sounds, particles, one sidebar, and one boss bar. Each can also be removed.
   - A sidebar has at most `MAX_SIDEBAR_LINES` (15) lines. Showing it again sends only the lines that changed, and equal lines stay apart. A boss bar shown again sends only what changed.
   - `Control::play_sound` and `Control::show_particle` reach the players who have that place loaded.
+- **Scores (`Control::set_score`)**:
+  - `show_health_below_names` shows the health of every player under the name, and `show_scores_in_list` a number beside each player in the list of the pause menu. Both follow the players who join and leave, and each tick sends only the numbers that changed.
 - **Forms (`Menu`, `Confirm`, `Questions`)**:
   - Each button of a `Menu` has its own closure. `Questions` returns a `Question<T>` for each field, and `Answers::get` reads it with the type of the field, so a wrong type does not compile.
   - Numbers and choices are checked against the range and the options that were sent. An answer that does not match counts as closing the form.

@@ -27,6 +27,7 @@ mod modules;
 mod placement;
 mod record;
 mod reply;
+mod scores;
 mod screen;
 mod session;
 mod sign;
