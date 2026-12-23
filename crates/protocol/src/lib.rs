@@ -26,6 +26,7 @@ mod login;
 mod mining;
 mod player;
 mod skin;
+mod skin_model;
 mod spawn;
 mod text;
 

@@ -142,3 +142,41 @@ fn rejects_skins_that_lie_about_their_size() {
         Err(ProtocolError::InvalidSkin(_))
     ));
 }
+
+#[test]
+fn a_skin_can_be_made_from_its_pixels() {
+    let make = |side, length, slim| Skin::from_pixels(side, side, vec![7; length], slim);
+    let (Ok(wide), Ok(slim)) = (make(64, 16_384, false), make(64, 16_384, true)) else {
+        unreachable!("the pixels are valid");
+    };
+    assert_eq!((wide.image.width, wide.image.data.len()), (64, 16_384));
+    assert_ne!(wide.skin_id, slim.skin_id);
+    let patch = String::from_utf8_lossy(&slim.resource_patch).into_owned();
+    let patch: Value = serde_json::from_str(&patch).unwrap_or_default();
+    assert_eq!(patch["geometry"]["default"], "geometry.humanoid.customSlim");
+    for (skin, name, arm_width) in [
+        (&wide, "geometry.humanoid.custom", 4.0),
+        (&slim, "geometry.humanoid.customSlim", 3.0),
+    ] {
+        let model: Value = serde_json::from_slice(&skin.geometry).unwrap_or_default();
+        let model = &model["minecraft:geometry"][0];
+        assert_eq!(model["description"]["identifier"], name);
+        let bones = model["bones"].as_array().cloned().unwrap_or_default();
+        let named = |name: &str| bones.iter().find(|bone| bone["name"] == name);
+        for bone in ["head", "hat", "body", "leftLeg", "rightLeg", "rightItem"] {
+            assert!(named(bone).is_some(), "{bone}");
+        }
+        for arm in ["leftArm", "rightArm", "leftSleeve", "rightSleeve"] {
+            let width = named(arm).map(|bone| bone["cubes"][0]["size"][0].clone());
+            assert_eq!(width, Some(arm_width.into()), "{arm}");
+        }
+        for bone in &bones {
+            let parent = bone["parent"].as_str();
+            assert!(parent.is_none_or(|parent| named(parent).is_some()));
+        }
+    }
+    let wrong = Err(ProtocolError::InvalidSkin("image size"));
+    for (side, length) in [(64, 16_383), (63, 15_876), (0, 0), (512, 1_048_576)] {
+        assert_eq!(make(side, length, false), wrong);
+    }
+}

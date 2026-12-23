@@ -1,11 +1,13 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use xo_binary::Writer;
 
 use crate::auth::parse_uuid;
 use crate::error::ProtocolError;
 use crate::item::write_len;
+use crate::skin_model::skin_model;
 
 pub const MAX_SKIN_SIDE: u32 = 512;
 pub const MAX_SKIN_ANIMATIONS: usize = 64;
@@ -13,6 +15,8 @@ pub const MAX_PERSONA_PIECES: usize = 64;
 pub const MAX_PIECE_TINTS: usize = 64;
 pub const MAX_ANIMATION_TYPE: u32 = 3;
 pub const MAX_EXPRESSION_TYPE: u32 = 1;
+
+const MODEL_VERSION: &[u8] = b"0.0.0";
 
 const PERSONA_PIECE_TYPES: [&str; 28] = [
     "skeleton",
@@ -174,6 +178,39 @@ struct RawPieceTint {
 }
 
 impl Skin {
+    pub fn from_pixels(
+        width: u32,
+        height: u32,
+        pixels: Vec<u8>,
+        slim_arms: bool,
+    ) -> Result<Self, ProtocolError> {
+        let has_model = matches!((width, height), (64, 64) | (128, 128));
+        let length = u64::from(width) * u64::from(height) * 4;
+        if !has_model || u64::try_from(pixels.len()) != Ok(length) {
+            return Err(ProtocolError::InvalidSkin("image size"));
+        }
+        let model = if slim_arms { "customSlim" } else { "custom" };
+        let identifier = format!("geometry.humanoid.{model}");
+        let patch = format!(r#"{{"geometry":{{"default":"{identifier}"}}}}"#);
+        let digest = Sha256::digest(&pixels);
+        let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        let skin_id = format!("{digest}.{model}");
+        Ok(Self {
+            full_id: skin_id.clone(),
+            skin_id,
+            resource_patch: patch.into_bytes(),
+            image: SkinImage {
+                width,
+                height,
+                data: pixels,
+            },
+            geometry: skin_model(&identifier, slim_arms),
+            geometry_engine_version: MODEL_VERSION.to_vec(),
+            slim_arms,
+            ..Self::default()
+        })
+    }
+
     pub fn from_client_data(client_data: &[u8]) -> Result<Self, ProtocolError> {
         let raw: RawSkin = serde_json::from_slice(client_data)
             .map_err(|_| ProtocolError::InvalidSkin("client data"))?;
