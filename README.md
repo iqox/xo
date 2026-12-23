@@ -42,13 +42,14 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Seeing other players, their skins, movement, and equipment
 - Dropping items, picking them up, and saving them with the world
 - Day and night, with the same time for everyone
+- Modules in Rust that change the rules, react to what players do, and add commands, timers, and protected zones
 - Saving the world and the players every 30 seconds and on shutdown
 
 **What does not exist yet**
 
 - The rest of survival: crafting, health, hunger, experience, and combat
 - Mobs, redstone, terrain generation, the Nether, and the End
-- A plugin API
+- The rest of the module API: menus, scoreboards, combat, teams, and matches in several worlds
 
 `xo` has been tested mainly on Windows, with few players, and by clients on the same computer. Do not run it as a public server yet.
 
@@ -102,6 +103,16 @@ The original is only read. The copy becomes the world file named in `xo.toml`, s
 ### Settings
 
 Edit `xo.toml` and restart the server. The file explains each option: the name and description in the server list, the port, the player limit, Xbox accounts, connections per address, the world file, the game mode, and the view distance. The server does not start if an option is misspelled or has a value that is not allowed, and says which one. Set the `RUST_LOG` environment variable to `debug` to see more detail in the log.
+
+### Making Your Own Server
+
+Games are written in Rust as modules, in a program of your own that runs `xo` as a library. The [guide](crates/server/README.md#writing-a-module) starts with a small one, and `examples/spleef` is a complete minigame:
+
+```sh
+cargo run --release --example spleef
+```
+
+Join and type `/spleef`. Modules can be tested in milliseconds with simulated players, without opening the game.
 
 ## Project Structure
 

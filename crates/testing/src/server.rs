@@ -126,6 +126,10 @@ impl TestServer {
         self.change(|level, out| level.handle(id, packet, out));
     }
 
+    pub fn start(&mut self) {
+        self.change(|level, out| level.start(out));
+    }
+
     pub fn tick(&mut self) {
         self.change(|level, out| level.tick(out));
     }

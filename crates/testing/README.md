@@ -6,6 +6,7 @@ A server without a network, with simulated players, to test modules and minigame
 
 - **Server (`TestServer`)**:
   - Holds a real `xo_player::Level` with the data of the game, a flat world of stone, and the commands of the server. Nothing is imitated: the players send the same packets as the game, and the level answers as it does in a real server.
+  - `start` tells the modules that the server started. Install them before with `level_mut().install`.
   - Time only moves with `tick` and `ticks`, so a test of a five minute match runs at once and always gives the same result.
 - **Players**:
   - `join` returns a player who has finished entering. `walk_to`, `press`, `break_block`, `click_block`, `click_air`, `drop_held`, `hold`, `select`, `say`, and `run` act as that player. `send` sends any packet.

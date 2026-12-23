@@ -2,6 +2,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod access;
+pub mod api;
 mod console;
 mod shutdown;
 
@@ -25,8 +26,9 @@ use xo_config::{AccessList, DEFAULT_FILE, ServerConfig};
 use xo_nethernet::{MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus, Signaling};
 use xo_player::{
     AccountKey, JournalEntry, Level, LevelEvent, LevelSettings, LoadedPlayer, MAX_LOADING_COLUMNS,
-    MAX_LOADING_PLAYERS, PlayerId, PlayerProfile, PlayerRecord, SavedPlayer, TICKS_PER_SECOND,
-    UnsavedLevel, UnsavedPlayer, clean_message, keep_last_movements, vanilla_commands,
+    MAX_LOADING_PLAYERS, Modules, PlayerId, PlayerProfile, PlayerRecord, SavedPlayer,
+    TICKS_PER_SECOND, UnsavedLevel, UnsavedPlayer, clean_message, keep_last_movements,
+    vanilla_commands,
 };
 use xo_protocol::{
     BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, BatchCodec, BatchLimits, BatchMode,
@@ -190,14 +192,14 @@ impl Wire {
     }
 }
 
-pub async fn run() -> ExitCode {
+pub async fn run(modules: Modules) -> ExitCode {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .try_init();
-    match serve().await {
+    match serve(modules).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!("{err}");
@@ -206,7 +208,7 @@ pub async fn run() -> ExitCode {
     }
 }
 
-async fn serve() -> Result<(), io::Error> {
+async fn serve(modules: Modules) -> Result<(), io::Error> {
     let world_to_import = world_to_import()?;
     let config = read_config(Path::new(CONFIG_PATH))?;
     if let Some(world) = world_to_import {
@@ -311,6 +313,9 @@ async fn serve() -> Result<(), io::Error> {
         },
     );
     shared_level.set_commands(vanilla_commands().map_err(io::Error::other)?);
+    modules
+        .install_in(&mut shared_level)
+        .map_err(io::Error::other)?;
     if config.require_xbox_auth {
         if access_list.operators.is_empty() {
             tracing::info!("no operators yet, type `op \"Player Name\"` here to add one");

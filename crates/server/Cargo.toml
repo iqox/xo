@@ -13,6 +13,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "syn
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 xo-auth = { path = "../auth" }
+xo-command = { path = "../command" }
 xo-config = { path = "../config" }
 xo-nethernet = { path = "../nethernet" }
 xo-player = { path = "../player" }

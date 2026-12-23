@@ -1,4 +1,4 @@
-use xo_player::{HOTBAR_SLOTS, PlayerId, clean_message};
+use xo_player::{HOTBAR_SLOTS, PlaySession, PlayerId, clean_message};
 use xo_protocol::{
     AuthoredText, BLOCK_ACTION_START_BREAK, BlockAction, CommandOrigin, CommandRequest, GamePacket,
     HeldItem, InventoryTransaction, ItemDrop, ItemStack, MobEquipment, PLAYER_EYE_HEIGHT,
@@ -66,6 +66,13 @@ impl TestServer {
     }
 
     pub fn input(&mut self, id: PlayerId, change: impl FnOnce(&mut PlayerAuthInput)) {
+        if self.player(id).is_some_and(PlaySession::is_resyncing) {
+            self.send_input(id, |_| {});
+        }
+        self.send_input(id, change);
+    }
+
+    fn send_input(&mut self, id: PlayerId, change: impl FnOnce(&mut PlayerAuthInput)) {
         self.input_tick += 1;
         let session = self.player(id);
         let [x, y, z] = session.map_or(SPAWN, |session| session.position());
