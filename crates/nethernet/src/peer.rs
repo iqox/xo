@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use thiserror::Error;
 use tokio::net::UdpSocket;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::sleep_until;
 
 use crate::identity::ClientIdentity;
@@ -26,6 +26,7 @@ pub struct NetherNetConnection {
     identity: Option<ClientIdentity>,
     inbound: mpsc::Receiver<Bytes>,
     outbound: mpsc::Sender<Bytes>,
+    latency: watch::Receiver<Option<Duration>>,
 }
 
 impl NetherNetConnection {
@@ -37,6 +38,11 @@ impl NetherNetConnection {
     #[must_use]
     pub const fn identity(&self) -> Option<&ClientIdentity> {
         self.identity.as_ref()
+    }
+
+    #[must_use]
+    pub fn latency(&self) -> watch::Receiver<Option<Duration>> {
+        self.latency.clone()
     }
 
     pub async fn recv(&mut self) -> Option<Bytes> {
@@ -138,6 +144,7 @@ pub(crate) async fn drive(link: PeerLink) {
     let mut events = Vec::new();
     let mut buf = vec![0_u8; MAX_DATAGRAM_BYTES];
     let mut channels: Option<Channels> = None;
+    let latency = watch::Sender::new(None);
     let mut wake = Instant::now();
     let mut datagrams: u64 = 0;
 
@@ -158,6 +165,7 @@ pub(crate) async fn drive(link: PeerLink) {
                         identity: identity.take(),
                         inbound: inbound_rx,
                         outbound: outbound_tx,
+                        latency: latency.subscribe(),
                     };
                     tracing::info!(%peer, "nethernet data channels open");
                     if accept.try_send(connection).is_err() {
@@ -175,6 +183,9 @@ pub(crate) async fn drive(link: PeerLink) {
                     if open.inbound.try_send(message).is_err() {
                         return;
                     }
+                }
+                PeerEvent::Latency(measured) => {
+                    latency.send_replace(Some(measured));
                 }
                 PeerEvent::Closed(reason) => {
                     tracing::info!(%peer, ?reason, datagrams, "nethernet peer closed");

@@ -28,6 +28,7 @@ Current Bedrock clients that join a server by address first look for a NetherNet
   - `encode_segments` splits a payload into at most 256 segments of at most 10,000 bytes and appends to the output only when the whole payload is valid.
 - **WebRTC session (`PeerSession`)**:
   - Wraps the Sans-I/O `str0m` stack. The caller supplies the clock and every datagram, and receives `PeerEvent` values to transmit, deliver, or schedule, so the type never touches a socket.
+  - Reports the round trip of the selected network path every two seconds with `PeerEvent::Latency`, and `NetherNetConnection::latency` watches it.
   - Accepts an SDP offer and returns the answer, requires exactly one `ReliableDataChannel` and one `UnreliableDataChannel`, and reports `Opened` only when both exist.
   - Reassembles reliable messages through the frame layer, buffers at most 64 messages that arrive before the channels open, queues at most 1,024 outbound frames, and closes the session on handshake or idle timeout, malformed frames, or an unexpected channel.
 - **Peers (`NetherNetConnection`)**:

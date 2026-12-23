@@ -15,6 +15,7 @@ pub const RELIABLE_LABEL: &str = "ReliableDataChannel";
 pub const UNRELIABLE_LABEL: &str = "UnreliableDataChannel";
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+pub const LATENCY_INTERVAL: Duration = Duration::from_secs(2);
 pub const MAX_PENDING_MESSAGES: usize = 64;
 pub const MAX_OUTBOUND_FRAMES: usize = 1024;
 pub const MAX_BUFFERED_BYTES: usize = 4 * 1024 * 1024;
@@ -59,6 +60,7 @@ pub enum PeerEvent {
     },
     Opened,
     Message(Bytes),
+    Latency(Duration),
     Closed(CloseReason),
     Wake(Instant),
 }
@@ -87,6 +89,7 @@ impl PeerSession {
             .map_err(|err| RtcError::InvalidOffer(err.to_string()))?;
         let mut rtc = RtcConfig::new()
             .set_sctp_max_buffered_amount(MAX_BUFFERED_BYTES)
+            .set_stats_interval(Some(LATENCY_INTERVAL))
             .build(now);
         for &address in local_addresses {
             let candidate = Candidate::host(address, Protocol::Udp)
@@ -239,6 +242,12 @@ impl PeerSession {
                         .push(Channel::Unreliable, &data.data)
                         .map_err(|_| CloseReason::InvalidFrame)?;
                 }
+            }
+            Event::PeerStats(stats) if self.opened => {
+                let measured = stats
+                    .selected_candidate_pair
+                    .and_then(|pair| pair.current_round_trip_time);
+                out.extend(measured.map(PeerEvent::Latency));
             }
             Event::ChannelClose(id) if Some(id) == self.reliable || Some(id) == self.unreliable => {
                 return Err(CloseReason::ChannelClosed);
