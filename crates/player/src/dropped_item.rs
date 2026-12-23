@@ -40,6 +40,7 @@ const VOID_DEPTH: i32 = 16;
 const CONTACT: f64 = 1e-6;
 const GROUND_PROBE: f64 = 0.1;
 const STANDING_GAP: f64 = 0.02;
+const FLOOR_MARGIN: f64 = 0.01;
 const TALLEST_OVERHANG: f64 = 0.5;
 const DEFAULT_SLIPPERINESS: f64 = 0.6;
 const MERGE_REACH: f64 = 0.5;
@@ -768,6 +769,23 @@ impl Terrain<'_> {
             low: [x - half, y - STANDING_GAP, z - half],
             high: [x + half, y + CONTACT, z + half],
         })
+    }
+
+    pub(crate) fn is_floor(&self, position: [f32; 3], half_width: f32) -> bool {
+        let [x, y, z] = position.map(f64::from);
+        let half = f64::from(half_width) - FLOOR_MARGIN;
+        let feet = Body {
+            low: [x - half, y - STANDING_GAP, z - half],
+            high: [x + half, y + STANDING_GAP, z + half],
+        };
+        self.bodies(feet).iter().any(|floor| {
+            (0..3).all(|axis| feet.overlaps(floor, axis)) && floor.high[1] <= feet.high[1]
+        })
+    }
+
+    pub(crate) fn name_at(&self, position: [f32; 3]) -> Option<&str> {
+        let block = self.world.block(block_at(position.map(f64::from)))?;
+        Some(&self.blocks.state(block)?.name)
     }
 
     pub(crate) fn submerges(&self, position: [f32; 3]) -> bool {

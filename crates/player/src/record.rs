@@ -7,6 +7,7 @@ use xo_nbt::{NbtEncoding, NbtError, NbtTag};
 use xo_protocol::{EquipmentSlot, GameMode, ItemStack, SpawnCatalog};
 use xo_world::BLOCK_STATE_VERSION;
 
+use crate::health::{DEFAULT_MAX_HEALTH, HIGHEST_MAX_HEALTH};
 use crate::inventory::{HOTBAR_SLOTS, InventoryItems};
 
 pub const RECORD_VERSION: i32 = 2;
@@ -22,6 +23,8 @@ const OFFHAND: &str = "Offhand";
 const CURSOR: &str = "Cursor";
 const GAME_MODE: &str = "PlayerGameMode";
 const SET_ASIDE: &str = "SetAside";
+const HEALTH: &str = "Health";
+const MAX_HEALTH: &str = "MaxHealth";
 pub(crate) const SLOT: &str = "Slot";
 pub(crate) const NAME: &str = "Name";
 pub(crate) const COUNT: &str = "Count";
@@ -72,6 +75,8 @@ pub struct PlayerRecord {
     pub items: InventoryItems,
     pub set_aside: Vec<NbtTag>,
     pub game_mode: Option<GameMode>,
+    pub health: Option<f32>,
+    pub max_health: Option<f32>,
 }
 
 impl PlayerRecord {
@@ -98,8 +103,15 @@ impl PlayerRecord {
             ),
             (SET_ASIDE, NbtTag::List(self.set_aside.clone())),
         ]);
-        if let (NbtTag::Compound(fields), Some(mode)) = (&mut root, self.game_mode) {
-            fields.insert(GAME_MODE.to_owned(), NbtTag::Int(mode.to_wire()));
+        if let NbtTag::Compound(fields) = &mut root {
+            let mode = self.game_mode.map(|mode| NbtTag::Int(mode.to_wire()));
+            for (name, value) in [
+                (GAME_MODE, mode),
+                (HEALTH, self.health.map(NbtTag::Float)),
+                (MAX_HEALTH, self.max_health.map(NbtTag::Float)),
+            ] {
+                fields.extend(value.map(|value| (name.to_owned(), value)));
+            }
         }
         let mut bytes = BytesMut::new();
         xo_nbt::encode(
@@ -134,6 +146,9 @@ impl PlayerRecord {
             ),
             None => None,
         };
+        let max_health = read_health(&root, MAX_HEALTH, HIGHEST_MAX_HEALTH)?;
+        let most = max_health.unwrap_or(DEFAULT_MAX_HEALTH);
+        let health = read_health(&root, HEALTH, most)?;
         let mut unusable = match root.get(SET_ASIDE) {
             Some(stored) => stored
                 .as_list()
@@ -163,6 +178,8 @@ impl PlayerRecord {
             },
             set_aside,
             game_mode,
+            health,
+            max_health,
         })
     }
 }
@@ -185,6 +202,14 @@ fn field<'a, T>(
     tag.get(name)
         .and_then(read)
         .ok_or(RecordError::InvalidField(name))
+}
+
+fn read_health(root: &NbtTag, name: &'static str, most: f32) -> Result<Option<f32>, RecordError> {
+    match root.get(name) {
+        None => Ok(None),
+        Some(NbtTag::Float(value)) if *value > 0.0 && *value <= most => Ok(Some(*value)),
+        Some(_) => Err(RecordError::InvalidField(name)),
+    }
 }
 
 fn read_floats(root: &NbtTag, name: &'static str) -> Result<[f32; 3], RecordError> {

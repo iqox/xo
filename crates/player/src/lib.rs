@@ -6,12 +6,15 @@ mod block_drops;
 mod chat;
 mod chest_menu;
 mod chunks;
+mod combat;
 mod commands;
 mod connection;
 mod container;
 mod dropped_item;
 mod fact;
+mod fall;
 mod form;
+mod health;
 mod interaction;
 mod inventory;
 mod level;
@@ -40,6 +43,7 @@ pub use chat::{
 };
 pub use chest_menu::{ChestMenu, Rows};
 pub use chunks::{CHUNKS_PER_TICK, ChunkView};
+pub use combat::{ATTACK_DELAY_TICKS, Cause, Combat, Damage, Death};
 pub use commands::{MAX_GIVEN_ITEMS, vanilla_commands};
 pub use connection::connected_block;
 pub use container::{CONTAINER_SLOTS, Containers};
@@ -50,6 +54,9 @@ pub use dropped_item::{
 pub use fact::Click;
 pub use form::{
     Answers, BUSY_CLIENT_PATIENCE_TICKS, Confirm, MAX_PENDING_FORMS, Menu, Question, Questions,
+};
+pub use health::{
+    DEFAULT_MAX_HEALTH, HIGHEST_MAX_HEALTH, KILL_CREDIT_TICKS, RESPAWN_PROTECTION_TICKS,
 };
 pub use interaction::{STONE_BUTTON_TICKS, UsedBlock, WOODEN_BUTTON_TICKS, used_block};
 pub use inventory::{
@@ -62,7 +69,7 @@ pub use level::{
     MAX_BLOCK_UPDATES_PER_CHUNK, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, MAX_LOADING_COLUMNS,
     MAX_LOADING_PLAYERS, MAX_RECENT_PLAYERS, PlayerControl, PlayerId, PlayerProfile,
     SAVE_INTERVAL_TICKS, SavedPlayer, TICKS_PER_SECOND, TIME_INTERVAL_TICKS, UNLOAD_INTERVAL_TICKS,
-    UnsavedLevel, UnsavedPlayer, keep_last_movements,
+    UnsavedLevel, UnsavedPlayer, VOID_DEPTH, keep_last_movements,
 };
 pub use mining::{
     MAX_BLOCKS_PER_INPUT, MAX_LATE_INPUTS, MiningConditions, TICKS_BETWEEN_HITS, progress_per_tick,

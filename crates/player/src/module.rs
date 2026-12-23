@@ -9,6 +9,7 @@ use xo_world::World;
 
 use crate::attempt::{Attempt, BlockBreak, BlockPlacement, ChatLine};
 use crate::chest_menu::ChestHandler;
+use crate::combat::{Damage, Death};
 use crate::fact::{Click, Fact, News};
 use crate::form::FormHandler;
 use crate::level::{Caller, Control, Level, LevelEvent, PlayerId, PlayerProfile};
@@ -119,6 +120,23 @@ pub trait Module: Send + Sized + 'static {
         Decision::Allow
     }
 
+    fn may_hurt(
+        &mut self,
+        _victim: &mut PlayerView<'_, Self::Player>,
+        _attacker: Option<&mut PlayerView<'_, Self::Player>>,
+        _damage: &mut Damage,
+    ) -> Decision {
+        Decision::Allow
+    }
+
+    fn may_die(
+        &mut self,
+        _player: &mut PlayerView<'_, Self::Player>,
+        _death: &mut Death,
+    ) -> Decision {
+        Decision::Allow
+    }
+
     fn may_receive(
         &mut self,
         _player: &mut PlayerView<'_, Self::Player>,
@@ -184,6 +202,12 @@ pub trait Module: Send + Sized + 'static {
 
     fn closed(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _position: [i32; 3]) {}
 
+    fn hurt(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _damage: &Damage) {}
+
+    fn died(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _death: &Death) {}
+
+    fn respawned(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId) {}
+
     fn wrote_sign(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _position: [i32; 3]) {}
 
     fn edited(&mut self, _level: &mut Control<'_, Self>, _zone: Zone) {}
@@ -209,9 +233,28 @@ pub(crate) struct Author<'a> {
     pub(crate) palette: &'a BlockPalette,
 }
 
+impl<'a> Author<'a> {
+    fn view<P>(self, data: &'a mut P) -> PlayerView<'a, P> {
+        PlayerView {
+            id: self.id,
+            profile: self.profile,
+            session: self.session,
+            is_operator: self.is_operator,
+            tick: self.tick,
+            data,
+        }
+    }
+}
+
 trait Installed: Send {
     fn admit(&mut self, profile: &PlayerProfile) -> Decision;
     fn decide(&mut self, author: Author<'_>, world: &World, attempt: &mut Attempt<'_>) -> Decision;
+    fn judge(
+        &mut self,
+        victim: Author<'_>,
+        attacker: Option<Author<'_>>,
+        damage: &mut Damage,
+    ) -> Decision;
     fn live(&mut self, level: &mut Level, out: &mut Events, moment: Moment<'_>);
     fn screen(&mut self, sent: &mut [(PlayerId, LevelEvent)]);
     fn obey(
@@ -334,6 +377,9 @@ impl<M: Module> Installation<M> {
             Fact::Opened(position) => module.opened(control, id, *position),
             Fact::Closed(position) => module.closed(control, id, *position),
             Fact::WroteSign(position) => module.wrote_sign(control, id, *position),
+            Fact::Hurt(damage) => module.hurt(control, id, damage),
+            Fact::Died(death) => module.died(control, id, death),
+            Fact::Respawned => module.respawned(control, id),
             Fact::Answered(..) | Fact::MenuClicked(..) | Fact::MenuClosed(_) => {}
         });
         if matches!(fact, Fact::Left(_)) {
@@ -350,14 +396,7 @@ impl<M: Module> Installed for Installation<M> {
     }
 
     fn decide(&mut self, author: Author<'_>, world: &World, attempt: &mut Attempt<'_>) -> Decision {
-        let player = &mut PlayerView {
-            id: author.id,
-            profile: author.profile,
-            session: author.session,
-            is_operator: author.is_operator,
-            tick: author.tick,
-            data: self.players.entry(author.id).or_default(),
-        };
+        let player = &mut author.view(self.players.entry(author.id).or_default());
         let palette = author.palette;
         let terrain = &Terrain { world, palette };
         let module = &mut self.module;
@@ -371,7 +410,25 @@ impl<M: Module> Installed for Installation<M> {
             Attempt::PickUp(stack) => module.may_pick_up(player, stack),
             Attempt::Receive(packet) => module.may_receive(player, packet),
             Attempt::MoveItems(request) => module.may_move_items(player, request),
+            Attempt::Die(death) => module.may_die(player, death),
         }
+    }
+
+    fn judge(
+        &mut self,
+        victim: Author<'_>,
+        attacker: Option<Author<'_>>,
+        damage: &mut Damage,
+    ) -> Decision {
+        let taken = attacker.map(|author| self.players.remove(&author.id).unwrap_or_default());
+        let mut other = attacker.zip(taken);
+        let mut other_view = other.as_mut().map(|(author, data)| author.view(data));
+        let victim = &mut victim.view(self.players.entry(victim.id).or_default());
+        let decision = self.module.may_hurt(victim, other_view.as_mut(), damage);
+        if let Some((author, data)) = other {
+            self.players.insert(author.id, data);
+        }
+        decision
     }
 
     fn live(&mut self, level: &mut Level, out: &mut Events, moment: Moment<'_>) {
@@ -462,6 +519,15 @@ impl InstalledModules {
         mut attempt: Attempt<'_>,
     ) -> Decision {
         self.first_refusal(|installed| installed.decide(author, world, &mut attempt))
+    }
+
+    pub(crate) fn judge(
+        &mut self,
+        victim: Author<'_>,
+        attacker: Option<Author<'_>>,
+        damage: &mut Damage,
+    ) -> Decision {
+        self.first_refusal(|installed| installed.judge(victim, attacker, damage))
     }
 
     fn first_refusal(&mut self, mut ask: impl FnMut(&mut dyn Installed) -> Decision) -> Decision {

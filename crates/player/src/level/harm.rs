@@ -1,0 +1,444 @@
+use xo_protocol::{
+    ACTOR_EVENT_DEATH, ACTOR_EVENT_HURT, ActorEvent, DeathInfo, GamePacket, PLAYER_ACTION_RESPAWN,
+    RESPAWN_CLIENT_READY, RESPAWN_READY, RESPAWN_SEARCHING, Respawn, SOUND_BIG_FALL,
+    SOUND_SMALL_FALL, SetActorMotion, Text, WorldSound,
+};
+use xo_world::MIN_Y;
+
+use super::{
+    Level, LevelEvent, Member, MemberState, PlayerId, chunk_of, push_packets, remove_actor,
+};
+use crate::attempt::Attempt;
+use crate::combat::{Cause, Combat, Damage, Death, Harm};
+use crate::fact::{Fact, News};
+use crate::module::{Author, Decision};
+
+pub const VOID_DEPTH: f32 = 16.0;
+
+const VOID_DAMAGE: f32 = 10.0;
+const BIG_FALL_DAMAGE: f32 = 4.0;
+const DEATH_VISIBLE_TICKS: u64 = 22;
+
+type Events = Vec<(PlayerId, LevelEvent)>;
+
+impl Level {
+    pub(super) fn vulnerable(&self, id: PlayerId) -> bool {
+        let session = self.members.get(&id).and_then(Member::session);
+        session.is_some_and(|session| {
+            session.is_vulnerable() && !session.vitals().is_protected(self.ticks)
+        })
+    }
+
+    pub(super) fn deal_harm(&mut self, out: &mut Events) {
+        let harms = std::mem::take(&mut self.harms);
+        for (id, harm) in harms {
+            self.harm(id, harm, out);
+        }
+    }
+
+    pub(super) fn harm(&mut self, id: PlayerId, harm: Harm, out: &mut Events) -> bool {
+        let (base, mut damage, is_fresh) = match harm {
+            Harm::Death => {
+                let is_alive = self.player(id).is_some_and(|session| session.is_alive());
+                if is_alive {
+                    self.end_life(id, Cause::Other(""), out);
+                }
+                return is_alive;
+            }
+            _ if !self.vulnerable(id) => return false,
+            Harm::Given { amount, cause } => {
+                let damage = Damage {
+                    amount,
+                    cause,
+                    is_critical: false,
+                    push: None,
+                    immunity: 0,
+                };
+                (None, damage, true)
+            }
+            Harm::Suffered {
+                base,
+                power,
+                cause,
+                is_critical,
+                push,
+            } => {
+                let Some(session) = self.player(id) else {
+                    return false;
+                };
+                let Some(opening) = session.vitals().opening(base, self.ticks) else {
+                    return false;
+                };
+                let damage = Damage {
+                    amount: session.resist(power - opening.already_dealt, cause),
+                    cause,
+                    is_critical,
+                    push: push.filter(|_| opening.is_fresh),
+                    immunity: self.combat.unwrap_or_default().delay,
+                };
+                (Some(base), damage, opening.is_fresh)
+            }
+        };
+        if let Decision::Refuse(reason) = self.judge(id, &mut damage) {
+            let listener = damage.cause.attacker().unwrap_or(id);
+            self.tell_refusal(listener, Some(reason), out);
+            return false;
+        }
+        damage.amount = if damage.amount.is_finite() {
+            damage.amount.max(0.0)
+        } else {
+            0.0
+        };
+        let push = damage.push.take();
+        damage.push = push.filter(|push| push.iter().all(|axis| axis.is_finite()));
+        let now = self.ticks;
+        let Some(session) = self.session_mut(id) else {
+            return false;
+        };
+        let health = session.vitals_mut();
+        if let Some(base) = base {
+            health.remember(base);
+            if is_fresh {
+                health.begin_immunity(now, damage.immunity);
+            }
+        }
+        if let Some(attacker) = damage.cause.attacker().filter(|attacker| *attacker != id) {
+            health.blame(attacker, now);
+        }
+        let survives = health.lose(damage.amount);
+        let cause = damage.cause;
+        if survives {
+            let mut packets = Vec::new();
+            if damage.amount > 0.0 {
+                packets.push(session.health_attribute());
+            }
+            let wounded = is_fresh.then_some(ActorEvent {
+                runtime_id: id,
+                event: ACTOR_EVENT_HURT,
+                data: 0,
+            });
+            packets.extend(wounded.map(GamePacket::ActorEvent));
+            packets.extend(damage.push.map(|velocity| {
+                GamePacket::SetActorMotion(SetActorMotion {
+                    runtime_id: id,
+                    velocity,
+                })
+            }));
+            push_packets(id, packets, out);
+            if let Some(wounded) = wounded {
+                self.show_to_viewers(id, &GamePacket::ActorEvent(wounded), out);
+            }
+        }
+        self.facts.push_back(News::Of(id, Fact::Hurt(damage)));
+        if !survives {
+            self.end_life(id, cause, out);
+        }
+        true
+    }
+
+    fn judge(&mut self, id: PlayerId, damage: &mut Damage) -> Decision {
+        let mut modules = std::mem::take(&mut self.modules);
+        let author = |id: &PlayerId| {
+            let member = self.members.get(id)?;
+            Some(Author {
+                id: *id,
+                profile: &member.profile,
+                session: member.session()?,
+                is_operator: self.is_operator(member),
+                tick: self.ticks,
+                palette: &self.catalog.blocks,
+            })
+        };
+        let attacker = damage.cause.attacker().filter(|attacker| *attacker != id);
+        let attacker = attacker.as_ref().and_then(author);
+        let decision = author(&id).map_or(Decision::Allow, |victim| {
+            modules.judge(victim, attacker, damage)
+        });
+        self.modules = modules;
+        self.note_failures();
+        decision
+    }
+
+    fn end_life(&mut self, id: PlayerId, cause: Cause, out: &mut Events) {
+        let now = self.ticks;
+        let rules = self.combat.unwrap_or_default();
+        let Some(session) = self.player(id) else {
+            return;
+        };
+        let has_room = self.dropped.room(&self.world, chunk_of(session.position())) > 0;
+        let culprit = cause.attacker().or_else(|| session.vitals().culprit(now));
+        let mut death = Death {
+            cause,
+            killer: culprit.filter(|killer| *killer != id && self.player(*killer).is_some()),
+            message: None,
+            keeps_items: rules.keeps_items,
+            drops: session.items_to_lose(),
+            respawn: session.respawn_point().unwrap_or(self.settings.position),
+        };
+        if let Decision::Refuse(reason) = self.ask(id, Attempt::Die(&mut death)) {
+            if let Some(session) = self.session_mut(id) {
+                session.vitals_mut().spare();
+                let health = session.health_attribute();
+                push_packets(id, vec![health], out);
+            }
+            self.tell_refusal(id, Some(reason), out);
+            return;
+        }
+        if !super::control::is_inside(death.respawn) {
+            death.respawn = self.settings.position;
+        }
+        death.keeps_items |= !has_room;
+        self.announce_death(id, &death, rules, out);
+        self.bury(id, &mut death, rules, out);
+        self.facts
+            .push_back(News::Of(id, Fact::Died(Box::new(death))));
+        if rules.respawns_at_once {
+            self.revive(id, out);
+        } else {
+            let fallen = GamePacket::ActorEvent(ActorEvent {
+                runtime_id: id,
+                event: ACTOR_EVENT_DEATH,
+                data: 0,
+            });
+            self.show_to_viewers(id, &fallen, out);
+        }
+    }
+
+    fn announce_death(&mut self, id: PlayerId, death: &Death, rules: Combat, out: &mut Events) {
+        let name = self.member_name(id);
+        let (key, parameters) = match death.cause {
+            Cause::Attack(killer) => {
+                let killer = self.member_name(killer);
+                ("death.attack.player", vec![name, killer])
+            }
+            Cause::Fall => ("death.fell.accident.generic", vec![name]),
+            Cause::Void => ("death.attack.outOfWorld", vec![name]),
+            Cause::Other(_) => ("death.attack.generic", vec![name]),
+        };
+        let line = match &death.message {
+            Some(message) if message.is_empty() => None,
+            Some(message) => Some(Text::System(message.clone())),
+            None => Some(Text::Translation {
+                key,
+                parameters: parameters.clone(),
+            }),
+        };
+        if let Some(line) = line {
+            self.broadcast(&line, out);
+        }
+        if rules.respawns_at_once {
+            return;
+        }
+        let (cause, parameters) = match &death.message {
+            Some(message) => (message.clone(), Vec::new()),
+            None => (key.to_owned(), parameters),
+        };
+        let packets = vec![
+            GamePacket::Respawn(Respawn {
+                position: super::eyes(death.respawn),
+                state: RESPAWN_SEARCHING,
+                runtime_id: id,
+            }),
+            GamePacket::DeathInfo(DeathInfo { cause, parameters }),
+        ];
+        push_packets(id, packets, out);
+    }
+
+    fn bury(&mut self, id: PlayerId, death: &mut Death, rules: Combat, out: &mut Events) {
+        let now = self.ticks;
+        let Some(member) = self.members.get_mut(&id) else {
+            return;
+        };
+        let MemberState::Playing(session) = &mut member.state else {
+            return;
+        };
+        let mut packets = Vec::new();
+        session.close_menu(&self.world, &mut packets);
+        session.close_container(
+            &mut self.world,
+            &mut self.containers,
+            &mut self.dropped,
+            &mut packets,
+        );
+        session.stop_digging();
+        let position = session.block_position();
+        if death.keeps_items {
+            death.drops.clear();
+        } else {
+            session.clear_items();
+        }
+        self.dropped.scatter(position, death.drops.clone());
+        session.die(now, death.respawn);
+        if !rules.respawns_at_once {
+            packets.push(session.health_attribute());
+            session.open_death_screen();
+        }
+        push_packets(id, packets, out);
+        self.show_containers();
+    }
+
+    pub(super) fn answer_dead(
+        &mut self,
+        id: PlayerId,
+        packet: &GamePacket,
+        out: &mut Events,
+    ) -> bool {
+        let Some(session) = self.player(id) else {
+            return false;
+        };
+        if session.is_alive() && !session.sees_death_screen() {
+            return false;
+        }
+        let is_alive = session.is_alive();
+        match packet {
+            GamePacket::Respawn(respawn) if respawn.state == RESPAWN_CLIENT_READY => {
+                let ready = GamePacket::Respawn(Respawn {
+                    position: super::eyes(if is_alive {
+                        session.position()
+                    } else {
+                        session.respawn_place()
+                    }),
+                    state: RESPAWN_READY,
+                    runtime_id: id,
+                });
+                push_packets(id, vec![ready], out);
+            }
+            GamePacket::PlayerAction(action) if action.action == PLAYER_ACTION_RESPAWN => {
+                self.leave_death_screen(id, out);
+            }
+            _ => return !is_alive && is_ignored_when_dead(packet),
+        }
+        true
+    }
+
+    fn leave_death_screen(&mut self, id: PlayerId, out: &mut Events) {
+        let was_alive = self.player(id).is_some_and(|session| session.is_alive());
+        self.revive(id, out);
+        if let Some(session) = self.session_mut(id)
+            && session.close_death_screen()
+            && was_alive
+        {
+            let mut packets = Vec::new();
+            session.show_life(session.position(), &mut packets);
+            push_packets(id, packets, out);
+        }
+    }
+
+    pub(super) fn revive(&mut self, id: PlayerId, out: &mut Events) {
+        let now = self.ticks;
+        let Some(member) = self.members.get_mut(&id) else {
+            return;
+        };
+        let MemberState::Playing(session) = &mut member.state else {
+            return;
+        };
+        if session.is_alive() {
+            return;
+        }
+        let mut packets = Vec::new();
+        session.revive(now, &mut packets);
+        member.touched = true;
+        member.shown = None;
+        push_packets(id, packets, out);
+        self.hide(id, out);
+        self.facts.push_back(News::Of(id, Fact::Respawned));
+    }
+
+    pub(super) fn land(&mut self, id: PlayerId, out: &mut Events) {
+        let landed = self
+            .session_mut(id)
+            .and_then(|session| session.take_landing());
+        let has_damage = self.combat.is_some_and(|combat| combat.has_fall_damage);
+        let Some(damage) = landed.filter(|damage| *damage > 0.0 && has_damage) else {
+            return;
+        };
+        let harm = Harm::Suffered {
+            base: damage,
+            power: damage,
+            cause: Cause::Fall,
+            is_critical: false,
+            push: None,
+        };
+        let position = self.player(id).map(|session| session.position());
+        if self.harm(id, harm, out)
+            && let Some(position) = position
+        {
+            let sound = if damage > BIG_FALL_DAMAGE {
+                SOUND_BIG_FALL
+            } else {
+                SOUND_SMALL_FALL
+            };
+            self.sound_at(sound, position, out);
+        }
+    }
+
+    pub(super) fn sound_at(&self, sound: &'static str, position: [f32; 3], out: &mut Events) {
+        let sound = GamePacket::WorldSound(WorldSound {
+            sound,
+            position,
+            data: -1,
+            is_from_player: true,
+        });
+        self.show_around(position, sound, out);
+    }
+
+    pub(super) fn pass_harm(&mut self, out: &mut Events) {
+        let mut gone: Vec<PlayerId> = self.members.keys().copied().collect();
+        gone.retain(|id| self.is_gone(*id));
+        for id in gone {
+            self.hide(id, out);
+        }
+        if self.combat.is_none() {
+            return;
+        }
+        let bottom = MIN_Y as f32 - VOID_DEPTH;
+        let below = |(id, member): (&PlayerId, &Member)| {
+            let session = member.session()?;
+            (session.position()[1] < bottom && !session.is_resyncing()).then_some(*id)
+        };
+        let fallen: Vec<PlayerId> = self.members.iter().filter_map(below).collect();
+        for id in fallen {
+            let harm = Harm::Suffered {
+                base: VOID_DAMAGE,
+                power: VOID_DAMAGE,
+                cause: Cause::Void,
+                is_critical: false,
+                push: None,
+            };
+            self.harm(id, harm, out);
+        }
+    }
+
+    pub(super) fn is_gone(&self, id: PlayerId) -> bool {
+        let died = self
+            .player(id)
+            .and_then(|session| session.vitals().died_at());
+        died.is_some_and(|tick| self.ticks >= tick + DEATH_VISIBLE_TICKS)
+    }
+
+    fn hide(&mut self, id: PlayerId, out: &mut Events) {
+        for (&viewer, other) in &mut self.members {
+            if other.visible.remove(&id) {
+                let removed = GamePacket::RemoveActor(remove_actor(id));
+                push_packets(viewer, vec![removed], out);
+            }
+        }
+    }
+
+    pub(super) fn show_to_viewers(&self, id: PlayerId, packet: &GamePacket, out: &mut Events) {
+        for (&viewer, member) in &self.members {
+            if member.visible.contains(&id) {
+                push_packets(viewer, vec![packet.clone()], out);
+            }
+        }
+    }
+}
+
+const fn is_ignored_when_dead(packet: &GamePacket) -> bool {
+    !matches!(
+        packet,
+        GamePacket::RequestChunkRadius(_)
+            | GamePacket::ContainerClose(_)
+            | GamePacket::NetworkStackLatency(_)
+    )
+}

@@ -275,7 +275,7 @@ impl Level {
         member.map_or_else(|| CONSOLE.to_owned(), |member| member.profile.name.clone())
     }
 
-    fn member_name(&self, id: PlayerId) -> String {
+    pub(super) fn member_name(&self, id: PlayerId) -> String {
         self.name_of(Caller::Player(id))
     }
 

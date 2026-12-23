@@ -12,6 +12,7 @@ pub const MAX_BLOCKS_PER_INPUT: u32 = 2;
 const EFFICIENCY: i16 = 15;
 const UNBREAKING: i16 = 17;
 const AQUA_AFFINITY: i16 = 8;
+const VANISHING: i16 = 28;
 const MIN_PREDICTED_PROGRESS: f64 = 0.5;
 const ROUNDING: f64 = 1e-6;
 const HANDICAP: f64 = 5.0;
@@ -104,6 +105,10 @@ pub(crate) fn efficiency(held: Option<&ItemStack>) -> u8 {
 
 pub(crate) fn has_aqua_affinity(helmet: &ItemStack) -> bool {
     enchantment_level(helmet, AQUA_AFFINITY) > 0
+}
+
+pub(crate) fn vanishes(item: &ItemStack) -> bool {
+    enchantment_level(item, VANISHING) > 0
 }
 
 pub(crate) fn enchantment_level(item: &ItemStack, id: i16) -> u8 {

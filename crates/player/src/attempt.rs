@@ -1,6 +1,7 @@
 use xo_protocol::{CollisionBox, GamePacket, ItemStack, StackRequest};
 use xo_world::World;
 
+use crate::combat::Death;
 use crate::session::PlaySession;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +36,7 @@ pub enum Attempt<'a> {
     PickUp(&'a ItemStack),
     Receive(&'a GamePacket),
     MoveItems(&'a StackRequest),
+    Die(&'a mut Death),
 }
 
 pub trait Surroundings {

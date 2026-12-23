@@ -4,8 +4,9 @@ use xo_protocol::{
     AuthoredText, BLOCK_ACTION_START_BREAK, BlockAction, CONTAINER_CURSOR, CONTAINER_LEVEL_ENTITY,
     CONTAINER_TYPE_CHEST, CommandOrigin, CommandRequest, ContainerClose, FormAnswer, FormResponse,
     GamePacket, HeldItem, InventoryTransaction, ItemDrop, ItemStack, MobEquipment,
-    PLAYER_EYE_HEIGHT, PlayerAuthInput, SlotRef, StackAction, StackRequest, Text,
-    USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UseItem,
+    PLAYER_ACTION_RESPAWN, PLAYER_EYE_HEIGHT, PlayerAction, PlayerAuthInput, RESPAWN_CLIENT_READY,
+    Respawn, SlotRef, StackAction, StackRequest, Text, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK,
+    UseItem,
 };
 
 use crate::server::{SPAWN, TestServer};
@@ -13,6 +14,7 @@ use crate::server::{SPAWN, TestServer};
 const FACE_UP: u8 = 1;
 const PREDICTED_SUCCESS: u8 = 1;
 const PLAYER_INPUT: u8 = 1;
+const LONGEST_STEP: f32 = 4.0;
 
 impl TestServer {
     #[must_use]
@@ -202,6 +204,33 @@ impl TestServer {
         self.input(id, |input| {
             input.position = [x, y + PLAYER_EYE_HEIGHT, z];
         });
+    }
+
+    pub fn fall(&mut self, id: PlayerId, distance: f32) {
+        let [x, y, z] = self.player(id).map_or(SPAWN, PlaySession::position);
+        let mut height = 0.0;
+        while height < distance {
+            height = distance.min(height + LONGEST_STEP);
+            self.walk_to(id, [x, y + height, z]);
+        }
+        while height > 0.0 {
+            height = (height - LONGEST_STEP).max(0.0);
+            self.walk_to(id, [x, y + height, z]);
+        }
+    }
+
+    pub fn respawn(&mut self, id: PlayerId) {
+        let ready = Respawn {
+            position: SPAWN,
+            state: RESPAWN_CLIENT_READY,
+            runtime_id: id,
+        };
+        self.send(id, GamePacket::Respawn(ready));
+        let action = PlayerAction {
+            runtime_id: id,
+            action: PLAYER_ACTION_RESPAWN,
+        };
+        self.send(id, GamePacket::PlayerAction(action));
     }
 
     pub fn break_block(&mut self, id: PlayerId, position: [i32; 3]) {

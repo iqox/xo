@@ -14,6 +14,7 @@ use super::{
     Caller, Level, LevelEvent, Member, MemberState, PlayerId, PlayerProfile, chunk_of, push_packets,
 };
 use crate::chest_menu::{ChestContent, ChestHandler, ChestMenu};
+use crate::combat::{Cause, Combat, Harm};
 use crate::container::new_block_data;
 use crate::fact::{Fact, News};
 use crate::form::{Answers, Confirm, FormHandler, Menu, Questions};
@@ -215,6 +216,10 @@ impl<M: Module> Control<'_, M> {
         self.level.drop_item(position, stack)
     }
 
+    pub fn set_combat(&mut self, combat: impl Into<Option<Combat>>) {
+        self.level.combat = combat.into();
+    }
+
     pub fn set_time(&mut self, time: i64) {
         self.level.set_time(time, self.out);
     }
@@ -362,6 +367,48 @@ impl PlayerControl<'_> {
         self.change(|session, out| session.set_fly_speed(speed, out))
     }
 
+    pub fn hurt(&mut self, amount: f32, cause: Cause) -> &mut Self {
+        self.harm(Harm::Given { amount, cause })
+    }
+
+    pub fn kill(&mut self) -> &mut Self {
+        self.harm(Harm::Death)
+    }
+
+    fn harm(&mut self, harm: Harm) -> &mut Self {
+        self.level.harms.push((self.id, harm));
+        self
+    }
+
+    pub fn heal(&mut self, amount: f32) -> &mut Self {
+        self.show(|session, out| session.heal(amount, out))
+    }
+
+    pub fn set_max_health(&mut self, max: f32) -> &mut Self {
+        self.show(|session, out| session.set_max_health(max, out))
+    }
+
+    pub fn push(&mut self, velocity: [f32; 3]) -> &mut Self {
+        self.show(|session, out| session.push(velocity, out))
+    }
+
+    pub fn protect(&mut self, ticks: u64) -> &mut Self {
+        let now = self.level.now();
+        self.show(|session, _| session.vitals_mut().protect(now, ticks))
+    }
+
+    pub fn set_respawn(&mut self, position: [f32; 3]) -> &mut Self {
+        if is_inside(position) {
+            self.show(|session, _| session.set_respawn_point(position));
+        }
+        self
+    }
+
+    pub fn respawn(&mut self) -> &mut Self {
+        self.level.revive(self.id, self.out);
+        self
+    }
+
     pub fn keep_state(&mut self) -> bool {
         let Some(member) = self.level.members.get_mut(&self.id) else {
             return false;
@@ -378,12 +425,17 @@ impl PlayerControl<'_> {
         let Some(record) = member.and_then(|member| member.kept.take()) else {
             return false;
         };
+        self.respawn();
         let default = self.session().map(PlaySession::default_mode);
         if let Some(mode) = record.game_mode.or(default) {
             self.set_game_mode(mode);
         }
-        self.change(|session, out| session.restore_items(record.items, out));
-        self.level.move_player(self.id, record.position, self.out)
+        let position = record.position;
+        self.change(|session, out| {
+            session.restore_health(&record, out);
+            session.restore_items(record.items, out);
+        });
+        self.level.move_player(self.id, position, self.out)
     }
 
     pub fn give(&mut self, stack: ItemStack) -> u16 {
@@ -508,7 +560,7 @@ impl Level {
         push_packets(id, packets, out);
     }
 
-    fn show_around(
+    pub(super) fn show_around(
         &self,
         position: [f32; 3],
         packet: GamePacket,

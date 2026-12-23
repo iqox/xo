@@ -1,6 +1,7 @@
 use xo_protocol::{GameMode, ItemStack};
 
 use crate::attempt::{BlockBreak, BlockPlacement, ChatLine};
+use crate::combat::{Damage, Death};
 use crate::level::{PlayerId, PlayerProfile};
 use crate::zone::Zone;
 
@@ -33,6 +34,9 @@ pub(crate) enum Fact {
     Answered(u32, Option<String>),
     MenuClicked(u32, usize),
     MenuClosed(u32),
+    Hurt(Damage),
+    Died(Box<Death>),
+    Respawned,
 }
 
 #[derive(Clone, Debug, PartialEq)]

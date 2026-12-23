@@ -6,8 +6,8 @@ use xo_protocol::{
     ABILITY_DOORS_AND_SWITCHES, ABILITY_FLYING, ABILITY_INSTANT_BUILD, ABILITY_INVULNERABLE,
     ABILITY_LAYER_BASE, ABILITY_MAY_FLY, ABILITY_MINE, ABILITY_NO_CLIP, ABILITY_OPEN_CONTAINERS,
     ABILITY_OPERATOR_COMMANDS, ABILITY_TELEPORT, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB,
-    ACTOR_FLAG_HAS_GRAVITY, ATTRIBUTE_MOVEMENT, AbilityLayer, ActorMetadata, Attribute,
-    BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED, BLOCK_ACTION_ABORT_BREAK,
+    ACTOR_FLAG_HAS_GRAVITY, ATTRIBUTE_MOVEMENT, AbilityLayer, ActorMetadata, ArmourTable,
+    Attribute, BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED, BLOCK_ACTION_ABORT_BREAK,
     BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY, BLOCK_ACTION_START_BREAK,
     BLOCK_ACTION_STOP_BREAK, BLOCK_EVENT_LID, BlockAction, BlockActorData, BlockEvent,
     BlockPalette, COMMAND_PERMISSION_ANY, COMMAND_PERMISSION_GAME_DIRECTORS, CONTAINER_TYPE_CHEST,
@@ -21,8 +21,8 @@ use xo_protocol::{
     METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue,
     MiningTable, MovePlayer, NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER,
     PERMISSION_OPERATOR, PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius, SOUND_HIT,
-    SOUND_PLACE, SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SpawnCatalog, StackAction,
-    StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, ToolKind,
+    SOUND_PLACE, SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SetActorMotion, SpawnCatalog,
+    StackAction, StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, ToolKind,
     UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK,
     UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK,
     WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS, WORLD_EVENT_STOP_CRACKS,
@@ -34,18 +34,21 @@ use crate::attempt::{Attempt, BlockBreak, BlockPlacement, Surroundings};
 use crate::block_drops::{Harvest, drops_of, with_design};
 use crate::chest_menu::ChestContent;
 use crate::chunks::ChunkView;
+use crate::combat::{Cause, resisted};
 use crate::connection::connected_block;
 use crate::container::{
     ContainerKind, Containers, join_chest, new_block_data, partner, separate_chest,
 };
 use crate::dropped_item::{DROPPED_ITEM_SIZE, DroppedItems, Terrain};
 use crate::fact::{Click, Fact};
+use crate::fall::{Fall, damage, is_held, softness};
+use crate::health::{DEFAULT_MAX_HEALTH, Health};
 use crate::interaction::{is_other_half, opened_like, used_block};
 use crate::inventory::{ARMOUR_SLOTS, InventoryItems, ItemPlace, PlayerInventory};
 use crate::menu_window::{MenuWindow, clicked_slot};
 use crate::mining::{
     Dig, Digging, MiningConditions, Prediction, Target, damage_of, efficiency, has_aqua_affinity,
-    progress_per_tick, wear,
+    progress_per_tick, vanishes, wear,
 };
 use crate::placement::{
     Placing, are_halves, completed_slab, hinged_door, is_door, is_replaceable, merged_slab,
@@ -294,6 +297,13 @@ pub struct PlaySession {
     fly_speed: f32,
     screen: Screen,
     menu: Option<MenuWindow>,
+    armour: Arc<ArmourTable>,
+    health: Health,
+    fall: Fall,
+    landing: Option<f32>,
+    respawn_point: Option<[f32; 3]>,
+    respawn_place: [f32; 3],
+    sees_death_screen: bool,
 }
 
 impl PlaySession {
@@ -337,6 +347,13 @@ impl PlaySession {
             fly_speed: BASE_FLY_SPEED,
             screen: Screen::default(),
             menu: None,
+            armour: Arc::clone(&catalog.armour),
+            health: Health::new(None, None),
+            fall: Fall::from(settings.position[1]),
+            landing: None,
+            respawn_point: None,
+            respawn_place: settings.position,
+            sees_death_screen: false,
         };
         session.chunks = ChunkView::new(
             session.chunk_position(),
@@ -361,6 +378,7 @@ impl PlaySession {
             catalog,
         );
         session.rotation = record.rotation;
+        session.health = Health::new(record.health, record.max_health);
         session.set_aside = record.set_aside;
         session.inventory_outdated = record.items.cursor.is_some();
         session.game_mode = record.game_mode.unwrap_or(settings.game_mode);
@@ -371,13 +389,148 @@ impl PlaySession {
 
     #[must_use]
     pub fn record(&self) -> PlayerRecord {
+        let (health, max) = (self.health.value(), self.health.max());
         PlayerRecord {
-            position: self.position,
+            position: if self.is_alive() {
+                self.position
+            } else {
+                self.respawn_place
+            },
+            health: (self.is_alive() && health < max).then_some(health),
+            max_health: (max != DEFAULT_MAX_HEALTH).then_some(max),
             rotation: self.rotation,
             items: self.inventory.items(),
             set_aside: self.set_aside.clone(),
             game_mode: (self.game_mode != self.default_mode).then_some(self.game_mode),
         }
+    }
+
+    #[must_use]
+    pub fn health(&self) -> f32 {
+        self.health.value()
+    }
+
+    #[must_use]
+    pub fn max_health(&self) -> f32 {
+        self.health.max()
+    }
+
+    #[must_use]
+    pub fn is_alive(&self) -> bool {
+        self.health.died_at().is_none()
+    }
+
+    #[must_use]
+    pub fn fallen_distance(&self) -> f32 {
+        self.fall.distance()
+    }
+
+    pub(crate) fn vitals(&self) -> &Health {
+        &self.health
+    }
+
+    pub(crate) fn vitals_mut(&mut self) -> &mut Health {
+        &mut self.health
+    }
+
+    pub(crate) fn is_vulnerable(&self) -> bool {
+        self.is_alive() && !self.is_invulnerable()
+    }
+
+    pub(crate) fn health_attribute(&self) -> GamePacket {
+        self.attributes(vec![self.health.attribute()])
+    }
+
+    pub(crate) fn heal(&mut self, amount: f32, out: &mut Vec<GamePacket>) {
+        if self.health.heal(amount) {
+            out.push(self.health_attribute());
+        }
+    }
+
+    pub(crate) fn set_max_health(&mut self, max: f32, out: &mut Vec<GamePacket>) {
+        if max.is_finite() {
+            self.health.set_max(max);
+            out.push(self.health_attribute());
+        }
+    }
+
+    pub(crate) fn restore_health(&mut self, record: &PlayerRecord, out: &mut Vec<GamePacket>) {
+        self.health = Health::new(record.health, record.max_health);
+        out.push(self.health_attribute());
+    }
+
+    pub(crate) fn push(&self, velocity: [f32; 3], out: &mut Vec<GamePacket>) {
+        if velocity.iter().all(|axis| axis.is_finite()) {
+            out.push(GamePacket::SetActorMotion(SetActorMotion {
+                runtime_id: self.runtime_id,
+                velocity,
+            }));
+        }
+    }
+
+    pub(crate) fn resist(&self, amount: f32, cause: Cause) -> f32 {
+        let armour = self.inventory.armour();
+        let pieces = armour.iter().map(|piece| &piece.stack);
+        resisted(amount, cause, pieces, &self.armour)
+    }
+
+    pub(crate) fn respawn_point(&self) -> Option<[f32; 3]> {
+        self.respawn_point
+    }
+
+    pub(crate) fn set_respawn_point(&mut self, position: [f32; 3]) {
+        self.respawn_point = Some(position);
+    }
+
+    pub(crate) fn respawn_place(&self) -> [f32; 3] {
+        self.respawn_place
+    }
+
+    pub(crate) fn take_landing(&mut self) -> Option<f32> {
+        self.landing.take()
+    }
+
+    pub(crate) fn items_to_lose(&self) -> Vec<ItemStack> {
+        let items = self.inventory.items();
+        let stacks = items.slots.into_iter().chain(items.armour);
+        stacks
+            .chain([items.offhand, items.cursor])
+            .flatten()
+            .filter(|stack| !vanishes(stack))
+            .collect()
+    }
+
+    pub(crate) fn die(&mut self, now: u64, respawn: [f32; 3]) {
+        self.health.die(now);
+        self.respawn_place = respawn;
+        self.inventory_open = false;
+        self.pose = Pose::default();
+    }
+
+    pub(crate) fn revive(&mut self, now: u64, out: &mut Vec<GamePacket>) {
+        self.health.revive(now);
+        self.flying = self.game_mode == GameMode::Spectator;
+        self.show_life(self.respawn_place, out);
+    }
+
+    pub(crate) fn show_life(&mut self, position: [f32; 3], out: &mut Vec<GamePacket>) {
+        self.inventory_outdated = true;
+        out.push(self.health_attribute());
+        out.push(GamePacket::SetActorData(self.actor_data()));
+        out.push(GamePacket::UpdateAbilities(self.abilities()));
+        self.teleport(position, out);
+    }
+
+    pub(crate) fn sees_death_screen(&self) -> bool {
+        self.sees_death_screen
+    }
+
+    pub(crate) fn open_death_screen(&mut self) {
+        self.sees_death_screen = true;
+    }
+
+    pub(crate) fn close_death_screen(&mut self) -> bool {
+        std::mem::take(&mut self.sees_death_screen)
     }
 
     #[must_use]
@@ -552,7 +705,7 @@ impl PlaySession {
     pub fn start(&self, out: &mut Vec<GamePacket>) {
         out.push(GamePacket::SetActorData(self.actor_data()));
         out.push(GamePacket::UpdateAbilities(self.abilities()));
-        out.push(self.attributes());
+        out.push(self.attributes(vec![self.speed_attribute(), self.health.attribute()]));
         out.push(self.window(WINDOW_INVENTORY, self.inventory.instances()));
         out.push(self.window(WINDOW_OFFHAND, vec![self.inventory.offhand()]));
         out.push(self.window(WINDOW_ARMOUR, self.inventory.armour().to_vec()));
@@ -561,20 +714,24 @@ impl PlaySession {
         }
     }
 
-    fn attributes(&self) -> GamePacket {
+    fn attributes(&self, attributes: Vec<Attribute>) -> GamePacket {
         GamePacket::UpdateAttributes(UpdateAttributes {
             runtime_id: self.runtime_id,
-            attributes: vec![Attribute {
-                name: ATTRIBUTE_MOVEMENT.to_owned(),
-                min: 0.0,
-                max: f32::MAX,
-                value: self.walk_speed,
-                default_min: 0.0,
-                default_max: f32::MAX,
-                default: self.walk_speed,
-            }],
+            attributes,
             tick: 0,
         })
+    }
+
+    fn speed_attribute(&self) -> Attribute {
+        Attribute {
+            name: ATTRIBUTE_MOVEMENT.to_owned(),
+            min: 0.0,
+            max: f32::MAX,
+            value: self.walk_speed,
+            default_min: 0.0,
+            default_max: f32::MAX,
+            default: self.walk_speed,
+        }
     }
 
     fn held_item(&self) -> GamePacket {
@@ -635,7 +792,7 @@ impl PlaySession {
     pub(crate) fn set_walk_speed(&mut self, speed: f32, out: &mut Vec<GamePacket>) {
         if speed.is_finite() {
             self.walk_speed = speed.max(0.0);
-            out.push(self.attributes());
+            out.push(self.attributes(vec![self.speed_attribute()]));
         }
     }
 
@@ -776,7 +933,7 @@ impl PlaySession {
     }
 
     pub(crate) fn pickup_area(&self) -> Option<[[f32; 3]; 2]> {
-        if self.game_mode == GameMode::Spectator {
+        if self.game_mode == GameMode::Spectator || !self.is_alive() {
             return None;
         }
         let [x, y, z] = self.position;
@@ -1204,6 +1361,7 @@ impl PlaySession {
     pub(crate) fn set_game_mode(&mut self, game_mode: GameMode, out: &mut Vec<GamePacket>) {
         self.game_mode = game_mode;
         self.is_flight_allowed = false;
+        self.fall = Fall::from(self.position[1]);
         self.inventory.set_game_mode(game_mode);
         self.flying = match game_mode {
             GameMode::Spectator => true,
@@ -1237,6 +1395,7 @@ impl PlaySession {
 
     pub(crate) fn teleport(&mut self, position: [f32; 3], out: &mut Vec<GamePacket>) {
         self.position = position;
+        self.fall = Fall::from(position[1]);
         if self.chunks.move_to(self.chunk_position()) {
             self.publish_chunks(out);
         }
@@ -1378,6 +1537,7 @@ impl PlaySession {
         if input.position.iter().all(|axis| axis.is_finite()) {
             let [x, y, z] = input.position;
             self.move_to([x, y - PLAYER_EYE_HEIGHT, z], input.tick, out);
+            self.pass_fall(world);
         }
         if self.chunks.move_to(self.chunk_position()) {
             self.publish_chunks(out);
@@ -1412,6 +1572,27 @@ impl PlaySession {
             return;
         }
         self.position = position;
+    }
+
+    fn pass_fall(&mut self, world: &World) {
+        let height = self.position[1];
+        let terrain = Terrain {
+            world,
+            blocks: &self.blocks,
+            collision: &self.collision,
+        };
+        let is_weightless = self.flying || self.pose.gliding || self.is_invulnerable();
+        if is_weightless || self.is_resyncing() || is_held(&terrain, self.position) {
+            self.fall = Fall::from(height);
+            return;
+        }
+        self.fall.pass(height);
+        if terrain.is_floor(self.position, PLAYER_HALF_WIDTH) {
+            let softness = softness(&terrain, self.position, self.pose.sneaking);
+            let damage = damage(self.fall.distance() * softness);
+            self.landing = (damage > 0.0).then_some(damage);
+            self.fall = Fall::from(height);
+        }
     }
 
     fn reset_position(&mut self, tick: u64, out: &mut Vec<GamePacket>) {
@@ -2273,6 +2454,7 @@ impl PlaySession {
     #[must_use]
     pub fn occupies(&self, block: [i32; 3], boxes: &[CollisionBox]) -> bool {
         self.game_mode != GameMode::Spectator
+            && self.is_alive()
             && body_intersects(self.position, self.pose.height(), block, boxes)
     }
 
@@ -2293,7 +2475,7 @@ impl PlaySession {
     }
 
     #[allow(clippy::cast_possible_truncation)]
-    fn block_position(&self) -> [i32; 3] {
+    pub(crate) fn block_position(&self) -> [i32; 3] {
         self.position
             .map(|axis| axis.floor().clamp(i32::MIN as f32, i32::MAX as f32) as i32)
     }

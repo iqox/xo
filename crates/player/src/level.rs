@@ -21,6 +21,7 @@ use xo_world::{Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 
 use crate::attempt::{Attempt, Surroundings};
 use crate::chat::{CHAT_BURST, CHAT_PER_SECOND, COMMAND_BURST, COMMANDS_PER_SECOND};
+use crate::combat::{Combat, Harm};
 use crate::connection::connected_block;
 use crate::container::Containers;
 use crate::dropped_item::{DroppedItems, ItemChange};
@@ -42,11 +43,13 @@ use crate::terrain::Terrain;
 mod admission;
 mod control;
 mod gate;
+mod harm;
 mod orders;
 mod speech;
 
 pub use admission::{LISTED_PLAYERS_SHOWN, MAX_RECENT_PLAYERS};
 pub use control::{Control, EditError, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, PlayerControl};
+pub use harm::VOID_DEPTH;
 pub use orders::Caller;
 pub use speech::JournalEntry;
 
@@ -280,6 +283,8 @@ pub struct Level {
     facts: VecDeque<News>,
     kept: BTreeMap<[i32; 2], usize>,
     last_form: u32,
+    combat: Option<Combat>,
+    harms: Vec<(PlayerId, Harm)>,
 }
 
 #[derive(Debug)]
@@ -362,6 +367,8 @@ impl Level {
             facts: VecDeque::new(),
             kept: BTreeMap::new(),
             last_form: 0,
+            combat: None,
+            harms: Vec::new(),
         }
     }
 
@@ -414,6 +421,13 @@ impl Level {
     #[must_use]
     pub fn player(&self, id: PlayerId) -> Option<&PlaySession> {
         self.members.get(&id)?.session()
+    }
+
+    fn session_mut(&mut self, id: PlayerId) -> Option<&mut PlaySession> {
+        match &mut self.members.get_mut(&id)?.state {
+            MemberState::Playing(session) => Some(session),
+            MemberState::Loading | MemberState::Spawning { .. } => None,
+        }
     }
 
     #[must_use]
@@ -770,6 +784,7 @@ impl Level {
         run(&mut modules, self, out);
         self.modules = modules;
         self.note_failures();
+        self.deal_harm(out);
     }
 
     fn report(&mut self, out: &mut Vec<(PlayerId, LevelEvent)>) {
@@ -872,6 +887,9 @@ impl Level {
             self.obey(id, *request, out);
             return;
         }
+        if self.answer_dead(id, &packet, out) {
+            return;
+        }
         let Some(mut member) = self.members.remove(&id) else {
             return;
         };
@@ -928,6 +946,7 @@ impl Level {
                 self.request_columns(&member);
                 self.members.insert(id, member);
                 self.tell_refusal(id, refusal, out);
+                self.land(id, out);
             }
         }
         self.note_failures();
@@ -1011,6 +1030,7 @@ impl Level {
             self.report(out);
             self.with_modules(out, |modules, level, out| modules.ticked(level, out));
         }
+        self.pass_harm(out);
         for (&id, member) in &mut self.members {
             if let MemberState::Playing(session) = &mut member.state {
                 let mut chunks = Vec::new();
@@ -1491,6 +1511,7 @@ impl Level {
         };
         let should_see = viewer_member.session().is_some()
             && target_session.game_mode() != GameMode::Spectator
+            && !self.is_gone(target)
             && viewer_member.has_chunk(chunk_of(target_session.position()));
         let sees = viewer_member.visible.contains(&target);
         if should_see == sees {
@@ -1713,12 +1734,15 @@ fn list_entry(id: PlayerId, profile: &PlayerProfile) -> PlayerListEntry {
     }
 }
 
+fn eyes([x, y, z]: [f32; 3]) -> [f32; 3] {
+    [x, y + PLAYER_EYE_HEIGHT, z]
+}
+
 fn movement(id: PlayerId, session: &PlaySession) -> MoveActorAbsolute {
-    let [x, y, z] = session.position();
     MoveActorAbsolute {
         runtime_id: id,
         flags: 0,
-        position: [x, y + PLAYER_EYE_HEIGHT, z],
+        position: eyes(session.position()),
         rotation: session.rotation(),
     }
 }
