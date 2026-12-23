@@ -14,6 +14,8 @@ pub const MOVE_FLAG_ON_GROUND: u8 = 1;
 pub const MOVE_FLAG_TELEPORT: u8 = 2;
 pub const PLAYER_LIST_COLOUR: u32 = 0xffff_ffff;
 pub const ANIMATE_SWING_ARM: u8 = 1;
+pub const ANIMATE_CRITICAL_HIT: u8 = 4;
+pub const ANIMATE_MAGIC_HIT: u8 = 5;
 
 const PLAYER_LIST_ADD: u8 = 0;
 const PLAYER_LIST_REMOVE: u8 = 1;
@@ -63,6 +65,7 @@ pub struct MoveActorAbsolute {
 pub struct Animate {
     pub action: u8,
     pub runtime_id: u64,
+    pub data: u16,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -175,7 +178,7 @@ pub(crate) fn write_move_actor_absolute(writer: &mut Writer<'_>, movement: &Move
 pub(crate) fn write_animate(writer: &mut Writer<'_>, animate: &Animate) {
     writer.write_u8(animate.action);
     writer.write_var_u64(animate.runtime_id);
-    writer.write_f32_le(0.0);
+    writer.write_f32_le(animate.data.into());
     writer.write_bool(false);
     writer.write_u8(0);
 }

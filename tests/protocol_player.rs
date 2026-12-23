@@ -188,6 +188,7 @@ fn encodes_arm_swing_and_held_item_like_gophertunnel() {
     let swing = GamePacket::Animate(Animate {
         action: ANIMATE_SWING_ARM,
         runtime_id: 2,
+        data: 0,
     });
     assert_eq!(encoded(&swing), hex("2c0102000000000000"));
     let held = GamePacket::HeldItemUpdate(Box::new(HeldItemUpdate {
@@ -291,6 +292,7 @@ fn encodes_block_effects_like_gophertunnel() {
         sound: SOUND_PLACE,
         position: [1.0, 64.0, -3.0],
         data: -2_144_268_767,
+        is_from_player: false,
     });
     assert_eq!(
         encoded(&placed),

@@ -1662,6 +1662,7 @@ fn appearance_updates(
         updates.push(GamePacket::Animate(Animate {
             action: ANIMATE_SWING_ARM,
             runtime_id: id,
+            data: 0,
         }));
     }
     if current.pose != shown.pose {

@@ -9,6 +9,8 @@ pub const WORLD_EVENT_UPDATE_CRACKS: i32 = 3602;
 pub const WORLD_EVENT_HIT_BLOCK: [i32; 6] = [3603, 3604, 3605, 3606, 3607, 3608];
 pub const SOUND_PLACE: &str = "place";
 pub const SOUND_HIT: &str = "hit";
+pub const SOUND_SMALL_FALL: &str = "fall.small";
+pub const SOUND_BIG_FALL: &str = "fall.big";
 pub const SOUND_TOOL_BREAK: &str = "break";
 pub const SOUND_DOOR_OPEN: &str = "door.open";
 pub const SOUND_DOOR_CLOSE: &str = "door.close";
@@ -27,6 +29,7 @@ pub const SOUND_BARREL_CLOSE: &str = "block.barrel.close";
 pub const BLOCK_EVENT_LID: i32 = 1;
 
 const NO_ACTOR_TYPE: &str = ":";
+const PLAYER_TYPE: &str = "minecraft:player";
 const NO_ACTOR_ID: i64 = -1;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,6 +51,7 @@ pub struct WorldSound {
     pub sound: &'static str,
     pub position: [f32; 3],
     pub data: i32,
+    pub is_from_player: bool,
 }
 
 pub(crate) fn write_world_event(writer: &mut Writer<'_>, event: &WorldEvent) {
@@ -73,7 +77,11 @@ pub(crate) fn write_world_sound(
         writer.write_f32_le(axis);
     }
     writer.write_var_i32(sound.data);
-    writer.write_str(NO_ACTOR_TYPE)?;
+    writer.write_str(if sound.is_from_player {
+        PLAYER_TYPE
+    } else {
+        NO_ACTOR_TYPE
+    })?;
     writer.write_bool(false);
     writer.write_bool(false);
     writer.write_i64_le(NO_ACTOR_ID);

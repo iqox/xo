@@ -88,7 +88,10 @@ fn decodes_inventory_transactions_from_gophertunnel_bytes() {
                 "1e000003000702040000000000000000000000803f0000004000004040000080400000",
                 "a0400000c040",
             ),
-            InventoryTransaction::Other,
+            InventoryTransaction::Attack {
+                target: 7,
+                hotbar_slot: 2,
+            },
         ),
         ("1e00000000", InventoryTransaction::Mismatch),
     ];

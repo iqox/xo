@@ -54,6 +54,7 @@ const TRANSACTION_MISMATCH: u32 = 1;
 const TRANSACTION_USE_ITEM: u32 = 2;
 const TRANSACTION_USE_ITEM_ON_ENTITY: u32 = 3;
 const TRANSACTION_RELEASE_ITEM: u32 = 4;
+const ENTITY_ATTACKED: i32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UseItem {
@@ -111,6 +112,7 @@ pub enum InventoryTransaction {
     Mismatch,
     Drop { request_id: i32, item: ItemDrop },
     UseItem(UseItem),
+    Attack { target: u64, hotbar_slot: i32 },
     Other,
 }
 
@@ -250,13 +252,20 @@ pub(crate) fn read_inventory_transaction(
         TRANSACTION_MISMATCH => InventoryTransaction::Mismatch,
         TRANSACTION_USE_ITEM => InventoryTransaction::UseItem(read_use_item(reader)?),
         TRANSACTION_USE_ITEM_ON_ENTITY => {
-            reader.read_var_u64()?;
-            reader.read_var_i32()?;
-            reader.read_var_i32()?;
+            let target = reader.read_var_u64()?;
+            let action = reader.read_var_i32()?;
+            let hotbar_slot = reader.read_var_i32()?;
             reader.read_u8()?;
             read_held_item(reader)?;
             skip_f32s(reader, 6)?;
-            InventoryTransaction::Other
+            if action == ENTITY_ATTACKED {
+                InventoryTransaction::Attack {
+                    target,
+                    hotbar_slot,
+                }
+            } else {
+                InventoryTransaction::Other
+            }
         }
         TRANSACTION_RELEASE_ITEM => {
             reader.read_var_i32()?;
@@ -416,7 +425,7 @@ fn read_block_pos(reader: &mut Reader<'_>) -> Result<[i32; 3], ProtocolError> {
     ])
 }
 
-fn read_vec3(reader: &mut Reader<'_>) -> Result<[f32; 3], ProtocolError> {
+pub(crate) fn read_vec3(reader: &mut Reader<'_>) -> Result<[f32; 3], ProtocolError> {
     Ok([
         reader.read_f32_le()?,
         reader.read_f32_le()?,

@@ -52,8 +52,11 @@ pub const BASE_FLY_SPEED: f32 = 0.05;
 pub const BASE_VERTICAL_FLY_SPEED: f32 = 1.0;
 pub const BASE_WALK_SPEED: f32 = 0.1;
 
+pub const ACTOR_EVENT_HURT: u8 = 2;
+pub const ACTOR_EVENT_DEATH: u8 = 3;
 pub const ACTOR_EVENT_STACK_SIZE: u8 = 69;
 
+pub const ATTRIBUTE_HEALTH: &str = "minecraft:health";
 pub const ATTRIBUTE_MOVEMENT: &str = "minecraft:movement";
 
 const TYPE_BYTE: u32 = 0;

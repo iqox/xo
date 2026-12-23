@@ -1826,6 +1826,7 @@ fn plays_placed_blocks_and_stays_silent_for_rejected_edits() {
         sound: SOUND_PLACE,
         position: [4.0, 63.0, 3.0],
         data: stone.cast_signed(),
+        is_from_player: false,
     })];
     assert_eq!(effects(&out, 1), expected);
     assert_eq!(effects(&out, 2), expected);

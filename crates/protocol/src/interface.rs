@@ -4,6 +4,8 @@ use crate::error::ProtocolError;
 
 pub const MAX_FORM_RESPONSE_BYTES: usize = 10_240;
 pub const SIDEBAR_SLOT: &str = "sidebar";
+pub const PLAYER_LIST_SLOT: &str = "list";
+pub const BELOW_NAME_SLOT: &str = "belowname";
 
 const TITLE_CLEAR: i32 = 0;
 const TITLE_RESET: i32 = 1;
@@ -15,6 +17,7 @@ const TITLE_TIMES: i32 = 5;
 const ANY_CRITERIA: &str = "dummy";
 const ASCENDING: i32 = 0;
 const SCORE_REMOVED: u32 = 0;
+const SCORE_OF_PLAYER: u32 = 1;
 const SCORE_OF_TEXT: u32 = 3;
 
 const BOSS_SHOW: u8 = 0;
@@ -63,6 +66,11 @@ pub enum ScoreChange {
         objective: &'static str,
         score: i32,
         text: String,
+    },
+    SetPlayer {
+        unique_id: i64,
+        objective: &'static str,
+        score: i32,
     },
 }
 
@@ -209,6 +217,18 @@ pub(crate) fn write_set_score(
                 writer.write_str(objective)?;
                 writer.write_i32_le(*score);
                 writer.write_str(text)?;
+            }
+            ScoreChange::SetPlayer {
+                unique_id,
+                objective,
+                score,
+            } => {
+                writer.write_var_u32(SCORE_OF_PLAYER);
+                writer.write_str("changeplayer")?;
+                writer.write_var_i64(*unique_id);
+                writer.write_str(objective)?;
+                writer.write_i32_le(*score);
+                writer.write_var_i64(*unique_id);
             }
         }
     }

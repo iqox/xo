@@ -50,6 +50,7 @@ fn changed_lines(packets: &[GamePacket]) -> Vec<String> {
                 assert_eq!(*id, i64::from(*score));
                 format!("+{id} {text}")
             }
+            ScoreChange::SetPlayer { .. } => unreachable!("a sidebar has no players"),
         })
         .collect()
 }

@@ -11,6 +11,10 @@ use crate::actor::{
     write_set_actor_data, write_set_actor_motion, write_take_item_actor, write_update_attributes,
 };
 use crate::biome::{BiomeDefinition, write_biome_definitions};
+use crate::combat::{
+    DeathInfo, MobEffect, PlayerAction, Respawn, read_player_action, read_respawn,
+    write_death_info, write_mob_effect, write_respawn,
+};
 use crate::command::{
     AvailableCommand, CommandOutput, CommandRequest, read_command_request,
     write_available_commands, write_command_output,
@@ -114,6 +118,10 @@ pub const ID_FORM_REQUEST: u16 = 100;
 pub const ID_FORM_RESPONSE: u16 = 101;
 pub const ID_CLOSE_FORMS: u16 = 310;
 pub const ID_NETWORK_STACK_LATENCY: u16 = 115;
+pub const ID_MOB_EFFECT: u16 = 28;
+pub const ID_PLAYER_ACTION: u16 = 36;
+pub const ID_RESPAWN: u16 = 45;
+pub const ID_DEATH_INFO: u16 = 189;
 const DAYLIGHT_CYCLE_RULE: &str = "dodaylightcycle";
 const BOOLEAN_RULE: u32 = 1;
 
@@ -340,6 +348,10 @@ pub enum GamePacket {
     SetDisplayObjective(SetDisplayObjective),
     RemoveObjective(&'static str),
     SetScore(Vec<ScoreChange>),
+    MobEffect(MobEffect),
+    PlayerAction(PlayerAction),
+    Respawn(Respawn),
+    DeathInfo(DeathInfo),
     BossEvent(BossEvent),
     ToastRequest(ToastRequest),
     PlaySound(PlaySound),
@@ -413,6 +425,10 @@ impl GamePacket {
             Self::SetDisplayObjective(_) => ID_SET_DISPLAY_OBJECTIVE,
             Self::RemoveObjective(_) => ID_REMOVE_OBJECTIVE,
             Self::SetScore(_) => ID_SET_SCORE,
+            Self::MobEffect(_) => ID_MOB_EFFECT,
+            Self::PlayerAction(_) => ID_PLAYER_ACTION,
+            Self::Respawn(_) => ID_RESPAWN,
+            Self::DeathInfo(_) => ID_DEATH_INFO,
             Self::BossEvent(_) => ID_BOSS_EVENT,
             Self::ToastRequest(_) => ID_TOAST_REQUEST,
             Self::PlaySound(_) => ID_PLAY_SOUND,
@@ -487,6 +503,9 @@ impl GamePacket {
             Self::SetDisplayObjective(value) => write_set_display_objective(&mut writer, value)?,
             Self::RemoveObjective(value) => writer.write_str(value)?,
             Self::SetScore(value) => write_set_score(&mut writer, value)?,
+            Self::MobEffect(value) => write_mob_effect(&mut writer, value),
+            Self::Respawn(value) => write_respawn(&mut writer, value),
+            Self::DeathInfo(value) => write_death_info(&mut writer, value)?,
             Self::BossEvent(value) => write_boss_event(&mut writer, value)?,
             Self::ToastRequest(value) => write_toast_request(&mut writer, value)?,
             Self::PlaySound(value) => write_play_sound(&mut writer, value)?,
@@ -504,6 +523,7 @@ impl GamePacket {
             | Self::MobEquipment(_)
             | Self::ItemStackRequest(_)
             | Self::PlayerAuthInput(_)
+            | Self::PlayerAction(_)
             | Self::InventoryTransaction(_)
             | Self::CommandRequest(_)
             | Self::FormResponse(_) => {
@@ -538,6 +558,8 @@ impl GamePacket {
             ID_PLAYER_AUTH_INPUT => {
                 Self::PlayerAuthInput(Box::new(read_player_auth_input(&mut reader)?))
             }
+            ID_PLAYER_ACTION => Self::PlayerAction(read_player_action(&mut reader)?),
+            ID_RESPAWN => Self::Respawn(read_respawn(&mut reader)?),
             ID_TEXT => Self::Text(read_text(&mut reader)?),
             ID_COMMAND_REQUEST => {
                 Self::CommandRequest(Box::new(read_command_request(&mut reader)?))

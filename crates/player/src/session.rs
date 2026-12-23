@@ -175,6 +175,7 @@ impl BlockEffect {
                 sound: SOUND_PLACE,
                 position: position.map(|axis| axis as f32),
                 data: block.cast_signed(),
+                is_from_player: false,
             }),
             Self::Broken { position, block } => GamePacket::WorldEvent(WorldEvent {
                 event: WORLD_EVENT_DESTROY_BLOCK,
@@ -189,6 +190,7 @@ impl BlockEffect {
                 sound,
                 position: position.map(|axis| axis as f32 + 0.5),
                 data,
+                is_from_player: false,
             }),
             Self::Lid { position, is_open } => GamePacket::BlockEvent(BlockEvent {
                 position,
@@ -224,6 +226,7 @@ impl BlockEffect {
                     sound: SOUND_HIT,
                     position,
                     data,
+                    is_from_player: false,
                 });
                 let particles = WORLD_EVENT_HIT_BLOCK.get(usize::from(face)).map(|event| {
                     GamePacket::WorldEvent(WorldEvent {
@@ -726,7 +729,7 @@ impl PlaySession {
                     self.drop_from_slot(world, dropped, around, request_id, &item, out);
                 }
                 InventoryTransaction::Mismatch => self.inventory_outdated = true,
-                InventoryTransaction::Other => {}
+                InventoryTransaction::Attack { .. } | InventoryTransaction::Other => {}
             },
             _ => {}
         }
