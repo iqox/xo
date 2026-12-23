@@ -7,6 +7,7 @@ use xo_nbt::{NbtEncoding, NbtError, NbtTag};
 use xo_protocol::{EquipmentSlot, GameMode, ItemStack, SpawnCatalog};
 use xo_world::BLOCK_STATE_VERSION;
 
+use crate::effect::{ActiveEffect, Effect};
 use crate::health::{DEFAULT_MAX_HEALTH, HIGHEST_MAX_HEALTH};
 use crate::inventory::{HOTBAR_SLOTS, InventoryItems};
 
@@ -25,6 +26,10 @@ const GAME_MODE: &str = "PlayerGameMode";
 const SET_ASIDE: &str = "SetAside";
 const HEALTH: &str = "Health";
 const MAX_HEALTH: &str = "MaxHealth";
+const EFFECTS: &str = "ActiveEffects";
+const EFFECT_ID: &str = "Id";
+const AMPLIFIER: &str = "Amplifier";
+const DURATION: &str = "Duration";
 pub(crate) const SLOT: &str = "Slot";
 pub(crate) const NAME: &str = "Name";
 pub(crate) const COUNT: &str = "Count";
@@ -77,6 +82,7 @@ pub struct PlayerRecord {
     pub game_mode: Option<GameMode>,
     pub health: Option<f32>,
     pub max_health: Option<f32>,
+    pub effects: Vec<ActiveEffect>,
 }
 
 impl PlayerRecord {
@@ -105,8 +111,11 @@ impl PlayerRecord {
         ]);
         if let NbtTag::Compound(fields) = &mut root {
             let mode = self.game_mode.map(|mode| NbtTag::Int(mode.to_wire()));
+            let effects = self.effects.iter().map(write_effect).collect();
+            let effects = (!self.effects.is_empty()).then_some(NbtTag::List(effects));
             for (name, value) in [
                 (GAME_MODE, mode),
+                (EFFECTS, effects),
                 (HEALTH, self.health.map(NbtTag::Float)),
                 (MAX_HEALTH, self.max_health.map(NbtTag::Float)),
             ] {
@@ -180,6 +189,7 @@ impl PlayerRecord {
             game_mode,
             health,
             max_health,
+            effects: read_effects(&root)?,
         })
     }
 }
@@ -210,6 +220,42 @@ fn read_health(root: &NbtTag, name: &'static str, most: f32) -> Result<Option<f3
         Some(NbtTag::Float(value)) if *value > 0.0 && *value <= most => Ok(Some(*value)),
         Some(_) => Err(RecordError::InvalidField(name)),
     }
+}
+
+#[allow(clippy::cast_possible_wrap)]
+fn write_effect(active: &ActiveEffect) -> NbtTag {
+    compound([
+        (EFFECT_ID, NbtTag::Int(active.effect as i32)),
+        (
+            AMPLIFIER,
+            NbtTag::Byte(active.level.saturating_sub(1) as i8),
+        ),
+        (DURATION, NbtTag::Int(active.ticks.cast_signed())),
+    ])
+}
+
+fn read_effects(root: &NbtTag) -> Result<Vec<ActiveEffect>, RecordError> {
+    let Some(stored) = root.get(EFFECTS) else {
+        return Ok(Vec::new());
+    };
+    let stored = stored
+        .as_list()
+        .filter(|stored| stored.len() <= Effect::ALL.len());
+    let read = |entry: &NbtTag| match (
+        entry.get(EFFECT_ID)?,
+        entry.get(AMPLIFIER)?,
+        entry.get(DURATION)?,
+    ) {
+        (NbtTag::Int(id), NbtTag::Byte(amplifier), NbtTag::Int(ticks)) => Some(ActiveEffect {
+            effect: Effect::from_wire(*id)?,
+            level: amplifier.cast_unsigned().checked_add(1)?,
+            ticks: u32::try_from(*ticks).ok().filter(|ticks| *ticks > 0)?,
+        }),
+        _ => None,
+    };
+    stored
+        .and_then(|stored| stored.iter().map(read).collect())
+        .ok_or(RecordError::InvalidField(EFFECTS))
 }
 
 fn read_floats(root: &NbtTag, name: &'static str) -> Result<[f32; 3], RecordError> {

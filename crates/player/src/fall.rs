@@ -27,8 +27,8 @@ impl Fall {
     }
 }
 
-pub(crate) fn damage(distance: f32) -> f32 {
-    (distance - SAFE_DISTANCE).ceil().max(0.0)
+pub(crate) fn damage(distance: f32, jump_level: f32) -> f32 {
+    (distance - SAFE_DISTANCE - jump_level).ceil().max(0.0)
 }
 
 pub(crate) fn is_held(terrain: &Terrain<'_>, position: [f32; 3]) -> bool {

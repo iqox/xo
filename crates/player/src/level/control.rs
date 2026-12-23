@@ -16,6 +16,7 @@ use super::{
 use crate::chest_menu::{ChestContent, ChestHandler, ChestMenu};
 use crate::combat::{Cause, Combat, Harm};
 use crate::container::new_block_data;
+use crate::effect::{ActiveEffect, Effect, LONGEST_EFFECT_TICKS};
 use crate::fact::{Fact, News};
 use crate::form::{Answers, Confirm, FormHandler, Menu, Questions};
 use crate::inventory::ItemPlace;
@@ -390,6 +391,27 @@ impl PlayerControl<'_> {
 
     pub fn push(&mut self, velocity: [f32; 3]) -> &mut Self {
         self.show(|session, out| session.push(velocity, out))
+    }
+
+    pub fn add_effect(&mut self, effect: Effect, level: u8, ticks: u64) -> &mut Self {
+        let active = ActiveEffect {
+            effect,
+            level,
+            ticks: u32::try_from(ticks).unwrap_or(LONGEST_EFFECT_TICKS),
+        };
+        self.change(|session, out| {
+            if session.is_alive() {
+                session.add_effect(active, out);
+            }
+        })
+    }
+
+    pub fn remove_effect(&mut self, effect: Effect) -> &mut Self {
+        self.change(|session, out| session.remove_effect(effect, out))
+    }
+
+    pub fn clear_effects(&mut self) -> &mut Self {
+        self.change(PlaySession::clear_effects)
     }
 
     pub fn protect(&mut self, ticks: u64) -> &mut Self {

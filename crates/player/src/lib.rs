@@ -11,6 +11,7 @@ mod commands;
 mod connection;
 mod container;
 mod dropped_item;
+mod effect;
 mod fact;
 mod fall;
 mod form;
@@ -52,6 +53,7 @@ pub use dropped_item::{
     DROPPED_ITEM_LIFE_TICKS, DROPPED_ITEM_SIZE, DroppedItem, DroppedItems, FIRST_DROPPED_ITEM_ID,
     MAX_DROPPED_ITEMS_PER_CHUNK, SCATTERED_PICKUP_DELAY, THROWN_PICKUP_DELAY,
 };
+pub use effect::{ActiveEffect, Effect, LONGEST_EFFECT_TICKS};
 pub use fact::Click;
 pub use form::{
     Answers, BUSY_CLIENT_PATIENCE_TICKS, Confirm, MAX_PENDING_FORMS, Menu, Question, Questions,

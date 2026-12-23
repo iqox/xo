@@ -4,8 +4,8 @@ use bytes::BytesMut;
 use xo_binary::{Reader, Writer};
 use xo_nbt::{NbtEncoding, NbtTag};
 use xo_player::{
-    ARMOUR_SLOTS, AccountKey, INVENTORY_SLOTS, InventoryItems, PlaySession, PlaySettings,
-    PlayerInventory, PlayerProfile, PlayerRecord, RecordError,
+    ARMOUR_SLOTS, AccountKey, ActiveEffect, Effect, INVENTORY_SLOTS, InventoryItems, PlaySession,
+    PlaySettings, PlayerInventory, PlayerProfile, PlayerRecord, RecordError,
 };
 use xo_protocol::{GameMode, ItemStack, Skin, SpawnCatalog};
 
@@ -39,6 +39,7 @@ fn record() -> PlayerRecord {
         game_mode: None,
         health: None,
         max_health: None,
+        effects: Vec::new(),
     };
     record.items.slots[0] = Some(stack("oak_planks", 13));
     record.items.slots[35] = Some(stack("ender_pearl", 16));
@@ -340,4 +341,51 @@ fn a_session_keeps_what_was_set_aside() {
     };
     let session = PlaySession::with_record(settings, &CATALOG, record.clone());
     assert_eq!(session.record(), record);
+}
+
+#[test]
+fn health_and_effects_come_back_and_impossible_ones_are_refused() {
+    let mut kept = record();
+    kept.health = Some(7.5);
+    kept.max_health = Some(40.0);
+    kept.effects = vec![
+        ActiveEffect {
+            effect: Effect::Speed,
+            level: 255,
+            ticks: 1_200,
+        },
+        ActiveEffect {
+            effect: Effect::SlowFalling,
+            level: 1,
+            ticks: 1,
+        },
+    ];
+    assert_eq!(load(&save(&kept)), Ok(kept));
+    assert_eq!(load(&save(&record())), Ok(record()));
+
+    for health in [0.0, -1.0, 20.5, f32::NAN, f32::INFINITY] {
+        let result = edited(|root| set(root, &["Health"], NbtTag::Float(health)));
+        assert_eq!(result, Err(RecordError::InvalidField("Health")));
+    }
+    let effect = |id: i32, ticks: i32| {
+        NbtTag::Compound(
+            [
+                ("Id".to_owned(), NbtTag::Int(id)),
+                ("Amplifier".to_owned(), NbtTag::Byte(0)),
+                ("Duration".to_owned(), NbtTag::Int(ticks)),
+            ]
+            .into(),
+        )
+    };
+    for (effect, count) in [
+        (effect(999, 5), 1),
+        (effect(1, 0), 1),
+        (effect(1, -4), 1),
+        (NbtTag::Int(1), 1),
+        (effect(1, 5), 12),
+    ] {
+        let list = NbtTag::List(vec![effect; count]);
+        let result = edited(|root| set(root, &["ActiveEffects"], list));
+        assert_eq!(result, Err(RecordError::InvalidField("ActiveEffects")));
+    }
 }

@@ -16,9 +16,11 @@ pub const METADATA_MAX_AIR_SUPPLY: u32 = 42;
 pub const METADATA_WIDTH: u32 = 53;
 pub const METADATA_HEIGHT: u32 = 54;
 pub const METADATA_FLAGS_TWO: u32 = 92;
+pub const METADATA_VISIBLE_EFFECTS: u32 = 131;
 
 pub const ACTOR_FLAG_SNEAKING: u32 = 1;
 pub const ACTOR_FLAG_SPRINTING: u32 = 3;
+pub const ACTOR_FLAG_INVISIBLE: u32 = 5;
 pub const ACTOR_FLAG_SHOW_NAME: u32 = 14;
 pub const ACTOR_FLAG_ALWAYS_SHOW_NAME: u32 = 15;
 pub const ACTOR_FLAG_CLIMB: u32 = 19;

@@ -4,18 +4,17 @@ use std::sync::Arc;
 use xo_command::{CommandSet, CommandSetError};
 use xo_config::{AccessList, ListedPlayer};
 use xo_protocol::{
-    ACTOR_FLAG_ALWAYS_SHOW_NAME, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_CRAWLING,
-    ACTOR_FLAG_GLIDING, ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_SHOW_NAME, ACTOR_FLAG_SNEAKING,
-    ACTOR_FLAG_SPRINTING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, ActorMetadata, AddPlayer,
-    Animate, BlockPalette, CollisionBox, DISCONNECT_BAD_PACKET, DISCONNECT_KICKED,
-    DISCONNECT_LOGGED_IN_ELSEWHERE, DISCONNECT_NOT_ALLOWED, DISCONNECT_REASON_NO_REASON,
-    DISCONNECT_SERVER_FULL, Disconnect, FormAnswer, FormRequest, FormResponse, GameMode,
-    GamePacket, HeldItemUpdate, InventoryTransaction, ItemInstance, ItemStack, METADATA_AIR_SUPPLY,
-    METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
-    METADATA_NAME, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue, MobArmourEquipment,
-    MoveActorAbsolute, PLAYER_EYE_HEIGHT, PacketBudget, PlayerList, PlayerListEntry, RemoveActor,
-    SetActorData, Skin, SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings, TakeItemActor,
-    Text, Transfer,
+    ACTOR_FLAG_ALWAYS_SHOW_NAME, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_GRAVITY,
+    ACTOR_FLAG_SHOW_NAME, ANIMATE_SWING_ARM, ActorMetadata, AddPlayer, Animate, BlockPalette,
+    CollisionBox, DISCONNECT_BAD_PACKET, DISCONNECT_KICKED, DISCONNECT_LOGGED_IN_ELSEWHERE,
+    DISCONNECT_NOT_ALLOWED, DISCONNECT_REASON_NO_REASON, DISCONNECT_SERVER_FULL, Disconnect,
+    FormAnswer, FormRequest, FormResponse, GameMode, GamePacket, HeldItemUpdate,
+    InventoryTransaction, ItemInstance, ItemStack, METADATA_AIR_SUPPLY, METADATA_ALWAYS_SHOW_NAME,
+    METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_NAME,
+    METADATA_PLAYER_FLAGS, METADATA_VISIBLE_EFFECTS, METADATA_WIDTH, MetadataValue,
+    MobArmourEquipment, MoveActorAbsolute, PLAYER_EYE_HEIGHT, PacketBudget, PlayerList,
+    PlayerListEntry, RemoveActor, SetActorData, Skin, SpawnAction, SpawnCatalog, SpawnSequence,
+    SpawnSettings, TakeItemActor, Text, Transfer,
 };
 use xo_world::{Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 
@@ -34,7 +33,7 @@ use crate::module::{Author, Decision, InstalledModules, Module};
 use crate::record::{AccountKey, PlayerRecord};
 use crate::session::{
     BlockEffect, MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PlaySession, PlaySettings, Pose,
-    WINDOW_OFFHAND, block_updates, neighbour,
+    WINDOW_OFFHAND, actor_flags, block_updates, neighbour,
 };
 
 use crate::stored_item::item_named;
@@ -168,11 +167,28 @@ enum MemberState {
     Playing(Box<PlaySession>),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Look {
+    pose: Pose,
+    shown_effects: i64,
+    is_invisible: bool,
+}
+
+impl Look {
+    fn of(session: &PlaySession) -> Self {
+        Self {
+            pose: session.pose(),
+            shown_effects: session.shown_effects(),
+            is_invisible: session.is_invisible(),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 struct Appearance {
     position: [f32; 3],
     rotation: [f32; 3],
-    pose: Pose,
+    look: Look,
     held: (u8, Option<ItemInstance>),
     armour: [ItemInstance; ARMOUR_SLOTS],
     offhand: ItemInstance,
@@ -184,7 +200,7 @@ impl Appearance {
         Self {
             position: session.position(),
             rotation: session.rotation(),
-            pose: session.pose(),
+            look: Look::of(session),
             held: held_item(session),
             armour: session.inventory().armour(),
             offhand: session.inventory().offhand(),
@@ -1049,6 +1065,7 @@ impl Level {
                 }
                 let mut windows = Vec::new();
                 member.forms.retry(self.ticks, &mut windows);
+                member.touched |= session.tick_effects(&mut windows);
                 session.tick_menu(&mut windows);
                 session.check_container(
                     &mut self.world,
@@ -1694,10 +1711,10 @@ fn appearance_updates(
             data: 0,
         }));
     }
-    if current.pose != shown.pose {
+    if current.look != shown.look {
         updates.push(GamePacket::SetActorData(SetActorData {
             runtime_id: id,
-            metadata: player_metadata(name, current.pose),
+            metadata: player_metadata(name, current.look),
             tick: 0,
         }));
     }
@@ -1801,7 +1818,7 @@ fn offhand_update(id: PlayerId, session: &PlaySession) -> GamePacket {
     }))
 }
 
-fn player_metadata(name: &str, pose: Pose) -> ActorMetadata {
+fn player_metadata(name: &str, look: Look) -> ActorMetadata {
     let mut metadata = ActorMetadata::default();
     metadata
         .0
@@ -1810,25 +1827,26 @@ fn player_metadata(name: &str, pose: Pose) -> ActorMetadata {
         ACTOR_FLAG_HAS_GRAVITY,
         ACTOR_FLAG_CLIMB,
         ACTOR_FLAG_BREATHING,
-        ACTOR_FLAG_SHOW_NAME,
-        ACTOR_FLAG_ALWAYS_SHOW_NAME,
     ] {
         metadata.set_flag(flag);
     }
-    for (active, flag) in [
-        (pose.sneaking, ACTOR_FLAG_SNEAKING),
-        (pose.sprinting, ACTOR_FLAG_SPRINTING),
-        (pose.swimming, ACTOR_FLAG_SWIMMING),
-        (pose.gliding, ACTOR_FLAG_GLIDING),
-        (pose.crawling, ACTOR_FLAG_CRAWLING),
-    ] {
-        if active {
-            metadata.set_flag(flag);
-        }
+    if !look.is_invisible {
+        metadata.set_flag(ACTOR_FLAG_SHOW_NAME);
+        metadata.set_flag(ACTOR_FLAG_ALWAYS_SHOW_NAME);
+    }
+    for flag in actor_flags(look.pose, look.is_invisible) {
+        metadata.set_flag(flag);
     }
     metadata.0.extend([
         (METADATA_NAME, MetadataValue::String(name.to_owned())),
-        (METADATA_ALWAYS_SHOW_NAME, MetadataValue::Byte(1)),
+        (
+            METADATA_ALWAYS_SHOW_NAME,
+            MetadataValue::Byte(u8::from(!look.is_invisible)),
+        ),
+        (
+            METADATA_VISIBLE_EFFECTS,
+            MetadataValue::Long(look.shown_effects),
+        ),
         (METADATA_AIR_SUPPLY, MetadataValue::Short(MAX_AIR_SUPPLY)),
         (METADATA_PLAYER_FLAGS, MetadataValue::Byte(0)),
         (
@@ -1839,7 +1857,7 @@ fn player_metadata(name: &str, pose: Pose) -> ActorMetadata {
             METADATA_WIDTH,
             MetadataValue::Float(PLAYER_HALF_WIDTH * 2.0),
         ),
-        (METADATA_HEIGHT, MetadataValue::Float(pose.height())),
+        (METADATA_HEIGHT, MetadataValue::Float(look.pose.height())),
     ]);
     metadata
 }
@@ -1858,7 +1876,7 @@ fn add_player(id: PlayerId, profile: &PlayerProfile, session: &PlaySession) -> A
         held: held.item,
         shield_runtime_id: held.shield_runtime_id,
         game_mode: session.game_mode(),
-        metadata: player_metadata(&profile.name, session.pose()),
+        metadata: player_metadata(&profile.name, Look::of(session)),
         abilities: session.abilities(),
     }
 }

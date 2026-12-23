@@ -7,13 +7,15 @@ use xo_protocol::{
     ABILITY_DOORS_AND_SWITCHES, ABILITY_FLYING, ABILITY_INSTANT_BUILD, ABILITY_INVULNERABLE,
     ABILITY_LAYER_BASE, ABILITY_MAY_FLY, ABILITY_MINE, ABILITY_NO_CLIP, ABILITY_OPEN_CONTAINERS,
     ABILITY_OPERATOR_COMMANDS, ABILITY_TELEPORT, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB,
-    ACTOR_FLAG_HAS_GRAVITY, ATTRIBUTE_MOVEMENT, AbilityLayer, ActorMetadata, ArmourTable,
-    Attribute, BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED, BLOCK_ACTION_ABORT_BREAK,
-    BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY, BLOCK_ACTION_START_BREAK,
-    BLOCK_ACTION_STOP_BREAK, BLOCK_EVENT_LID, BlockAction, BlockActorData, BlockEvent,
-    BlockPalette, COMMAND_PERMISSION_ANY, COMMAND_PERMISSION_GAME_DIRECTORS, CONTAINER_TYPE_CHEST,
-    CONTAINER_TYPE_INVENTORY, ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose,
-    ContainerOpen, GameMode, GamePacket, HeldItemUpdate, INPUT_MISSED_SWING, INPUT_START_CRAWLING,
+    ACTOR_FLAG_CRAWLING, ACTOR_FLAG_GLIDING, ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_INVISIBLE,
+    ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SPRINTING, ACTOR_FLAG_SWIMMING, ATTRIBUTE_MOVEMENT,
+    AbilityLayer, ActorMetadata, ArmourTable, Attribute, BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED,
+    BASE_WALK_SPEED, BLOCK_ACTION_ABORT_BREAK, BLOCK_ACTION_CONTINUE_DESTROY,
+    BLOCK_ACTION_PREDICT_DESTROY, BLOCK_ACTION_START_BREAK, BLOCK_ACTION_STOP_BREAK,
+    BLOCK_EVENT_LID, BlockAction, BlockActorData, BlockEvent, BlockPalette, COMMAND_PERMISSION_ANY,
+    COMMAND_PERMISSION_GAME_DIRECTORS, CONTAINER_TYPE_CHEST, CONTAINER_TYPE_INVENTORY,
+    ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose, ContainerOpen, EffectChange,
+    GameMode, GamePacket, HeldItemUpdate, INPUT_MISSED_SWING, INPUT_START_CRAWLING,
     INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_JUMPING, INPUT_START_SNEAKING,
     INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING, INPUT_STOP_FLYING,
     INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING,
@@ -41,6 +43,7 @@ use crate::container::{
     ContainerKind, Containers, join_chest, new_block_data, partner, separate_chest,
 };
 use crate::dropped_item::{DROPPED_ITEM_SIZE, DroppedItems, Terrain};
+use crate::effect::{ActiveEffect, Effect, Effects, LONGEST_EFFECT_TICKS, effect_packet};
 use crate::fact::{Click, Fact};
 use crate::fall::{Fall, damage, is_held, softness};
 use crate::health::{DEFAULT_MAX_HEALTH, Health};
@@ -80,6 +83,7 @@ pub const TICKS_BETWEEN_USES: u8 = 2;
 pub const MAX_CLICK_DRIFT: f32 = 1.0;
 pub const REMEMBERED_POSITIONS: usize = 10;
 const DAMAGE_PER_ARMOUR_BLOW: f32 = 4.0;
+const HEALED_BY_REGENERATION: f32 = 1.0;
 const WINDOW_NOT_OPENED: u8 = 0xff;
 const MAX_WINDOW: u8 = 99;
 const THROW_HEIGHT: f32 = 1.3;
@@ -304,6 +308,7 @@ pub struct PlaySession {
     menu: Option<MenuWindow>,
     armour: Arc<ArmourTable>,
     health: Health,
+    active: Effects,
     fall: Fall,
     landing: Option<f32>,
     trail: VecDeque<[f32; 3]>,
@@ -356,6 +361,7 @@ impl PlaySession {
             menu: None,
             armour: Arc::clone(&catalog.armour),
             health: Health::new(None, None),
+            active: Effects::default(),
             fall: Fall::from(settings.position[1]),
             landing: None,
             trail: VecDeque::new(),
@@ -388,6 +394,7 @@ impl PlaySession {
         );
         session.rotation = record.rotation;
         session.health = Health::new(record.health, record.max_health);
+        session.active = Effects::with(&record.effects);
         session.set_aside = record.set_aside;
         session.inventory_outdated = record.items.cursor.is_some();
         session.game_mode = record.game_mode.unwrap_or(settings.game_mode);
@@ -406,6 +413,7 @@ impl PlaySession {
                 self.respawn_place
             },
             health: (self.is_alive() && health < max).then_some(health),
+            effects: self.active.iter().collect(),
             max_health: (max != DEFAULT_MAX_HEALTH).then_some(max),
             rotation: self.rotation,
             items: self.inventory.items(),
@@ -466,6 +474,78 @@ impl PlaySession {
     pub(crate) fn restore_health(&mut self, record: &PlayerRecord, out: &mut Vec<GamePacket>) {
         self.health = Health::new(record.health, record.max_health);
         out.push(self.health_attribute());
+        self.clear_effects(out);
+        for active in &record.effects {
+            self.add_effect(*active, out);
+        }
+    }
+
+    #[must_use]
+    pub fn effect_level(&self, effect: Effect) -> u8 {
+        let mut effects = self.active.iter();
+        effects
+            .find(|active| active.effect == effect)
+            .map_or(0, |active| active.level)
+    }
+
+    pub(crate) fn shown_effects(&self) -> i64 {
+        self.active.shown()
+    }
+
+    pub(crate) fn is_invisible(&self) -> bool {
+        self.active.has(Effect::Invisibility)
+    }
+
+    pub(crate) fn add_effect(&mut self, active: ActiveEffect, out: &mut Vec<GamePacket>) {
+        if active.level == 0 || active.ticks == 0 {
+            return self.remove_effect(active.effect, out);
+        }
+        let active = ActiveEffect {
+            ticks: active.ticks.min(LONGEST_EFFECT_TICKS),
+            ..active
+        };
+        let change = self.active.add(active);
+        out.push(effect_packet(self.runtime_id, change, active));
+        self.follow_effect(active.effect, out);
+    }
+
+    pub(crate) fn remove_effect(&mut self, effect: Effect, out: &mut Vec<GamePacket>) {
+        if self.active.remove(effect) {
+            let over = ActiveEffect {
+                effect,
+                level: 1,
+                ticks: 0,
+            };
+            out.push(effect_packet(self.runtime_id, EffectChange::Removed, over));
+            self.follow_effect(effect, out);
+        }
+    }
+
+    pub(crate) fn clear_effects(&mut self, out: &mut Vec<GamePacket>) {
+        for effect in Effect::ALL {
+            self.remove_effect(effect, out);
+        }
+    }
+
+    fn follow_effect(&self, effect: Effect, out: &mut Vec<GamePacket>) {
+        match effect {
+            Effect::Speed | Effect::Slowness => {
+                out.push(self.attributes(vec![self.speed_attribute()]));
+            }
+            Effect::Invisibility => out.push(GamePacket::SetActorData(self.actor_data())),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn tick_effects(&mut self, out: &mut Vec<GamePacket>) -> bool {
+        if self.active.heals_now() {
+            self.heal(HEALED_BY_REGENERATION, out);
+        }
+        let over = self.active.pass_tick();
+        for effect in &over {
+            self.remove_effect(*effect, out);
+        }
+        !over.is_empty()
     }
 
     pub(crate) fn push(&self, velocity: [f32; 3], out: &mut Vec<GamePacket>) {
@@ -480,7 +560,11 @@ impl PlaySession {
     pub(crate) fn resist(&self, amount: f32, cause: Cause) -> f32 {
         let armour = self.inventory.armour();
         let pieces = armour.iter().map(|piece| &piece.stack);
-        resisted(amount, cause, pieces, &self.armour)
+        let resistance = match cause {
+            Cause::Attack(_) | Cause::Fall => self.active.resistance_factor(),
+            Cause::Void | Cause::Other(_) => 1.0,
+        };
+        resisted(amount, cause, pieces, &self.armour) * resistance
     }
 
     pub(crate) fn respawn_point(&self) -> Option<[f32; 3]> {
@@ -509,7 +593,8 @@ impl PlaySession {
             .collect()
     }
 
-    pub(crate) fn die(&mut self, now: u64, respawn: [f32; 3]) {
+    pub(crate) fn die(&mut self, now: u64, respawn: [f32; 3], out: &mut Vec<GamePacket>) {
+        self.clear_effects(out);
         self.health.die(now);
         self.respawn_place = respawn;
         self.inventory_open = false;
@@ -721,6 +806,9 @@ impl PlaySession {
         if self.inventory.held_slot() != 0 {
             out.push(self.held_item());
         }
+        for active in self.active.iter() {
+            out.push(effect_packet(self.runtime_id, EffectChange::Added, active));
+        }
     }
 
     fn attributes(&self, attributes: Vec<Attribute>) -> GamePacket {
@@ -732,14 +820,15 @@ impl PlaySession {
     }
 
     fn speed_attribute(&self) -> Attribute {
+        let speed = self.walk_speed * self.active.speed_factor();
         Attribute {
             name: ATTRIBUTE_MOVEMENT.to_owned(),
             min: 0.0,
             max: f32::MAX,
-            value: self.walk_speed,
+            value: speed,
             default_min: 0.0,
             default_max: f32::MAX,
-            default: self.walk_speed,
+            default: speed,
         }
     }
 
@@ -762,8 +851,16 @@ impl PlaySession {
     }
 
     pub(crate) fn strike(&self) -> Strike {
-        let is_critical = !self.pose.sprinting && !self.flying && self.fall.distance() > 0.0;
-        Strike::with(self.inventory.held(), &self.mining, is_critical)
+        let is_critical = !self.pose.sprinting
+            && !self.flying
+            && self.fall.distance() > 0.0
+            && !self.active.has(Effect::Blindness);
+        Strike::with(
+            self.inventory.held(),
+            &self.mining,
+            self.active.strength_factor(),
+            is_critical,
+        )
     }
 
     pub(crate) fn eye(&self) -> [f32; 3] {
@@ -1378,6 +1475,9 @@ impl PlaySession {
         ] {
             metadata.set_flag(flag);
         }
+        for flag in actor_flags(self.pose, self.is_invisible()) {
+            metadata.set_flag(flag);
+        }
         metadata.0.extend([
             (METADATA_AIR_SUPPLY, MetadataValue::Short(MAX_AIR_SUPPLY)),
             (METADATA_PLAYER_FLAGS, MetadataValue::Byte(0)),
@@ -1389,7 +1489,7 @@ impl PlaySession {
                 METADATA_WIDTH,
                 MetadataValue::Float(PLAYER_HALF_WIDTH * 2.0),
             ),
-            (METADATA_HEIGHT, MetadataValue::Float(PLAYER_HEIGHT)),
+            (METADATA_HEIGHT, MetadataValue::Float(self.pose.height())),
         ]);
         SetActorData {
             runtime_id: self.runtime_id,
@@ -1634,7 +1734,10 @@ impl PlaySession {
             blocks: &self.blocks,
             collision: &self.collision,
         };
-        let is_weightless = self.flying || self.pose.gliding || self.is_invulnerable();
+        let is_weightless = self.active.has(Effect::SlowFalling)
+            || self.flying
+            || self.pose.gliding
+            || self.is_invulnerable();
         if is_weightless || self.is_resyncing() || is_held(&terrain, self.position) {
             self.fall = Fall::from(height);
             return;
@@ -1642,7 +1745,10 @@ impl PlaySession {
         self.fall.pass(height);
         if terrain.is_floor(self.position, PLAYER_HALF_WIDTH) {
             let softness = softness(&terrain, self.position, self.pose.sneaking);
-            let damage = damage(self.fall.distance() * softness);
+            let damage = damage(
+                self.fall.distance() * softness,
+                self.active.level(Effect::JumpBoost),
+            );
             self.landing = (damage > 0.0).then_some(damage);
             self.fall = Fall::from(height);
         }
@@ -2665,4 +2771,17 @@ fn distance_squared(left: [f32; 3], right: [f32; 3]) -> f32 {
         .zip(right)
         .map(|(left, right)| (left - right).powi(2))
         .sum()
+}
+
+pub(crate) fn actor_flags(pose: Pose, is_invisible: bool) -> impl Iterator<Item = u32> {
+    let flags = [
+        (pose.sneaking, ACTOR_FLAG_SNEAKING),
+        (pose.sprinting, ACTOR_FLAG_SPRINTING),
+        (pose.swimming, ACTOR_FLAG_SWIMMING),
+        (pose.gliding, ACTOR_FLAG_GLIDING),
+        (pose.crawling, ACTOR_FLAG_CRAWLING),
+        (is_invisible, ACTOR_FLAG_INVISIBLE),
+    ];
+    let active = flags.into_iter().filter(|(is_active, _)| *is_active);
+    active.map(|(_, flag)| flag)
 }

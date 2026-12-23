@@ -263,7 +263,7 @@ impl Level {
             session.clear_items();
         }
         self.dropped.scatter(position, death.drops.clone());
-        session.die(now, death.respawn);
+        session.die(now, death.respawn, &mut packets);
         if !rules.respawns_at_once {
             packets.push(session.health_attribute());
             session.open_death_screen();

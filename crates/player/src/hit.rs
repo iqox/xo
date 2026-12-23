@@ -16,12 +16,18 @@ const PUSH_PER_LEVEL: f32 = 0.5;
 pub(crate) struct Strike {
     pub(crate) base: f32,
     pub(crate) bonus: f32,
+    pub(crate) strength: f32,
     pub(crate) is_critical: bool,
     pub(crate) knockback_level: u8,
 }
 
 impl Strike {
-    pub(crate) fn with(held: Option<&ItemStack>, tools: &MiningTable, is_critical: bool) -> Self {
+    pub(crate) fn with(
+        held: Option<&ItemStack>,
+        tools: &MiningTable,
+        strength: f32,
+        is_critical: bool,
+    ) -> Self {
         let tool = held.and_then(|held| tools.tool(held.network_id));
         let level = |enchantment| held.map_or(0, |held| enchantment_level(held, enchantment));
         let sharpness = level(SHARPNESS);
@@ -32,6 +38,7 @@ impl Strike {
             } else {
                 0.0
             },
+            strength,
             is_critical,
             knockback_level: level(KNOCKBACK),
         }
@@ -43,7 +50,7 @@ impl Strike {
         } else {
             1.0
         };
-        (self.base + self.bonus) * factor
+        (self.base * self.strength + self.bonus) * factor
     }
 }
 
