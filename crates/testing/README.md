@@ -10,6 +10,7 @@ A server without a network, with simulated players, to test modules and minigame
   - Time only moves with `tick` and `ticks`, so a test of a five minute match runs at once and always gives the same result.
 - **Players**:
   - `join` returns a player who has finished entering. `walk_to`, `press`, `break_block`, `click_block`, `click_air`, `drop_held`, `hold`, `select`, `say`, and `run` act as that player. `send` sends any packet.
+  - `press_button`, `answer_form`, and `close_form` answer the open form, which `form` returns. The sidebar and the boss bar are in `player`.
   - `messages` returns the text the player has been shown since the last call, `packets` returns every packet, and `kicked` returns the reason if the server removed the player.
 - **Checks**:
   - `block_at` returns the name of a block, `player` the state of a player, and `level` everything else.

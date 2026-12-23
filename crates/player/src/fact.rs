@@ -30,6 +30,7 @@ pub(crate) enum Fact {
     Opened([i32; 3]),
     Closed([i32; 3]),
     WroteSign([i32; 3]),
+    Answered(u32, Option<String>),
 }
 
 #[derive(Clone, Debug, PartialEq)]

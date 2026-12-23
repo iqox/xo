@@ -1,8 +1,9 @@
+use serde_json::Value;
 use xo_player::{HOTBAR_SLOTS, PlaySession, PlayerId, clean_message};
 use xo_protocol::{
-    AuthoredText, BLOCK_ACTION_START_BREAK, BlockAction, CommandOrigin, CommandRequest, GamePacket,
-    HeldItem, InventoryTransaction, ItemDrop, ItemStack, MobEquipment, PLAYER_EYE_HEIGHT,
-    PlayerAuthInput, Text, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UseItem,
+    AuthoredText, BLOCK_ACTION_START_BREAK, BlockAction, CommandOrigin, CommandRequest, FormAnswer,
+    FormResponse, GamePacket, HeldItem, InventoryTransaction, ItemDrop, ItemStack, MobEquipment,
+    PLAYER_EYE_HEIGHT, PlayerAuthInput, Text, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UseItem,
 };
 
 use crate::server::{SPAWN, TestServer};
@@ -12,6 +13,52 @@ const PREDICTED_SUCCESS: u8 = 1;
 const PLAYER_INPUT: u8 = 1;
 
 impl TestServer {
+    #[must_use]
+    pub fn form(&self, id: PlayerId) -> Option<Value> {
+        serde_json::from_str(&self.level.open_form(id)?.json).ok()
+    }
+
+    pub fn press_button(&mut self, id: PlayerId, text: &str) -> bool {
+        let Some(form) = self.form(id) else {
+            return false;
+        };
+        let answer = if form["type"] == "modal" {
+            let labels = [&form["button1"], &form["button2"]];
+            labels
+                .iter()
+                .position(|label| **label == text)
+                .map(|index| (index == 0).to_string())
+        } else {
+            let elements = form["elements"].as_array().into_iter().flatten();
+            let mut buttons = elements.filter(|element| element["type"] == "button");
+            buttons
+                .position(|button| button["text"] == text)
+                .map(|index| index.to_string())
+        };
+        let is_found = answer.is_some();
+        if let Some(answer) = answer {
+            self.answer_form(id, &answer);
+        }
+        is_found
+    }
+
+    pub fn answer_form(&mut self, id: PlayerId, json: &str) {
+        self.respond(id, FormAnswer::Submitted(json.to_owned()));
+    }
+
+    pub fn close_form(&mut self, id: PlayerId) {
+        self.respond(id, FormAnswer::Closed);
+    }
+
+    fn respond(&mut self, id: PlayerId, answer: FormAnswer) {
+        if let Some(form) = self.level.open_form(id).map(|form| form.id) {
+            self.send(
+                id,
+                GamePacket::FormResponse(FormResponse { id: form, answer }),
+            );
+        }
+    }
+
     pub fn say(&mut self, id: PlayerId, message: &str) {
         let said = AuthoredText {
             name: String::new(),

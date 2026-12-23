@@ -9,12 +9,13 @@ use xo_protocol::{
     ACTOR_FLAG_SPRINTING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, ActorMetadata, AddPlayer,
     Animate, BlockPalette, CollisionBox, DISCONNECT_BAD_PACKET, DISCONNECT_KICKED,
     DISCONNECT_LOGGED_IN_ELSEWHERE, DISCONNECT_NOT_ALLOWED, DISCONNECT_REASON_NO_REASON,
-    DISCONNECT_SERVER_FULL, Disconnect, GameMode, GamePacket, HeldItemUpdate, ItemInstance,
-    ItemStack, METADATA_AIR_SUPPLY, METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS_TWO, METADATA_HEIGHT,
-    METADATA_MAX_AIR_SUPPLY, METADATA_NAME, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue,
-    MobArmourEquipment, MoveActorAbsolute, PLAYER_EYE_HEIGHT, PacketBudget, PlayerList,
-    PlayerListEntry, RemoveActor, SetActorData, Skin, SpawnAction, SpawnCatalog, SpawnSequence,
-    SpawnSettings, TakeItemActor, Text,
+    DISCONNECT_SERVER_FULL, Disconnect, FormAnswer, FormRequest, FormResponse, GameMode,
+    GamePacket, HeldItemUpdate, ItemInstance, ItemStack, METADATA_AIR_SUPPLY,
+    METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
+    METADATA_NAME, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue, MobArmourEquipment,
+    MoveActorAbsolute, PLAYER_EYE_HEIGHT, PacketBudget, PlayerList, PlayerListEntry, RemoveActor,
+    SetActorData, Skin, SpawnAction, SpawnCatalog, SpawnSequence, SpawnSettings, TakeItemActor,
+    Text,
 };
 use xo_world::{Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 
@@ -24,6 +25,7 @@ use crate::connection::connected_block;
 use crate::container::Containers;
 use crate::dropped_item::{DroppedItems, ItemChange};
 use crate::fact::{Fact, News};
+use crate::form::FormQueue;
 use crate::interaction::{pressed_ticks, released_button};
 use crate::inventory::ARMOUR_SLOTS;
 use crate::mining::without_damage;
@@ -199,6 +201,7 @@ struct Member {
     refusals: PacketBudget,
     position: Option<[f32; 3]>,
     kept: Option<PlayerRecord>,
+    forms: FormQueue,
 }
 
 impl Member {
@@ -272,6 +275,7 @@ pub struct Level {
     modules: InstalledModules,
     facts: VecDeque<News>,
     kept: BTreeMap<[i32; 2], usize>,
+    last_form: u32,
 }
 
 #[derive(Debug)]
@@ -353,6 +357,7 @@ impl Level {
             modules: InstalledModules::default(),
             facts: VecDeque::new(),
             kept: BTreeMap::new(),
+            last_form: 0,
         }
     }
 
@@ -627,6 +632,7 @@ impl Level {
             refusals: PacketBudget::new(1, REFUSALS_PER_SECOND, self.now_millis()),
             position: None,
             kept: None,
+            forms: FormQueue::default(),
         };
         if member.record.is_some() {
             self.start_spawn(id, member, out);
@@ -804,7 +810,17 @@ impl Level {
     fn receive(&mut self, id: PlayerId, packet: GamePacket, out: &mut Vec<(PlayerId, LevelEvent)>) {
         match self.ask(id, Attempt::Receive(&packet)) {
             Decision::Allow => {}
-            Decision::Refuse(reason) => return self.tell_refusal(id, Some(reason), out),
+            Decision::Refuse(reason) => {
+                if let GamePacket::FormResponse(FormResponse { id: form, .. }) = packet {
+                    let answer = FormAnswer::Closed;
+                    self.answer_form(id, FormResponse { id: form, answer }, out);
+                }
+                return self.tell_refusal(id, Some(reason), out);
+            }
+        }
+        if let GamePacket::FormResponse(response) = packet {
+            self.answer_form(id, response, out);
+            return;
         }
         if let GamePacket::Text(text) = packet {
             self.hear(id, text, out);
@@ -875,6 +891,28 @@ impl Level {
         self.note_failures();
     }
 
+    #[must_use]
+    pub fn open_form(&self, id: PlayerId) -> Option<&FormRequest> {
+        self.members.get(&id)?.forms.open()
+    }
+
+    fn answer_form(
+        &mut self,
+        id: PlayerId,
+        response: FormResponse,
+        out: &mut Vec<(PlayerId, LevelEvent)>,
+    ) {
+        let Some(member) = self.members.get_mut(&id) else {
+            return;
+        };
+        let mut packets = Vec::new();
+        if let Some((form, answer)) = member.forms.answer(response, self.ticks, &mut packets) {
+            self.facts
+                .push_back(News::Of(id, Fact::Answered(form, answer)));
+        }
+        push_packets(id, packets, out);
+    }
+
     fn tell_refusal(
         &mut self,
         id: PlayerId,
@@ -940,6 +978,7 @@ impl Level {
                     views.insert(id, chunks);
                 }
                 let mut windows = Vec::new();
+                member.forms.retry(self.ticks, &mut windows);
                 session.check_container(
                     &mut self.world,
                     &mut self.containers,

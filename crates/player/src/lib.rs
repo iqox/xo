@@ -10,6 +10,7 @@ mod connection;
 mod container;
 mod dropped_item;
 mod fact;
+mod form;
 mod interaction;
 mod inventory;
 mod level;
@@ -44,6 +45,9 @@ pub use dropped_item::{
     MAX_DROPPED_ITEMS_PER_CHUNK, SCATTERED_PICKUP_DELAY, THROWN_PICKUP_DELAY,
 };
 pub use fact::Click;
+pub use form::{
+    Answers, BUSY_CLIENT_PATIENCE_TICKS, Confirm, MAX_PENDING_FORMS, Menu, Question, Questions,
+};
 pub use interaction::{STONE_BUTTON_TICKS, UsedBlock, WOODEN_BUTTON_TICKS, used_block};
 pub use inventory::{
     ARMOUR_SLOTS, CREATED_OUTPUT_SLOT, HOTBAR_SLOTS, INVENTORY_SLOTS, InventoryItems,

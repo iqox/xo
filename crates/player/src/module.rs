@@ -9,6 +9,7 @@ use xo_world::World;
 
 use crate::attempt::{Attempt, BlockBreak, BlockPlacement, ChatLine};
 use crate::fact::{Click, Fact, News};
+use crate::form::FormHandler;
 use crate::level::{Caller, Control, Level, LevelEvent, PlayerId, PlayerProfile};
 use crate::reply::Reply;
 use crate::session::PlaySession;
@@ -225,6 +226,7 @@ struct Installation<M: Module> {
     module: M,
     players: BTreeMap<PlayerId, M::Player>,
     timers: Timers<M>,
+    forms: BTreeMap<(PlayerId, u32), FormHandler<M>>,
 }
 
 impl<M: Module> Installation<M> {
@@ -239,6 +241,7 @@ impl<M: Module> Installation<M> {
             out,
             players: &mut self.players,
             timers: &mut self.timers,
+            forms: &mut self.forms,
         };
         work(&mut self.module, control)
     }
@@ -261,6 +264,14 @@ impl<M: Module> Installation<M> {
     }
 
     fn tell(&mut self, level: &mut Level, out: &mut Events, id: PlayerId, fact: &Fact) {
+        if let Fact::Answered(form, answer) = fact {
+            if let Some(handler) = self.forms.remove(&(id, *form)) {
+                self.run(level, out, |module, control| {
+                    handler.run(module, control, id, answer.as_deref());
+                });
+            }
+            return;
+        }
         self.run(level, out, |module, control| match fact {
             Fact::Joined => module.joined(control, id),
             Fact::Left(profile) => module.left(control, id, profile),
@@ -280,9 +291,11 @@ impl<M: Module> Installation<M> {
             Fact::Opened(position) => module.opened(control, id, *position),
             Fact::Closed(position) => module.closed(control, id, *position),
             Fact::WroteSign(position) => module.wrote_sign(control, id, *position),
+            Fact::Answered(..) => {}
         });
         if matches!(fact, Fact::Left(_)) {
             self.players.remove(&id);
+            self.forms.retain(|(player, _), _| *player != id);
         }
     }
 }
@@ -387,6 +400,7 @@ impl InstalledModules {
                 module,
                 players: BTreeMap::new(),
                 timers: Timers::new(),
+                forms: BTreeMap::new(),
             }),
             has_failed: false,
         });

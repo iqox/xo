@@ -2703,6 +2703,7 @@ name = "xo-player"
 version = "0.0.1"
 dependencies = [
  "bytes",
+ "serde_json",
  "thiserror",
  "xo-binary",
  "xo-command",
@@ -2783,6 +2784,7 @@ dependencies = [
 name = "xo-testing"
 version = "0.0.1"
 dependencies = [
+ "serde_json",
  "thiserror",
  "xo-command",
  "xo-player",

@@ -5,7 +5,8 @@ use std::ops::Deref;
 use thiserror::Error;
 use xo_command::Target;
 use xo_protocol::{
-    GameMode, GamePacket, ItemStack, SetTitle, SpawnParticle, StopSound, Text, ToastRequest,
+    FormRequest, GameMode, GamePacket, ItemStack, SetTitle, SpawnParticle, StopSound, Text,
+    ToastRequest,
 };
 use xo_world::{MAX_Y, MIN_Y, WorldError, column_position};
 
@@ -14,6 +15,7 @@ use super::{
 };
 use crate::container::new_block_data;
 use crate::fact::{Fact, News};
+use crate::form::{Answers, Confirm, FormHandler, Menu, Questions};
 use crate::inventory::ItemPlace;
 use crate::module::Module;
 use crate::reply::Reply;
@@ -45,6 +47,7 @@ pub struct Control<'a, M: Module> {
     pub(crate) out: &'a mut Vec<(PlayerId, LevelEvent)>,
     pub(crate) players: &'a mut BTreeMap<PlayerId, M::Player>,
     pub(crate) timers: &'a mut Timers<M>,
+    pub(crate) forms: &'a mut BTreeMap<(PlayerId, u32), FormHandler<M>>,
 }
 
 impl<M: Module> Deref for Control<'_, M> {
@@ -104,6 +107,43 @@ impl<M: Module> Control<'_, M> {
     pub fn show_particle(&mut self, name: &str, position: [f32; 3]) {
         self.level
             .show_around(position, particle(name, position), self.out);
+    }
+
+    pub fn show_menu(&mut self, id: PlayerId, menu: Menu<M>) -> bool {
+        let (json, handler) = menu.into_parts();
+        self.show_form(id, json, handler)
+    }
+
+    pub fn show_confirm(
+        &mut self,
+        id: PlayerId,
+        confirm: Confirm,
+        then: impl FnOnce(&mut M, &mut Control<'_, M>, PlayerId, bool) + Send + 'static,
+    ) -> bool {
+        let handler = FormHandler::Confirm(Box::new(then));
+        self.show_form(id, confirm.into_json(), handler)
+    }
+
+    pub fn show_questions(
+        &mut self,
+        id: PlayerId,
+        questions: Questions<M>,
+        then: impl FnOnce(&mut M, &mut Control<'_, M>, PlayerId, Answers) + Send + 'static,
+    ) -> bool {
+        let (json, handler) = questions.into_parts(Box::new(then));
+        self.show_form(id, json, handler)
+    }
+
+    pub fn close_forms(&mut self, id: PlayerId) {
+        self.level.close_forms(id, self.out);
+    }
+
+    fn show_form(&mut self, id: PlayerId, json: String, handler: FormHandler<M>) -> bool {
+        let form = self.level.show_form(id, json, self.out);
+        if let Some(form) = form {
+            self.forms.insert((id, form), handler);
+        }
+        form.is_some()
     }
 
     pub fn targets(&self, caller: Caller, target: &Target) -> Result<Vec<PlayerId>, Reply> {
@@ -380,6 +420,37 @@ impl Level {
     pub(super) fn playing(&self) -> impl Iterator<Item = PlayerId> {
         let playing = |(id, member): (&PlayerId, &Member)| member.session().map(|_| *id);
         self.members.iter().filter_map(playing)
+    }
+
+    fn show_form(
+        &mut self,
+        id: PlayerId,
+        json: String,
+        out: &mut Vec<(PlayerId, LevelEvent)>,
+    ) -> Option<u32> {
+        let member = self.members.get_mut(&id)?;
+        member.session()?;
+        if !member.forms.has_room() {
+            return None;
+        }
+        self.last_form = self.last_form.wrapping_add(1);
+        let form = self.last_form;
+        let mut packets = Vec::new();
+        let request = FormRequest { id: form, json };
+        member.forms.add(request, self.ticks, &mut packets);
+        push_packets(id, packets, out);
+        Some(form)
+    }
+
+    fn close_forms(&mut self, id: PlayerId, out: &mut Vec<(PlayerId, LevelEvent)>) {
+        let Some(member) = self.members.get_mut(&id) else {
+            return;
+        };
+        let mut packets = Vec::new();
+        let closed = member.forms.close(&mut packets).into_iter();
+        self.facts
+            .extend(closed.map(|form| News::Of(id, Fact::Answered(form, None))));
+        push_packets(id, packets, out);
     }
 
     fn show_around(
