@@ -36,6 +36,7 @@ pub const UNANSWERED_TIMEOUT_MS: u64 = 30_000;
 pub const PING_INTERVAL_MS: u64 = 2_000;
 pub const PING_TIMEOUT_MS: u64 = 10_000;
 
+const MIN_RTO_MARGIN_MS: u64 = 100;
 const SLOW_START_THRESHOLD: usize = 128;
 const ID_DETECT_LOST_CONNECTIONS: u8 = 0x04;
 
@@ -63,8 +64,8 @@ struct RttEstimator {
 impl RttEstimator {
     const fn new() -> Self {
         Self {
-            srtt_ms: 50,
-            rttvar_ms: 25,
+            srtt_ms: 100,
+            rttvar_ms: 100,
             initialized: false,
         }
     }
@@ -83,7 +84,12 @@ impl RttEstimator {
     }
 
     const fn rto_ms(&self) -> u64 {
-        let raw = self.srtt_ms + 4 * self.rttvar_ms;
+        let spread = 4 * self.rttvar_ms;
+        let raw = if spread < MIN_RTO_MARGIN_MS {
+            self.srtt_ms + MIN_RTO_MARGIN_MS
+        } else {
+            self.srtt_ms + spread
+        };
         if raw < MIN_RTO_MS {
             MIN_RTO_MS
         } else if raw > MAX_RTO_MS {
@@ -325,6 +331,7 @@ impl OrderChannel {
 struct SentDatagram {
     wire: Bytes,
     sent_at_ms: u64,
+    last_sent_ms: u64,
     next_resend_ms: u64,
     retries: u8,
     first_frame: u64,
@@ -723,9 +730,7 @@ impl Session {
             AckKind::Ack => {
                 for seq in ack.sequences {
                     if let Some(record) = self.resend_queue.remove(&seq.raw()) {
-                        if record.retries == 0 {
-                            self.rtt.sample(now_ms.saturating_sub(record.sent_at_ms));
-                        }
+                        self.rtt.sample(now_ms.saturating_sub(record.last_sent_ms));
                         self.cwnd.on_ack(seq);
                         self.release_split_parts(&record.split_ids);
                     }
@@ -753,7 +758,8 @@ impl Session {
             return Ok(());
         };
         if packet_id == ID_DETECT_LOST_CONNECTIONS {
-            return self.send_ping(now_ms);
+            let _ = self.send_ping(now_ms);
+            return Ok(());
         }
         if matches!(packet_id, 0x00 | 0x03 | 0x09 | 0x10 | 0x13 | 0x15) {
             match decode_connected(&payload)? {
@@ -764,7 +770,7 @@ impl Session {
                     };
                     let mut buf = BytesMut::with_capacity(17);
                     encode_connected(&pong, &mut Writer::new(&mut buf));
-                    self.queue_payload(buf.freeze(), Reliability::Unreliable, 0)?;
+                    let _ = self.queue_payload(buf.freeze(), Reliability::Unreliable, 0);
                 }
                 ConnectedPacket::ConnectionRequest { request_time, .. } => {
                     if self.state == SessionState::Connecting {
@@ -890,6 +896,7 @@ impl Session {
             self.send_datagram_seq = new_seq.next();
             let new_wire = resequence_datagram(&record.wire, new_seq);
             record.retries = record.retries.saturating_add(1);
+            record.last_sent_ms = now_ms;
             let shift = u32::from(record.retries.min(4));
             let delay = base_rto.saturating_mul(1_u64 << shift).min(MAX_RTO_MS);
             record.next_resend_ms = now_ms.saturating_add(delay);
@@ -963,6 +970,7 @@ impl Session {
                     SentDatagram {
                         wire: wire.clone(),
                         sent_at_ms: now_ms,
+                        last_sent_ms: now_ms,
                         next_resend_ms: now_ms.saturating_add(rto),
                         retries: 0,
                         first_frame,

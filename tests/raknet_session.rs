@@ -1214,3 +1214,35 @@ fn a_sequenced_message_does_not_hold_back_the_ordered_ones() {
     }
     assert_eq!(received, messages.map(SessionEvent::Payload));
 }
+
+#[test]
+fn a_distant_peer_receives_each_datagram_only_once_after_the_first() {
+    const ROUND_TRIP_MS: u64 = 700;
+    let mut session = connected_at(0);
+    let mut on_the_way: Vec<(u64, Bytes)> = Vec::new();
+    let mut sent = 0;
+    for now_ms in (0..20_000).step_by(10) {
+        if now_ms % 50 == 0 && now_ms < 15_000 {
+            let payload = Bytes::from(vec![0xfe; 1_000]);
+            let queued = session.send(payload, Reliability::ReliableOrdered, 0);
+            assert!(queued.is_ok());
+        }
+        let (outgoing, _) = session.tick(now_ms);
+        let datagrams = outgoing.into_iter().map(decode_datagram);
+        let sequences: Vec<Seq24> = datagrams
+            .filter_map(|datagram| Some(datagram.ok()?.sequence))
+            .collect();
+        sent += sequences.len();
+        if !sequences.is_empty() {
+            on_the_way.push((now_ms + ROUND_TRIP_MS, ack_bytes(&sequences)));
+        }
+        while on_the_way.first().is_some_and(|(due, _)| *due <= now_ms) {
+            let (_, ack) = on_the_way.remove(0);
+            assert!(session.receive_datagram(ack, now_ms).is_ok());
+        }
+    }
+    assert!(
+        (300..340).contains(&sent),
+        "{sent} datagrams for 300 payloads"
+    );
+}

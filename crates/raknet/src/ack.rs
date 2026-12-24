@@ -6,7 +6,7 @@ use crate::seq::Seq24;
 
 pub const ID_NACK: u8 = 0xa0;
 pub const ID_ACK: u8 = 0xc0;
-pub const MAX_ACK_SEQUENCES: usize = 8_192;
+pub const MAX_ACK_SEQUENCES: usize = 1_024;
 
 const ACK_HEADER_LEN: usize = 3;
 const ACK_SINGLE_RECORD_LEN: usize = 4;
