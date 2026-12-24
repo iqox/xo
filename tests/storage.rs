@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 use redb::backends::InMemoryBackend;
 use redb::{Database, StorageBackend};
 use xo_protocol::BlockPalette;
-use xo_storage::{Storage, StorageError, StoredPlayer};
+use xo_storage::{MAX_SNAPSHOT_BYTES, Snapshot, Storage, StorageError, StoredPlayer};
 use xo_world::{BlockUpgrades, Column, DiskError, MIN_Y, SavedColumn, UnsavedColumn};
 
 static PALETTE: LazyLock<Arc<BlockPalette>> = LazyLock::new(|| {
@@ -59,6 +59,13 @@ fn column(blocks: &[([i32; 3], u32)]) -> Column {
         column.set(*position, *block);
     }
     column
+}
+
+fn snapshot(storage: &mut Storage) -> Arc<Snapshot> {
+    match storage.snapshot(MAX_SNAPSHOT_BYTES) {
+        Ok(snapshot) => snapshot,
+        Err(err) => unreachable!("{err}"),
+    }
 }
 
 fn save(storage: &mut Storage, position: [i32; 2], column: Column) {
@@ -320,4 +327,83 @@ fn the_time_is_kept_with_the_world() {
         storage = folder.open();
         assert!(matches!(storage.time(), Ok(Some(stored)) if stored == time));
     }
+}
+
+#[test]
+fn a_snapshot_does_not_change_and_does_not_need_the_file() {
+    let folder = Folder::new("snapshot");
+    let (stone, dirt) = (block("minecraft:stone"), block("minecraft:dirt"));
+    let mut storage = folder.open();
+    save(&mut storage, [0, 0], column(&[([0, 70, 0], stone)]));
+    let snapshot = snapshot(&mut storage);
+    save(&mut storage, [0, 0], column(&[([0, 70, 0], dirt)]));
+    save(&mut storage, [1, 0], column(&[([0, 70, 0], dirt)]));
+    let seen = snapshot.load([0, 0]).ok().flatten();
+    assert_eq!(seen.map(|column| column.block([0, 70, 0])), Some(stone));
+    assert!(matches!(snapshot.load([1, 0]), Ok(None)));
+    assert_eq!(loaded(&mut storage, [0, 0]).block([0, 70, 0]), dirt);
+    drop(storage);
+    let mut storage = folder.open();
+    save(&mut storage, [0, 0], column(&[]));
+    let seen = snapshot.load([0, 0]).ok().flatten();
+    assert_eq!(seen.map(|column| column.block([0, 70, 0])), Some(stone));
+}
+
+#[test]
+fn the_file_stays_small_while_a_snapshot_is_kept() {
+    let folder = Folder::new("small");
+    let blocks = [block("minecraft:stone"), block("minecraft:dirt")];
+    let mut storage = folder.open();
+    save(&mut storage, [0, 0], column(&[([0, 70, 0], blocks[0])]));
+    let snapshot = snapshot(&mut storage);
+    for number in 0..200 {
+        let changed = column(&[([0, 70, 0], blocks[number % 2])]);
+        save(&mut storage, [0, 0], changed);
+    }
+    let bytes = std::fs::metadata(folder.world()).map(|file| file.len());
+    assert!(matches!(bytes, Ok(..=1_000_000)), "{bytes:?}");
+    assert!(matches!(snapshot.load([0, 0]), Ok(Some(_))));
+}
+
+#[test]
+fn a_world_with_too_many_bytes_has_no_snapshot() {
+    const LIMIT: usize = 10_000;
+    let folder = Folder::new("limit");
+    let stone = block("minecraft:stone");
+    let mut storage = folder.open();
+    save(&mut storage, [0, 0], column(&[([0, 70, 0], stone)]));
+    assert!(storage.snapshot(LIMIT).is_ok());
+    for x in 1..30 {
+        save(&mut storage, [x, 0], column(&[([0, 70, 0], stone)]));
+    }
+    let Err(error) = storage.snapshot(LIMIT) else {
+        unreachable!("the world is over the limit");
+    };
+    assert!(matches!(error, StorageError::TooLarge(LIMIT)));
+    assert_eq!(
+        error.to_string(),
+        "the world has more than 10000 bytes of saved blocks and is too large to copy"
+    );
+    assert!(storage.snapshot(MAX_SNAPSHOT_BYTES).is_ok());
+}
+
+#[test]
+fn snapshots_of_an_unchanged_world_are_shared_and_freed() {
+    let folder = Folder::new("shared");
+    let stone = block("minecraft:stone");
+    let mut storage = folder.open();
+    save(&mut storage, [0, 0], column(&[([0, 70, 0], stone)]));
+    let first = snapshot(&mut storage);
+    assert!(storage.save(&[], &[player(b"xuid:1", b"a")], 5).is_ok());
+    let second = snapshot(&mut storage);
+    assert!(Arc::ptr_eq(&first, &second));
+    save(&mut storage, [1, 0], column(&[([0, 70, 0], stone)]));
+    let third = snapshot(&mut storage);
+    assert!(!Arc::ptr_eq(&first, &third));
+    assert!(matches!(third.load([1, 0]), Ok(Some(_))));
+    let old = Arc::downgrade(&first);
+    drop(first);
+    assert!(old.upgrade().is_some());
+    drop(second);
+    assert!(old.upgrade().is_none());
 }

@@ -5,6 +5,7 @@ use crate::error::ConfigError;
 
 pub const WORLD_NAME_CHARACTERS: RangeInclusive<usize> = 1..=32;
 const MAIN: &str = "main";
+const COPY_MARK: char = '#';
 const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
 const NUMBERED_DEVICES: [&str; 2] = ["com", "lpt"];
 
@@ -26,6 +27,22 @@ impl WorldName {
             return Err(ConfigError::InvalidWorldName(name.to_owned()));
         }
         Ok(Self(name.to_owned()))
+    }
+
+    #[must_use]
+    pub fn copy(&self, number: u64) -> Self {
+        Self(format!("{self}{COPY_MARK}{number}"))
+    }
+
+    #[must_use]
+    pub fn template(&self) -> Option<Self> {
+        let (template, _) = self.0.split_once(COPY_MARK)?;
+        Some(Self(template.to_owned()))
+    }
+
+    #[must_use]
+    pub fn is_copy(&self) -> bool {
+        self.0.contains(COPY_MARK)
     }
 
     #[must_use]

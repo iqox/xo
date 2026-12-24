@@ -6,8 +6,10 @@ use std::sync::Arc;
 use xo_config::{ServerConfig, WorldConfig, WorldName};
 use xo_player::{Level, LevelSettings, MAX_OTHER_WORLDS, Modules, vanilla_commands};
 use xo_protocol::{GameMode, SpawnCatalog};
-use xo_storage::{CACHE_BYTES, LevelData, Storage};
-use xo_world::{BlockUpgrades, MAX_Y, MIN_Y, World};
+use xo_storage::{CACHE_BYTES, LevelData, Snapshot, Storage, StorageError};
+use xo_world::{BlockUpgrades, Column, MAX_Y, MIN_Y, World};
+
+use crate::storage::Loan;
 
 const FOLDER: &str = "worlds";
 const EXTENSION: &str = "redb";
@@ -51,7 +53,12 @@ impl From<Modules> for Worlds {
 
 pub(crate) struct OpenWorld {
     pub(crate) level: Level,
-    pub(crate) storage: Storage,
+    pub(crate) storage: WorldStorage,
+}
+
+pub(crate) enum WorldStorage {
+    File(Storage),
+    Copy(Arc<Snapshot>),
 }
 
 pub(crate) struct WorldOpener {
@@ -162,29 +169,52 @@ impl WorldOpener {
         let upgrades = self.upgrades.clone();
         let mut storage = Storage::open_with_cache(path, cache_bytes, self.air, blocks, upgrades)
             .map_err(|err| io::Error::other(format!("cannot open {file}: {err}")))?;
-        let level_data = storage
-            .level()
-            .map_err(io::Error::other)?
-            .unwrap_or_else(|| LevelData {
-                name: "xo".to_owned(),
-                spawn: [0, MIN_Y + FLAT_LAYERS.len() as i32, 0],
-                layers: FLAT_LAYERS.map(str::to_owned).to_vec(),
-                time: NOON,
-                daylight_cycle: true,
-            });
-        let time = storage
-            .time()
-            .map_err(io::Error::other)?
-            .unwrap_or(level_data.time);
+        let level_data = storage.level().map_err(io::Error::other)?;
+        let time = storage.time().map_err(io::Error::other)?;
+        let load = |position| storage.load(position);
+        let level = self.level_from(name, level_data, time, load)?;
+        tracing::info!(world = %level.name(), path = %file, "world opened");
+        let storage = WorldStorage::File(storage);
+        Ok(OpenWorld { level, storage })
+    }
+
+    pub(crate) fn open_copy(
+        &self,
+        name: WorldName,
+        Loan { snapshot, time }: Loan,
+    ) -> Result<OpenWorld, io::Error> {
+        let level_data = snapshot.level().cloned();
+        let load = |position| snapshot.load(position);
+        let level = self.level_from(name, level_data, Some(time), load)?;
+        tracing::info!(world = %level.name(), "copy opened");
+        let storage = WorldStorage::Copy(snapshot);
+        Ok(OpenWorld { level, storage })
+    }
+
+    fn level_from(
+        &self,
+        name: WorldName,
+        level_data: Option<LevelData>,
+        time: Option<i64>,
+        load: impl FnOnce([i32; 2]) -> Result<Option<Column>, StorageError>,
+    ) -> Result<Level, io::Error> {
+        let level_data = level_data.unwrap_or_else(|| LevelData {
+            name: "xo".to_owned(),
+            spawn: [0, MIN_Y + FLAT_LAYERS.len() as i32, 0],
+            layers: FLAT_LAYERS.map(str::to_owned).to_vec(),
+            time: NOON,
+            daylight_cycle: true,
+        });
+        let time = time.unwrap_or(level_data.time);
         let layers = level_data
             .layers
             .iter()
             .map(|name| block_named(&self.catalog, name))
             .collect::<Result<Vec<u32>, io::Error>>()?;
         let world = World::flat(self.air, &layers);
-        let spawn = spawn_position(&mut storage, &world, level_data.spawn)?;
-        tracing::info!(world = %name, path = %file, ?spawn, time, "world opened");
-        let configured = self.configured.get(&name);
+        let spawn = spawn_position(load, &world, level_data.spawn);
+        let template = name.template().unwrap_or_else(|| name.clone());
+        let configured = self.configured.get(&template);
         let settings = LevelSettings {
             game_mode: configured.map_or(self.game_mode, |world| world.game_mode),
             position: spawn,
@@ -194,17 +224,17 @@ impl WorldOpener {
             max_chunk_radius: self.max_chunk_radius,
             max_players: self.max_players,
         };
-        let modules = if name.is_main() {
+        let modules = if template.is_main() {
             Some(&self.worlds.main)
         } else {
-            self.worlds.others.get(name.as_str())
+            self.worlds.others.get(template.as_str())
         };
         let mut level = Level::new(world, self.catalog.clone(), settings).named(name);
         level.set_commands(vanilla_commands().map_err(io::Error::other)?);
         if let Some(modules) = modules {
             modules.install_in(&mut level).map_err(io::Error::other)?;
         }
-        Ok(OpenWorld { level, storage })
+        Ok(level)
     }
 }
 
@@ -244,21 +274,20 @@ fn block_named(catalog: &SpawnCatalog, name: &str) -> Result<u32, io::Error> {
 
 #[allow(clippy::cast_precision_loss)]
 fn spawn_position(
-    storage: &mut Storage,
+    load: impl FnOnce([i32; 2]) -> Result<Option<Column>, StorageError>,
     world: &World,
     [x, y, z]: [i32; 3],
-) -> Result<[f32; 3], io::Error> {
+) -> [f32; 3] {
     let y = if (MIN_Y..=MAX_Y).contains(&y) {
         y
     } else {
         let position = [x >> 4, z >> 4];
-        let column = storage
-            .load(position)
+        let column = load(position)
             .unwrap_or_default()
             .unwrap_or_else(|| world.generate(position));
         column
             .highest_block(x, z)
             .map_or(MAX_Y, |highest| highest + 1)
     };
-    Ok([x as f32 + 0.5, y as f32, z as f32 + 0.5])
+    [x as f32 + 0.5, y as f32, z as f32 + 0.5]
 }

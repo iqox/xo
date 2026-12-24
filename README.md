@@ -34,6 +34,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Joining with an Xbox account, over NetherNet or RakNet
 - A flat world, or the Overworld of an imported Bedrock world
 - Several worlds at once, each with its own game, and players moving between them
+- Temporary copies of a world for each match, kept only in memory
 - Placing and breaking blocks in creative mode and in survival mode, where each block takes its time, wears the tool, and drops its items
 - The creative inventory, armour, and the offhand
 - Doors, trapdoors, fence gates, levers, buttons, chests, barrels, and signs
@@ -52,7 +53,6 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Crafting, hunger, and experience
 - Terrain generation, the Nether, and the End
 - Projectiles, floating text, and other entities besides players and dropped items
-- Temporary copies of a world for each match
 
 **What `xo` will not have**
 
@@ -111,7 +111,7 @@ An operator, or the terminal without the `/`, can open more worlds while the ser
 | `/world unload <name>` | Saves and closes a world, and sends its players to the main one |
 | `/world load <name>` | Opens a world that was closed |
 
-The main world is called `main`. Players keep their items when they change world, and return to the one they left when they join again. The worlds of the folder are opened every time the server starts.
+A name such as `arena#3` is a temporary copy of `arena`, opened by a module: it can be visited and unloaded, but never loaded or saved. Unloading a world leaves its copies open. The main world is called `main`. Players keep their items when they change world, and return to the one they left when they join again. The worlds of the folder are opened every time the server starts.
 
 ### Importing a World
 

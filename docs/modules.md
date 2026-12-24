@@ -80,6 +80,39 @@ fn play(level: &mut Control<'_, Lobby>, id: PlayerId) {
 
 `send_to` returns `false` if the world is not open. The world itself is made with `/world create arena` or written in `xo.toml`; the name given to `with` only says which modules it has.
 
+## A copy of a world for each match
+
+`open_copy` makes a temporary copy of a world and returns its name at once. Players can be sent to it on the next line; they wait where they are until it is ready:
+
+```rust
+fn start_match(level: &mut Control<'_, Lobby>, fighters: &[PlayerId]) {
+    match level.open_copy("arena") {
+        Ok(copy) => {
+            for id in fighters {
+                if let Some(mut player) = level.player(*id) {
+                    player.send_to(&copy);
+                }
+            }
+        }
+        Err(error) => level.broadcast(error.to_string()),
+    }
+}
+
+fn copy_failed(&mut self, level: &mut Control<'_, Self>, copy: &str, reason: &str) {
+    level.broadcast(format!("{copy} was not opened: {reason}"));
+}
+```
+
+- The copy starts with the blocks that the world has at that moment and runs new modules of the same kinds. Nothing that happens in the copy reaches the world or the disk. A world that is saved but closed is opened first, and stays open.
+- Players enter with a copy of what they carry. Items, position, health, effects, and game mode are set aside when they enter and come back when they leave in any way, so give the prizes in the world where they return, not in the copy.
+- `level.close_world(&copy)` ends a copy from any world, also from inside with its own `level.name()`, and its players go to the main world. It returns `false` for worlds that are not copies.
+- A copy without players for one minute closes by itself. Closing or changing the world does not touch the copies that are already open.
+- `level.name().is_copy()` tells a module whether it runs in a copy or in the world itself.
+- Copies are for arenas, not for huge worlds: the saved blocks of the world are kept in memory while a copy is open, and a world with more than 64 MiB of them cannot be copied. The copies of a world that has not changed share them.
+- Up to 32 copies can be open. `open_copy` returns an error at the limit, and `copy_failed` tells the module that asked when a copy could not be opened later.
+
+In `xo-testing`, add the world with `TestServer::add_template` so that it can be copied; the copy opens on the next tick. To copy `main`, call it with `main`, the game mode of the server, and the modules of the main world, instead of installing them yourself.
+
 ## Asking and showing
 
 Each button carries the code it runs, and each answer has the type of its question:

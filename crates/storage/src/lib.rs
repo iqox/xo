@@ -3,17 +3,19 @@
 
 mod import;
 mod level_data;
+mod snapshot;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use redb::{Database, ReadableDatabase, TableDefinition};
 use xo_protocol::BlockPalette;
-use xo_world::{BlockUpgrades, Column, DiskError, SavedColumn, UnsavedColumn, column_prefix};
+use xo_world::{BlockUpgrades, Column, DiskError, SavedColumn, UnsavedColumn};
 
 pub use import::{ImportError, ImportReport, import};
 pub use level_data::{LevelData, LevelDataError, MAX_LEVEL_DATA_BYTES};
+pub use snapshot::{MAX_SNAPSHOT_BYTES, Snapshot};
 
 const COLUMNS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("columns");
 const PLAYERS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("players");
@@ -21,8 +23,6 @@ const OTHER_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("other
 const LEVEL_DATA: &[u8] = b"level.dat";
 const TIME: &[u8] = b"xo:time";
 pub const CACHE_BYTES: usize = 64 * 1024 * 1024;
-
-const LONGEST_SUFFIX: [u8; 2] = [u8::MAX; 2];
 
 type StoredRecord = (Vec<u8>, Vec<u8>);
 
@@ -36,6 +36,8 @@ pub enum StorageError {
     Column(#[from] DiskError),
     #[error(transparent)]
     LevelData(#[from] LevelDataError),
+    #[error("the world has more than {0} bytes of saved blocks and is too large to copy")]
+    TooLarge(usize),
     #[error("the stored time is damaged")]
     Time,
 }
@@ -59,7 +61,8 @@ pub struct Storage {
     database: Option<Database>,
     air: u32,
     blocks: Arc<BlockPalette>,
-    upgrades: BlockUpgrades,
+    upgrades: Arc<BlockUpgrades>,
+    shared: Weak<Snapshot>,
 }
 
 impl Storage {
@@ -104,22 +107,36 @@ impl Storage {
             database: Some(database),
             air,
             blocks,
-            upgrades,
+            upgrades: Arc::new(upgrades),
+            shared: Weak::new(),
         })
     }
 
+    pub fn snapshot(&mut self, max_bytes: usize) -> Result<Arc<Snapshot>, StorageError> {
+        if let Some(shared) = self.shared.upgrade() {
+            return Ok(shared);
+        }
+        let level = self.level()?;
+        let records =
+            self.attempt(|database| snapshot::all_records(&database.begin_read()?, max_bytes))?;
+        let snapshot = Arc::new(Snapshot {
+            records: records.ok_or(StorageError::TooLarge(max_bytes))?,
+            level,
+            air: self.air,
+            blocks: Arc::clone(&self.blocks),
+            upgrades: Arc::clone(&self.upgrades),
+        });
+        self.shared = Arc::downgrade(&snapshot);
+        Ok(snapshot)
+    }
+
     pub fn load(&mut self, position: [i32; 2]) -> Result<Option<Column>, StorageError> {
-        let records = self.records(position)?;
+        let records =
+            self.attempt(|database| snapshot::records(&database.begin_read()?, position))?;
         let records = records
             .iter()
             .map(|(key, value)| (key.as_slice(), value.as_slice()));
-        Ok(Column::from_disk(
-            position,
-            self.air,
-            &self.blocks,
-            &self.upgrades,
-            records,
-        )?)
+        snapshot::column(position, self.air, &self.blocks, &self.upgrades, records)
     }
 
     pub fn level(&mut self) -> Result<Option<LevelData>, StorageError> {
@@ -156,6 +173,9 @@ impl Storage {
                 Err(err) => report.refused.push((unsaved.position, err)),
             }
         }
+        if !records.is_empty() {
+            self.shared = Weak::new();
+        }
         self.attempt(|database| {
             let mut transaction = database.begin_write()?;
             transaction.set_quick_repair(true);
@@ -179,30 +199,12 @@ impl Storage {
         Ok(report)
     }
 
-    fn records(&mut self, position: [i32; 2]) -> Result<Vec<StoredRecord>, redb::Error> {
-        let first = column_prefix(position);
-        let last = [first.as_slice(), &LONGEST_SUFFIX].concat();
-        self.attempt(|database| {
-            let table = database.begin_read()?.open_table(COLUMNS)?;
-            table
-                .range(first.as_slice()..=last.as_slice())?
-                .map(|entry| {
-                    let (key, value) = entry?;
-                    Ok((key.value().to_vec(), value.value().to_vec()))
-                })
-                .collect()
-        })
-    }
-
     fn read(
         &mut self,
         table: TableDefinition<&[u8], &[u8]>,
         key: &[u8],
     ) -> Result<Option<Vec<u8>>, redb::Error> {
-        self.attempt(|database| {
-            let table = database.begin_read()?.open_table(table)?;
-            Ok(table.get(key)?.map(|value| value.value().to_vec()))
-        })
+        self.attempt(|database| snapshot::read(&database.begin_read()?, table, key))
     }
 
     fn attempt<T>(

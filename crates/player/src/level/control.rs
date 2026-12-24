@@ -4,13 +4,13 @@ use std::ops::Deref;
 
 use thiserror::Error;
 use xo_command::Target;
-use xo_config::WorldName;
 use xo_protocol::{
     FormRequest, GameMode, GamePacket, ItemStack, SetTitle, SpawnParticle, StopSound, Text,
     ToastRequest, Transfer,
 };
 use xo_world::{MAX_Y, MIN_Y, WorldError, column_position};
 
+use super::copies::CopyError;
 use super::{
     Caller, Level, LevelEvent, Member, MemberState, PlayerId, PlayerProfile, chunk_of, push_packets,
 };
@@ -284,6 +284,14 @@ impl<M: Module> Control<'_, M> {
         self.level.set_time(time, self.out);
     }
 
+    pub fn open_copy(&mut self, template: &str) -> Result<String, CopyError> {
+        self.level.open_copy(template)
+    }
+
+    pub fn close_world(&mut self, copy: &str) -> bool {
+        self.level.close_copy(copy)
+    }
+
     pub fn stop_server(&mut self) {
         self.level.ask_to_stop();
     }
@@ -407,7 +415,8 @@ impl PlayerControl<'_> {
     }
 
     pub fn send_to(&mut self, world: &str) -> bool {
-        WorldName::parse(world).is_ok_and(|world| self.level.send_to(self.id, &world))
+        let world = self.level.world_called(world);
+        world.is_some_and(|world| self.level.send_to(self.id, &world))
     }
 
     pub fn teleport(&mut self, position: [f32; 3]) -> bool {

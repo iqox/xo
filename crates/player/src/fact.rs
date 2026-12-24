@@ -44,4 +44,5 @@ pub(crate) enum Fact {
 pub(crate) enum News {
     Of(PlayerId, Fact),
     Edited(Zone),
+    CopyFailed { name: String, reason: String },
 }

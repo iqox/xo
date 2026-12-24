@@ -27,7 +27,11 @@ impl Level {
             }
             Order::Send(id, world) => level.depart(id, world, out),
             Order::SetOperators(operators) => level.set_operators(operators, out),
-            Order::SetWorlds(worlds) => level.atlas.open = worlds,
+            Order::SetWorlds(worlds) => {
+                level.atlas.open = worlds;
+                level.send_waiting();
+            }
+            Order::LoseCopy(copy, reason) => level.lose_copy(&copy, reason),
             Order::Close(reason) => level.shut(reason.as_ref(), out),
         });
     }
@@ -41,13 +45,16 @@ impl Level {
                 let replies = level.run(super::Caller::Player(id), &request.line, out);
                 level.answer_command(id, *request, replies, out);
             }
+            Report::OpenCopy(copy) => level.order_copy(copy, world.clone()),
+            Report::CloseCopy(copy) => level.end_copy(&copy),
             Report::Failed => level.close_world(world),
             Report::Stopped => level.stop_requested = true,
         });
     }
 
     pub(super) fn send_to(&mut self, id: PlayerId, world: &WorldName) -> bool {
-        let is_known = world.is_main() || self.atlas.open.contains(world);
+        let is_asked = self.copies.is_asked(world);
+        let is_known = is_asked || world.is_main() || self.atlas.open.contains(world);
         let Some(member) = self.members.get(&id).filter(|_| is_known) else {
             return false;
         };
@@ -57,13 +64,18 @@ impl Level {
         match &member.state {
             MemberState::Playing(_) if *world != self.atlas.name => {
                 self.atlas.departures.retain(|(leaving, _)| *leaving != id);
-                self.atlas.departures.push((id, world.clone()));
+                self.copies.stop_waiting(id);
+                if is_asked {
+                    self.copies.wait(id, world);
+                } else {
+                    self.atlas.departures.push((id, world.clone()));
+                }
                 true
             }
             MemberState::Away {
                 world: from,
                 is_leaving: false,
-            } if from != world => {
+            } if from != world && !is_asked => {
                 let from = from.clone();
                 self.dispatch(from, Order::Send(id, world.clone()));
                 true
@@ -178,7 +190,8 @@ impl Level {
     }
 
     fn arrive(&mut self, traveller: Traveller, out: &mut Events) {
-        if !traveller.is_return {
+        let is_back = traveller.stage != Stage::Connecting && self.is_home(&traveller.record);
+        if !traveller.is_return && !is_back {
             let decision = self.modules.admit(&traveller.profile);
             self.note_failures();
             if let Decision::Refuse(reason) = decision {

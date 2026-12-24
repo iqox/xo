@@ -28,6 +28,8 @@ const SENT: Phrase = plain("Sent {} to the world {}");
 const ALREADY_THERE: Phrase = plain("{} is already in the world {}");
 const NOT_READY: Phrase = plain("{} cannot be sent to another world yet");
 
+const REASON_NO_ANSWER: &str = "the world it copies does not answer";
+
 const fn plain(english: &'static str) -> Phrase {
     Phrase { key: None, english }
 }
@@ -60,6 +62,7 @@ pub enum Order {
     Send(PlayerId, WorldName),
     SetOperators(BTreeMap<String, String>),
     SetWorlds(BTreeSet<WorldName>),
+    LoseCopy(WorldName, String),
     Close(Option<Disconnect>),
 }
 
@@ -67,6 +70,7 @@ pub enum Order {
 pub enum Dispatch {
     To(WorldName, Order),
     Open { name: WorldName, is_new: bool },
+    Copy(WorldName),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +79,8 @@ pub enum Report {
     Left(PlayerId),
     Kept(PlayerId, Box<PlayerRecord>),
     Asked(PlayerId, Box<CommandRequest>),
+    OpenCopy(WorldName),
+    CloseCopy(WorldName),
     Failed,
     Stopped,
 }
@@ -150,6 +156,11 @@ impl Level {
         self.atlas.open.insert(name.clone());
         self.tell_operators(&name);
         self.tell_worlds();
+        if name.is_copy() {
+            self.add_copy(&name);
+        } else {
+            self.copy_opened_template(&name);
+        }
     }
 
     pub fn refuse_world(&mut self, name: &WorldName, reason: &str, out: &mut Events) {
@@ -157,6 +168,11 @@ impl Level {
             let mut text = NOT_OPENED.replace("{}", name.as_str());
             text.push_str(reason);
             self.inform(caller, text, out);
+        }
+        if name.is_copy() {
+            self.refuse_copy(name, reason);
+        } else {
+            self.refuse_copies_of(name, reason);
         }
     }
 
@@ -180,6 +196,7 @@ impl Level {
     pub fn lose_world(&mut self, name: &WorldName) {
         if self.atlas.open.remove(name) {
             self.atlas.closing.insert(name.clone());
+            self.refuse_copies_of(name, REASON_NO_ANSWER);
             self.tell_worlds();
         }
     }
@@ -253,14 +270,15 @@ impl Level {
         action: &str,
         name: &str,
     ) -> Result<Vec<Reply>, Reply> {
-        let name = world_named(name)?;
+        let is_unloading = action == "unload";
+        let name = self.world_named(name, is_unloading)?;
         let text = [name.to_string()];
         let is_busy = self.atlas.opening.contains_key(&name) || self.atlas.closing.contains(&name);
         if is_busy {
             return Err(Reply::failure(BUSY, text));
         }
         let is_open = name.is_main() || self.atlas.open.contains(&name);
-        if action == "unload" {
+        if is_unloading {
             if name.is_main() {
                 return Err(Reply::failure(MAIN_STAYS, text));
             }
@@ -273,12 +291,7 @@ impl Level {
         if is_open {
             return Err(Reply::failure(ALREADY_OPEN, text));
         }
-        let worlds = [
-            self.atlas.open.len(),
-            self.atlas.opening.len(),
-            self.atlas.closing.len(),
-        ];
-        if worlds.iter().sum::<usize>() >= MAX_OTHER_WORLDS {
+        if !self.has_room_for_world() {
             return Err(Reply::failure(TOO_MANY, text));
         }
         self.atlas.opening.insert(name.clone(), caller);
@@ -293,7 +306,7 @@ impl Level {
         name: &str,
         target: &Target,
     ) -> Result<Vec<Reply>, Reply> {
-        let world = world_named(name)?;
+        let world = self.world_named(name, true)?;
         if !world.is_main() && !self.atlas.open.contains(&world) {
             return Err(Reply::failure(NOT_OPEN, [world.to_string()]));
         }
@@ -311,9 +324,13 @@ impl Level {
         };
         Ok(targets.into_iter().map(send).collect())
     }
-}
 
-fn world_named(name: &str) -> Result<WorldName, Reply> {
-    WorldName::parse(&name.to_ascii_lowercase())
-        .map_err(|_| Reply::failure(INVALID_NAME, [name.to_owned()]))
+    fn world_named(&self, name: &str, may_be_copy: bool) -> Result<WorldName, Reply> {
+        let lowercase = name.to_ascii_lowercase();
+        let mut known = self.atlas.open.iter().chain(&self.atlas.closing);
+        let copy = known.find(|known| may_be_copy && known.as_str() == lowercase);
+        copy.cloned()
+            .or_else(|| WorldName::parse(&lowercase).ok())
+            .ok_or_else(|| Reply::failure(INVALID_NAME, [name.to_owned()]))
+    }
 }

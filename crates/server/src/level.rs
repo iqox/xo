@@ -16,8 +16,10 @@ use xo_player::{
 use xo_protocol::GamePacket;
 
 use crate::server_closed;
-use crate::storage::{STORAGE_REQUESTS, StorageReply, StorageRequest, run_storage};
-use crate::worlds::{OpenWorld, WorldOpener};
+use crate::storage::{
+    Borrower, STORAGE_REQUESTS, StorageReply, StorageRequest, run_copy, run_storage,
+};
+use crate::worlds::{OpenWorld, WorldOpener, WorldStorage};
 
 pub(crate) const LEVEL_COMMANDS: usize = 4_096;
 const WORLD_ORDERS: usize = 4_096;
@@ -93,9 +95,12 @@ pub(crate) enum LevelCommand {
     Close,
 }
 
-pub(crate) struct Instruction {
-    order: Order,
-    events: Option<Events>,
+pub(crate) enum Instruction {
+    Follow {
+        order: Order,
+        events: Option<Events>,
+    },
+    Lend(Borrower),
 }
 
 struct OtherWorld {
@@ -132,6 +137,7 @@ struct LevelTask {
     role: Role,
     players: BTreeMap<PlayerId, Events>,
     storage: mpsc::Sender<StorageRequest>,
+    borrowers: Vec<Borrower>,
     out: Vec<(PlayerId, LevelEvent)>,
     is_closing: bool,
     failed_saves: u32,
@@ -165,16 +171,18 @@ pub(crate) fn start_main(
     run_apart(task, commands, orders, link.replies, link.thread)
 }
 
-fn start_storage(
-    mut storage: xo_storage::Storage,
-    opener: &WorldOpener,
-) -> Result<StorageLink, io::Error> {
+fn start_storage(storage: WorldStorage, opener: &WorldOpener) -> Result<StorageLink, io::Error> {
     let (requests, received) = mpsc::channel(STORAGE_REQUESTS);
     let (answers, replies) = mpsc::channel(STORAGE_REQUESTS);
     let catalog = opener.catalog().clone();
     let thread = std::thread::Builder::new()
         .name("storage".to_owned())
-        .spawn(move || run_storage(&mut storage, &catalog, received, &answers))?;
+        .spawn(move || match storage {
+            WorldStorage::File(mut storage) => {
+                run_storage(&mut storage, &catalog, received, &answers);
+            }
+            WorldStorage::Copy(snapshot) => run_copy(&snapshot, received, &answers),
+        })?;
     Ok(StorageLink {
         requests,
         replies,
@@ -242,13 +250,15 @@ impl LevelTask {
             role,
             players: BTreeMap::new(),
             storage,
+            borrowers: Vec::new(),
             out: Vec::new(),
             is_closing: false,
             failed_saves: 0,
         }
     }
 
-    fn add_world(&mut self, world: OpenWorld) -> Result<(), io::Error> {
+    fn add_world(&mut self, mut world: OpenWorld) -> Result<(), io::Error> {
+        self.level.introduce(&mut world.level);
         let name = world.level.name().clone();
         if let Role::Main(main) = &mut self.role {
             main.worlds
@@ -328,8 +338,10 @@ impl LevelTask {
     }
 
     fn follow(&mut self, instruction: Option<Instruction>) {
-        let Some(Instruction { order, events }) = instruction else {
-            return self.close();
+        let (order, events) = match instruction {
+            Some(Instruction::Follow { order, events }) => (order, events),
+            Some(Instruction::Lend(borrower)) => return self.lend(borrower),
+            None => return self.close(),
         };
         if let (Order::Arrive(traveller), Some(events)) = (&order, events) {
             self.players.insert(traveller.id, events);
@@ -511,7 +523,7 @@ impl LevelTask {
         let Role::Main(main) = &mut self.role else {
             return;
         };
-        let instruction = Instruction { order, events };
+        let instruction = Instruction::Follow { order, events };
         let unsent = match main.worlds.get(world) {
             Some(other) => match other.orders.try_send(instruction) {
                 Ok(()) => return,
@@ -523,9 +535,18 @@ impl LevelTask {
             tracing::error!(%world, "the world does not answer, closing it");
             self.level.lose_world(world);
         }
-        if let Order::Arrive(traveller) = unsent.order {
-            self.hear(world, Report::Returned(traveller), unsent.events);
+        if let Instruction::Follow {
+            order: Order::Arrive(traveller),
+            events,
+        } = unsent
+        {
+            self.hear(world, Report::Returned(traveller), events);
         }
+    }
+
+    fn lend(&mut self, borrower: Borrower) {
+        self.level.request_save();
+        self.borrowers.push(borrower);
     }
 
     fn dispatch(&mut self) {
@@ -537,6 +558,7 @@ impl LevelTask {
         for dispatch in self.level.take_dispatches() {
             match dispatch {
                 Dispatch::Open { name, is_new } => self.open_world(name, is_new),
+                Dispatch::Copy(name) => self.copy_world(name),
                 Dispatch::To(world, Order::Arrive(traveller)) => {
                     let id = traveller.id;
                     let Some(events) = self.players.remove(&id) else {
@@ -567,6 +589,36 @@ impl LevelTask {
             let opened = name.clone();
             let world = spawn_blocking(move || opener.open(&opened, is_new)).await;
             let world = world.map_err(io::Error::other).flatten().map(Box::new);
+            let _ = commands.send(LevelCommand::Opened { name, world }).await;
+        });
+    }
+
+    fn copy_world(&mut self, name: WorldName) {
+        let (borrower, loan) = oneshot::channel();
+        let template = name.template();
+        if template.as_ref().is_some_and(WorldName::is_main) {
+            self.lend(borrower);
+        } else if let Role::Main(main) = &self.role
+            && let Some(other) = template.and_then(|template| main.worlds.get(&template))
+        {
+            let _ = other.orders.try_send(Instruction::Lend(borrower));
+        }
+        let Role::Main(main) = &self.role else {
+            return;
+        };
+        let opener = Arc::clone(&main.hub.opener);
+        let commands = main.hub.commands.clone();
+        tokio::spawn(async move {
+            let copy = name.clone();
+            let world = match loan.await {
+                Ok(Ok(loan)) => spawn_blocking(move || opener.open_copy(copy, loan))
+                    .await
+                    .map_err(io::Error::other)
+                    .flatten(),
+                Ok(Err(err)) => Err(io::Error::other(err)),
+                Err(_) => Err(io::Error::other("the world it copies does not answer")),
+            };
+            let world = world.map(Box::new);
             let _ = commands.send(LevelCommand::Opened { name, world }).await;
         });
     }
@@ -610,6 +662,9 @@ impl LevelTask {
                 JournalEntry::ModuleFailed { name } => {
                     tracing::error!(%world, name, "a module failed, saving and closing its world");
                 }
+                JournalEntry::CopyFailed { name, reason } => {
+                    tracing::warn!(%name, reason, "copy not opened");
+                }
             }
         }
         let has_stopped = self.level.take_stop();
@@ -631,6 +686,11 @@ impl LevelTask {
         let players = level.take_player_requests().into_iter();
         requests.extend(players.map(|(id, account)| StorageRequest::LoadPlayer(id, account)));
         requests.extend(level.take_unsaved().map(StorageRequest::Save));
+        if !level.is_saving() {
+            let time = level.time();
+            let borrowers = self.borrowers.drain(..);
+            requests.extend(borrowers.map(|borrower| StorageRequest::Lend(borrower, time)));
+        }
         requests
             .into_iter()
             .all(|request| self.storage.try_send(request).is_ok())

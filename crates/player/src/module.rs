@@ -213,6 +213,8 @@ pub trait Module: Send + Sized + 'static {
     fn wrote_sign(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _position: [i32; 3]) {}
 
     fn edited(&mut self, _level: &mut Control<'_, Self>, _zone: Zone) {}
+
+    fn copy_failed(&mut self, _level: &mut Control<'_, Self>, _copy: &str, _reason: &str) {}
 }
 
 type Events = Vec<(PlayerId, LevelEvent)>;
@@ -445,6 +447,11 @@ impl<M: Module> Installed for Installation<M> {
             Moment::Told(News::Of(id, fact)) => self.tell(level, out, *id, fact),
             Moment::Told(News::Edited(zone)) => {
                 self.run(level, out, |module, control| module.edited(control, *zone));
+            }
+            Moment::Told(News::CopyFailed { name, reason }) => {
+                self.run(level, out, |module, control| {
+                    module.copy_failed(control, name, reason);
+                });
             }
         }
     }

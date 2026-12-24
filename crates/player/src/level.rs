@@ -42,11 +42,13 @@ use crate::session::{
 use crate::stored_item::item_named;
 use crate::terrain::Terrain;
 use atlas::Atlas;
+use copies::Copies;
 
 mod admission;
 mod atlas;
 mod attack;
 mod control;
+mod copies;
 mod gate;
 mod harm;
 mod orders;
@@ -57,6 +59,7 @@ mod travel;
 pub use admission::{LISTED_PLAYERS_SHOWN, MAX_RECENT_PLAYERS};
 pub use atlas::{Dispatch, MAX_OTHER_WORLDS, Order, Report, Stage, Traveller};
 pub use control::{Control, EditError, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, PlayerControl};
+pub use copies::{CopyError, EMPTY_COPY_TICKS, MAX_COPIES};
 pub use harm::VOID_DEPTH;
 pub use orders::Caller;
 pub use speech::JournalEntry;
@@ -340,6 +343,7 @@ pub struct Level {
     puppets: BTreeMap<PlayerId, Strings>,
     last_puppet: PlayerId,
     atlas: Atlas,
+    copies: Copies,
 }
 
 #[derive(Debug)]
@@ -428,6 +432,7 @@ impl Level {
             puppets: BTreeMap::new(),
             last_puppet: 0,
             atlas: Atlas::default(),
+            copies: Copies::default(),
         }
     }
 
@@ -578,7 +583,8 @@ impl Level {
     }
 
     pub fn take_unsaved(&mut self) -> Option<UnsavedLevel> {
-        if self.saving || !std::mem::take(&mut self.save_due) {
+        let is_due = !self.saving && std::mem::take(&mut self.save_due);
+        if !is_due || self.atlas.name.is_copy() {
             return None;
         }
         let mut members = std::mem::take(&mut self.members);
@@ -616,7 +622,8 @@ impl Level {
     }
 
     fn keep_record(&mut self, id: PlayerId, member: &mut Member) {
-        let Some(session) = member.session().filter(|_| !Self::is_puppet(id)) else {
+        let is_kept = !Self::is_puppet(id) && !self.atlas.name.is_copy();
+        let Some(session) = member.session().filter(|_| is_kept) else {
             return;
         };
         let kept = member.kept.clone();
@@ -1236,6 +1243,7 @@ impl Level {
         self.note_failures();
         self.expel_transferred(out);
         self.request_missing_columns();
+        self.close_empty_copies();
         if self.ticks.is_multiple_of(UNLOAD_INTERVAL_TICKS) {
             self.unload_columns();
         }

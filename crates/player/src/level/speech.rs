@@ -1,3 +1,4 @@
+use xo_config::WorldName;
 use xo_protocol::{AuthoredText, GamePacket, Text};
 
 use super::{Level, LevelEvent, PlayerId};
@@ -17,6 +18,7 @@ pub enum JournalEntry {
     Said { name: String, message: String },
     Ran { name: String, line: String },
     ModuleFailed { name: &'static str },
+    CopyFailed { name: WorldName, reason: String },
 }
 
 impl Level {

@@ -1,20 +1,31 @@
-use tokio::sync::mpsc;
+use std::sync::Arc;
+
+use tokio::sync::{mpsc, oneshot};
 use xo_player::{
-    AccountKey, LoadedPlayer, MAX_LOADING_COLUMNS, MAX_LOADING_PLAYERS, PlayerId, PlayerRecord,
-    SavedPlayer, UnsavedLevel, UnsavedPlayer,
+    AccountKey, LoadedPlayer, MAX_COPIES, MAX_LOADING_COLUMNS, MAX_LOADING_PLAYERS, PlayerId,
+    PlayerRecord, SavedPlayer, UnsavedLevel, UnsavedPlayer,
 };
 use xo_protocol::SpawnCatalog;
-use xo_storage::{Storage, StoredPlayer};
+use xo_storage::{MAX_SNAPSHOT_BYTES, Snapshot, Storage, StorageError, StoredPlayer};
 use xo_world::{Column, SavedColumn};
 
 use crate::BoxError;
 
-pub(crate) const STORAGE_REQUESTS: usize = MAX_LOADING_COLUMNS + MAX_LOADING_PLAYERS + 1;
+pub(crate) const STORAGE_REQUESTS: usize =
+    MAX_LOADING_COLUMNS + MAX_LOADING_PLAYERS + MAX_COPIES + 1;
+
+pub(crate) struct Loan {
+    pub(crate) snapshot: Arc<Snapshot>,
+    pub(crate) time: i64,
+}
+
+pub(crate) type Borrower = oneshot::Sender<Result<Loan, StorageError>>;
 
 pub(crate) enum StorageRequest {
     Load([i32; 2]),
     LoadPlayer(PlayerId, AccountKey),
     Save(UnsavedLevel),
+    Lend(Borrower, i64),
 }
 
 pub(crate) enum StorageReply {
@@ -33,6 +44,11 @@ pub(crate) fn run_storage(
 ) {
     while let Some(request) = requests.blocking_recv() {
         let reply = match request {
+            StorageRequest::Lend(borrower, time) => {
+                let snapshot = storage.snapshot(MAX_SNAPSHOT_BYTES);
+                let _ = borrower.send(snapshot.map(|snapshot| Loan { snapshot, time }));
+                continue;
+            }
             StorageRequest::Load(position) => match storage.load(position) {
                 Ok(column) => StorageReply::Loaded(position, column.map(Box::new)),
                 Err(err) => {
@@ -75,6 +91,28 @@ pub(crate) fn run_storage(
                         StorageReply::NotSaved
                     }
                 }
+            }
+        };
+        if replies.blocking_send(reply).is_err() {
+            return;
+        }
+    }
+}
+
+pub(crate) fn run_copy(
+    snapshot: &Snapshot,
+    mut requests: mpsc::Receiver<StorageRequest>,
+    replies: &mpsc::Sender<StorageReply>,
+) {
+    while let Some(request) = requests.blocking_recv() {
+        let StorageRequest::Load(position) = request else {
+            continue;
+        };
+        let reply = match snapshot.load(position) {
+            Ok(column) => StorageReply::Loaded(position, column.map(Box::new)),
+            Err(err) => {
+                tracing::error!(?position, %err, "unreadable column, protecting it");
+                StorageReply::Unreadable(position)
             }
         };
         if replies.blocking_send(reply).is_err() {
