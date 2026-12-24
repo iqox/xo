@@ -1,7 +1,7 @@
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Sender, channel};
 
 use xo_nbt::NbtTag;
-use xo_player::{Blast, Control, Level, LevelSettings, Module, PlayerId};
+use xo_player::{Blast, Control, Level, LevelSettings, Module, PlayerId, Zone};
 use xo_protocol::{GameMode, GamePacket};
 use xo_testing::{SPAWN, TestServer, catalog};
 use xo_world::World;
@@ -260,4 +260,32 @@ fn an_explosion_takes_whole_beds_and_gives_what_the_chests_held() {
     assert_eq!(spilled, [(near, 3)]);
     let left = level.world().block_data(far);
     assert!(left.is_some_and(|data| data.get("Items").is_some() && data.get("pairx").is_none()));
+}
+
+struct Restorer(Sender<Zone>);
+
+impl Module for Restorer {
+    type Player = ();
+
+    fn edited(&mut self, level: &mut Control<'_, Self>, zone: Zone) {
+        assert_eq!(self.0.send(zone), Ok(()));
+        let glass = level.block("glass");
+        assert!(glass.is_some_and(|glass| level.fill(zone, glass).is_ok()));
+    }
+}
+
+#[test]
+fn a_module_that_restores_blocks_hears_only_real_changes() {
+    let (mut server, _, _) = arena();
+    let (sender, edits) = channel();
+    assert_eq!(server.level_mut().install(Restorer(sender)), Ok(()));
+    let blast = act(&mut server, |level| {
+        level.explode([SPAWN[0], SPAWN[1] - 0.5, SPAWN[2]], 6.0, |_, _| true)
+    });
+    let broken = blast.map_or(0, |blast| blast.broken.len());
+    server.ticks(5);
+    let edits: Vec<Zone> = edits.try_iter().collect();
+    assert!(broken > 1);
+    assert_eq!(edits.len(), 2 * broken);
+    assert!(edits.iter().all(|zone| zone.volume() == 1));
 }

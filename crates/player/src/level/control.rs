@@ -918,10 +918,12 @@ impl Level {
                 return Err(WorldError::Protected(column).into());
             }
         }
+        let mut has_changed = false;
         for position in zone.blocks() {
             if self.world.block(position) == Some(block) {
                 continue;
             }
+            has_changed = true;
             self.world.drain(position)?;
             self.world.set(position, block)?;
             if let Some(data) = &data {
@@ -930,8 +932,10 @@ impl Level {
             self.record_change(position, None);
             self.containers.forget(&mut self.world, position);
         }
-        self.show_containers();
-        self.facts.push_back(News::Edited(zone));
+        if has_changed {
+            self.show_containers();
+            self.facts.push_back(News::Edited(zone));
+        }
         Ok(())
     }
 
@@ -984,15 +988,14 @@ impl Level {
                 self.reconnect(beside);
             }
         }
-        let places = || blast.broken.iter().map(|(place, _)| *place);
-        if let Some(low) =
-            places().reduce(|low, place| std::array::from_fn(|axis| low[axis].min(place[axis])))
-            && let Some(high) = places()
-                .reduce(|high, place| std::array::from_fn(|axis| high[axis].max(place[axis])))
-        {
+        if !blast.broken.is_empty() {
             self.show_containers();
-            self.facts.push_back(News::Edited(Zone::between(low, high)));
         }
+        let edited = blast
+            .broken
+            .iter()
+            .map(|(place, _)| Zone::between(*place, *place));
+        self.facts.extend(edited.map(News::Edited));
         Some(blast)
     }
 
