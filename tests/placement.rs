@@ -377,6 +377,26 @@ fn name_at(session: &Player, position: [i32; 3]) -> Option<String> {
 }
 
 #[test]
+fn a_plant_is_not_placed_on_itself_and_snow_grows() {
+    let grass = block("minecraft:short_grass");
+    let snow = |height| with_int("minecraft:snow_layer", "height", height);
+    let place = [2, 64, 2];
+    let mut grown = session(grass, &[(place, grass)]);
+    grown.handle(click(place, 1, 0.2, grass), &mut Vec::new());
+    assert_eq!(grown.block(place), grass);
+    assert_eq!(grown.block([2, 65, 2]), block("minecraft:air"));
+
+    let mut session = session(snow(0), &[(place, snow(0))]);
+    for height in 1..=7 {
+        session.handle(click(place, 1, 0.2, snow(0)), &mut Vec::new());
+        assert_eq!(session.block(place), snow(height));
+    }
+    session.handle(click(place, 1, 1.0, snow(0)), &mut Vec::new());
+    assert_eq!(session.block(place), snow(7));
+    assert_eq!(session.block([2, 65, 2]), snow(0));
+}
+
+#[test]
 fn completes_slabs_into_double_slabs() {
     let stone = block("minecraft:stone");
     let slab = block("minecraft:oak_slab");

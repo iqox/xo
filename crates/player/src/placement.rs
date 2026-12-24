@@ -28,6 +28,7 @@ pub const REPLACEABLE_BLOCKS: [&str; 17] = [
 
 const LIGHT_BLOCK_PREFIX: &str = "minecraft:light_block_";
 const SNOW_LAYER: &str = "minecraft:snow_layer";
+const SNOW_HEIGHT: &str = "height";
 const PILLAR_AXIS: &str = "pillar_axis";
 pub(crate) const CARDINAL_DIRECTION: &str = "minecraft:cardinal_direction";
 const STAIRS_DIRECTION: &str = "weirdo_direction";
@@ -192,7 +193,8 @@ pub fn is_replaceable(palette: &BlockPalette, block: u32) -> bool {
     palette.state(block).is_some_and(|state| {
         REPLACEABLE_BLOCKS.contains(&state.name.as_str())
             || state.name.starts_with(LIGHT_BLOCK_PREFIX)
-            || (state.name == SNOW_LAYER && state.states.get("height").and_then(integer) == Some(0))
+            || (state.name == SNOW_LAYER
+                && state.states.get(SNOW_HEIGHT).and_then(integer) == Some(0))
     })
 }
 
@@ -367,6 +369,18 @@ pub fn merged_slab(palette: &BlockPalette, existing: u32, placed: u32) -> Option
 #[must_use]
 pub fn completed_slab(palette: &BlockPalette, existing: u32, placed: u32) -> Option<u32> {
     stacked_slab(palette, palette.state(existing)?, palette.state(placed)?)
+}
+
+#[must_use]
+pub fn stacked_snow(palette: &BlockPalette, existing: u32, placed: u32) -> Option<u32> {
+    let (existing, placed) = (palette.state(existing)?, palette.state(placed)?);
+    if existing.name != SNOW_LAYER || placed.name != SNOW_LAYER {
+        return None;
+    }
+    let height = existing.states.get(SNOW_HEIGHT).and_then(integer)?;
+    let mut states = existing.states.clone();
+    states.insert(SNOW_HEIGHT.to_owned(), NbtTag::Int(height + 1));
+    palette.hash(SNOW_LAYER, &states)
 }
 
 fn stacked_slab(palette: &BlockPalette, existing: &BlockState, placed: &BlockState) -> Option<u32> {

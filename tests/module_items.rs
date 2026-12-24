@@ -275,3 +275,26 @@ fn a_click_on_a_player_is_told_once_and_only_from_near() {
     server.click_player(ana, leo);
     assert_eq!(clicks(&mut server), once);
 }
+
+#[test]
+fn a_plant_clicked_with_the_same_plant_costs_nothing() {
+    const PLACE: [i32; 3] = [2, GROUND + 1, 2];
+    let (mut server, ana) = server(
+        false,
+        &[|level, id| {
+            let grass = level.block("short_grass").unwrap_or_default();
+            assert_eq!(level.set_block(PLACE, grass), Ok(()));
+            let dirt = level.block("dirt").unwrap_or_default();
+            assert_eq!(level.set_block([3, GROUND, 2], dirt), Ok(()));
+            let grass = level.item("short_grass", 5);
+            if let Some(mut player) = level.player(id) {
+                player.set_item(0, grass).hold(0);
+            }
+        }],
+    );
+    act(&mut server, ana, 0);
+    server.click_block(ana, PLACE);
+    assert_eq!(count(&server, ana, 0), 5);
+    server.click_block(ana, [3, GROUND, 2]);
+    assert_eq!(count(&server, ana, 0), 4);
+}

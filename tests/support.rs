@@ -123,6 +123,12 @@ fn every_block_needs_its_own_base() {
             "air torch",
         ),
         (
+            "candle red_candle flower_pot",
+            "stone oak_fence",
+            "air torch",
+        ),
+        ("cake candle_cake red_candle_cake", "stone torch", "air"),
+        (
             "rail golden_rail",
             "stone hopper cauldron",
             "air oak_fence torch",

@@ -340,7 +340,8 @@ fn floor_need(name: &str) -> Option<Need> {
         "nether_wart" => Need::Soil(|base| base == "soul_sand"),
         "reeds" => Need::SoilOrSame(|base| base != "farmland" && (is_soil(base) || is_sand(base))),
         "cactus" => Need::Cactus,
-        "brown_mushroom" | "red_mushroom" | "redstone_wire" | "cactus_flower" => Need::Center,
+        "brown_mushroom" | "red_mushroom" | "redstone_wire" | "cactus_flower" | "candle"
+        | "flower_pot" => Need::Center,
         "rail"
         | "golden_rail"
         | "detector_rail"
@@ -350,7 +351,10 @@ fn floor_need(name: &str) -> Option<Need> {
         | "unpowered_comparator"
         | "powered_comparator" => Need::Rim,
         "leaf_litter" => Need::Whole,
+        "cake" => Need::Anything,
         "snow_layer" => Need::Snow,
+        _ if name.ends_with("candle_cake") => Need::Anything,
+        _ if name.ends_with("_candle") => Need::Center,
         _ if name.ends_with("_sapling") => Need::Soil(is_soil),
         _ if name.ends_with("_carpet") || name.ends_with("standing_sign") => Need::Anything,
         _ if name.ends_with("_pressure_plate") => Need::RimOrCenter,

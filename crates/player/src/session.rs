@@ -60,7 +60,7 @@ use crate::mining::{
 };
 use crate::placement::{
     Placing, are_halves, completed_slab, hinged_door, is_door, is_replaceable, merged_slab,
-    oriented_block, other_half_of_bed, upper_half,
+    oriented_block, other_half_of_bed, stacked_snow, upper_half,
 };
 use crate::record::PlayerRecord;
 use crate::screen::{BossBar, Screen, Sidebar};
@@ -2255,8 +2255,13 @@ impl PlaySession {
         {
             return Some(vec![(clicked, double)]);
         }
+        if let Some(taller) = stacked_snow(&self.blocks, clicked_block, placed) {
+            return Some(vec![(clicked, taller)]);
+        }
         let existing = world.block(target)?;
-        if let Some(double) = merged_slab(&self.blocks, existing, placed) {
+        if let Some(double) = merged_slab(&self.blocks, existing, placed)
+            .or_else(|| stacked_snow(&self.blocks, existing, placed))
+        {
             return Some(vec![(target, double)]);
         }
         if !is_replaceable(&self.blocks, existing) {
@@ -2289,7 +2294,7 @@ impl PlaySession {
         let placed = connected_block(&self.blocks, &self.collision, placed, &|side| {
             world.block(neighbour(target, side)?)
         });
-        Some([(target, placed)].into_iter().chain(upper).collect())
+        (placed != existing).then(|| [(target, placed)].into_iter().chain(upper).collect())
     }
 
     fn is_door(&self, block: u32) -> bool {
