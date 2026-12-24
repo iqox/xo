@@ -1,0 +1,13 @@
+.git
+.github
+target
+**/target
+modules
+worlds
+*.redb
+*.redb.new
+*.key
+xo.toml
+modules.toml
+access.toml
+access.toml.new
