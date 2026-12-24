@@ -16,9 +16,11 @@ use super::{
     Caller, Level, LevelEvent, Member, MemberState, NameTag, PlayerId, PlayerProfile, chunk_of,
     push_packets,
 };
+use crate::blast::{Blast, MAX_BLAST_POWER, blocks_reached, players_reached};
 use crate::chest_menu::{ChestContent, ChestHandler, ChestMenu};
 use crate::combat::{Cause, Combat, Harm};
 use crate::container::new_block_data;
+use crate::dropped_item::Terrain;
 use crate::effect::{ActiveEffect, Effect, LONGEST_EFFECT_TICKS};
 use crate::fact::{Fact, News};
 use crate::form::{Answers, Confirm, FormHandler, Menu, Questions};
@@ -30,7 +32,8 @@ use crate::puppet::{Puppet, PuppetError, Steering};
 use crate::reply::Reply;
 use crate::scores::Scores;
 use crate::screen::{BossBar, Sidebar, Sound, Title};
-use crate::session::PlaySession;
+use crate::session::{PlaySession, neighbour};
+use crate::support::is_supported;
 use crate::timer::{TimerId, Timers, Work};
 use crate::zone::Zone;
 
@@ -39,6 +42,9 @@ pub const MAX_KEPT_COLUMNS: usize = 1_024;
 
 const FARTHEST: f32 = 30_000_000.0;
 const HIGHEST: f32 = 4_096.0;
+const EXPLOSION_SOUND: &str = "random.explode";
+const EXPLOSION_PARTICLE: &str = "minecraft:huge_explosion_emitter";
+const FIRST_SEED: u64 = 0x9e37_79b9_7f4a_7c15;
 
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
 pub enum EditError {
@@ -239,6 +245,18 @@ impl<M: Module> Control<'_, M> {
 
     pub fn drop_item(&mut self, position: [i32; 3], stack: ItemStack) -> bool {
         self.level.drop_item(position, stack)
+    }
+
+    pub fn explode(
+        &mut self,
+        position: [f32; 3],
+        power: f32,
+        breaks: impl FnMut([i32; 3], &str) -> bool,
+    ) -> Option<Blast> {
+        let blast = self.level.explode(position, power, breaks)?;
+        self.play_sound(&Sound::new(EXPLOSION_SOUND), position);
+        self.show_particle(EXPLOSION_PARTICLE, position);
+        Some(blast)
     }
 
     pub fn launch(
@@ -849,6 +867,84 @@ impl Level {
         self.show_containers();
         self.facts.push_back(News::Edited(zone));
         Ok(())
+    }
+
+    fn explode(
+        &mut self,
+        position: [f32; 3],
+        power: f32,
+        mut breaks: impl FnMut([i32; 3], &str) -> bool,
+    ) -> Option<Blast> {
+        if !position
+            .iter()
+            .chain([&power])
+            .all(|number| number.is_finite())
+            || power <= 0.0
+        {
+            return None;
+        }
+        let power = power.min(MAX_BLAST_POWER);
+        let center = position.map(f64::from);
+        let terrain = Terrain {
+            world: &self.world,
+            blocks: &self.catalog.blocks,
+            collision: &self.catalog.collision,
+        };
+        let reached = players_reached(terrain, &self.bodies(), center, power);
+        let seed = self.ticks ^ FIRST_SEED;
+        let blocks = blocks_reached(terrain, &self.catalog.mining, center, power, seed);
+        let mut broken = Vec::new();
+        for place in blocks {
+            let block = self.world.block(place);
+            let state = block.and_then(|block| self.catalog.blocks.state(block));
+            if state.is_some_and(|state| breaks(place, &state.name)) {
+                broken.extend(self.clear(place).map(|block| (place, block)));
+            }
+        }
+        let mut next = 0;
+        while let Some((place, _)) = broken.get(next).copied() {
+            next += 1;
+            for beside in (0..6).filter_map(|face| neighbour(place, face)) {
+                if !self.stands(beside) {
+                    broken.extend(self.clear(beside).map(|block| (beside, block)));
+                }
+            }
+        }
+        let places = || broken.iter().map(|(place, _)| *place);
+        if let Some(low) =
+            places().reduce(|low, place| std::array::from_fn(|axis| low[axis].min(place[axis])))
+            && let Some(high) = places()
+                .reduce(|high, place| std::array::from_fn(|axis| high[axis].max(place[axis])))
+        {
+            self.show_containers();
+            self.facts.push_back(News::Edited(Zone::between(low, high)));
+        }
+        Some(Blast { broken, reached })
+    }
+
+    fn stands(&self, position: [i32; 3]) -> bool {
+        let around = |side| self.world.block(neighbour(position, side)?);
+        self.world.block(position).is_none_or(|block| {
+            is_supported(
+                &self.catalog.blocks,
+                &self.catalog.collision,
+                block,
+                &around,
+            )
+        })
+    }
+
+    fn clear(&mut self, position: [i32; 3]) -> Option<u32> {
+        let air = self.world.air();
+        let block = self.world.block(position).filter(|block| *block != air)?;
+        if !self.world.is_editable(column_position(position)) {
+            return None;
+        }
+        self.world.drain(position).ok()?;
+        self.world.set(position, air).ok()?;
+        self.record_change(position, None);
+        self.containers.forget(&mut self.world, position);
+        Some(block)
     }
 
     fn keep(&mut self, zone: Zone) -> Result<(), EditError> {

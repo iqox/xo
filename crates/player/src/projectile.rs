@@ -291,10 +291,6 @@ impl Flying {
         if terrain.world.block(block_at(end)).is_none() {
             return Flight::Lost;
         }
-        let path = Body {
-            low: std::array::from_fn(|axis| start[axis].min(end[axis])),
-            high: std::array::from_fn(|axis| start[axis].max(end[axis])),
-        };
         let is_near_thrower = self.age <= TICKS_PAST_THROWER;
         let thrower = self.thrower.filter(|_| is_near_thrower);
         let players = targets
@@ -304,15 +300,8 @@ impl Flying {
                 let (part, _) = entry(target.body.grown(PLAYER_MARGIN), start, step)?;
                 Some((part, Struck::Player(target.id)))
             });
-        let blocks = terrain
-            .solids(path)
-            .into_iter()
-            .filter_map(|(position, body)| {
-                let (part, face) = entry(body, start, step)?;
-                Some((part, Struck::Block { position, face }))
-            });
         let first = players
-            .chain(blocks)
+            .chain(first_solid(terrain, start, step))
             .min_by(|(left, _), (right, _)| left.total_cmp(right));
         let Some((part, struck)) = first else {
             self.position = end;
@@ -321,6 +310,25 @@ impl Flying {
         self.position = std::array::from_fn(|axis| start[axis] + step[axis] * part);
         Flight::Struck(struck)
     }
+}
+
+pub(crate) fn first_solid(
+    terrain: Terrain<'_>,
+    start: [f64; 3],
+    step: [f64; 3],
+) -> Option<(f64, Struck)> {
+    let end: [f64; 3] = std::array::from_fn(|axis| start[axis] + step[axis]);
+    let path = Body {
+        low: std::array::from_fn(|axis| start[axis].min(end[axis])),
+        high: std::array::from_fn(|axis| start[axis].max(end[axis])),
+    };
+    let solids = terrain.solids(path).into_iter();
+    solids
+        .filter_map(|(position, body)| {
+            let (part, face) = entry(body, start, step)?;
+            Some((part, Struck::Block { position, face }))
+        })
+        .min_by(|(left, _), (right, _)| left.total_cmp(right))
 }
 
 fn entry(body: Body, start: [f64; 3], step: [f64; 3]) -> Option<(f64, u8)> {

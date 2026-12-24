@@ -27,6 +27,7 @@ pub struct Tool {
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlockMining {
     pub hardness: f32,
+    pub resistance: f32,
     pub needs_tool: bool,
     pub tool: Option<(ToolKind, u8)>,
     pub speeds: Vec<(ToolKind, f32)>,

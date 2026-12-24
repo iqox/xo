@@ -256,4 +256,15 @@ fn projectile_hit(&mut self, level: &mut Control<'_, Self>, impact: &Impact) {
 }
 ```
 
+`level.explode` shows an explosion, breaks the blocks the module accepts, and says which players it reached. TNT has a power of 4. Blocks resist as in the game, and what stood on them falls too, but nothing is dropped and nobody is hurt until the module does it.
+
+```rust
+let blast = level.explode(impact.position, 2.0, |_, name| name.ends_with("_wool"));
+for hit in blast.into_iter().flat_map(|blast| blast.reached) {
+    if let Some(mut player) = level.player(hit.id) {
+        player.hurt(hit.damage, Cause::Other("explosion")).push(hit.push);
+    }
+}
+```
+
 The [`spleef`](../examples/spleef) example is a complete minigame with a command, a countdown, an arena, and winners. See how [its tests](../tests/spleef.rs) play whole matches with `xo-testing`.

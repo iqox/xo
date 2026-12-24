@@ -13,6 +13,7 @@ pub const TOOLS: &str = include_str!("../data/tools.txt");
 
 const NAMESPACE: &str = "minecraft:";
 const HARDNESS: &str = "block_mining";
+const BLAST: &str = "blast=";
 const DROPS: &str = "block_drops";
 const TOOL: &str = "tools";
 const MAX_DROP_COUNT: u16 = 99;
@@ -104,6 +105,13 @@ fn block_mining(
             "-" => None,
             kind => Some((tool_kind(kind)?, number(tier, HARDNESS)?)),
         };
+        let hardness = positive(hardness, HARDNESS)?;
+        let mut fields = fields.peekable();
+        let blast = fields.next_if(|field| field.starts_with(BLAST));
+        let resistance = match blast.and_then(|field| field.strip_prefix(BLAST)) {
+            Some(resistance) => positive(resistance, HARDNESS)?,
+            None => hardness,
+        };
         let speeds = fields
             .map(|field| {
                 let (kind, speed) = field
@@ -113,7 +121,8 @@ fn block_mining(
             })
             .collect::<Result<_, VanillaError>>()?;
         let mining = BlockMining {
-            hardness: positive(hardness, HARDNESS)?,
+            hardness,
+            resistance,
             needs_tool: match needs_tool {
                 "required" => true,
                 "any" => false,

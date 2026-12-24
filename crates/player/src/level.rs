@@ -1362,18 +1362,20 @@ impl Level {
         refused
     }
 
+    fn bodies(&self) -> Vec<Target> {
+        let members = self.members.iter();
+        let targets = members.filter_map(|(id, member)| {
+            let body = member.session()?.target()?;
+            Some(Target { id: *id, body })
+        });
+        targets.collect()
+    }
+
     fn tick_projectiles(&mut self, views: &mut BTreeMap<PlayerId, Vec<GamePacket>>) {
         if self.projectiles.is_empty() {
             return;
         }
-        let targets: Vec<Target> = self
-            .members
-            .iter()
-            .filter_map(|(id, member)| {
-                let body = member.session()?.target()?;
-                Some(Target { id: *id, body })
-            })
-            .collect();
+        let targets = self.bodies();
         let terrain = SolidTerrain {
             world: &self.world,
             blocks: &self.catalog.blocks,
