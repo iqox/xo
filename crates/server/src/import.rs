@@ -1,10 +1,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use xo_config::WorldName;
+use xo_config::{ServerConfig, WorldName};
 use xo_world::BlockUpgrades;
-
-use crate::worlds::file_of;
 
 const USAGE: &str = "usage: xo [import <world folder> [world name]]";
 
@@ -36,11 +34,11 @@ impl WorldToImport {
         }))
     }
 
-    pub(crate) fn import(&self, main_file: &Path) -> Result<(), io::Error> {
+    pub(crate) fn import(&self, config: &ServerConfig) -> Result<(), io::Error> {
         let Some(name) = &self.name else {
-            return import_world(&self.folder, main_file);
+            return import_world(&self.folder, &config.world_file);
         };
-        let file = file_of(name);
+        let file = config.file_of(name);
         if let Some(folder) = file.parent() {
             std::fs::create_dir_all(folder)?;
         }

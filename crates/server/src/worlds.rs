@@ -1,18 +1,15 @@
-use std::collections::BTreeMap;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
-use xo_config::{ServerConfig, WorldConfig, WorldName};
+use xo_config::{ServerConfig, WORLD_EXTENSION, WORLDS_FOLDER, WorldConfig, WorldName};
 use xo_player::{Level, LevelSettings, MAX_OTHER_WORLDS, Modules, vanilla_commands};
-use xo_protocol::{GameMode, SpawnCatalog};
+use xo_protocol::SpawnCatalog;
 use xo_storage::{CACHE_BYTES, LevelData, Snapshot, Storage, StorageError};
 use xo_world::{BlockUpgrades, Column, MAX_Y, MIN_Y, World};
 
 use crate::storage::Loan;
 
-const FOLDER: &str = "worlds";
-const EXTENSION: &str = "redb";
 const OTHER_WORLD_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const AIR_BLOCK: &str = "minecraft:air";
 const FLAT_LAYERS: [&str; 4] = [
@@ -38,9 +35,7 @@ pub(crate) struct WorldOpener {
     upgrades: BlockUpgrades,
     air: u32,
     modules: Modules,
-    configured: BTreeMap<WorldName, WorldConfig>,
-    main_file: PathBuf,
-    game_mode: GameMode,
+    config: ServerConfig,
     max_chunk_radius: i32,
     max_players: usize,
 }
@@ -51,8 +46,6 @@ impl WorldOpener {
         modules: Modules,
         config: &ServerConfig,
     ) -> Result<Self, io::Error> {
-        let configured = config.worlds.iter();
-        let configured = configured.map(|world| (world.name.clone(), world.clone()));
         let upgrades =
             BlockUpgrades::decode(xo_vanilla::BLOCK_UPGRADES_NBT).map_err(io::Error::other)?;
         Ok(Self {
@@ -60,9 +53,7 @@ impl WorldOpener {
             catalog,
             upgrades,
             modules,
-            configured: configured.collect(),
-            main_file: config.world_file.clone(),
-            game_mode: config.game_mode,
+            config: config.clone(),
             max_chunk_radius: i32::from(config.max_chunk_radius),
             max_players: usize::from(config.max_players),
         })
@@ -73,20 +64,20 @@ impl WorldOpener {
     }
 
     pub(crate) fn open_main(&self) -> Result<OpenWorld, io::Error> {
-        self.open_file(WorldName::main(), &self.main_file, CACHE_BYTES)
+        self.open_file(WorldName::main(), &self.config.world_file, CACHE_BYTES)
     }
 
     pub(crate) fn open_known(&self) -> Result<Vec<OpenWorld>, io::Error> {
-        if self.configured.len() > MAX_OTHER_WORLDS {
+        if self.config.worlds.len() > MAX_OTHER_WORLDS {
             let reason = format!("more than {MAX_OTHER_WORLDS} worlds are written in xo.toml");
             return Err(io::Error::other(reason));
         }
         let mut open = Vec::new();
-        for name in self.configured.keys() {
-            open.push(self.open_other(name)?);
+        for world in &self.config.worlds {
+            open.push(self.open_other(&world.name)?);
         }
         for name in worlds_in_folder()? {
-            if self.configured.contains_key(&name) {
+            if self.configured(&name).is_some() {
                 continue;
             }
             if open.len() >= MAX_OTHER_WORLDS {
@@ -102,7 +93,7 @@ impl WorldOpener {
     }
 
     pub(crate) fn open(&self, name: &WorldName, is_new: bool) -> Result<OpenWorld, io::Error> {
-        match (self.path_of(name).try_exists()?, is_new) {
+        match (self.config.file_of(name).try_exists()?, is_new) {
             (true, true) => Err(io::Error::other("it already exists, use load")),
             (false, false) => Err(io::Error::other("it does not exist, use create")),
             _ => self.open_other(name),
@@ -110,17 +101,15 @@ impl WorldOpener {
     }
 
     fn open_other(&self, name: &WorldName) -> Result<OpenWorld, io::Error> {
-        let path = self.path_of(name);
+        let path = self.config.file_of(name);
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
         }
         self.open_file(name.clone(), &path, OTHER_WORLD_CACHE_BYTES)
     }
 
-    fn path_of(&self, name: &WorldName) -> PathBuf {
-        let configured = self.configured.get(name);
-        let file = configured.and_then(|world| world.file.clone());
-        file.unwrap_or_else(|| file_of(name))
+    fn configured(&self, name: &WorldName) -> Option<&WorldConfig> {
+        self.config.worlds.iter().find(|world| world.name == *name)
     }
 
     fn open_file(
@@ -179,9 +168,9 @@ impl WorldOpener {
         let world = World::flat(self.air, &layers);
         let spawn = spawn_position(load, &world, level_data.spawn);
         let template = name.template().unwrap_or_else(|| name.clone());
-        let configured = self.configured.get(&template);
+        let configured = self.configured(&template);
         let settings = LevelSettings {
-            game_mode: configured.map_or(self.game_mode, |world| world.game_mode),
+            game_mode: configured.map_or(self.config.game_mode, |world| world.game_mode),
             position: spawn,
             world_name: level_data.name,
             time,
@@ -197,12 +186,8 @@ impl WorldOpener {
     }
 }
 
-pub(crate) fn file_of(name: &WorldName) -> PathBuf {
-    Path::new(FOLDER).join(format!("{name}.{EXTENSION}"))
-}
-
 fn worlds_in_folder() -> Result<Vec<WorldName>, io::Error> {
-    let entries = match std::fs::read_dir(FOLDER) {
+    let entries = match std::fs::read_dir(WORLDS_FOLDER) {
         Ok(entries) => entries,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(err) => return Err(err),
@@ -212,7 +197,7 @@ fn worlds_in_folder() -> Result<Vec<WorldName>, io::Error> {
         let path = entry?.path();
         if path
             .extension()
-            .is_none_or(|extension| extension != EXTENSION)
+            .is_none_or(|extension| extension != WORLD_EXTENSION)
         {
             continue;
         }

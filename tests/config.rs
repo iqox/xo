@@ -243,3 +243,28 @@ fn a_world_cannot_be_written_twice_or_be_the_main_one() {
     let error = ServerConfig::parse(&world("main")).err();
     assert_eq!(error, Some(ConfigError::MainWorldName));
 }
+
+#[test]
+fn an_imported_world_goes_to_the_file_that_is_opened() {
+    let config = parse(
+        r#"
+        [world]
+        file = "main.redb"
+        [[worlds]]
+        name = "arena"
+        file = "maps/arena.redb"
+        [[worlds]]
+        name = "lobby"
+        "#,
+    );
+    for (name, file) in [
+        ("arena", "maps/arena.redb"),
+        ("lobby", "worlds/lobby.redb"),
+        ("other", "worlds/other.redb"),
+    ] {
+        let name = WorldName::parse(name);
+        let found = name.as_ref().map(|name| config.file_of(name));
+        assert_eq!(found.ok(), Some(PathBuf::from(file)));
+    }
+    assert_eq!(config.file_of(&WorldName::main()), Path::new("main.redb"));
+}

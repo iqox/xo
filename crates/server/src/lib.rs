@@ -215,7 +215,7 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     let world_to_import = WorldToImport::from_arguments()?;
     let config = read_config(Path::new(CONFIG_PATH))?;
     if let Some(world) = world_to_import {
-        return world.import(&config.world_file);
+        return world.import(&config);
     }
     let access_list = access::read_access()?;
     if !config.require_xbox_auth {

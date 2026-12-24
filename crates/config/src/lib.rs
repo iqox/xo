@@ -14,6 +14,7 @@ pub use access::{
 pub use error::ConfigError;
 pub use server::{
     CHUNK_RADIUS, CONNECTIONS_PER_ADDRESS, COPIES, DEFAULT_FILE, DESCRIPTION_CHARACTERS,
-    MAX_COPIES, NAME_CHARACTERS, PLAYERS, PORTS, ServerConfig, WorldConfig,
+    MAX_COPIES, NAME_CHARACTERS, PLAYERS, PORTS, ServerConfig, WORLD_EXTENSION, WORLDS_FOLDER,
+    WorldConfig,
 };
 pub use world_name::{WORLD_NAME_CHARACTERS, WorldName};

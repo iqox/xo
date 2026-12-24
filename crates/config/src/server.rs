@@ -1,5 +1,5 @@
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use xo_protocol::GameMode;
 
@@ -24,6 +24,9 @@ pub struct WorldConfig {
     pub game_mode: GameMode,
 }
 
+pub const WORLDS_FOLDER: &str = "worlds";
+pub const WORLD_EXTENSION: &str = "redb";
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ServerConfig {
     pub name: String,
@@ -40,6 +43,16 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
+    #[must_use]
+    pub fn file_of(&self, name: &WorldName) -> PathBuf {
+        if name.is_main() {
+            return self.world_file.clone();
+        }
+        let configured = self.worlds.iter().find(|world| world.name == *name);
+        let file = configured.and_then(|world| world.file.clone());
+        file.unwrap_or_else(|| Path::new(WORLDS_FOLDER).join(format!("{name}.{WORLD_EXTENSION}")))
+    }
+
     pub fn parse(source: &str) -> Result<Self, ConfigError> {
         let Options {
             server,
