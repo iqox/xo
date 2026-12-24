@@ -2190,6 +2190,11 @@ impl PlaySession {
         }));
     }
 
+    pub(crate) fn settle_radius(&mut self, out: &mut Vec<GamePacket>) {
+        self.ticks_to_radius = 0;
+        self.answer_radius(out);
+    }
+
     fn answer_radius(&mut self, out: &mut Vec<GamePacket>) {
         if self.ticks_to_radius > 0 {
             return;

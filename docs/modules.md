@@ -180,7 +180,7 @@ fn prepare(level: &mut Control<'_, Arena>, chest: [i32; 3], sign: [i32; 3], aren
 }
 ```
 
-`set_chest_item` and `chest_items` work with chests, barrels, and shulker boxes, also while somebody has them open. A double chest has 54 slots. `write_sign` and `sign_text` use the front of the sign. All of them need the place to be loaded, see `keep_loaded`, and say with `false` or `None` when they could not do it.
+`set_chest_item` and `chest_items` work with chests, barrels, and shulker boxes, also while somebody has them open. A double chest has 54 slots. An item that xo does not know, from an imported map, looks like an empty slot to `chest_items`, and `set_chest_item` leaves it there and says `false`. `write_sign` and `sign_text` use the front of the sign. All of them need the place to be loaded, see `keep_loaded`, and say with `false` or `None` when they could not do it.
 
 `clicked_player` tells who was clicked with the right button, which is also how a puppet can work as a shopkeeper:
 
@@ -233,7 +233,7 @@ if let Some(mut player) = level.player(id) {
 }
 ```
 
-`show_hud` brings everything back. The compass points to where players appear until `point_compass` changes it. The hidden parts and the compass start again in another world. The emotes of a player are shown to the others, and `emoted` tells which one it was.
+`show_hud` brings everything back. The compass points to where players appear until `point_compass` changes it. The hidden parts, the compass, and the names given to a player start again in another world. The emotes of a player are shown to the others, and `emoted` tells which one it was.
 
 `freeze` holds a player in place during a countdown, while it can still look around and fight, and `unfreeze` lets it go. `teleport_facing` also chooses where it looks.
 

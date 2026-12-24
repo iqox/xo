@@ -3,8 +3,8 @@ use std::sync::{Arc, LazyLock};
 
 use xo_nbt::NbtTag;
 use xo_player::{
-    CONTAINER_SLOTS, Containers, DroppedItems, Level, LevelEvent, LevelSettings, LoadedPlayer,
-    PlaySession, PlaySettings, PlayerId, PlayerProfile,
+    CONTAINER_SLOTS, Containers, Control, DroppedItems, Level, LevelEvent, LevelSettings,
+    LoadedPlayer, Module, PlaySession, PlaySettings, PlayerId, PlayerProfile,
 };
 use xo_protocol::{
     BLOCK_EVENT_LID, BlockEvent, CONTAINER_BARREL, CONTAINER_CREATED_OUTPUT, CONTAINER_CURSOR,
@@ -926,4 +926,37 @@ fn a_shulker_box_never_goes_inside_another() {
         assert_eq!(outcome != StackOutcome::Rejected, is_accepted, "{name}");
         assert_eq!(server.items(CHEST).len(), usize::from(is_accepted));
     }
+}
+
+struct Restock;
+
+impl Module for Restock {
+    type Player = ();
+
+    fn started(&mut self, level: &mut Control<'_, Self>) {
+        let apple = level.item("apple", 1);
+        assert!(!level.set_chest_item(CHEST, 0, apple.clone()));
+        assert!(!level.set_chest_item(CHEST, 0, None));
+        assert!(level.set_chest_item(CHEST, 1, apple));
+        assert_eq!(level.sign_text(OLD_SIGN).as_deref(), Some("Hello"));
+    }
+}
+
+const OLD_SIGN: [i32; 3] = [8, 64, 8];
+
+#[test]
+fn a_module_keeps_unknown_items_and_reads_old_signs() {
+    let unknown = container_data("Chest", vec![stored(0, "thing_of_tomorrow", 1, 0)]);
+    let sign = compound(&[
+        ("id", NbtTag::String("Sign".to_owned())),
+        ("Text", NbtTag::String("Hello".to_owned())),
+    ]);
+    let mut server = Server::new(
+        &[(CHEST, block("chest")), (OLD_SIGN, block("standing_sign"))],
+        &[(CHEST, unknown), (OLD_SIGN, sign)],
+        1,
+    );
+    assert!(server.level.install(Restock).is_ok());
+    server.level.start(&mut Vec::new());
+    assert_eq!(server.items(CHEST).len(), 2);
 }

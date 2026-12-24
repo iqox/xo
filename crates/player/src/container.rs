@@ -329,10 +329,22 @@ impl Containers {
         if kind == ContainerKind::ShulkerBox && item.as_ref().is_some_and(is_nested) {
             return false;
         }
+        let slot_in_half = slot % CONTAINER_SLOTS;
         let data = world.block_data(half).map(|data| (**data).clone());
+        let is_new = data.is_none();
         let data = data.unwrap_or_else(|| empty_data(kind.id()));
-        let is_written = with_stored(&data, slot % CONTAINER_SLOTS, item.as_ref(), &self.catalog)
+        let is_unknown = stored_items(&data).iter().any(|stored| {
+            slot_of(stored) == Some(slot_in_half)
+                && matches!(read_stored(stored, &self.catalog), StoredStack::Unknown)
+        });
+        if is_unknown {
+            return false;
+        }
+        let is_written = with_stored(&data, slot_in_half, item.as_ref(), &self.catalog)
             .is_ok_and(|data| world.set_block_data(half, data).is_ok());
+        if is_new && is_written {
+            self.changed.push(half);
+        }
         let key = self.key_of(half).filter(|_| is_written);
         if let Some(container) = key.and_then(|key| self.open.get_mut(&key)) {
             container.items.put(slot, item);

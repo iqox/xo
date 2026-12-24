@@ -159,6 +159,7 @@ impl Level {
         let seen = visible.iter().chain(visible_things.iter());
         packets.extend(seen.map(|id| GamePacket::RemoveActor(remove_actor(*id))));
         packets.push(GamePacket::PlayerList(PlayerList::Remove(listed)));
+        session.settle_radius(&mut packets);
         let stage = Stage::Playing {
             chunk_radius: session.chunks().radius(),
             sees_death_screen: session.sees_death_screen(),

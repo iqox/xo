@@ -8,7 +8,8 @@ use xo_player::{
 };
 use xo_protocol::{
     Disconnect, GameMode, GamePacket, HudElement, ItemStack, PackResponse, PlayerList,
-    RESPAWN_READY, ResourcePackClientResponse, SetHud, Skin,
+    RESPAWN_READY, RequestChunkRadius, ResourcePackClientResponse, SetHud,
+    SetLocalPlayerAsInitialised, Skin,
 };
 use xo_testing::{GROUND, SPAWN, TestServer};
 
@@ -39,6 +40,11 @@ impl Module for Guide {
 
     fn joined(&mut self, control: &mut Control<'_, Self>, id: PlayerId) {
         self.note("joined", id);
+        if self.place == "hall"
+            && let Some(mut player) = control.player(id)
+        {
+            assert!(player.send_to("arena"));
+        }
         if self.decorates {
             control.show_health_below_names("HP");
             control.show_scores_in_list("Points");
@@ -845,4 +851,33 @@ fn a_player_still_loading_a_world_is_sent_on_when_it_arrives() {
     server.connect(ana);
     server.ticks(10);
     assert_eq!(server.whereabouts(ana), Some("mine"));
+}
+
+#[test]
+fn a_view_distance_asked_while_joining_reaches_the_next_world() {
+    let log = Log::default();
+    let Ok(mut server) = TestServer::new(GameMode::Survival) else {
+        unreachable!("the game data is valid");
+    };
+    assert!(server.level_mut().install(guide("hall", &log)).is_ok());
+    assert!(server.add_world("arena", GameMode::Survival).is_ok());
+    let ana = server.begin_join(profile(1, "Ana"));
+    for response in [PackResponse::HaveAllPacks, PackResponse::Completed] {
+        let response = ResourcePackClientResponse { response };
+        server.send(ana, GamePacket::ResourcePackClientResponse(response));
+    }
+    for radius in [2, 4] {
+        let asked = RequestChunkRadius {
+            radius,
+            max_radius: 8,
+        };
+        server.send(ana, GamePacket::RequestChunkRadius(asked));
+        server.ticks(2);
+    }
+    let ready = SetLocalPlayerAsInitialised { runtime_id: ana };
+    server.send(ana, GamePacket::SetLocalPlayerAsInitialised(ready));
+    server.ticks(40);
+    assert_eq!(server.whereabouts(ana), Some("arena"));
+    let radius = server.player(ana).map(|session| session.chunks().radius());
+    assert_eq!(radius, Some(4));
 }

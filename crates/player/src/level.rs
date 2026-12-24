@@ -40,7 +40,7 @@ use crate::session::{
     BlockEffect, MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PlaySession, PlaySettings, Pose,
     WINDOW_OFFHAND, actor_flags, block_updates, neighbour,
 };
-use crate::sign::written_text;
+use crate::sign::shown_text;
 use crate::weather::{FIRST_LIGHTNING_ID, Weather};
 
 use crate::stored_item::item_named;
@@ -585,7 +585,7 @@ impl Level {
 
     #[must_use]
     pub fn sign_text(&self, position: [i32; 3]) -> Option<String> {
-        written_text(self.world.block_data(position)?, true)
+        shown_text(self.world.block_data(position)?)
     }
 
     #[must_use]

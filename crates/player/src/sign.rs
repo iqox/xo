@@ -194,7 +194,16 @@ pub(crate) fn is_waxed(data: &NbtTag) -> bool {
 }
 
 pub(crate) fn written_text(data: &NbtTag, is_front: bool) -> Option<String> {
-    let side = data.get(if is_front { FRONT } else { BACK })?;
+    text_of(data.get(if is_front { FRONT } else { BACK })?)
+}
+
+pub(crate) fn shown_text(data: &NbtTag) -> Option<String> {
+    let id = data.get("id").and_then(NbtTag::as_str);
+    let is_sign = id.is_some_and(|id| matches!(id, "Sign" | "HangingSign"));
+    text_of(data.get(FRONT).unwrap_or(data)).filter(|_| is_sign)
+}
+
+fn text_of(side: &NbtTag) -> Option<String> {
     let text: String = side
         .get(TEXT)?
         .as_str()?

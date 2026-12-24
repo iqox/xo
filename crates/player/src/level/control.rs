@@ -275,7 +275,9 @@ impl<M: Module> Control<'_, M> {
     ) -> bool {
         let level = &mut *self.level;
         let containers = &mut level.containers;
-        containers.put(&mut level.world, position, slot, item)
+        let is_put = containers.put(&mut level.world, position, slot, item);
+        level.show_containers();
+        is_put
     }
 
     pub fn write_sign(&mut self, position: [i32; 3], text: &str) -> bool {
