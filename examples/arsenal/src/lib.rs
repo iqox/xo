@@ -110,6 +110,7 @@ impl Module for Arsenal {
             && let Some(mut player) = level.player(id)
         {
             player.add_effect(Effect::Regeneration, 2, seconds(5));
+            player.add_effect(Effect::Absorption, 1, seconds(120));
         }
     }
 

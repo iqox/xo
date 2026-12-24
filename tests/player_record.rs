@@ -41,6 +41,7 @@ fn record() -> PlayerRecord {
         game_mode: None,
         health: None,
         max_health: None,
+        absorption: None,
         effects: Vec::new(),
     };
     record.items.slots[0] = Some(stack("oak_planks", 13));
@@ -351,6 +352,7 @@ fn health_and_effects_come_back_and_impossible_ones_are_refused() {
     let mut kept = record();
     kept.health = Some(7.5);
     kept.max_health = Some(40.0);
+    kept.absorption = Some(3.5);
     kept.effects = vec![
         ActiveEffect {
             effect: Effect::Speed,
@@ -385,7 +387,7 @@ fn health_and_effects_come_back_and_impossible_ones_are_refused() {
         (effect(1, 0), 1),
         (effect(1, -4), 1),
         (NbtTag::Int(1), 1),
-        (effect(1, 5), 12),
+        (effect(1, 5), Effect::ALL.len() + 1),
     ] {
         let list = NbtTag::List(vec![effect; count]);
         let result = edited(|root| set(root, &["ActiveEffects"], list));

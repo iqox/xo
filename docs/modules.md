@@ -195,6 +195,7 @@ fn consumed(&mut self, level: &mut Control<'_, Self>, id: PlayerId, stack: &Item
     let is_apple = level.item("golden_apple", 1).is_some_and(|apple| apple.network_id == stack.network_id);
     if is_apple && let Some(mut player) = level.player(id) {
         player.add_effect(Effect::Regeneration, 2, seconds(5));
+        player.add_effect(Effect::Absorption, 1, seconds(120));
     }
 }
 ```

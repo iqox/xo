@@ -262,3 +262,39 @@ fn effects_are_saved_and_restored() {
         (EffectChange::Added, 1, 2)
     );
 }
+
+#[test]
+fn golden_hearts_are_lost_first_and_end_with_their_effect() {
+    let (mut server, ana, _) = arena();
+    with(&mut server, ana, |player| {
+        player.add_effect(Effect::Absorption, 1, seconds(60));
+        player.hurt(3.0, Cause::Other("test"));
+    });
+    let hearts = |server: &TestServer| server.player(ana).map(|session| session.absorption());
+    assert_eq!(hearts(&server), Some(1.0));
+    assert!((health(&server, ana) - 20.0).abs() < f32::EPSILON);
+    let shown = server.packets(ana).into_iter().rev().find_map(|packet| {
+        let GamePacket::UpdateAttributes(update) = packet else {
+            return None;
+        };
+        let mut attributes = update.attributes.into_iter();
+        attributes.find(|attribute| attribute.name == "minecraft:absorption")
+    });
+    assert_eq!(shown.map(|attribute| attribute.value), Some(1.0));
+    let record = server.player(ana).map(|session| session.record());
+    assert_eq!(record.and_then(|record| record.absorption), Some(1.0));
+
+    with(&mut server, ana, |player| {
+        player.hurt(3.0, Cause::Other("test"));
+    });
+    assert_eq!(hearts(&server), Some(0.0));
+    assert!((health(&server, ana) - 18.0).abs() < f32::EPSILON);
+    assert_eq!(level(&server, ana, Effect::Absorption), 0);
+
+    with(&mut server, ana, |player| {
+        player.add_effect(Effect::Absorption, 2, 2);
+    });
+    assert_eq!(hearts(&server), Some(8.0));
+    server.ticks(3);
+    assert_eq!(hearts(&server), Some(0.0));
+}

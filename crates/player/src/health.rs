@@ -1,4 +1,4 @@
-use xo_protocol::{ATTRIBUTE_HEALTH, Attribute};
+use xo_protocol::{ATTRIBUTE_ABSORPTION, ATTRIBUTE_HEALTH, Attribute};
 
 use crate::level::PlayerId;
 
@@ -8,11 +8,14 @@ pub const RESPAWN_PROTECTION_TICKS: u64 = 60;
 pub const KILL_CREDIT_TICKS: u64 = 100;
 
 const HALF_A_HEART: f32 = 1.0;
+const ABSORPTION_PER_LEVEL: f32 = 4.0;
+pub(crate) const HIGHEST_ABSORPTION: f32 = ABSORPTION_PER_LEVEL * 255.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Health {
     value: f32,
     max: f32,
+    absorption: f32,
     protected_until: u64,
     immune_until: u64,
     last_base: f32,
@@ -32,6 +35,7 @@ impl Health {
         Self {
             value: value.unwrap_or(max).min(max),
             max,
+            absorption: 0.0,
             protected_until: 0,
             immune_until: 0,
             last_base: 0.0,
@@ -48,12 +52,24 @@ impl Health {
         self.max
     }
 
+    pub(crate) fn absorption(&self) -> f32 {
+        self.absorption
+    }
+
+    pub(crate) fn absorb_up_to(&mut self, amount: f32) {
+        self.absorption = amount;
+    }
+
+    pub(crate) fn absorb_for(&mut self, level: u8) {
+        self.absorption = ABSORPTION_PER_LEVEL * f32::from(level);
+    }
+
     pub(crate) fn died_at(&self) -> Option<u64> {
         self.died_at
     }
 
-    pub(crate) fn attribute(&self) -> Attribute {
-        Attribute {
+    pub(crate) fn attributes(&self) -> [Attribute; 2] {
+        let health = Attribute {
             name: ATTRIBUTE_HEALTH.to_owned(),
             min: 0.0,
             max: self.max,
@@ -61,7 +77,17 @@ impl Health {
             default_min: 0.0,
             default_max: self.max,
             default: self.max,
-        }
+        };
+        let absorption = Attribute {
+            name: ATTRIBUTE_ABSORPTION.to_owned(),
+            min: 0.0,
+            max: f32::MAX,
+            value: self.absorption.ceil(),
+            default_min: 0.0,
+            default_max: f32::MAX,
+            default: 0.0,
+        };
+        [health, absorption]
     }
 
     pub(crate) fn is_protected(&self, now: u64) -> bool {
@@ -99,7 +125,9 @@ impl Health {
     }
 
     pub(crate) fn lose(&mut self, amount: f32) -> bool {
-        self.value = (self.value - amount).max(0.0);
+        let passed = (amount - self.absorption).max(0.0);
+        self.absorption = (self.absorption - amount).max(0.0);
+        self.value = (self.value - passed).max(0.0);
         self.value > 0.0
     }
 

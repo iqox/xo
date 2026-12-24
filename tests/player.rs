@@ -1087,7 +1087,7 @@ fn starts_with_gravity_abilities_and_movement_speed() {
     assert!(out.iter().any(|packet| matches!(
         packet,
         GamePacket::UpdateAttributes(update)
-            if update.attributes.len() == 2
+            if update.attributes.len() == 3
                 && update.attributes[0].name == "minecraft:movement"
                 && (update.attributes[0].value - 0.1).abs() < f32::EPSILON
     )));

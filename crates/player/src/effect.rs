@@ -24,11 +24,12 @@ pub enum Effect {
     Blindness = 15,
     NightVision = 16,
     Weakness = 18,
+    Absorption = 22,
     SlowFalling = 27,
 }
 
 impl Effect {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Speed,
         Self::Slowness,
         Self::Strength,
@@ -39,6 +40,7 @@ impl Effect {
         Self::Blindness,
         Self::NightVision,
         Self::Weakness,
+        Self::Absorption,
         Self::SlowFalling,
     ];
 

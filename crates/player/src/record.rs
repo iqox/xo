@@ -9,7 +9,7 @@ use xo_protocol::{EquipmentSlot, GameMode, ItemStack, SpawnCatalog};
 use xo_world::BLOCK_STATE_VERSION;
 
 use crate::effect::{ActiveEffect, Effect};
-use crate::health::{DEFAULT_MAX_HEALTH, HIGHEST_MAX_HEALTH};
+use crate::health::{DEFAULT_MAX_HEALTH, HIGHEST_ABSORPTION, HIGHEST_MAX_HEALTH};
 use crate::inventory::{HOTBAR_SLOTS, InventoryItems};
 
 pub const RECORD_VERSION: i32 = 2;
@@ -28,6 +28,7 @@ const WORLD: &str = "World";
 const SET_ASIDE: &str = "SetAside";
 const HEALTH: &str = "Health";
 const MAX_HEALTH: &str = "MaxHealth";
+const ABSORPTION: &str = "Absorption";
 const EFFECTS: &str = "ActiveEffects";
 const EFFECT_ID: &str = "Id";
 const AMPLIFIER: &str = "Amplifier";
@@ -85,6 +86,7 @@ pub struct PlayerRecord {
     pub game_mode: Option<GameMode>,
     pub health: Option<f32>,
     pub max_health: Option<f32>,
+    pub absorption: Option<f32>,
     pub effects: Vec<ActiveEffect>,
 }
 
@@ -124,6 +126,7 @@ impl PlayerRecord {
                 (EFFECTS, effects),
                 (HEALTH, self.health.map(NbtTag::Float)),
                 (MAX_HEALTH, self.max_health.map(NbtTag::Float)),
+                (ABSORPTION, self.absorption.map(NbtTag::Float)),
             ] {
                 fields.extend(value.map(|value| (name.to_owned(), value)));
             }
@@ -171,6 +174,7 @@ impl PlayerRecord {
             None => None,
         };
         let max_health = read_health(&root, MAX_HEALTH, HIGHEST_MAX_HEALTH)?;
+        let absorption = read_health(&root, ABSORPTION, HIGHEST_ABSORPTION)?;
         let most = max_health.unwrap_or(DEFAULT_MAX_HEALTH);
         let health = read_health(&root, HEALTH, most)?;
         let mut unusable = match root.get(SET_ASIDE) {
@@ -205,6 +209,7 @@ impl PlayerRecord {
             game_mode,
             health,
             max_health,
+            absorption,
             effects: read_effects(&root)?,
         })
     }

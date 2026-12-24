@@ -105,6 +105,7 @@ impl Level {
             let mut packets = Vec::new();
             if damage.amount > 0.0 {
                 packets.push(session.health_attribute());
+                session.end_spent_absorption(&mut packets);
             }
             let wounded = is_fresh.then_some(ActorEvent {
                 runtime_id: id,

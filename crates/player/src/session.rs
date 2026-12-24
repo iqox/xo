@@ -432,6 +432,9 @@ impl PlaySession {
         session.rotation = record.rotation;
         session.health = Health::new(record.health, record.max_health);
         session.active = Effects::with(&record.effects);
+        session
+            .health
+            .absorb_up_to(record.absorption.unwrap_or(0.0));
         session.set_aside = record.set_aside;
         session.inventory_outdated = record.items.cursor.is_some();
         session.game_mode = record.game_mode.unwrap_or(settings.game_mode);
@@ -453,6 +456,7 @@ impl PlaySession {
             health: (self.is_alive() && health < max).then_some(health),
             effects: self.active.iter().collect(),
             max_health: (max != DEFAULT_MAX_HEALTH).then_some(max),
+            absorption: Some(self.health.absorption()).filter(|absorption| *absorption > 0.0),
             rotation: self.rotation,
             items: self.inventory.items(),
             set_aside: self.set_aside.clone(),
@@ -463,6 +467,11 @@ impl PlaySession {
     #[must_use]
     pub fn health(&self) -> f32 {
         self.health.value()
+    }
+
+    #[must_use]
+    pub fn absorption(&self) -> f32 {
+        self.health.absorption()
     }
 
     #[must_use]
@@ -493,7 +502,7 @@ impl PlaySession {
     }
 
     pub(crate) fn health_attribute(&self) -> GamePacket {
-        self.attributes(vec![self.health.attribute()])
+        self.attributes(self.health.attributes().into())
     }
 
     pub(crate) fn heal(&mut self, amount: f32, out: &mut Vec<GamePacket>) {
@@ -511,11 +520,12 @@ impl PlaySession {
 
     pub(crate) fn restore_health(&mut self, record: &PlayerRecord, out: &mut Vec<GamePacket>) {
         self.health = Health::new(record.health, record.max_health);
-        out.push(self.health_attribute());
         self.clear_effects(out);
         for active in &record.effects {
             self.add_effect(*active, out);
         }
+        self.health.absorb_up_to(record.absorption.unwrap_or(0.0));
+        out.push(self.health_attribute());
     }
 
     #[must_use]
@@ -543,6 +553,9 @@ impl PlaySession {
             ..active
         };
         let change = self.active.add(active);
+        if active.effect == Effect::Absorption {
+            self.health.absorb_for(active.level);
+        }
         out.push(effect_packet(self.runtime_id, change, active));
         self.follow_effect(active.effect, out);
     }
@@ -555,7 +568,16 @@ impl PlaySession {
                 ticks: 0,
             };
             out.push(effect_packet(self.runtime_id, EffectChange::Removed, over));
+            if effect == Effect::Absorption {
+                self.health.absorb_up_to(0.0);
+            }
             self.follow_effect(effect, out);
+        }
+    }
+
+    pub(crate) fn end_spent_absorption(&mut self, out: &mut Vec<GamePacket>) {
+        if self.health.absorption() <= 0.0 {
+            self.remove_effect(Effect::Absorption, out);
         }
     }
 
@@ -570,6 +592,7 @@ impl PlaySession {
             Effect::Speed | Effect::Slowness => {
                 out.push(self.attributes(vec![self.speed_attribute()]));
             }
+            Effect::Absorption => out.push(self.health_attribute()),
             Effect::Invisibility => out.push(GamePacket::SetActorData(self.actor_data())),
             _ => {}
         }
@@ -844,7 +867,9 @@ impl PlaySession {
     pub fn start(&self, out: &mut Vec<GamePacket>) {
         out.push(GamePacket::SetActorData(self.actor_data()));
         out.push(GamePacket::UpdateAbilities(self.abilities()));
-        out.push(self.attributes(vec![self.speed_attribute(), self.health.attribute()]));
+        let mut attributes = vec![self.speed_attribute()];
+        attributes.extend(self.health.attributes());
+        out.push(self.attributes(attributes));
         out.push(self.window(WINDOW_INVENTORY, self.inventory.instances()));
         out.push(self.window(WINDOW_OFFHAND, vec![self.inventory.offhand()]));
         out.push(self.window(WINDOW_ARMOUR, self.inventory.armour().to_vec()));
