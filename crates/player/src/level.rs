@@ -40,6 +40,7 @@ use crate::session::{
     BlockEffect, MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PlaySession, PlaySettings, Pose,
     WINDOW_OFFHAND, actor_flags, block_updates, neighbour,
 };
+use crate::sign::written_text;
 use crate::weather::{FIRST_LIGHTNING_ID, Weather};
 
 use crate::stored_item::item_named;
@@ -564,6 +565,23 @@ impl Level {
     pub fn item(&self, name: &str, count: u16) -> Option<ItemStack> {
         let stack = item_named(&full_name(name), &self.catalog)?;
         Some(ItemStack { count, ..stack })
+    }
+
+    #[must_use]
+    pub fn item_name(&self, stack: &ItemStack) -> Option<&str> {
+        let mut items = self.catalog.items.iter();
+        let entry = items.find(|item| i32::from(item.runtime_id) == stack.network_id)?;
+        Some(&entry.name)
+    }
+
+    #[must_use]
+    pub fn chest_items(&self, position: [i32; 3]) -> Option<Vec<Option<ItemStack>>> {
+        self.containers.items(&self.world, position)
+    }
+
+    #[must_use]
+    pub fn sign_text(&self, position: [i32; 3]) -> Option<String> {
+        written_text(self.world.block_data(position)?, true)
     }
 
     #[must_use]

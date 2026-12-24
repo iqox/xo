@@ -32,6 +32,7 @@ const PAIR: [&str; 3] = ["pairx", "pairz", "pairlead"];
 const FACING: &str = "minecraft:cardinal_direction";
 const TRAPPED_CHEST: &str = "minecraft:trapped_chest";
 const NO_SOUND_DATA: i32 = -1;
+const NO_AUTHOR: u64 = u64::MAX;
 const CLEAR_BLOCKS: [&str; 10] = [
     "minecraft:barrier",
     "minecraft:beacon",
@@ -282,6 +283,62 @@ impl Containers {
             .unseen
             .extend(touched.into_iter().map(|slot| (slot, viewer)));
         response
+    }
+
+    pub(crate) fn items(
+        &self,
+        world: &World,
+        position: [i32; 3],
+    ) -> Option<Vec<Option<ItemStack>>> {
+        let (_, halves) = self.layout(world, position)?;
+        let mut items = vec![None; halves.len() * CONTAINER_SLOTS];
+        for (half, slots) in halves.iter().zip(items.chunks_mut(CONTAINER_SLOTS)) {
+            let data = world.block_data(*half);
+            for stored in data.into_iter().flat_map(|data| stored_items(data)) {
+                if let Some(slot) = slot_of(stored).and_then(|slot| slots.get_mut(slot))
+                    && let StoredStack::Known(stack) = read_stored(stored, &self.catalog)
+                {
+                    *slot = Some(stack);
+                }
+            }
+        }
+        Some(items)
+    }
+
+    pub(crate) fn put(
+        &mut self,
+        world: &mut World,
+        position: [i32; 3],
+        slot: usize,
+        item: Option<ItemStack>,
+    ) -> bool {
+        let Some((kind, halves)) = self.layout(world, position) else {
+            return false;
+        };
+        let Some(half) = halves.get(slot / CONTAINER_SLOTS).copied() else {
+            return false;
+        };
+        let item = item.filter(|item| item.network_id != 0 && item.count > 0);
+        let item = item.map(|item| ItemStack {
+            count: item
+                .count
+                .min(self.catalog.stack_sizes.max(item.network_id).into()),
+            ..item
+        });
+        let is_nested = |item: &ItemStack| is_box(item, &self.catalog);
+        if kind == ContainerKind::ShulkerBox && item.as_ref().is_some_and(is_nested) {
+            return false;
+        }
+        let data = world.block_data(half).map(|data| (**data).clone());
+        let data = data.unwrap_or_else(|| empty_data(kind.id()));
+        let is_written = with_stored(&data, slot % CONTAINER_SLOTS, item.as_ref(), &self.catalog)
+            .is_ok_and(|data| world.set_block_data(half, data).is_ok());
+        let key = self.key_of(half).filter(|_| is_written);
+        if let Some(container) = key.and_then(|key| self.open.get_mut(&key)) {
+            container.items.put(slot, item);
+            container.unseen.insert(slot, NO_AUTHOR);
+        }
+        is_written
     }
 
     pub(crate) fn take_updates(&mut self) -> Vec<(u64, [i32; 3], InventorySlot)> {

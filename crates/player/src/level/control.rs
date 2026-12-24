@@ -35,6 +35,7 @@ use crate::reply::Reply;
 use crate::scores::Scores;
 use crate::screen::{BossBar, Sidebar, Sound, Title};
 use crate::session::{PlaySession, neighbour};
+use crate::sign::{MAX_SIGN_CHARACTERS, new_sign_data, with_text};
 use crate::support::is_supported;
 use crate::timer::{TimerId, Timers, Work};
 use crate::weather::{Weather, lightning};
@@ -251,6 +252,34 @@ impl<M: Module> Control<'_, M> {
 
     pub fn drop_item(&mut self, position: [i32; 3], stack: ItemStack) -> bool {
         self.level.drop_item(position, stack)
+    }
+
+    pub fn remove_dropped_item(&mut self, id: u64) -> bool {
+        self.level.dropped.discard(id)
+    }
+
+    pub fn clear_dropped_items(&mut self, zone: Zone) {
+        let items = self.level.dropped.iter();
+        let inside = items.filter(|(_, item)| zone.contains_point(item.position()));
+        let inside: Vec<u64> = inside.map(|(id, _)| id).collect();
+        for id in inside {
+            self.level.dropped.discard(id);
+        }
+    }
+
+    pub fn set_chest_item(
+        &mut self,
+        position: [i32; 3],
+        slot: usize,
+        item: Option<ItemStack>,
+    ) -> bool {
+        let level = &mut *self.level;
+        let containers = &mut level.containers;
+        containers.put(&mut level.world, position, slot, item)
+    }
+
+    pub fn write_sign(&mut self, position: [i32; 3], text: &str) -> bool {
+        self.level.write_sign(position, text)
     }
 
     pub fn explode(
@@ -943,6 +972,25 @@ impl Level {
             self.facts.push_back(News::Edited(zone));
         }
         Ok(())
+    }
+
+    fn write_sign(&mut self, position: [i32; 3], text: &str) -> bool {
+        let block = self.world.block(position);
+        let state = block.and_then(|block| self.catalog.blocks.state(block));
+        let Some(new) = state.and_then(|state| new_sign_data(&state.name)) else {
+            return false;
+        };
+        let text = text.chars().take(MAX_SIGN_CHARACTERS).collect();
+        let current = self.world.block_data(position);
+        let current = current.map_or(new, |data| (**data).clone());
+        let Some(next) = with_text(&current, true, text) else {
+            return true;
+        };
+        let is_written = self.world.set_block_data(position, next).is_ok();
+        if is_written {
+            self.record_change(position, None);
+        }
+        is_written
     }
 
     fn explode(

@@ -448,6 +448,10 @@ impl DroppedItems {
         Some(item)
     }
 
+    pub(crate) fn discard(&mut self, id: u64) -> bool {
+        self.remove(id, ItemChange::Removed(id)).is_some()
+    }
+
     fn within(&self, area: Body) -> Vec<u64> {
         let [low, high] = [area.low, area.high].map(chunk_of);
         let mut found = Vec::new();

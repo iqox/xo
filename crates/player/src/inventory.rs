@@ -91,6 +91,15 @@ impl ContainerItems {
         self.slots.get(index)?.as_ref().map(|slot| &slot.item)
     }
 
+    pub(crate) fn put(&mut self, index: usize, item: Option<ItemStack>) {
+        let id = self.next_id();
+        if let Some(slot) = self.slots.get_mut(index) {
+            *slot = item.map(|item| Slot { item, id });
+            self.reserved.remove(&index);
+            self.last_requests.remove(&index);
+        }
+    }
+
     fn next_id(&mut self) -> i32 {
         let id = self.next_stack_id;
         self.next_stack_id = id.checked_add(1).unwrap_or(FIRST_CONTAINER_STACK_ID);

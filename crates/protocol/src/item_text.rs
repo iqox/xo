@@ -13,6 +13,7 @@ const ENCHANTMENT_ID: &str = "id";
 const ENCHANTMENT_LEVEL: &str = "lvl";
 const UNBREAKABLE: &str = "Unbreakable";
 const TAGS: &str = "xo";
+const DYE: &str = "customColor";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Enchantment {
@@ -101,6 +102,14 @@ impl ItemStack {
     pub fn unbreakable(self) -> Self {
         self.with_fields(|fields| {
             fields.insert(UNBREAKABLE.to_owned(), NbtTag::Byte(1));
+        })
+    }
+
+    #[must_use]
+    pub fn dyed(self, [red, green, blue]: [u8; 3]) -> Self {
+        self.with_fields(|fields| {
+            let colour = i32::from_be_bytes([u8::MAX, red, green, blue]);
+            fields.insert(DYE.to_owned(), NbtTag::Int(colour));
         })
     }
 

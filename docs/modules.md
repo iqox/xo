@@ -29,7 +29,7 @@ pub fn module() -> impl Module {
 ```
 
 - Methods that start with `may_` are questions, asked before something happens. The others tell what already happened and can act through `Control`.
-- `Module::Player` is the data of each player: it is created when it is first needed and dropped when the player leaves. Use `()` if there is none.
+- `Module::Player` is the data of each player: it is created when it is first needed and dropped when the player leaves or goes to another world. Use `()` if there is none.
 - `Control::after` and `Control::every` run code later. Never sleep or wait inside a module: its whole world waits with it.
 - `Control::player` returns `None` once the player has left, so keep the `PlayerId` and ask again instead of keeping the player.
 - Call `PlayerControl::keep_state` before changing the items of a player for a match, and `restore_state` when it ends.
@@ -169,6 +169,19 @@ fn show_score(player: &mut PlayerControl<'_>, alive: usize) {
 
 `Confirm` asks a question with two buttons, and `ChestMenu` shows items that run code when clicked. Show the sidebar and the boss bar again whenever something changes: only the difference is sent.
 
+A module can also fill the chests of the map, write on its signs, and clean the floor:
+
+```rust
+fn prepare(level: &mut Control<'_, Arena>, chest: [i32; 3], sign: [i32; 3], arena: Zone) {
+    let helmet = level.item("leather_helmet", 1);
+    level.set_chest_item(chest, 0, helmet.map(|helmet| helmet.dyed([200, 30, 30])));
+    level.write_sign(sign, "Red team\n0 / 4");
+    level.clear_dropped_items(arena);
+}
+```
+
+`set_chest_item` and `chest_items` work with chests, barrels, and shulker boxes, also while somebody has them open. A double chest has 54 slots. `write_sign` and `sign_text` use the front of the sign. All of them need the place to be loaded, see `keep_loaded`, and say with `false` or `None` when they could not do it.
+
 `clicked_player` tells who was clicked with the right button, which is also how a puppet can work as a shopkeeper:
 
 ```rust
@@ -184,7 +197,7 @@ fn clicked_player(&mut self, level: &mut Control<'_, Self>, id: PlayerId, other:
 
 `take_item` takes the whole price or nothing.
 
-`cool_down("ender_pearl", 300)` stops an item from being eaten or drunk for some ticks, and `is_cooling_down` lets the module check the rest of its uses. The game only draws the shade over items that have a cooldown of their own, such as the ender pearl.
+`cool_down("ender_pearl", 300)` stops an item from being eaten, drunk, or drawn for some ticks, and `is_cooling_down` lets the module check the rest of its uses. The game only draws the shade over items that have a cooldown of their own, such as the ender pearl.
 
 A golden apple, a potion, or milk can always be taken, but bread and the like only below 20 of food, as in the game. `set_food(19)` makes a player hungry enough. `set_burning(true)` covers a player in flames that hurt only if your module hurts, and `show_experience(3, 0.5)` writes a 3 over a bar that is half full, handy for a countdown. The food and the cooldowns start again in another world.
 
@@ -192,8 +205,9 @@ Food and drinks do nothing by themselves. The module that hears `consumed` decid
 
 ```rust
 fn consumed(&mut self, level: &mut Control<'_, Self>, id: PlayerId, stack: &ItemStack) {
-    let is_apple = level.item("golden_apple", 1).is_some_and(|apple| apple.network_id == stack.network_id);
-    if is_apple && let Some(mut player) = level.player(id) {
+    if level.item_name(stack) == Some("minecraft:golden_apple")
+        && let Some(mut player) = level.player(id)
+    {
         player.add_effect(Effect::Regeneration, 2, seconds(5));
         player.add_effect(Effect::Absorption, 1, seconds(120));
     }
