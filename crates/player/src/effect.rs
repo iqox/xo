@@ -16,6 +16,8 @@ pub const LONGEST_EFFECT_TICKS: u32 = i32::MAX as u32;
 pub enum Effect {
     Speed = 1,
     Slowness = 2,
+    Haste = 3,
+    MiningFatigue = 4,
     Strength = 5,
     JumpBoost = 8,
     Regeneration = 10,
@@ -29,9 +31,11 @@ pub enum Effect {
 }
 
 impl Effect {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::Speed,
         Self::Slowness,
+        Self::Haste,
+        Self::MiningFatigue,
         Self::Strength,
         Self::JumpBoost,
         Self::Regeneration,
@@ -73,6 +77,10 @@ impl Effects {
         self.0
             .get(&effect)
             .map_or(0.0, |active| f32::from(active.level))
+    }
+
+    pub(crate) fn level_of(&self, effect: Effect) -> u8 {
+        self.0.get(&effect).map_or(0, |active| active.level)
     }
 
     pub(crate) fn has(&self, effect: Effect) -> bool {

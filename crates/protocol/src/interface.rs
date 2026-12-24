@@ -1,6 +1,7 @@
 use xo_binary::{Reader, Writer};
 
 use crate::error::ProtocolError;
+use crate::item::write_len;
 
 pub const MAX_FORM_RESPONSE_BYTES: usize = 10_240;
 pub const SIDEBAR_SLOT: &str = "sidebar";
@@ -29,6 +30,11 @@ const BOSS_STYLE: u8 = 7;
 const SOUND_REPETITIONS: i32 = 0;
 const SOUND_POSITION_SCALE: f32 = 8.0;
 const OVERWORLD: u8 = 0;
+const HUD_HIDE: i32 = 0;
+const HUD_RESET: i32 = 1;
+const MAX_EMOTE_TEXT_BYTES: usize = 256;
+const EMOTE_FROM_SERVER: u8 = 1;
+const EMOTE_WITHOUT_CHAT: u8 = 2;
 const NO_ACTOR_ID: i64 = -1;
 
 const FORM_CLOSED: u8 = 0;
@@ -124,6 +130,36 @@ pub enum StopSound {
 pub struct SpawnParticle {
     pub name: String,
     pub position: [f32; 3],
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum HudElement {
+    PaperDoll = 0,
+    Armour = 1,
+    ToolTips = 2,
+    TouchControls = 3,
+    Crosshair = 4,
+    HotBar = 5,
+    Health = 6,
+    ExperienceBar = 7,
+    Food = 8,
+    AirBubbles = 9,
+    HorseHealth = 10,
+    Effects = 11,
+    ItemText = 12,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SetHud {
+    pub elements: Vec<HudElement>,
+    pub is_shown: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Emote {
+    pub runtime_id: u64,
+    pub emote: String,
+    pub ticks: u32,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -323,6 +359,40 @@ pub(crate) fn write_spawn_particle(
     writer.write_str(&particle.name)?;
     writer.write_bool(false);
     Ok(())
+}
+
+pub(crate) fn write_set_hud(writer: &mut Writer<'_>, hud: &SetHud) -> Result<(), ProtocolError> {
+    write_len(writer, hud.elements.len())?;
+    for element in &hud.elements {
+        writer.write_var_i32(*element as i32);
+    }
+    writer.write_var_i32(if hud.is_shown { HUD_RESET } else { HUD_HIDE });
+    Ok(())
+}
+
+pub(crate) fn write_emote(writer: &mut Writer<'_>, emote: &Emote) -> Result<(), ProtocolError> {
+    writer.write_var_u64(emote.runtime_id);
+    writer.write_str(&emote.emote)?;
+    writer.write_var_u32(emote.ticks);
+    writer.write_str("")?;
+    writer.write_str("")?;
+    writer.write_u8(EMOTE_FROM_SERVER | EMOTE_WITHOUT_CHAT);
+    Ok(())
+}
+
+pub(crate) fn read_emote(reader: &mut Reader<'_>) -> Result<Emote, ProtocolError> {
+    let runtime_id = reader.read_var_u64()?;
+    let emote = reader.read_str(MAX_EMOTE_TEXT_BYTES)?.to_owned();
+    let ticks = reader.read_var_u32()?;
+    for _ in 0..2 {
+        reader.read_str(MAX_EMOTE_TEXT_BYTES)?;
+    }
+    reader.read_u8()?;
+    Ok(Emote {
+        runtime_id,
+        emote,
+        ticks,
+    })
 }
 
 pub(crate) fn write_transfer(

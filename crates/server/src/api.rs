@@ -12,5 +12,5 @@ pub use xo_player::{
     Terrain, TimerId, Title, Weather, Zone, ZoneRules, Zones, seconds,
 };
 pub use xo_protocol::{
-    Enchantment, GameMode, GamePacket, ItemStack, RawPacket, Skin, StackRequest, Text,
+    Enchantment, GameMode, GamePacket, HudElement, ItemStack, RawPacket, Skin, StackRequest, Text,
 };

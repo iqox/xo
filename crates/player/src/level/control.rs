@@ -6,15 +6,15 @@ use std::ops::Deref;
 use thiserror::Error;
 use xo_command::Target;
 use xo_protocol::{
-    FormRequest, GameMode, GamePacket, ItemStack, MOVE_MODE_RESET, MOVE_MODE_TELEPORT, SetTitle,
-    SpawnParticle, StopSound, Text, ToastRequest, Transfer,
+    FormRequest, GameMode, GamePacket, HudElement, ItemStack, MOVE_MODE_RESET, MOVE_MODE_TELEPORT,
+    SetTitle, SpawnParticle, StopSound, Text, ToastRequest, Transfer,
 };
 use xo_world::{MAX_Y, MIN_Y, WorldError, column_position};
 
 use super::copies::CopyError;
 use super::{
     Caller, Level, LevelEvent, Member, MemberState, NameTag, PlayerId, PlayerProfile, chunk_of,
-    push_packets,
+    compass_packet, push_packets,
 };
 use crate::blast::{Blast, MAX_BLAST_POWER, blocks_reached, players_reached};
 use crate::chest_menu::{ChestContent, ChestHandler, ChestMenu};
@@ -650,6 +650,18 @@ impl PlayerControl<'_> {
 
     pub fn show_experience(&mut self, level: u16, progress: f32) -> &mut Self {
         self.show(|session, out| session.show_experience(level, progress, out))
+    }
+
+    pub fn hide_hud(&mut self, elements: &[HudElement]) -> &mut Self {
+        self.show(|session, out| session.hide_hud(elements, out))
+    }
+
+    pub fn show_hud(&mut self) -> &mut Self {
+        self.show(PlaySession::show_hud)
+    }
+
+    pub fn point_compass(&mut self, position: [f32; 3]) -> &mut Self {
+        self.send(compass_packet(position))
     }
 
     pub fn set_food(&mut self, food: u8) -> &mut Self {

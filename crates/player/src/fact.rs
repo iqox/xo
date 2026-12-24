@@ -28,6 +28,7 @@ pub(crate) enum Fact {
     Clicked(Click),
     ClickedPlayer(PlayerId),
     Swung,
+    Emoted(String),
     Broke(BlockBreak),
     Placed(BlockPlacement),
     Dropped(ItemStack),

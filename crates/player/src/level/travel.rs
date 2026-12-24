@@ -2,6 +2,7 @@ use xo_config::WorldName;
 use xo_protocol::{DISCONNECT_NOT_ALLOWED, Disconnect, GamePacket, PlayerList, Text};
 
 use super::atlas::{Order, Report, Stage, Traveller};
+use super::compass_packet;
 use super::orders::Events;
 use super::{Level, LevelEvent, Member, MemberState, PlayerId, push_packets, remove_actor};
 use crate::fact::{Fact, News};
@@ -152,6 +153,7 @@ impl Level {
             session.show_experience(0, 0.0, &mut packets);
         }
         session.set_burning(false, &mut packets);
+        session.show_hud(&mut packets);
         session.show_sidebar(None, &mut packets);
         session.show_boss_bar(None, &mut packets);
         let seen = visible.iter().chain(visible_things.iter());
@@ -276,6 +278,7 @@ impl Level {
             self.command_list(is_operator),
         ));
         packets.push(self.shown_time());
+        packets.push(compass_packet(self.settings.position));
         packets.extend(self.weather.packets());
         push_packets(id, packets, out);
         member.state = MemberState::Playing(Box::new(session));

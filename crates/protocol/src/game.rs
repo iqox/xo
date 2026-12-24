@@ -33,12 +33,12 @@ use crate::interaction::{
     write_update_block,
 };
 use crate::interface::{
-    BossEvent, FormRequest, FormResponse, ItemCooldown, NetworkStackLatency, PlaySound,
-    ScoreChange, SetDisplayObjective, SetTitle, SpawnParticle, StopSound, ToastRequest, Transfer,
-    read_form_response, read_network_stack_latency, write_boss_event, write_form_request,
-    write_item_cooldown, write_network_stack_latency, write_play_sound,
-    write_set_display_objective, write_set_score, write_set_title, write_spawn_particle,
-    write_stop_sound, write_toast_request, write_transfer,
+    BossEvent, Emote, FormRequest, FormResponse, ItemCooldown, NetworkStackLatency, PlaySound,
+    ScoreChange, SetDisplayObjective, SetHud, SetTitle, SpawnParticle, StopSound, ToastRequest,
+    Transfer, read_emote, read_form_response, read_network_stack_latency, write_boss_event,
+    write_emote, write_form_request, write_item_cooldown, write_network_stack_latency,
+    write_play_sound, write_set_display_objective, write_set_hud, write_set_score, write_set_title,
+    write_spawn_particle, write_stop_sound, write_toast_request, write_transfer,
 };
 use crate::inventory::{
     ContainerClose, ContainerOpen, Interact, InventoryContent, InventorySlot, MobEquipment,
@@ -57,6 +57,8 @@ use crate::player::{
 };
 use crate::text::{Text, read_text, write_text};
 
+const SPAWN_OF_WORLD: i32 = 1;
+const OVERWORLD: i32 = 0;
 pub const ID_RESOURCE_PACKS_INFO: u16 = 6;
 pub const ID_RESOURCE_PACK_STACK: u16 = 7;
 pub const ID_RESOURCE_PACK_CLIENT_RESPONSE: u16 = 8;
@@ -91,6 +93,9 @@ pub const ID_INVENTORY_TRANSACTION: u16 = 30;
 pub const ID_MOB_EQUIPMENT: u16 = 31;
 pub const ID_BLOCK_PICK_REQUEST: u16 = 34;
 pub const ID_INTERACT: u16 = 33;
+pub const ID_SET_SPAWN_POSITION: u16 = 43;
+pub const ID_EMOTE: u16 = 138;
+pub const ID_SET_HUD: u16 = 308;
 pub const ID_CONTAINER_OPEN: u16 = 46;
 pub const ID_CONTAINER_CLOSE: u16 = 47;
 pub const ID_INVENTORY_CONTENT: u16 = 49;
@@ -367,6 +372,9 @@ pub enum GamePacket {
     StopSound(StopSound),
     SpawnParticle(SpawnParticle),
     Transfer(Transfer),
+    SetSpawnPosition([i32; 3]),
+    SetHud(SetHud),
+    Emote(Emote),
     FormRequest(FormRequest),
     FormResponse(FormResponse),
     CloseForms,
@@ -447,6 +455,9 @@ impl GamePacket {
             Self::StopSound(_) => ID_STOP_SOUND,
             Self::SpawnParticle(_) => ID_SPAWN_PARTICLE,
             Self::Transfer(_) => ID_TRANSFER,
+            Self::SetSpawnPosition(_) => ID_SET_SPAWN_POSITION,
+            Self::SetHud(_) => ID_SET_HUD,
+            Self::Emote(_) => ID_EMOTE,
             Self::FormRequest(_) => ID_FORM_REQUEST,
             Self::FormResponse(_) => ID_FORM_RESPONSE,
             Self::CloseForms => ID_CLOSE_FORMS,
@@ -526,6 +537,14 @@ impl GamePacket {
             Self::StopSound(value) => write_stop_sound(&mut writer, value)?,
             Self::SpawnParticle(value) => write_spawn_particle(&mut writer, value)?,
             Self::Transfer(value) => write_transfer(&mut writer, value)?,
+            Self::SetSpawnPosition(position) => {
+                writer.write_var_i32(SPAWN_OF_WORLD);
+                write_block_pos(&mut writer, *position);
+                writer.write_var_i32(OVERWORLD);
+                write_block_pos(&mut writer, *position);
+            }
+            Self::SetHud(value) => write_set_hud(&mut writer, value)?,
+            Self::Emote(value) => write_emote(&mut writer, value)?,
             Self::FormRequest(value) => write_form_request(&mut writer, value)?,
             Self::CloseForms => {}
             Self::NetworkStackLatency(value) => write_network_stack_latency(&mut writer, value),
@@ -565,6 +584,7 @@ impl GamePacket {
                     runtime_id: reader.read_var_u64()?,
                 })
             }
+            ID_EMOTE => Self::Emote(read_emote(&mut reader)?),
             ID_INTERACT => Self::Interact(read_interact(&mut reader)?),
             ID_MOB_EQUIPMENT => Self::MobEquipment(read_mob_equipment(&mut reader)?),
             ID_BLOCK_PICK_REQUEST => Self::BlockPickRequest(read_block_pick_request(&mut reader)?),

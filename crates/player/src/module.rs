@@ -204,6 +204,8 @@ pub trait Module: Send + Sized + 'static {
 
     fn swung(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId) {}
 
+    fn emoted(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _emote: &str) {}
+
     fn broke(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _broken: &BlockBreak) {}
 
     fn placed(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _placed: &BlockPlacement) {}
@@ -406,6 +408,7 @@ impl<M: Module> Installation<M> {
             Fact::Clicked(click) => module.clicked(control, id, *click),
             Fact::ClickedPlayer(other) => module.clicked_player(control, id, *other),
             Fact::Swung => module.swung(control, id),
+            Fact::Emoted(emote) => module.emoted(control, id, emote),
             Fact::Broke(broken) => module.broke(control, id, broken),
             Fact::Placed(placed) => module.placed(control, id, placed),
             Fact::Dropped(stack) => module.dropped(control, id, stack),

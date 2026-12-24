@@ -16,18 +16,18 @@ use xo_protocol::{
     BLOCK_ACTION_STOP_BREAK, BLOCK_EVENT_LID, BlockAction, BlockActorData, BlockEvent,
     BlockPalette, COMMAND_PERMISSION_ANY, COMMAND_PERMISSION_GAME_DIRECTORS, CONTAINER_TYPE_CHEST,
     CONTAINER_TYPE_INVENTORY, ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose,
-    ContainerOpen, EffectChange, GameMode, GamePacket, HeldItemUpdate, INPUT_MISSED_SWING,
-    INPUT_START_CRAWLING, INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_JUMPING,
-    INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING,
-    INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING,
-    INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent, InventorySlot,
-    InventoryTransaction, ItemCooldown, ItemDrop, ItemEntry, ItemInstance, ItemStack,
-    METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
+    ContainerOpen, EffectChange, GameMode, GamePacket, HeldItemUpdate, HudElement,
+    INPUT_MISSED_SWING, INPUT_START_CRAWLING, INPUT_START_FLYING, INPUT_START_GLIDING,
+    INPUT_START_JUMPING, INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING,
+    INPUT_STOP_CRAWLING, INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING,
+    INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent,
+    InventorySlot, InventoryTransaction, ItemCooldown, ItemDrop, ItemEntry, ItemInstance,
+    ItemStack, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
     METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MiningTable, MovePlayer,
     NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER, PERMISSION_OPERATOR,
     PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius, SOUND_HIT, SOUND_PLACE,
-    SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SetActorMotion, SpawnCatalog, StackAction,
-    StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, ToolKind,
+    SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SetActorMotion, SetHud, SpawnCatalog,
+    StackAction, StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, ToolKind,
     UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK,
     UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK,
     WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS, WORLD_EVENT_STOP_CRACKS,
@@ -338,6 +338,7 @@ pub struct PlaySession {
     stack_requests: u16,
     burning: bool,
     experience: (u16, f32),
+    hidden_hud: BTreeSet<HudElement>,
     is_flight_allowed: bool,
     walk_speed: f32,
     fly_speed: f32,
@@ -406,6 +407,7 @@ impl PlaySession {
             stack_requests: MAX_SAVED_STACK_REQUESTS,
             burning: false,
             experience: (0, 0.0),
+            hidden_hud: BTreeSet::new(),
             is_flight_allowed: false,
             walk_speed: BASE_WALK_SPEED,
             fly_speed: BASE_FLY_SPEED,
@@ -1099,6 +1101,24 @@ impl PlaySession {
         let progress = if progress.is_finite() { progress } else { 0.0 };
         self.experience = (level, progress.clamp(0.0, 1.0));
         out.push(self.experience_attributes());
+    }
+
+    pub(crate) fn hide_hud(&mut self, elements: &[HudElement], out: &mut Vec<GamePacket>) {
+        self.hidden_hud.extend(elements);
+        out.push(GamePacket::SetHud(SetHud {
+            elements: elements.to_vec(),
+            is_shown: false,
+        }));
+    }
+
+    pub(crate) fn show_hud(&mut self, out: &mut Vec<GamePacket>) {
+        let elements = std::mem::take(&mut self.hidden_hud);
+        if !elements.is_empty() {
+            out.push(GamePacket::SetHud(SetHud {
+                elements: elements.into_iter().collect(),
+                is_shown: true,
+            }));
+        }
     }
 
     fn experience_attributes(&self) -> GamePacket {
@@ -2680,6 +2700,8 @@ impl PlaySession {
             efficiency: efficiency(held),
             is_airborne: !terrain.supports(self.position, PLAYER_HALF_WIDTH),
             is_submerged: terrain.submerges(eye) && !has_aqua_affinity(&helmet.stack),
+            haste: self.active.level_of(Effect::Haste),
+            mining_fatigue: self.active.level_of(Effect::MiningFatigue),
         };
         let tool = held.and_then(|held| self.mining.tool(held.network_id));
         Some(progress_per_tick(mining, tool, conditions))

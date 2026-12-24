@@ -1,9 +1,9 @@
 use bytes::BytesMut;
 use xo_protocol::{
-    BossChange, BossEvent, FormAnswer, FormRequest, FormResponse, GamePacket, ItemCooldown,
-    MAX_FORM_RESPONSE_BYTES, NetworkStackLatency, PlaySound, ProtocolError, SIDEBAR_SLOT,
-    ScoreChange, SetDisplayObjective, SetTitle, SpawnParticle, StopSound, Text, ToastRequest,
-    Transfer,
+    BossChange, BossEvent, Emote, FormAnswer, FormRequest, FormResponse, GamePacket, HudElement,
+    ItemCooldown, MAX_FORM_RESPONSE_BYTES, NetworkStackLatency, PlaySound, ProtocolError,
+    SIDEBAR_SLOT, ScoreChange, SetDisplayObjective, SetHud, SetTitle, SpawnParticle, StopSound,
+    Text, ToastRequest, Transfer,
 };
 
 fn hex(bytes: &[u8]) -> String {
@@ -134,6 +134,25 @@ fn effects_and_notices_match_gophertunnel() {
                 "7600010000003f00008042333353c0186d696e6563726166743a68656172",
                 "745f7061727469636c6500"
             ),
+        ),
+        (
+            GamePacket::SetSpawnPosition([1, 64, -2]),
+            "2b02028001030002800103",
+        ),
+        (
+            GamePacket::SetHud(SetHud {
+                elements: vec![HudElement::Health, HudElement::Food],
+                is_shown: false,
+            }),
+            "b402020c1000",
+        ),
+        (
+            GamePacket::Emote(Emote {
+                runtime_id: 2,
+                emote: "ab".to_owned(),
+                ticks: 60,
+            }),
+            "8a01020261623c000003",
         ),
         (
             GamePacket::Transfer(transfer),

@@ -8,7 +8,7 @@ use xo_protocol::{
     ACTOR_FLAG_ALWAYS_SHOW_NAME, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_GRAVITY,
     ACTOR_FLAG_SHOW_NAME, ANIMATE_SWING_ARM, ActorMetadata, AddPlayer, Animate, BlockPalette,
     CollisionBox, DISCONNECT_BAD_PACKET, DISCONNECT_KICKED, DISCONNECT_LOGGED_IN_ELSEWHERE,
-    DISCONNECT_NOT_ALLOWED, DISCONNECT_REASON_NO_REASON, DISCONNECT_SERVER_FULL, Disconnect,
+    DISCONNECT_NOT_ALLOWED, DISCONNECT_REASON_NO_REASON, DISCONNECT_SERVER_FULL, Disconnect, Emote,
     FormAnswer, FormRequest, FormResponse, GameMode, GamePacket, HeldItemUpdate,
     InventoryTransaction, ItemInstance, ItemStack, METADATA_AIR_SUPPLY, METADATA_ALWAYS_SHOW_NAME,
     METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_NAME,
@@ -80,6 +80,8 @@ pub const UNLOAD_INTERVAL_TICKS: u64 = 200;
 pub const SAVE_INTERVAL_TICKS: u64 = 600;
 pub const TIME_INTERVAL_TICKS: u64 = 200;
 const TICKS_TO_LEAVE: u64 = 100;
+const TICKS_BETWEEN_EMOTES: u64 = 20;
+const EMOTE_ID_BYTES: usize = 36;
 const MAX_ADDRESS_BYTES: usize = 255;
 const MESSAGE_TRANSFERRED: &str = "You were sent to another server";
 const MAX_ANSWERS_AT_ONCE: usize = 8;
@@ -250,6 +252,7 @@ struct Member {
     touched: bool,
     reappears: bool,
     swung: bool,
+    emoted_at: Option<u64>,
     chat: PacketBudget,
     orders: PacketBudget,
     refusals: PacketBudget,
@@ -806,6 +809,7 @@ impl Level {
             touched: false,
             reappears: false,
             swung: false,
+            emoted_at: None,
             chat: PacketBudget::new(CHAT_BURST, CHAT_PER_SECOND, self.now_millis()),
             orders: PacketBudget::new(COMMAND_BURST, COMMANDS_PER_SECOND, self.now_millis()),
             refusals: PacketBudget::new(1, REFUSALS_PER_SECOND, self.now_millis()),
@@ -1092,6 +1096,9 @@ impl Level {
         if self.answer_dead(id, &packet, out) {
             return;
         }
+        if let GamePacket::Emote(emote) = packet {
+            return self.show_emote(id, emote, out);
+        }
         if let GamePacket::InventoryTransaction(InventoryTransaction::Attack {
             target,
             hotbar_slot,
@@ -1168,6 +1175,28 @@ impl Level {
             }
         }
         self.note_failures();
+    }
+
+    fn show_emote(&mut self, id: PlayerId, emote: Emote, out: &mut Vec<(PlayerId, LevelEvent)>) {
+        let now = self.ticks;
+        let Some(member) = self.members.get_mut(&id) else {
+            return;
+        };
+        let is_early = member
+            .emoted_at
+            .is_some_and(|last| now < last + TICKS_BETWEEN_EMOTES);
+        let is_known = is_emote(&emote.emote);
+        if member.session().is_none() || is_early || !is_known {
+            return;
+        }
+        member.emoted_at = Some(now);
+        let fact = Fact::Emoted(emote.emote.clone());
+        self.facts.push_back(News::Of(id, fact));
+        let shown = Emote {
+            runtime_id: id,
+            ..emote
+        };
+        self.show_to_viewers(id, &GamePacket::Emote(shown), out);
     }
 
     #[must_use]
@@ -2042,6 +2071,15 @@ fn push_packets(id: PlayerId, packets: Vec<GamePacket>, out: &mut Vec<(PlayerId,
     if !packets.is_empty() {
         out.push((id, LevelEvent::Packets(packets)));
     }
+}
+
+fn is_emote(name: &str) -> bool {
+    let is_part = |letter: u8| letter == b'-' || letter.is_ascii_hexdigit();
+    name.len() == EMOTE_ID_BYTES && name.bytes().all(is_part)
+}
+
+fn compass_packet(position: [f32; 3]) -> GamePacket {
+    GamePacket::SetSpawnPosition(position.map(|axis| axis.floor() as i32))
 }
 
 fn appearance_updates(

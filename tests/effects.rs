@@ -4,8 +4,9 @@ use xo_player::{
     Cause, Combat, Control, Effect, Module, PlayerControl, PlayerId, PlayerProfile, seconds,
 };
 use xo_protocol::{
-    ACTOR_FLAG_ALWAYS_SHOW_NAME, ACTOR_FLAG_INVISIBLE, ActorMetadata, EffectChange, GameMode,
-    GamePacket, METADATA_FLAGS, METADATA_VISIBLE_EFFECTS, MetadataValue, Skin,
+    ACTOR_FLAG_ALWAYS_SHOW_NAME, ACTOR_FLAG_INVISIBLE, ActorMetadata, EffectChange, Emote,
+    GameMode, GamePacket, HudElement, METADATA_FLAGS, METADATA_VISIBLE_EFFECTS, MetadataValue,
+    SetHud, Skin,
 };
 use xo_testing::{SPAWN, TestServer};
 
@@ -356,4 +357,69 @@ fn the_experience_bar_shows_what_a_module_asks() {
         ];
         assert_eq!(bars, expected);
     }
+}
+
+#[test]
+fn an_emote_is_seen_by_the_others_once_a_second() {
+    let (mut server, ana, luis) = arena();
+    server.packets(luis);
+    let emotes = |packets: Vec<GamePacket>| {
+        let emotes = packets.into_iter().filter_map(|packet| match packet {
+            GamePacket::Emote(emote) => Some(emote),
+            _ => None,
+        });
+        emotes.collect::<Vec<Emote>>()
+    };
+    let wave = Emote {
+        runtime_id: luis,
+        emote: "4c8ae710-df2e-47cd-814d-cc7bf21a3d67".to_owned(),
+        ticks: 60,
+    };
+    let nonsense = Emote {
+        emote: "wave".to_owned(),
+        ..wave.clone()
+    };
+    for sent in [&nonsense, &wave, &wave] {
+        server.send(ana, GamePacket::Emote(sent.clone()));
+    }
+    let shown = Emote {
+        runtime_id: ana,
+        ..wave.clone()
+    };
+    assert_eq!(emotes(server.packets(luis)), std::slice::from_ref(&shown));
+    assert_eq!(emotes(server.packets(ana)), []);
+    server.ticks(20);
+    server.send(ana, GamePacket::Emote(wave));
+    assert_eq!(emotes(server.packets(luis)), [shown]);
+}
+
+#[test]
+fn a_module_hides_the_screen_and_turns_the_compass() {
+    let (mut server, ana, _) = arena();
+    server.packets(ana);
+    with(&mut server, ana, |player| {
+        player.hide_hud(&[HudElement::Food, HudElement::Health]);
+        player.point_compass([1.5, 64.0, -2.5]);
+        player.show_hud().show_hud();
+    });
+    let packets = server.packets(ana);
+    let hud = |elements: [HudElement; 2], is_shown| {
+        let elements = elements.to_vec();
+        GamePacket::SetHud(SetHud { elements, is_shown })
+    };
+    let expected = [
+        hud([HudElement::Food, HudElement::Health], false),
+        GamePacket::SetSpawnPosition([1, 64, -3]),
+        hud([HudElement::Health, HudElement::Food], true),
+    ];
+    let found = packets.iter().filter(|packet| {
+        matches!(
+            packet,
+            GamePacket::SetHud(_) | GamePacket::SetSpawnPosition(_)
+        )
+    });
+    assert_eq!(
+        found.collect::<Vec<_>>(),
+        expected.iter().collect::<Vec<_>>()
+    );
 }

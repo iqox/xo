@@ -136,9 +136,10 @@ pub use interaction::{
     UpdateBlock, UseItem,
 };
 pub use interface::{
-    BELOW_NAME_SLOT, BossChange, BossEvent, FormAnswer, FormRequest, FormResponse, ItemCooldown,
-    MAX_FORM_RESPONSE_BYTES, NetworkStackLatency, PLAYER_LIST_SLOT, PlaySound, SIDEBAR_SLOT,
-    ScoreChange, SetDisplayObjective, SetTitle, SpawnParticle, StopSound, ToastRequest, Transfer,
+    BELOW_NAME_SLOT, BossChange, BossEvent, Emote, FormAnswer, FormRequest, FormResponse,
+    HudElement, ItemCooldown, MAX_FORM_RESPONSE_BYTES, NetworkStackLatency, PLAYER_LIST_SLOT,
+    PlaySound, SIDEBAR_SLOT, ScoreChange, SetDisplayObjective, SetHud, SetTitle, SpawnParticle,
+    StopSound, ToastRequest, Transfer,
 };
 pub use inventory::{
     CONTAINER_ARMOUR, CONTAINER_BARREL, CONTAINER_COMBINED_HOTBAR_AND_INVENTORY,

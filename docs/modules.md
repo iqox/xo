@@ -223,6 +223,17 @@ if let Some(mut player) = level.player(id) {
 }
 ```
 
+The screen of a player can change as well:
+
+```rust
+if let Some(mut player) = level.player(id) {
+    player.hide_hud(&[HudElement::Health, HudElement::Food]).point_compass(target);
+    player.add_effect(Effect::Haste, 2, seconds(30));
+}
+```
+
+`show_hud` brings everything back. The compass points to where players appear until `point_compass` changes it. The hidden parts and the compass start again in another world. The emotes of a player are shown to the others, and `emoted` tells which one it was.
+
 `freeze` holds a player in place during a countdown, while it can still look around and fight, and `unfreeze` lets it go. `teleport_facing` also chooses where it looks.
 
 `clear_name_tag` and `show_player` undo it. The name in the chat and in the player list stays the same. A hidden player is only hidden from that one player, cannot be hit by them, and is seen again after either of the two leaves the world. Use either `set_text_below_name` or `show_health_below_names`, because both use the same place.

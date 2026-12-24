@@ -315,8 +315,15 @@ fn progress_follows_the_tool_and_the_conditions() {
         is_submerged: true,
         ..still
     };
+    let hasty = MiningConditions { haste: 2, ..still };
+    let tired = MiningConditions {
+        mining_fatigue: 1,
+        ..still
+    };
     for (name, held, conditions, ticks) in [
         ("stone", "stick", still, 150.0),
+        ("stone", "stick", hasty, 150.0 / 2.016),
+        ("stone", "stick", tired, 150.0 / 0.21),
         ("stone", "wooden_pickaxe", still, 22.5),
         ("stone", "diamond_pickaxe", still, 5.625),
         ("dirt", "stick", still, 15.0),

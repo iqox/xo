@@ -17,6 +17,8 @@ const ALWAYS_WORN: f64 = 0.6;
 const MIN_PREDICTED_PROGRESS: f64 = 0.5;
 const ROUNDING: f64 = 1e-6;
 const HANDICAP: f64 = 5.0;
+const HASTE_PER_LEVEL: f64 = 0.2;
+const FATIGUE_FACTOR: f64 = 0.21;
 const HARVEST_TICKS: f64 = 30.0;
 const WASTE_TICKS: f64 = 100.0;
 
@@ -25,6 +27,8 @@ pub struct MiningConditions {
     pub efficiency: u8,
     pub is_airborne: bool,
     pub is_submerged: bool,
+    pub haste: u8,
+    pub mining_fatigue: u8,
 }
 
 #[must_use]
@@ -43,6 +47,9 @@ pub fn progress_per_tick(
             speed /= HANDICAP;
         }
     }
+    let haste = 1.0 + HASTE_PER_LEVEL * f64::from(conditions.haste);
+    speed *= haste * (1.0 + HASTE_PER_LEVEL).powi(conditions.haste.into());
+    speed *= FATIGUE_FACTOR.powi(conditions.mining_fatigue.into());
     let ticks = if mining.is_harvested_by(tool) {
         HARVEST_TICKS
     } else {
