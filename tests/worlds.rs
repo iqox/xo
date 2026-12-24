@@ -815,3 +815,23 @@ fn a_module_of_another_world_can_stop_the_server_but_its_failure_only_closes_its
     assert_eq!(server.whereabouts(ana), Some("main"));
     assert!(!server.level_mut().take_stop());
 }
+
+#[test]
+fn a_player_still_loading_a_world_is_sent_on_when_it_arrives() {
+    let (mut server, _) = server();
+    let record = PlayerRecord {
+        world: WorldName::parse("arena").ok(),
+        position: SPAWN,
+        ..PlayerRecord::default()
+    };
+    server.store(account(1), record);
+    let ana = server.begin_join(profile(1, "Ana"));
+    server.ticks(2);
+    assert_eq!(server.whereabouts(ana), Some("arena"));
+    server.console("world tp mine Ana");
+    server.ticks(2);
+    assert_eq!(server.whereabouts(ana), Some("arena"));
+    server.connect(ana);
+    server.ticks(10);
+    assert_eq!(server.whereabouts(ana), Some("mine"));
+}

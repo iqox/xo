@@ -107,6 +107,12 @@ impl Level {
         if Self::is_puppet(id) || destination == self.atlas.name || !is_known {
             return;
         }
+        let member = self.members.get(&id);
+        if member.is_some_and(|member| matches!(member.state, MemberState::Spawning { .. })) {
+            self.atlas.departures.retain(|(leaving, _)| *leaving != id);
+            self.atlas.departures.push((id, destination));
+            return;
+        }
         self.revive(id, out);
         let mut packets = Vec::new();
         let playing = self
