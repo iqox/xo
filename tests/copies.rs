@@ -4,13 +4,14 @@ use std::sync::{Arc, Mutex};
 use xo_config::{AccessList, WorldName};
 use xo_player::{
     AccountKey, Cause, ChatLine, Control, Decision, EMPTY_COPY_TICKS, Effect, JournalEntry, Level,
-    MAX_COPIES, Module, Modules, PlayerId, PlayerProfile, PlayerRecord,
+    Module, Modules, PlayerId, PlayerProfile, PlayerRecord,
 };
 use xo_protocol::{Disconnect, GameMode, ItemStack, Skin};
 use xo_testing::{GROUND, SPAWN, TestError, TestServer};
 
 type Log = Arc<Mutex<Vec<String>>>;
 
+const LIMIT: u16 = 32;
 const HOME: [f32; 3] = [3.5, SPAWN[1], 0.5];
 const BLOCK: [i32; 3] = [2, GROUND, 2];
 
@@ -127,6 +128,7 @@ fn server() -> (TestServer, Log) {
         unreachable!("the game data is valid");
     };
     assert!(hosts(&log).install_in(server.level_mut()).is_ok());
+    server.level_mut().limit_copies(LIMIT);
     for name in ["arena", "mine"] {
         let added = server.add_template(name, GameMode::Survival, hosts(&log));
         assert!(added.is_ok());
@@ -572,11 +574,11 @@ fn there_is_a_limit_of_open_copies_and_closing_one_makes_room() {
     let luis = server.join("Luis");
     server.ticks(20);
     order(&mut server, luis, "go mine");
-    open_many(&mut server, ana, MAX_COPIES);
+    open_many(&mut server, ana, usize::from(LIMIT));
     let copies = server.level().worlds().filter(|name| name.is_copy());
-    assert_eq!(copies.count(), MAX_COPIES);
+    assert_eq!(copies.count(), usize::from(LIMIT));
     taken(&log);
-    let refusal = format!("no more than {MAX_COPIES} copies can be open");
+    let refusal = format!("no more than {LIMIT} copies can be open");
     order(&mut server, ana, "open arena");
     order(&mut server, luis, "open arena");
     assert_eq!(taken(&log), [refusal.clone(), refusal]);
@@ -591,12 +593,23 @@ fn there_is_a_limit_of_open_copies_and_closing_one_makes_room() {
 }
 
 #[test]
+fn a_server_without_copies_refuses_all_of_them() {
+    let (mut server, log) = server();
+    server.level_mut().limit_copies(0);
+    let ana = server.join("Ana");
+    taken(&log);
+    order(&mut server, ana, "open arena");
+    assert_eq!(taken(&log), ["no more than 0 copies can be open"]);
+    assert_eq!(server.level().worlds().count(), 3);
+}
+
+#[test]
 fn copies_asked_at_the_same_time_by_several_worlds_respect_the_limit() {
     let (mut server, log) = server();
     let ana = server.join("Ana");
     let luis = server.join("Luis");
     order(&mut server, luis, "go mine");
-    open_many(&mut server, ana, MAX_COPIES - 1);
+    open_many(&mut server, ana, usize::from(LIMIT) - 1);
     taken(&log);
     server.say(ana, "open arena");
     server.say(luis, "play arena");

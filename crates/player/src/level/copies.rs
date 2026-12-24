@@ -3,13 +3,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use thiserror::Error;
-use xo_config::WorldName;
+use xo_config::{MAX_COPIES, WorldName};
 
 use super::atlas::{Dispatch, MAX_OTHER_WORLDS, Order, Report};
 use super::{Caller, JournalEntry, Level, Member, PlayerId, TICKS_PER_SECOND};
 use crate::fact::News;
 
-pub const MAX_COPIES: usize = 32;
 pub const EMPTY_COPY_TICKS: u64 = 1_200;
 
 const REASON_CLOSED: &str = "it was closed";
@@ -20,8 +19,8 @@ const REASON_TOO_MANY_WORLDS: &str = "too many worlds are open";
 pub enum CopyError {
     #[error("{0} is not the name of a world that can be copied")]
     InvalidName(String),
-    #[error("no more than {MAX_COPIES} copies can be open")]
-    TooMany,
+    #[error("no more than {0} copies can be open")]
+    TooMany(usize),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -37,12 +36,25 @@ struct OrderedCopy {
     progress: Progress,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Copies {
+    limit: usize,
     numbers: Arc<AtomicU64>,
     asked: BTreeMap<WorldName, BTreeSet<PlayerId>>,
     ordered: BTreeMap<WorldName, OrderedCopy>,
     empty_since: BTreeMap<WorldName, u64>,
+}
+
+impl Default for Copies {
+    fn default() -> Self {
+        Self {
+            limit: usize::from(MAX_COPIES),
+            numbers: Arc::default(),
+            asked: BTreeMap::new(),
+            ordered: BTreeMap::new(),
+            empty_since: BTreeMap::new(),
+        }
+    }
 }
 
 impl Copies {
@@ -64,16 +76,19 @@ impl Copies {
 }
 
 impl Level {
+    pub fn limit_copies(&mut self, limit: u16) {
+        self.copies.limit = usize::from(limit.min(MAX_COPIES));
+    }
+
     pub fn introduce(&self, other: &mut Self) {
+        other.copies.limit = self.copies.limit;
         other.copies.numbers = Arc::clone(&self.copies.numbers);
     }
 
     pub(super) fn open_copy(&mut self, template: &str) -> Result<String, CopyError> {
         let template =
             WorldName::parse(template).map_err(|_| CopyError::InvalidName(template.to_owned()))?;
-        if self.copy_count() >= MAX_COPIES {
-            return Err(CopyError::TooMany);
-        }
+        self.has_room_for_copy()?;
         let number = self.copies.numbers.fetch_add(1, Ordering::Relaxed);
         let copy = template.copy(number.wrapping_add(1));
         self.copies.asked.insert(copy.clone(), BTreeSet::new());
@@ -117,6 +132,15 @@ impl Level {
         worlds.filter(|name| name.is_copy()).count() + opening
     }
 
+    fn has_room_for_copy(&self) -> Result<(), CopyError> {
+        let limit = self.copies.limit;
+        if self.copy_count() < limit {
+            Ok(())
+        } else {
+            Err(CopyError::TooMany(limit))
+        }
+    }
+
     pub(super) fn has_room_for_world(&self) -> bool {
         let worlds = self.atlas.open.iter().chain(&self.atlas.closing);
         let worlds = worlds.filter(|name| !name.is_copy()).count();
@@ -129,8 +153,8 @@ impl Level {
         };
         let is_open = template.is_main() || self.atlas.open.contains(&template);
         let is_opening = self.atlas.opening.contains_key(&template);
-        let refusal = if self.copy_count() >= MAX_COPIES {
-            Some(CopyError::TooMany.to_string())
+        let refusal = if let Err(err) = self.has_room_for_copy() {
+            Some(err.to_string())
         } else if self.atlas.closing.contains(&template) {
             Some(REASON_TEMPLATE_CLOSING.to_owned())
         } else if !is_open && !is_opening && !self.has_room_for_world() {

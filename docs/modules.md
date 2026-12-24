@@ -101,7 +101,7 @@ fn copy_failed(&mut self, level: &mut Control<'_, Self>, copy: &str, reason: &st
 - A copy without players for one minute closes by itself. Closing or changing the world does not touch the copies that are already open.
 - `level.name().is_copy()` tells a module whether it runs in a copy or in the world itself.
 - Copies are for arenas, not for huge worlds: the saved blocks of the world are kept in memory while a copy is open, and a world with more than 64 MiB of them cannot be copied. The copies of a world that has not changed share them.
-- Up to 32 copies can be open. `open_copy` returns an error at the limit, and `copy_failed` tells the module that asked when a copy could not be opened later.
+- Up to 128 copies can be open, or as many as `max_copies` says in `xo.toml`. `open_copy` returns an error at the limit, and `copy_failed` tells the module that asked when a copy could not be opened later.
 
 In `xo-testing`, add the world with `TestServer::add_template` so that it can be copied; the copy opens on the next tick. To copy `main`, call it with `main`, the game mode of the server, and the modules of the main world, instead of installing them yourself.
 

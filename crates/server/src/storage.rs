@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
 use tokio::sync::{mpsc, oneshot};
+use xo_config::MAX_COPIES;
 use xo_player::{
-    AccountKey, LoadedPlayer, MAX_COPIES, MAX_LOADING_COLUMNS, MAX_LOADING_PLAYERS, PlayerId,
-    PlayerRecord, SavedPlayer, UnsavedLevel, UnsavedPlayer,
+    AccountKey, LoadedPlayer, MAX_LOADING_COLUMNS, MAX_LOADING_PLAYERS, PlayerId, PlayerRecord,
+    SavedPlayer, UnsavedLevel, UnsavedPlayer,
 };
 use xo_protocol::SpawnCatalog;
 use xo_storage::{MAX_SNAPSHOT_BYTES, Snapshot, Storage, StorageError, StoredPlayer};
@@ -12,7 +13,7 @@ use xo_world::{Column, SavedColumn};
 use crate::BoxError;
 
 pub(crate) const STORAGE_REQUESTS: usize =
-    MAX_LOADING_COLUMNS + MAX_LOADING_PLAYERS + MAX_COPIES + 1;
+    MAX_LOADING_COLUMNS + MAX_LOADING_PLAYERS + MAX_COPIES as usize + 1;
 
 pub(crate) struct Loan {
     pub(crate) snapshot: Arc<Snapshot>,

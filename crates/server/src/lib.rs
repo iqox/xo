@@ -254,6 +254,7 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     );
     let opener = Arc::new(WorldOpener::new(catalog, modules, &config)?);
     let mut main_world = opener.open_main()?;
+    main_world.level.limit_copies(config.max_copies);
     let other_worlds = opener.open_known()?;
     if config.require_xbox_auth {
         if access_list.operators.is_empty() {

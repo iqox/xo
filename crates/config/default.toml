@@ -15,6 +15,9 @@ xbox_auth = true
 # Connections allowed from one IP address, from 1 to 256.
 # Raise it if players reach the server through a proxy.
 max_connections_per_address = 8
+# Temporary copies of worlds that modules can keep open at the same time,
+# from 0 to 512. Each one needs about 1 MB of memory, or more if its map is big.
+max_copies = 128
 
 [world]
 # File that keeps the world and its players. Separate folders with /, not \.

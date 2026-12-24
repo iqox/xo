@@ -13,6 +13,8 @@ pub const DESCRIPTION_CHARACTERS: RangeInclusive<usize> = 0..=64;
 pub const PORTS: RangeInclusive<u16> = 1..=u16::MAX;
 pub const PLAYERS: RangeInclusive<u16> = 1..=256;
 pub const CONNECTIONS_PER_ADDRESS: RangeInclusive<u16> = 1..=256;
+pub const MAX_COPIES: u16 = 512;
+pub const COPIES: RangeInclusive<u16> = 0..=MAX_COPIES;
 pub const CHUNK_RADIUS: RangeInclusive<u16> = 4..=12;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -30,6 +32,7 @@ pub struct ServerConfig {
     pub max_players: u16,
     pub require_xbox_auth: bool,
     pub max_connections_per_address: u16,
+    pub max_copies: u16,
     pub world_file: PathBuf,
     pub game_mode: GameMode,
     pub worlds: Vec<WorldConfig>,
@@ -63,6 +66,7 @@ impl ServerConfig {
                 server.max_connections_per_address,
                 &CONNECTIONS_PER_ADDRESS,
             )?,
+            max_copies: number("server.max_copies", server.max_copies, &COPIES)?,
             world_file: world.file.into(),
             game_mode: main_mode,
             worlds: other_worlds(worlds, main_mode)?,

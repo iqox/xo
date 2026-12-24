@@ -18,6 +18,7 @@ pub(crate) struct ServerOptions {
     pub(crate) max_players: i64,
     pub(crate) xbox_auth: bool,
     pub(crate) max_connections_per_address: i64,
+    pub(crate) max_copies: i64,
 }
 
 impl Default for ServerOptions {
@@ -29,6 +30,7 @@ impl Default for ServerOptions {
             max_players: 20,
             xbox_auth: true,
             max_connections_per_address: 8,
+            max_copies: 128,
         }
     }
 }

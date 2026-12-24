@@ -25,6 +25,7 @@ fn the_default_file_holds_the_default_values() {
     assert_eq!((config.port, config.max_players), (19_132, 20));
     assert!(config.require_xbox_auth);
     assert_eq!(config.max_connections_per_address, 8);
+    assert_eq!(config.max_copies, 128);
     assert_eq!(config.world_file, Path::new("world.redb"));
     assert_eq!(config.game_mode, GameMode::Creative);
     assert_eq!(config.max_chunk_radius, 8);
@@ -39,7 +40,7 @@ fn the_default_file_names_every_option() {
     let options = DEFAULT_FILE
         .lines()
         .filter(|line| !line.starts_with('#') && line.contains(" = "));
-    assert_eq!(options.count(), 9);
+    assert_eq!(options.count(), 10);
 }
 
 #[test]
@@ -53,6 +54,7 @@ fn every_option_can_be_changed() {
         max_players = 256
         xbox_auth = false
         max_connections_per_address = 1
+        max_copies = 0
         [world]
         file = "worlds/ana.redb"
         game_mode = "spectator"
@@ -68,6 +70,7 @@ fn every_option_can_be_changed() {
         worlds: Vec::new(),
         require_xbox_auth: false,
         max_connections_per_address: 1,
+        max_copies: 0,
         world_file: "worlds/ana.redb".into(),
         game_mode: GameMode::Spectator,
         max_chunk_radius: 12,
@@ -100,6 +103,13 @@ fn values_out_of_range_name_the_option_and_the_limits() {
             [-1, 257],
             1,
             256,
+        ),
+        (
+            "[server]\nmax_copies",
+            "server.max_copies",
+            [-1, 513],
+            0,
+            512,
         ),
         (
             "[view]\nmax_chunk_radius",
