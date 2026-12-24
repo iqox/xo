@@ -564,3 +564,25 @@ fn a_player_revived_by_a_module_can_still_leave_the_death_screen() {
     server.respawn(ana);
     assert_eq!(server.packets(ana), []);
 }
+
+#[test]
+fn restoring_a_player_restores_where_it_comes_back() {
+    let (mut server, ana) = arena(fighting());
+    let place = |server: &mut TestServer| {
+        with(server, ana, |player| {
+            player.kill();
+        });
+        server.ticks(2);
+        server.respawn(ana);
+        server.player(ana).map(|player| player.position())
+    };
+    with(&mut server, ana, |player| {
+        player.keep_state();
+        player.set_respawn(BED);
+    });
+    assert_eq!(place(&mut server), Some(BED));
+    with(&mut server, ana, |player| {
+        player.restore_state();
+    });
+    assert_eq!(place(&mut server), Some(SPAWN));
+}

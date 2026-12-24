@@ -594,8 +594,8 @@ impl PlaySession {
         self.respawn_point
     }
 
-    pub(crate) fn set_respawn_point(&mut self, position: [f32; 3]) {
-        self.respawn_point = Some(position);
+    pub(crate) fn set_respawn_point(&mut self, position: Option<[f32; 3]>) {
+        self.respawn_point = position;
     }
 
     pub(crate) fn respawn_place(&self) -> [f32; 3] {

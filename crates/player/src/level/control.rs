@@ -515,7 +515,7 @@ impl PlayerControl<'_> {
 
     pub fn set_respawn(&mut self, position: [f32; 3]) -> &mut Self {
         if is_inside(position) {
-            self.show(|session, _| session.set_respawn_point(position));
+            self.show(|session, _| session.set_respawn_point(Some(position)));
         }
         self
     }
@@ -532,13 +532,16 @@ impl PlayerControl<'_> {
         let Some(session) = member.session().filter(|_| member.kept.is_none()) else {
             return false;
         };
-        member.kept = Some(session.record());
+        let (record, respawn) = (session.record(), session.respawn_point());
+        member.kept = Some(record);
+        member.kept_respawn = respawn;
         true
     }
 
     pub fn restore_state(&mut self) -> bool {
         let member = self.level.members.get_mut(&self.id);
-        let Some(record) = member.and_then(|member| member.kept.take()) else {
+        let kept = member.and_then(|member| Some((member.kept.take()?, member.kept_respawn)));
+        let Some((record, respawn)) = kept else {
             return false;
         };
         self.respawn();
@@ -548,6 +551,7 @@ impl PlayerControl<'_> {
         }
         let position = record.position;
         self.change(|session, out| {
+            session.set_respawn_point(respawn);
             session.restore_health(&record, out);
             session.restore_items(record.items, out);
         });
