@@ -7,8 +7,8 @@ use xo_player::{
     PlayerRecord, Puppet, Sidebar, clean_message,
 };
 use xo_protocol::{
-    Disconnect, GameMode, GamePacket, ItemStack, PackResponse, PlayerList, RESPAWN_READY,
-    ResourcePackClientResponse, Skin,
+    Disconnect, GameMode, GamePacket, HudElement, ItemStack, PackResponse, PlayerList,
+    RESPAWN_READY, ResourcePackClientResponse, SetHud, Skin,
 };
 use xo_testing::{GROUND, SPAWN, TestServer};
 
@@ -46,6 +46,7 @@ impl Module for Guide {
                 player
                     .show_sidebar(&Sidebar::new("Lobby").line("Hello"))
                     .show_boss_bar(&BossBar::new("Welcome"))
+                    .hide_hud(&[HudElement::Food])
                     .add_effect(Effect::Speed, 2, 20_000);
             }
         }
@@ -281,7 +282,17 @@ fn nothing_of_the_old_world_stays_on_the_screen() {
     let sent = server.console("world tp arena Ana");
     assert_eq!(sent, ["Sent Ana to the world arena"]);
     server.ticks(40);
-    let (seen, list, shown, _, boss) = watch(server.packets(ana));
+    let packets = server.packets(ana);
+    let restored = GamePacket::SetHud(SetHud {
+        elements: vec![HudElement::Food],
+        is_shown: true,
+    });
+    assert!(packets.contains(&restored));
+    let compass = packets
+        .iter()
+        .filter(|packet| matches!(packet, GamePacket::SetSpawnPosition(_)));
+    assert_eq!(compass.count(), 1);
+    let (seen, list, shown, _, boss) = watch(packets);
     assert_eq!((seen.len(), list, shown, boss), (0, 1, 0, 1), "{seen:?}");
     assert!(!server.packets(luis).is_empty());
     let level = server

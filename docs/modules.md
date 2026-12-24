@@ -219,6 +219,7 @@ What the others see of a player can change too:
 ```rust
 if let Some(mut player) = level.player(id) {
     player.set_name_tag("§c[Red] Ana").set_text_below_name("3 kills");
+    player.set_list_name("§cAna");
     player.hide_player(other);
 }
 ```
@@ -236,7 +237,7 @@ if let Some(mut player) = level.player(id) {
 
 `freeze` holds a player in place during a countdown, while it can still look around and fight, and `unfreeze` lets it go. `teleport_facing` also chooses where it looks.
 
-`clear_name_tag` and `show_player` undo it. The name in the chat and in the player list stays the same. A hidden player is only hidden from that one player, cannot be hit by them, and is seen again after either of the two leaves the world. Use either `set_text_below_name` or `show_health_below_names`, because both use the same place.
+`clear_name_tag`, `clear_list_name`, and `show_player` undo it. The name in the chat stays the same. Changing the name in the player list sends the skin again to everybody, so do it when a team is chosen and not on every tick. A hidden player is only hidden from that one player, cannot be hit by them, and is seen again after either of the two leaves the world. Use either `set_text_below_name` or `show_health_below_names`, because both use the same place.
 
 ## Fighting
 

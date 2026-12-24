@@ -1,7 +1,7 @@
 use xo_player::{Control, Module, PlayerId};
 use xo_protocol::{
     GameMode, GamePacket, METADATA_NAME, METADATA_TEXT_BELOW_NAME, MOVE_MODE_RESET,
-    MOVE_MODE_TELEPORT, MetadataValue, MovePlayer,
+    MOVE_MODE_TELEPORT, MetadataValue, MovePlayer, PlayerList,
 };
 use xo_testing::{SPAWN, TestServer};
 
@@ -180,4 +180,37 @@ fn a_player_can_be_turned_when_it_is_teleported() {
     }));
     let rotation = server.player(ana).map(|player| player.rotation());
     assert_eq!(rotation, Some([10.0, 90.0, 90.0]));
+}
+
+#[test]
+fn the_name_in_the_player_list_changes_for_everyone() {
+    let (mut server, ana, leo) = two_players();
+    let listed = |packets: Vec<GamePacket>| {
+        let lists = packets.into_iter().filter_map(|packet| match packet {
+            GamePacket::PlayerList(PlayerList::Add(entries)) => Some(entries),
+            _ => None,
+        });
+        let names = lists.flatten().map(|entry| entry.name);
+        names.collect::<Vec<String>>()
+    };
+    for viewer in [ana, leo] {
+        server.packets(viewer);
+    }
+    act(&mut server, move |level| {
+        if let Some(mut player) = level.player(ana) {
+            player.set_list_name("[Red] Ana").set_list_name("[Red] Ana");
+        }
+    });
+    for viewer in [ana, leo] {
+        assert_eq!(listed(server.packets(viewer)), ["[Red] Ana"]);
+    }
+    let mia = server.join("Mia");
+    let names = listed(server.packets(mia));
+    assert!(names.contains(&"[Red] Ana".to_owned()) && !names.contains(&"Ana".to_owned()));
+    act(&mut server, move |level| {
+        if let Some(mut player) = level.player(ana) {
+            player.clear_list_name();
+        }
+    });
+    assert_eq!(listed(server.packets(leo)).last(), Some(&"Ana".to_owned()));
 }

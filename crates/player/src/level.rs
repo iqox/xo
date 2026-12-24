@@ -236,6 +236,7 @@ impl Appearance {
 #[derive(Debug, Default)]
 struct NameTag {
     name: Option<String>,
+    listed: Option<String>,
     below: String,
     has_changed: bool,
 }
@@ -1828,7 +1829,7 @@ impl Level {
         let Some(newcomer) = self.members.get(&id) else {
             return;
         };
-        let entry = list_entry(id, &newcomer.profile);
+        let entry = list_entry(id, newcomer);
         let mut known = Vec::new();
         for (&other, member) in &self.members {
             if member.session().is_none() {
@@ -1838,12 +1839,34 @@ impl Level {
                 let list = PlayerList::Add(vec![entry.clone()]);
                 push_packets(other, vec![GamePacket::PlayerList(list)], out);
             }
-            let list = PlayerList::Add(vec![list_entry(other, &member.profile)]);
+            let list = PlayerList::Add(vec![list_entry(other, member)]);
             known.push(GamePacket::PlayerList(list));
         }
         push_packets(id, known, out);
         if says_hello && !Self::is_puppet(id) {
             self.tell_joined(&newcomer.profile.name, out);
+        }
+    }
+
+    fn list_as(
+        &mut self,
+        id: PlayerId,
+        name: Option<String>,
+        out: &mut Vec<(PlayerId, LevelEvent)>,
+    ) {
+        let Some(member) = self.members.get_mut(&id) else {
+            return;
+        };
+        if member.name_tag.listed == name {
+            return;
+        }
+        member.name_tag.listed = name;
+        let entry = list_entry(id, member);
+        for (&viewer, member) in &self.members {
+            if member.session().is_some() {
+                let list = PlayerList::Add(vec![entry.clone()]);
+                push_packets(viewer, vec![GamePacket::PlayerList(list)], out);
+            }
         }
     }
 
@@ -2130,11 +2153,13 @@ pub(crate) fn chunk_of(position: [f32; 3]) -> [i32; 2] {
     [block(position[0]) >> 4, block(position[2]) >> 4]
 }
 
-fn list_entry(id: PlayerId, profile: &PlayerProfile) -> PlayerListEntry {
+fn list_entry(id: PlayerId, member: &Member) -> PlayerListEntry {
+    let profile = &member.profile;
+    let listed = member.name_tag.listed.as_ref();
     PlayerListEntry {
         uuid: profile.uuid,
         unique_id: unique_id(id),
-        name: profile.name.clone(),
+        name: listed.unwrap_or(&profile.name).clone(),
         xuid: profile.xuid.clone(),
         play_fab_id: profile.play_fab_id.clone(),
         skin: Arc::clone(&profile.skin),

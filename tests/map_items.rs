@@ -95,3 +95,39 @@ fn a_module_fills_a_chest_that_players_open() {
     let counts: Vec<u16> = items.iter().flatten().map(|stack| stack.count).collect();
     assert_eq!((items.len(), counts), (27, vec![64]));
 }
+
+struct Doubled;
+
+impl Module for Doubled {
+    type Player = ();
+
+    fn sneaked(&mut self, level: &mut Control<'_, Self>, _: PlayerId, _: bool) {
+        let apple = level.item("apple", 3);
+        assert!(level.set_chest_item(CHEST, 2 * LAST_SLOT + 1, apple));
+        assert!(!level.set_chest_item(CHEST, 2 * LAST_SLOT + 2, None));
+    }
+}
+
+#[test]
+fn a_double_chest_is_filled_as_one() {
+    let Ok(mut server) = TestServer::new(GameMode::Creative) else {
+        unreachable!("the server starts");
+    };
+    assert!(server.level_mut().install(Doubled).is_ok());
+    server.start();
+    let ana = server.join("Ana");
+    server.ticks(20);
+    let [x, y, z] = CHEST;
+    for x in [x, x + 1] {
+        assert!(server.hold(ana, "chest", 1));
+        server.click_block(ana, [x, y - 1, z]);
+        server.ticks(5);
+    }
+    server.press(ana, INPUT_START_SNEAKING);
+    server.ticks(2);
+    for place in [CHEST, [x + 1, y, z]] {
+        let items = server.level().chest_items(place).unwrap_or_default();
+        let last = items.last().and_then(Option::as_ref);
+        assert_eq!((items.len(), last.map(|stack| stack.count)), (54, Some(3)));
+    }
+}

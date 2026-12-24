@@ -540,6 +540,16 @@ impl PlayerControl<'_> {
         self.rename(|tag| tag.name = None)
     }
 
+    pub fn set_list_name(&mut self, name: impl Into<String>) -> &mut Self {
+        self.level.list_as(self.id, Some(name.into()), self.out);
+        self
+    }
+
+    pub fn clear_list_name(&mut self) -> &mut Self {
+        self.level.list_as(self.id, None, self.out);
+        self
+    }
+
     pub fn set_text_below_name(&mut self, text: impl Into<String>) -> &mut Self {
         let text = text.into();
         self.rename(|tag| tag.below = text)
