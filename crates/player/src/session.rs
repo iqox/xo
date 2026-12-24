@@ -317,6 +317,7 @@ pub struct PlaySession {
     worn: Option<(u8, i32)>,
     facts: Vec<Fact>,
     last_click: u8,
+    last_actor_click: u8,
     is_flight_allowed: bool,
     walk_speed: f32,
     fly_speed: f32,
@@ -376,6 +377,7 @@ impl PlaySession {
             worn: None,
             facts: Vec::new(),
             last_click: 0,
+            last_actor_click: 0,
             is_flight_allowed: false,
             walk_speed: BASE_WALK_SPEED,
             fly_speed: BASE_FLY_SPEED,
@@ -969,6 +971,12 @@ impl PlaySession {
         self.set_fly_speed(BASE_FLY_SPEED, out);
     }
 
+    pub(crate) fn take_item(&mut self, network_id: i32, count: u32) -> bool {
+        let is_taken = self.inventory.take_item(network_id, count);
+        self.inventory_outdated |= is_taken;
+        is_taken
+    }
+
     pub(crate) fn clear_items(&mut self) {
         self.inventory.clear();
         self.inventory_outdated = true;
@@ -1083,7 +1091,9 @@ impl PlaySession {
                     self.drop_from_slot(world, dropped, around, request_id, &item, out);
                 }
                 InventoryTransaction::Mismatch => self.inventory_outdated = true,
-                InventoryTransaction::Attack { .. } | InventoryTransaction::Other => {}
+                InventoryTransaction::Attack { .. }
+                | InventoryTransaction::ClickActor { .. }
+                | InventoryTransaction::Other => {}
             },
             _ => {}
         }
@@ -1117,6 +1127,7 @@ impl PlaySession {
         }
         self.digging.pass_tick();
         self.last_click = self.last_click.saturating_sub(1);
+        self.last_actor_click = self.last_actor_click.saturating_sub(1);
         self.last_use = self
             .last_use
             .and_then(|(position, ticks)| Some((position, ticks.checked_sub(1)?)))
@@ -1988,6 +1999,13 @@ impl PlaySession {
             self.facts.push(Fact::Clicked(Click { block, face }));
         }
         self.last_click = TICKS_BETWEEN_USES;
+    }
+
+    pub(crate) fn begin_actor_click(&mut self) -> bool {
+        self.last_actor_click == 0 && {
+            self.last_actor_click = TICKS_BETWEEN_USES;
+            true
+        }
     }
 
     fn wear_held(

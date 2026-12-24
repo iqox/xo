@@ -169,6 +169,21 @@ fn show_score(player: &mut PlayerControl<'_>, alive: usize) {
 
 `Confirm` asks a question with two buttons, and `ChestMenu` shows items that run code when clicked. Show the sidebar and the boss bar again whenever something changes: only the difference is sent.
 
+`clicked_player` tells who was clicked with the right button, which is also how a puppet can work as a shopkeeper:
+
+```rust
+fn clicked_player(&mut self, level: &mut Control<'_, Self>, id: PlayerId, other: PlayerId) {
+    if other == self.shopkeeper
+        && let Some(mut player) = level.player(id)
+        && player.take_item("gold_ingot", 5)
+    {
+        self.sell(level, id);
+    }
+}
+```
+
+`take_item` takes the whole price or nothing.
+
 What the others see of a player can change too:
 
 ```rust

@@ -1054,6 +1054,13 @@ impl Level {
         {
             return self.attack(id, target, hotbar_slot, out);
         }
+        if let GamePacket::InventoryTransaction(InventoryTransaction::ClickActor {
+            target,
+            hotbar_slot,
+        }) = packet
+        {
+            return self.click_player(id, target, hotbar_slot);
+        }
         let Some(mut member) = self.members.remove(&id) else {
             return;
         };

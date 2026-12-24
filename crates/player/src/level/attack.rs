@@ -2,6 +2,7 @@ use xo_protocol::{ANIMATE_CRITICAL_HIT, ANIMATE_MAGIC_HIT, Animate, GameMode, Ga
 
 use super::{Level, LevelEvent, MemberState, PlayerId, push_packets};
 use crate::combat::{Cause, Combat, Harm};
+use crate::fact::{Fact, News};
 use crate::hit::{Strike, push_away};
 use crate::session::PlaySession;
 
@@ -64,6 +65,30 @@ impl Level {
         self.animate(target, damage.is_critical, &strike, out);
         self.wear_weapon(id, out);
         self.wear_armour(target, strike.base, out);
+    }
+
+    pub(super) fn click_player(&mut self, id: PlayerId, target: PlayerId, hotbar_slot: i32) {
+        let sees = self.sees(id, target);
+        let is_near = self
+            .player(id)
+            .zip(self.player(target))
+            .is_some_and(|(clicker, other)| {
+                other.distance_from(clicker.eye()) <= CREATIVE_REACH + REACH_MARGIN
+            });
+        let Some(member) = self.members.get_mut(&id) else {
+            return;
+        };
+        let MemberState::Playing(session) = &mut member.state else {
+            return;
+        };
+        if let Ok(slot) = u8::try_from(hotbar_slot) {
+            session.select(slot);
+        }
+        member.touched = true;
+        if sees && is_near && session.begin_actor_click() {
+            self.facts
+                .push_back(News::Of(id, Fact::ClickedPlayer(target)));
+        }
     }
 
     fn animate(&self, target: PlayerId, is_critical: bool, strike: &Strike, out: &mut Events) {

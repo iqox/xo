@@ -93,6 +93,16 @@ fn decodes_inventory_transactions_from_gophertunnel_bytes() {
                 hotbar_slot: 2,
             },
         ),
+        (
+            concat!(
+                "1e000003000700040000000000000000000000803f0000004000004040000080400000",
+                "a0400000c040",
+            ),
+            InventoryTransaction::ClickActor {
+                target: 7,
+                hotbar_slot: 2,
+            },
+        ),
         ("1e00000000", InventoryTransaction::Mismatch),
     ];
     for (bytes, expected) in cases {

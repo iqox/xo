@@ -3,7 +3,7 @@ use xo_protocol::{
     CONTAINER_CURSOR, CONTAINER_HOTBAR, ContainerClose, GameMode, GamePacket, ItemStack, SlotRef,
     StackAction, StackRequest,
 };
-use xo_testing::{GROUND, TestServer};
+use xo_testing::{GROUND, SPAWN, TestServer};
 
 type Act = fn(&mut Control<'_, Script>, PlayerId);
 
@@ -11,6 +11,7 @@ struct Script {
     acts: Vec<Act>,
     refuses: bool,
     dropped: u32,
+    clicked: Vec<(PlayerId, PlayerId)>,
 }
 
 impl Module for Script {
@@ -20,6 +21,9 @@ impl Module for Script {
         let act = line.message.parse().ok();
         if let Some(act) = act.and_then(|act: usize| self.acts.get(act)) {
             act(level, id);
+        }
+        if line.message == "clicked" {
+            level.tell(id, format!("{:?}", self.clicked));
         }
         if line.message == "dropped" {
             level.tell(id, format!("dropped {}", self.dropped));
@@ -32,6 +36,10 @@ impl Module for Script {
 
     fn may_drop(&mut self, _: &mut PlayerView<'_, ()>, _: &ItemStack) -> Decision {
         Decision::allow_if(!self.refuses, "")
+    }
+
+    fn clicked_player(&mut self, _: &mut Control<'_, Self>, id: PlayerId, other: PlayerId) {
+        self.clicked.push((id, other));
     }
 
     fn dropped(&mut self, _: &mut Control<'_, Self>, _: PlayerId, _: &ItemStack) {
@@ -47,6 +55,7 @@ fn server(refuses: bool, acts: &[Act]) -> (TestServer, PlayerId) {
         acts: acts.to_vec(),
         refuses,
         dropped: 0,
+        clicked: Vec::new(),
     };
     assert!(server.level_mut().install(script).is_ok());
     server.start();
@@ -214,4 +223,55 @@ fn replacing_an_open_container_closes_it() {
     assert_eq!(open(&server), Some(place));
     act(&mut server, ana, 0);
     assert_eq!(open(&server), None);
+}
+
+#[test]
+fn a_price_is_taken_from_several_slots_or_not_at_all() {
+    let (mut server, ana) = server(
+        false,
+        &[
+            |level, id| {
+                let gold = level.item("gold_ingot", 40);
+                if let Some(mut player) = level.player(id) {
+                    player.set_item(3, gold.clone()).set_item(20, gold);
+                }
+            },
+            |level, id| {
+                if let Some(mut player) = level.player(id) {
+                    assert_eq!(player.count_item("gold_ingot"), 80);
+                    assert!(!player.take_item("gold_ingot", 81));
+                    assert!(!player.take_item("no_such_item", 1));
+                    assert_eq!(player.count_item("gold_ingot"), 80);
+                    assert!(player.take_item("gold_ingot", 50));
+                }
+            },
+        ],
+    );
+    act(&mut server, ana, 0);
+    act(&mut server, ana, 1);
+    assert_eq!([3, 20].map(|slot| count(&server, ana, slot)), [0, 30]);
+}
+
+#[test]
+fn a_click_on_a_player_is_told_once_and_only_from_near() {
+    let (mut server, ana) = server(false, &[]);
+    let leo = server.join("Leo");
+    server.ticks(20);
+    let clicks = |server: &mut TestServer| {
+        server.messages(ana);
+        server.say(ana, "clicked");
+        server.messages(ana).pop().unwrap_or_default()
+    };
+    server.click_player(ana, leo);
+    server.click_player(ana, leo);
+    let once = format!("{:?}", [(ana, leo)]);
+    assert_eq!(clicks(&mut server), once);
+    let [x, y, z] = SPAWN;
+    for step in 1..=6_u16 {
+        server.walk_to(ana, [x + 2.0 * f32::from(step), y, z]);
+        server.tick();
+    }
+    server.ticks(20);
+    server.click_player(ana, leo);
+    assert_eq!(clicks(&mut server), once);
 }

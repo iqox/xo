@@ -54,6 +54,7 @@ const TRANSACTION_MISMATCH: u32 = 1;
 const TRANSACTION_USE_ITEM: u32 = 2;
 const TRANSACTION_USE_ITEM_ON_ENTITY: u32 = 3;
 const TRANSACTION_RELEASE_ITEM: u32 = 4;
+const ENTITY_CLICKED: i32 = 0;
 const ENTITY_ATTACKED: i32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -113,6 +114,7 @@ pub enum InventoryTransaction {
     Drop { request_id: i32, item: ItemDrop },
     UseItem(UseItem),
     Attack { target: u64, hotbar_slot: i32 },
+    ClickActor { target: u64, hotbar_slot: i32 },
     Other,
 }
 
@@ -258,13 +260,16 @@ pub(crate) fn read_inventory_transaction(
             reader.read_u8()?;
             read_held_item(reader)?;
             skip_f32s(reader, 6)?;
-            if action == ENTITY_ATTACKED {
-                InventoryTransaction::Attack {
+            match action {
+                ENTITY_CLICKED => InventoryTransaction::ClickActor {
                     target,
                     hotbar_slot,
-                }
-            } else {
-                InventoryTransaction::Other
+                },
+                ENTITY_ATTACKED => InventoryTransaction::Attack {
+                    target,
+                    hotbar_slot,
+                },
+                _ => InventoryTransaction::Other,
             }
         }
         TRANSACTION_RELEASE_ITEM => {

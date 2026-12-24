@@ -217,6 +217,17 @@ impl TestServer {
         self.send(id, GamePacket::InventoryTransaction(attack));
     }
 
+    pub fn click_player(&mut self, id: PlayerId, target: PlayerId) {
+        let held = self
+            .player(id)
+            .map(|session| session.inventory().held_slot());
+        let click = InventoryTransaction::ClickActor {
+            target,
+            hotbar_slot: held.unwrap_or_default().into(),
+        };
+        self.send(id, GamePacket::InventoryTransaction(click));
+    }
+
     pub fn fall(&mut self, id: PlayerId, distance: f32) {
         let [x, y, z] = self.player(id).map_or(SPAWN, PlaySession::position);
         let mut height = 0.0;

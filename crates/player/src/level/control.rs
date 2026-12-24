@@ -607,6 +607,23 @@ impl PlayerControl<'_> {
         self.level.give_item(self.id, stack)
     }
 
+    #[must_use]
+    pub fn count_item(&self, name: &str) -> u32 {
+        let item = self.level.item(name, 1);
+        let inventory = self.session().map(PlaySession::inventory);
+        let count = inventory.zip(item);
+        count.map_or(0, |(inventory, item)| inventory.count_item(item.network_id))
+    }
+
+    pub fn take_item(&mut self, name: &str, count: u32) -> bool {
+        let Some(item) = self.level.item(name, 1) else {
+            return false;
+        };
+        let mut is_taken = false;
+        self.change(|session, _| is_taken = session.take_item(item.network_id, count));
+        is_taken
+    }
+
     pub fn set_item(&mut self, slot: usize, item: Option<ItemStack>) -> &mut Self {
         self.change(|session, _| session.set_item(ItemPlace::Slot(slot), item))
     }

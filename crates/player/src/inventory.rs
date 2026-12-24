@@ -498,6 +498,34 @@ impl PlayerInventory {
         u16::from(self.stack_sizes.max(network_id)).max(1)
     }
 
+    #[must_use]
+    pub fn count_item(&self, network_id: i32) -> u32 {
+        let slots = self.contents.slots.iter().flatten();
+        let same = slots.filter(|slot| slot.item.network_id == network_id);
+        same.map(|slot| u32::from(slot.item.count)).sum()
+    }
+
+    pub(crate) fn take_item(&mut self, network_id: i32, count: u32) -> bool {
+        if self.count_item(network_id) < count {
+            return false;
+        }
+        let mut left = count;
+        for (index, place) in self.contents.slots.iter_mut().enumerate() {
+            let is_same = |slot: &Slot| slot.item.network_id == network_id;
+            if left == 0 || !place.as_ref().is_some_and(is_same) {
+                continue;
+            }
+            *place = place.take().and_then(|mut slot| {
+                let taken = u16::try_from(left).unwrap_or(u16::MAX).min(slot.item.count);
+                left -= u32::from(taken);
+                slot.item.count -= taken;
+                (slot.item.count > 0).then_some(slot)
+            });
+            self.last_requests.remove(&Location::Slot(index));
+        }
+        true
+    }
+
     pub(crate) fn spend_held(&mut self) {
         let index = usize::from(self.held_slot());
         if let Some(slot) = self.contents.slots.get_mut(index) {
