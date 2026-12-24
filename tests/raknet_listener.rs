@@ -3,14 +3,14 @@ use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
 use tokio::net::UdpSocket;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use xo_binary::Writer;
 use xo_raknet::{
     AckKind, COOKIE_ROTATION_MS, ConnectedPacket, CookieJar, DATAGRAM_VALID_FLAG, Datagram, Frame,
     ListenerConfig, MAX_ORDER_PENDING_BYTES, OfflinePacket, RAKNET_MAGIC, RAKNET_PROTOCOL_VERSION,
-    RakNetListener, Reassembler, Reliability, Seq24, ServerAdvertisement, SplitHeader,
-    decode_connected, decode_datagram, decode_offline, default_system_addresses, encode_ack,
-    encode_connected, encode_datagram, encode_offline, split_payload,
+    RATE_WINDOW_MS, RakNetListener, Reassembler, Reliability, Seq24, ServerAdvertisement,
+    SplitHeader, decode_connected, decode_datagram, decode_offline, default_system_addresses,
+    encode_ack, encode_connected, encode_datagram, encode_offline, split_payload,
 };
 
 fn sample_advertisement(online: u32) -> ServerAdvertisement {
@@ -639,6 +639,7 @@ async fn strangers_cannot_use_up_the_packets_of_a_connected_peer() {
 
     let stranger = UdpSocket::bind(loopback()).await.unwrap();
     for round in 0..20 {
+        sleep(Duration::from_millis(RATE_WINDOW_MS)).await;
         for _ in 0..300 {
             stranger.send_to(&[0x01], addr).await.unwrap();
         }
