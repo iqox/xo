@@ -8,7 +8,7 @@ fn b64(bytes: &[u8]) -> String {
 }
 
 const MODEL_NAME: &[u8] = br#"{"geometry":{"default":"geometry.x"}}"#;
-const MODEL: &[u8] = br#"{"a": "\" // text", /* note */ "b": 1} // end"#;
+const MODEL: &[u8] = b"{\"a\": \"\\\" /\x2f text\", /\x2a note */ \"b\": 1} /\x2f end";
 
 fn client_data() -> Value {
     json!({
@@ -113,7 +113,7 @@ fn rejects_skins_that_lie_about_their_size() {
         ("SkinData", json!("")),
         ("SkinResourcePatch", json!(b64(b"{}"))),
         ("SkinResourcePatch", json!(b64(b"broken"))),
-        ("SkinGeometryData", json!(b64(b"{\"a\": /* 1}"))),
+        ("SkinGeometryData", json!(b64(b"{\"a\": /\x2a 1}"))),
         ("SkinGeometryData", json!(b64(&[b'['; 5_000]))),
         ("CapeImageWidth", json!(2)),
         (
