@@ -1,6 +1,9 @@
 use xo_player::{Control, Module, PlayerId};
-use xo_protocol::{GameMode, GamePacket, METADATA_NAME, METADATA_TEXT_BELOW_NAME, MetadataValue};
-use xo_testing::TestServer;
+use xo_protocol::{
+    GameMode, GamePacket, METADATA_NAME, METADATA_TEXT_BELOW_NAME, MOVE_MODE_RESET,
+    MOVE_MODE_TELEPORT, MetadataValue, MovePlayer,
+};
+use xo_testing::{SPAWN, TestServer};
 
 type Act = Box<dyn FnOnce(&mut Control<'_, Once>) + Send>;
 
@@ -105,4 +108,76 @@ fn a_player_can_be_hidden_from_one_and_not_from_the_others() {
         }
     });
     assert!(server.level().sees(leo, ana));
+}
+
+fn moves(server: &mut TestServer, id: PlayerId) -> Vec<MovePlayer> {
+    let packets = server.packets(id);
+    let moves = packets.into_iter().filter_map(|packet| match packet {
+        GamePacket::MovePlayer(moved) => Some(moved),
+        _ => None,
+    });
+    moves.collect()
+}
+
+#[test]
+fn a_frozen_player_stays_until_it_is_let_go() {
+    let (mut server, ana, _) = two_players();
+    act(&mut server, move |level| {
+        if let Some(mut player) = level.player(ana) {
+            player.freeze();
+        }
+    });
+    let [x, y, z] = SPAWN;
+    for step in 1..=20_u16 {
+        server.walk_to(ana, [x + 0.3 * f32::from(step), y, z]);
+        server.tick();
+        let at = server.player(ana).map(|player| player.position()[0]);
+        assert!(at.is_some_and(|at| at - x <= 1.01), "{at:?}");
+    }
+    let sent_back = moves(&mut server, ana);
+    assert!(!sent_back.is_empty());
+    assert!(sent_back.iter().all(|sent| sent.mode == MOVE_MODE_RESET));
+
+    let place = [x + 40.0, y, z];
+    act(&mut server, move |level| {
+        if let Some(mut player) = level.player(ana) {
+            assert!(player.teleport(place));
+        }
+    });
+    server.walk_to(ana, place);
+    server.walk_to(ana, [x + 40.5, y, z]);
+    server.walk_to(ana, [x + 43.0, y, z]);
+    assert_eq!(
+        server.player(ana).map(|player| player.position()),
+        Some(place)
+    );
+    act(&mut server, move |level| {
+        if let Some(mut player) = level.player(ana) {
+            player.unfreeze();
+        }
+    });
+    server.walk_to(ana, place);
+    server.walk_to(ana, [x + 43.0, y, z]);
+    let at = server.player(ana).map(|player| player.position()[0]);
+    assert_eq!(at, Some(x + 43.0));
+}
+
+#[test]
+fn a_player_can_be_turned_when_it_is_teleported() {
+    let (mut server, ana, _) = two_players();
+    let [x, y, z] = SPAWN;
+    act(&mut server, move |level| {
+        if let Some(mut player) = level.player(ana) {
+            assert!(!player.teleport_facing([x, y, z], [f32::NAN, 0.0]));
+            assert!(player.teleport_facing([x + 5.0, y, z], [10.0, 90.0]));
+        }
+    });
+    let moves = moves(&mut server, ana);
+    assert_eq!(moves.len(), 1);
+    assert!(moves.iter().all(|moved| {
+        moved.mode == MOVE_MODE_TELEPORT
+            && [moved.pitch, moved.yaw, moved.head_yaw] == [10.0, 90.0, 90.0]
+    }));
+    let rotation = server.player(ana).map(|player| player.rotation());
+    assert_eq!(rotation, Some([10.0, 90.0, 90.0]));
 }

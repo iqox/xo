@@ -24,6 +24,7 @@ pub const ACTOR_FLAG_SPRINTING: u32 = 3;
 pub const ACTOR_FLAG_INVISIBLE: u32 = 5;
 pub const ACTOR_FLAG_SHOW_NAME: u32 = 14;
 pub const ACTOR_FLAG_ALWAYS_SHOW_NAME: u32 = 15;
+pub const ACTOR_FLAG_IMMOBILE: u32 = 16;
 pub const ACTOR_FLAG_CLIMB: u32 = 19;
 pub const ACTOR_FLAG_BREATHING: u32 = 35;
 pub const ACTOR_FLAG_GLIDING: u32 = 32;

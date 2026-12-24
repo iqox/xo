@@ -1,8 +1,8 @@
 use bytes::BytesMut;
 use xo_protocol::{
     BlockAction, GamePacket, HeldItem, InventoryTransaction, ItemDrop, MAX_INPUT_FLAGS,
-    MOVE_MODE_RESET, MovePlayer, PlayerAuthInput, ProtocolError, SlotRef, StackAction,
-    StackRequest, UPDATE_BLOCK_NETWORK, UpdateBlock, UseItem,
+    MOVE_MODE_RESET, MOVE_MODE_TELEPORT, MovePlayer, PlayerAuthInput, ProtocolError, SlotRef,
+    StackAction, StackRequest, UPDATE_BLOCK_NETWORK, UpdateBlock, UseItem,
 };
 
 const STONE: i32 = -2_144_268_767;
@@ -198,7 +198,7 @@ fn rejects_malformed_interaction_packets() {
 
 #[test]
 fn encodes_move_player_like_gophertunnel() {
-    let packet = GamePacket::MovePlayer(MovePlayer {
+    let reset = MovePlayer {
         runtime_id: 1,
         position: [0.5, 65.62, -3.0],
         pitch: 10.0,
@@ -207,13 +207,20 @@ fn encodes_move_player_like_gophertunnel() {
         mode: MOVE_MODE_RESET,
         on_ground: false,
         tick: 1234,
-    });
-    let mut out = BytesMut::new();
-    assert_eq!(packet.encode(&mut out), Ok(()));
-    assert_eq!(
-        out.as_ref(),
-        hex("13010000003f713d8342000040c0000020410000b4c20000b4c201000000d209").as_slice()
-    );
+    };
+    let teleport = MovePlayer {
+        mode: MOVE_MODE_TELEPORT,
+        ..reset
+    };
+    let place = "13010000003f713d8342000040c0000020410000b4c20000b4c2";
+    for (moved, rest) in [
+        (reset, "01000000d209"),
+        (teleport, "020000010000000000000000d209"),
+    ] {
+        let mut out = BytesMut::new();
+        assert_eq!(GamePacket::MovePlayer(moved).encode(&mut out), Ok(()));
+        assert_eq!(out.as_ref(), hex(&format!("{place}{rest}")).as_slice());
+    }
 }
 
 #[test]

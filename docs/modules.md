@@ -193,6 +193,8 @@ if let Some(mut player) = level.player(id) {
 }
 ```
 
+`freeze` holds a player in place during a countdown, while it can still look around and fight, and `unfreeze` lets it go. `teleport_facing` also chooses where it looks.
+
 `clear_name_tag` and `show_player` undo it. The name in the chat and in the player list stays the same. A hidden player is only hidden from that one player, cannot be hit by them, and is seen again after either of the two leaves the world. Use either `set_text_below_name` or `show_health_below_names`, because both use the same place.
 
 ## Fighting

@@ -6,8 +6,8 @@ use std::ops::Deref;
 use thiserror::Error;
 use xo_command::Target;
 use xo_protocol::{
-    FormRequest, GameMode, GamePacket, ItemStack, SetTitle, SpawnParticle, StopSound, Text,
-    ToastRequest, Transfer,
+    FormRequest, GameMode, GamePacket, ItemStack, MOVE_MODE_RESET, MOVE_MODE_TELEPORT, SetTitle,
+    SpawnParticle, StopSound, Text, ToastRequest, Transfer,
 };
 use xo_world::{MAX_Y, MIN_Y, WorldError, column_position};
 
@@ -490,6 +490,22 @@ impl PlayerControl<'_> {
         is_inside(position) && self.level.move_player(self.id, position, self.out)
     }
 
+    pub fn teleport_facing(&mut self, position: [f32; 3], rotation: [f32; 2]) -> bool {
+        let is_valid = is_inside(position) && rotation.iter().all(|angle| angle.is_finite());
+        is_valid
+            && self
+                .level
+                .place(self.id, position, Some(rotation), self.out)
+    }
+
+    pub fn freeze(&mut self) -> &mut Self {
+        self.show(|session, out| session.freeze(true, out))
+    }
+
+    pub fn unfreeze(&mut self) -> &mut Self {
+        self.show(|session, out| session.freeze(false, out))
+    }
+
     pub fn set_game_mode(&mut self, mode: GameMode) -> &mut Self {
         self.level.set_mode(self.id, mode, self.out);
         self
@@ -865,6 +881,16 @@ impl Level {
         position: [f32; 3],
         out: &mut Vec<(PlayerId, LevelEvent)>,
     ) -> bool {
+        self.place(id, position, None, out)
+    }
+
+    fn place(
+        &mut self,
+        id: PlayerId,
+        position: [f32; 3],
+        rotation: Option<[f32; 2]>,
+        out: &mut Vec<(PlayerId, LevelEvent)>,
+    ) -> bool {
         let Some(member) = self.members.get_mut(&id) else {
             return false;
         };
@@ -874,7 +900,14 @@ impl Level {
         };
         let mut packets = Vec::new();
         session.stop_digging();
-        session.teleport(position, &mut packets);
+        let mode = match rotation {
+            Some(rotation) => {
+                session.turn(rotation);
+                MOVE_MODE_TELEPORT
+            }
+            None => MOVE_MODE_RESET,
+        };
+        session.teleport(position, mode, &mut packets);
         push_packets(id, packets, out);
         true
     }

@@ -152,7 +152,10 @@ impl Level {
         let session = self.members.get(&id).and_then(Member::session)?;
         let walker = &mut strings.walker;
         walker.follow(session.position());
-        if !session.is_alive() || !self.world.is_loaded(chunk_of(session.position())) {
+        if !session.is_alive()
+            || session.is_frozen()
+            || !self.world.is_loaded(chunk_of(session.position()))
+        {
             walker.stop();
             return None;
         }

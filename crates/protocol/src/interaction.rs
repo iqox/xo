@@ -43,6 +43,7 @@ pub const UPDATE_BLOCK_NETWORK: u32 = 2;
 
 pub const MOVE_MODE_NORMAL: u8 = 0;
 pub const MOVE_MODE_RESET: u8 = 1;
+pub const MOVE_MODE_TELEPORT: u8 = 2;
 
 const SOURCE_CONTAINER: u32 = 0;
 const SOURCE_WORLD: u32 = 2;
@@ -54,6 +55,8 @@ const TRANSACTION_MISMATCH: u32 = 1;
 const TRANSACTION_USE_ITEM: u32 = 2;
 const TRANSACTION_USE_ITEM_ON_ENTITY: u32 = 3;
 const TRANSACTION_RELEASE_ITEM: u32 = 4;
+const TELEPORT_CAUSE_UNKNOWN: i32 = 0;
+const TELEPORTED_BY_NO_ACTOR: i32 = 0;
 const ENTITY_CLICKED: i32 = 0;
 const ENTITY_ATTACKED: i32 = 1;
 
@@ -318,7 +321,12 @@ pub(crate) fn write_move_player(writer: &mut Writer<'_>, movement: &MovePlayer) 
     writer.write_u8(movement.mode);
     writer.write_bool(movement.on_ground);
     writer.write_var_u64(0);
-    writer.write_bool(false);
+    let is_teleport = movement.mode == MOVE_MODE_TELEPORT;
+    writer.write_bool(is_teleport);
+    if is_teleport {
+        writer.write_i32_le(TELEPORT_CAUSE_UNKNOWN);
+        writer.write_i32_le(TELEPORTED_BY_NO_ACTOR);
+    }
     writer.write_var_u64(movement.tick);
 }
 

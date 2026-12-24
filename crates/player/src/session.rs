@@ -7,25 +7,26 @@ use xo_protocol::{
     ABILITY_DOORS_AND_SWITCHES, ABILITY_FLYING, ABILITY_INSTANT_BUILD, ABILITY_INVULNERABLE,
     ABILITY_LAYER_BASE, ABILITY_MAY_FLY, ABILITY_MINE, ABILITY_NO_CLIP, ABILITY_OPEN_CONTAINERS,
     ABILITY_OPERATOR_COMMANDS, ABILITY_TELEPORT, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB,
-    ACTOR_FLAG_CRAWLING, ACTOR_FLAG_GLIDING, ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_INVISIBLE,
-    ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SPRINTING, ACTOR_FLAG_SWIMMING, ATTRIBUTE_MOVEMENT,
-    AbilityLayer, ActorMetadata, ArmourTable, Attribute, BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED,
-    BASE_WALK_SPEED, BLOCK_ACTION_ABORT_BREAK, BLOCK_ACTION_CONTINUE_DESTROY,
-    BLOCK_ACTION_PREDICT_DESTROY, BLOCK_ACTION_START_BREAK, BLOCK_ACTION_STOP_BREAK,
-    BLOCK_EVENT_LID, BlockAction, BlockActorData, BlockEvent, BlockPalette, COMMAND_PERMISSION_ANY,
-    COMMAND_PERMISSION_GAME_DIRECTORS, CONTAINER_TYPE_CHEST, CONTAINER_TYPE_INVENTORY,
-    ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose, ContainerOpen, EffectChange,
-    GameMode, GamePacket, HeldItemUpdate, INPUT_MISSED_SWING, INPUT_START_CRAWLING,
-    INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_JUMPING, INPUT_START_SNEAKING,
-    INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING, INPUT_STOP_FLYING,
-    INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING,
-    INTERACT_OPEN_INVENTORY, InventoryContent, InventorySlot, InventoryTransaction, ItemDrop,
-    ItemEntry, ItemInstance, ItemStack, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT,
-    METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue,
-    MiningTable, MovePlayer, NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER,
-    PERMISSION_OPERATOR, PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius, SOUND_HIT,
-    SOUND_PLACE, SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SetActorMotion, SpawnCatalog,
-    StackAction, StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, ToolKind,
+    ACTOR_FLAG_CRAWLING, ACTOR_FLAG_GLIDING, ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_IMMOBILE,
+    ACTOR_FLAG_INVISIBLE, ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SPRINTING, ACTOR_FLAG_SWIMMING,
+    ATTRIBUTE_MOVEMENT, AbilityLayer, ActorMetadata, ArmourTable, Attribute, BASE_FLY_SPEED,
+    BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED, BLOCK_ACTION_ABORT_BREAK,
+    BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY, BLOCK_ACTION_START_BREAK,
+    BLOCK_ACTION_STOP_BREAK, BLOCK_EVENT_LID, BlockAction, BlockActorData, BlockEvent,
+    BlockPalette, COMMAND_PERMISSION_ANY, COMMAND_PERMISSION_GAME_DIRECTORS, CONTAINER_TYPE_CHEST,
+    CONTAINER_TYPE_INVENTORY, ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose,
+    ContainerOpen, EffectChange, GameMode, GamePacket, HeldItemUpdate, INPUT_MISSED_SWING,
+    INPUT_START_CRAWLING, INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_JUMPING,
+    INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING,
+    INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING,
+    INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent, InventorySlot,
+    InventoryTransaction, ItemDrop, ItemEntry, ItemInstance, ItemStack, METADATA_AIR_SUPPLY,
+    METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS,
+    METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MiningTable, MovePlayer,
+    NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER, PERMISSION_OPERATOR,
+    PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius, SOUND_HIT, SOUND_PLACE,
+    SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SetActorMotion, SpawnCatalog, StackAction,
+    StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, ToolKind,
     UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK,
     UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK,
     WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS, WORLD_EVENT_STOP_CRACKS,
@@ -84,6 +85,7 @@ const ELYTRA: &str = "minecraft:elytra";
 pub const MOVE_BLOCKS_PER_TICK: f32 = 6.0;
 pub const MAX_SAVED_MOVE_BLOCKS: f32 = 200.0;
 pub const RESYNC_DISTANCE: f32 = 1.0;
+const FROZEN_DISTANCE: f32 = 1.0;
 pub const MAX_AIR_SUPPLY: i16 = 300;
 pub const TICKS_BETWEEN_USES: u8 = 2;
 pub const MAX_CLICK_DRIFT: f32 = 1.0;
@@ -287,6 +289,7 @@ pub struct PlaySession {
     rotation: [f32; 3],
     resync: Option<[f32; 3]>,
     awaits_terrain: bool,
+    frozen_at: Option<[f32; 3]>,
     flying: bool,
     pose: Pose,
     swung: bool,
@@ -347,6 +350,7 @@ impl PlaySession {
             rotation: [0.0; 3],
             resync: None,
             awaits_terrain: false,
+            frozen_at: None,
             flying: false,
             pose: Pose::default(),
             swung: false,
@@ -637,7 +641,7 @@ impl PlaySession {
         out.push(self.health_attribute());
         out.push(GamePacket::SetActorData(self.actor_data()));
         out.push(GamePacket::UpdateAbilities(self.abilities()));
-        self.teleport(position, out);
+        self.teleport(position, MOVE_MODE_RESET, out);
     }
 
     pub(crate) fn sees_death_screen(&self) -> bool {
@@ -1612,6 +1616,9 @@ impl PlaySession {
         for flag in actor_flags(self.pose, self.is_invisible()) {
             metadata.set_flag(flag);
         }
+        if self.frozen_at.is_some() {
+            metadata.set_flag(ACTOR_FLAG_IMMOBILE);
+        }
         metadata.0.extend([
             (METADATA_AIR_SUPPLY, MetadataValue::Short(MAX_AIR_SUPPLY)),
             (METADATA_PLAYER_FLAGS, MetadataValue::Byte(0)),
@@ -1679,14 +1686,31 @@ impl PlaySession {
         stack.count - left
     }
 
-    pub(crate) fn teleport(&mut self, position: [f32; 3], out: &mut Vec<GamePacket>) {
+    #[must_use]
+    pub fn is_frozen(&self) -> bool {
+        self.frozen_at.is_some()
+    }
+
+    pub(crate) fn freeze(&mut self, is_frozen: bool, out: &mut Vec<GamePacket>) {
+        if is_frozen != self.is_frozen() {
+            self.frozen_at = is_frozen.then_some(self.position);
+            out.push(GamePacket::SetActorData(self.actor_data()));
+        }
+    }
+
+    pub(crate) fn turn(&mut self, [pitch, yaw]: [f32; 2]) {
+        self.rotation = [pitch, yaw, yaw];
+    }
+
+    pub(crate) fn teleport(&mut self, position: [f32; 3], mode: u8, out: &mut Vec<GamePacket>) {
         self.position = position;
+        self.frozen_at = self.frozen_at.map(|_| position);
         self.trail.clear();
         self.fall = Fall::from(position[1]);
         if self.chunks.move_to(self.chunk_position()) {
             self.publish_chunks(out);
         }
-        self.reset_position(0, out);
+        self.send_position(mode, 0, out);
     }
 
     pub(crate) fn abilities(&self) -> UpdateAbilities {
@@ -1863,6 +1887,13 @@ impl PlaySession {
             }
             return;
         }
+        if let Some(place) = self.frozen_at
+            && distance_squared(position, place) > FROZEN_DISTANCE * FROZEN_DISTANCE
+        {
+            self.position = place;
+            self.reset_position(tick, out);
+            return;
+        }
         let distance = distance_squared(position, self.position).sqrt();
         let is_allowed = distance <= MAX_MOVE_DISTANCE.min(self.move_blocks)
             && world.is_loaded(chunk_of(position));
@@ -1905,6 +1936,10 @@ impl PlaySession {
     }
 
     fn reset_position(&mut self, tick: u64, out: &mut Vec<GamePacket>) {
+        self.send_position(MOVE_MODE_RESET, tick, out);
+    }
+
+    fn send_position(&mut self, mode: u8, tick: u64, out: &mut Vec<GamePacket>) {
         self.resync = Some(self.position);
         let [x, y, z] = self.position;
         let [pitch, yaw, head_yaw] = self.rotation;
@@ -1914,7 +1949,7 @@ impl PlaySession {
             pitch,
             yaw,
             head_yaw,
-            mode: MOVE_MODE_RESET,
+            mode,
             on_ground: false,
             tick,
         }));
