@@ -22,6 +22,7 @@ use crate::chest_menu::{ChestContent, ChestHandler, ChestMenu};
 use crate::combat::{Cause, Combat, Harm};
 use crate::connection::connected_block;
 use crate::container::{new_block_data, partner, separate_chest};
+use crate::display::Display;
 use crate::dropped_item::Terrain;
 use crate::effect::{ActiveEffect, Effect, LONGEST_EFFECT_TICKS};
 use crate::fact::{Fact, News};
@@ -313,15 +314,36 @@ impl<M: Module> Control<'_, M> {
     }
 
     pub fn show_text(&mut self, position: [f32; 3], text: impl Into<String>) -> Option<u64> {
-        self.level.texts.add(position, text.into())
+        self.show_display(Display::text(text).at(position))
     }
 
     pub fn change_text(&mut self, id: u64, text: impl Into<String>) -> bool {
-        self.level.texts.rewrite(id, text.into())
+        self.change_display(id, |display| display.labelled(text))
     }
 
     pub fn remove_text(&mut self, id: u64) -> bool {
-        self.level.texts.remove(id)
+        self.remove_display(id)
+    }
+
+    pub fn show_display(&mut self, display: Display) -> Option<u64> {
+        let is_possible = self.level.can_show(&display);
+        is_possible.then(|| self.level.displays.add(display))?
+    }
+
+    pub fn change_display(&mut self, id: u64, change: impl FnOnce(Display) -> Display) -> bool {
+        let Some(shown) = self.level.displays.get(id) else {
+            return false;
+        };
+        let next = change(shown.clone());
+        self.level.can_show(&next) && self.level.displays.change(id, next)
+    }
+
+    pub fn move_display(&mut self, id: u64, position: [f32; 3]) -> bool {
+        self.change_display(id, |display| display.at(position))
+    }
+
+    pub fn remove_display(&mut self, id: u64) -> bool {
+        self.level.displays.remove(id)
     }
 
     pub fn set_combat(&mut self, combat: impl Into<Option<Combat>>) {
@@ -863,6 +885,14 @@ impl Level {
     pub(super) fn playing(&self) -> impl Iterator<Item = PlayerId> {
         let playing = |(id, member): (&PlayerId, &Member)| member.session().map(|_| *id);
         self.members.iter().filter_map(playing)
+    }
+
+    fn can_show(&self, display: &Display) -> bool {
+        let block = display.shown_block();
+        block.is_none_or(|block| self.catalog.blocks.state(block).is_some())
+            && display
+                .viewer()
+                .is_none_or(|viewer| self.player(viewer).is_some())
     }
 
     fn show_chest(

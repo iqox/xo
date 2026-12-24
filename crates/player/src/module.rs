@@ -10,6 +10,7 @@ use xo_world::World;
 use crate::attempt::{Attempt, BlockBreak, BlockPlacement, ChatLine};
 use crate::chest_menu::ChestHandler;
 use crate::combat::{Damage, Death};
+use crate::display::Touch;
 use crate::fact::{Click, Fact, News};
 use crate::form::FormHandler;
 use crate::level::{Caller, Control, Level, LevelEvent, PlayerId, PlayerProfile};
@@ -201,6 +202,15 @@ pub trait Module: Send + Sized + 'static {
     fn clicked(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _click: Click) {}
 
     fn clicked_player(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _other: PlayerId) {}
+
+    fn touched(
+        &mut self,
+        _level: &mut Control<'_, Self>,
+        _id: PlayerId,
+        _display: u64,
+        _touch: Touch,
+    ) {
+    }
 
     fn swung(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId) {}
 
@@ -409,6 +419,7 @@ impl<M: Module> Installation<M> {
             Fact::ChangedMode(mode) => module.changed_mode(control, id, *mode),
             Fact::Clicked(click) => module.clicked(control, id, *click),
             Fact::ClickedPlayer(other) => module.clicked_player(control, id, *other),
+            Fact::Touched(display, touch) => module.touched(control, id, *display, *touch),
             Fact::Swung => module.swung(control, id),
             Fact::Emoted(emote) => module.emoted(control, id, emote),
             Fact::Broke(broken) => module.broke(control, id, broken),

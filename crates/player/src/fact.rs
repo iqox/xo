@@ -2,6 +2,7 @@ use xo_protocol::{GameMode, ItemStack};
 
 use crate::attempt::{BlockBreak, BlockPlacement, ChatLine};
 use crate::combat::{Damage, Death};
+use crate::display::Touch;
 use crate::level::{PlayerId, PlayerProfile};
 use crate::note::Note;
 use crate::projectile::Impact;
@@ -27,6 +28,7 @@ pub(crate) enum Fact {
     ChangedMode(GameMode),
     Clicked(Click),
     ClickedPlayer(PlayerId),
+    Touched(u64, Touch),
     Swung,
     Emoted(String),
     Broke(BlockBreak),

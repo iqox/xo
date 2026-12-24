@@ -25,9 +25,9 @@ use crate::chat::{CHAT_BURST, CHAT_PER_SECOND, COMMAND_BURST, COMMANDS_PER_SECON
 use crate::combat::{Combat, Harm};
 use crate::connection::connected_block;
 use crate::container::Containers;
+use crate::display::{DisplayChange, Displays};
 use crate::dropped_item::{DroppedItems, ItemChange, Terrain as SolidTerrain};
 use crate::fact::{Fact, News};
-use crate::floating_text::{FloatingTexts, TextChange};
 use crate::form::FormQueue;
 use crate::interaction::{pressed_ticks, released_button};
 use crate::inventory::ARMOUR_SLOTS;
@@ -79,6 +79,7 @@ pub const MAX_BLOCK_EFFECTS_PER_TICK: usize = 64;
 pub const MAX_LOADING_COLUMNS: usize = 512;
 pub const MAX_LOADING_PLAYERS: usize = 64;
 pub const COLUMNS_LOADED_AHEAD: usize = 64;
+const WATCH_INTERVAL_TICKS: u64 = 2;
 pub const UNLOAD_INTERVAL_TICKS: u64 = 200;
 pub const SAVE_INTERVAL_TICKS: u64 = 600;
 pub const TIME_INTERVAL_TICKS: u64 = 200;
@@ -336,7 +337,7 @@ pub struct Level {
     containers: Containers,
     dropped: DroppedItems,
     projectiles: Projectiles,
-    texts: FloatingTexts,
+    displays: Displays,
     catalog: SpawnCatalog,
     settings: LevelSettings,
     members: BTreeMap<PlayerId, Member>,
@@ -433,7 +434,7 @@ impl Level {
             containers: Containers::new(catalog.clone()),
             dropped,
             projectiles: Projectiles::new(),
-            texts: FloatingTexts::new(),
+            displays: Displays::new(),
             catalog,
             settings,
             members: BTreeMap::new(),
@@ -904,6 +905,7 @@ impl Level {
         self.puppets.remove(&id);
         self.leave_container(id, &member);
         self.scores.forget(id);
+        self.displays.forget_viewer(id);
         if let MemberState::Playing(session) = &mut member.state {
             let mended = session.stop_digging().map(|effect| (None, effect));
             self.effects.extend(mended);
@@ -1341,7 +1343,7 @@ impl Level {
         self.show_players(&mut relocated, &mut views);
         let refused = self.tick_items(&relocated, &mut views);
         self.tick_projectiles(&mut views);
-        self.show_texts(&relocated, &mut views);
+        self.show_displays(&relocated, &mut views);
         for id in relocated {
             self.refresh_visibility(id, &mut views);
         }
@@ -1445,37 +1447,55 @@ impl Level {
         refused
     }
 
-    fn show_texts(
+    fn show_displays(
         &mut self,
         relocated: &BTreeSet<PlayerId>,
         views: &mut BTreeMap<PlayerId, Vec<GamePacket>>,
     ) {
-        let changes = self.texts.take_changes();
+        if self.ticks.is_multiple_of(WATCH_INTERVAL_TICKS) && self.displays.has_watchers() {
+            let seen = |(&id, member): (&PlayerId, &Member)| {
+                let session = member.session().filter(|session| session.is_alive())?;
+                let is_seen = session.game_mode() != GameMode::Spectator && !Self::is_puppet(id);
+                is_seen.then(|| (id, session.eye()))
+            };
+            let players: Vec<_> = self.members.iter().filter_map(seen).collect();
+            self.displays.watch(&players);
+        }
+        let changes = self.displays.take_changes();
         if changes.is_empty() && relocated.is_empty() {
             return;
         }
         let air = self.world.air();
+        let shield = self.dropped.shield_runtime_id();
         for (&id, member) in &mut self.members {
             if member.session().is_none() {
                 continue;
             }
             let mut packets = Vec::new();
-            for change in &changes {
-                match *change {
-                    TextChange::Added(text) => {
-                        show_text(member, &self.texts, text, air, &mut packets);
-                    }
-                    TextChange::Rewritten(text) => {
-                        let shown = self.texts.get(text);
-                        let shown = shown.filter(|_| member.visible_things.contains(&text));
-                        packets.extend(shown.map(|shown| shown.update(text)));
-                    }
-                    TextChange::Removed(text) => hide_thing(member, text, &mut packets),
+            let mut show = |display, change: DisplayChange| {
+                let shown = self.displays.get(display);
+                let shown = shown.filter(|shown| {
+                    shown.is_for(id) && member.has_chunk(chunk_of(shown.position()))
+                });
+                if shown.is_none() || change.is_new {
+                    hide_thing(member, display, &mut packets);
                 }
+                let Some(shown) = shown else {
+                    return;
+                };
+                if member.visible_things.insert(display) {
+                    packets.extend(shown.appearance(display, air, shield));
+                    return;
+                }
+                packets.extend(change.has_moved.then(|| shown.movement(display)));
+                packets.extend(change.is_relabelled.then(|| shown.relabel(display)));
+            };
+            for (display, change) in &changes {
+                show(*display, *change);
             }
             if relocated.contains(&id) {
-                for (text, _) in self.texts.iter() {
-                    show_text(member, &self.texts, text, air, &mut packets);
+                for (display, _) in self.displays.iter() {
+                    show(display, DisplayChange::default());
                 }
             }
             if !packets.is_empty() {
@@ -1967,23 +1987,6 @@ pub fn keep_last_movements(packets: &mut Vec<GamePacket>) {
         })
         .collect();
     packets.retain(|_| kept.pop().unwrap_or(true));
-}
-
-fn show_text(
-    member: &mut Member,
-    texts: &FloatingTexts,
-    id: u64,
-    air: u32,
-    out: &mut Vec<GamePacket>,
-) {
-    let Some(text) = texts.get(id) else {
-        return;
-    };
-    if !member.has_chunk(chunk_of(text.position())) {
-        hide_thing(member, id, out);
-    } else if member.visible_things.insert(id) {
-        out.push(text.appearance(id, air));
-    }
 }
 
 fn show_items(member: &mut Member, dropped: &DroppedItems, out: &mut Vec<GamePacket>) {

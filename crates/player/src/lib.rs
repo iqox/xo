@@ -13,12 +13,12 @@ mod commands;
 mod connection;
 mod consumable;
 mod container;
+mod display;
 mod dropped_item;
 mod effect;
 mod enchanting;
 mod fact;
 mod fall;
-mod floating_text;
 mod form;
 mod health;
 mod hit;
@@ -65,13 +65,15 @@ pub use combat::{ATTACK_DELAY_TICKS, Cause, Combat, Damage, Death};
 pub use commands::{MAX_FILLED_BY_COMMAND, MAX_GIVEN_ITEMS, vanilla_commands};
 pub use connection::connected_block;
 pub use container::{CONTAINER_SLOTS, Containers};
+pub use display::{
+    Display, FIRST_DISPLAY_ID, MAX_DISPLAY_SCALE, MAX_DISPLAY_TEXT_BYTES, MAX_DISPLAYS, Touch,
+};
 pub use dropped_item::{
     DROPPED_ITEM_LIFE_TICKS, DROPPED_ITEM_SIZE, DroppedItem, DroppedItems, FIRST_DROPPED_ITEM_ID,
     MAX_DROPPED_ITEMS_PER_CHUNK, SCATTERED_PICKUP_DELAY, THROWN_PICKUP_DELAY,
 };
 pub use effect::{ActiveEffect, Effect, LONGEST_EFFECT_TICKS};
 pub use fact::Click;
-pub use floating_text::{FIRST_FLOATING_TEXT_ID, MAX_FLOATING_TEXT_BYTES, MAX_FLOATING_TEXTS};
 pub use form::{
     Answers, BUSY_CLIENT_PATIENCE_TICKS, Confirm, MAX_PENDING_FORMS, Menu, Question, Questions,
 };

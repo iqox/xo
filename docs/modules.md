@@ -275,6 +275,41 @@ fn camera_returned(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
 
 `fade`, `zoom`, and `shake_camera` also work without a scene. `lock_input(&[InputLock::Jumping])` takes keys away from a player until `unlock_input`, `release_camera`, death, or another world. A changed game can ignore these locks: use `freeze` when it matters that nobody moves.
 
+## Floating things and characters
+
+`level.show_text([0.5, 66.0, 0.5], "Welcome!\nHit the bell to play")` leaves a text floating in the world and gives its number. `change_text` and `remove_text` take that number.
+
+`show_display` does the same with an item, a block, or a character that stands still:
+
+```rust
+fn started(&mut self, level: &mut Control<'_, Self>) {
+    if let Some(cup) = level.item("golden_apple", 1) {
+        let cup = Display::item(cup).labelled("§6First prize").at([0.5, 66.0, 0.5]);
+        self.cup = level.show_display(cup);
+    }
+    if let Some(gold) = level.block("gold_block") {
+        level.show_display(Display::block(gold).scaled(0.5).at([2.5, 66.0, 0.5]));
+    }
+    let keeper = Display::character(self.skin.clone())
+        .labelled("Shop")
+        .watching(8.0)
+        .at([5.5, 64.0, 0.5]);
+    self.keeper = level.show_display(keeper);
+}
+
+fn touched(&mut self, level: &mut Control<'_, Self>, id: PlayerId, display: u64, _: Touch) {
+    if self.keeper == Some(display) {
+        self.open_shop(level, id);
+    }
+}
+```
+
+`move_display` takes it somewhere else, `change_display(id, |display| display.labelled("Sold"))` changes anything of it, and `remove_display` takes it away. With `only_for(id)` one player sees it and the others do not, until that player leaves the world. Whoever arrives later sees what is there at that moment.
+
+Items turn on their own, and nobody can pick them up. `scaled` is for blocks and characters. A character cannot be hurt, pushed, or found in the player list, and it does not count as a player. `facing` chooses where it looks, `watching(8.0)` makes it look at the nearest player within 8 blocks, and `holding` puts an item in its hand. `touched` says whether it was a `Touch::Click` or a `Touch::Hit`. Use a puppet instead when it has to walk or fight.
+
+A level holds up to 1,024 of these, texts included, and `show_display` gives `None` when there is no room or something in it is not valid. They are not saved: show them again in `started`.
+
 ## Fighting
 
 Nobody can be hurt until a module says so:
@@ -309,8 +344,6 @@ fn died(&mut self, level: &mut Control<'_, Self>, id: PlayerId, death: &Death) {
 `PlayerControl` also hurts, heals, pushes, protects, and gives effects: `player.add_effect(Effect::Speed, 2, seconds(30))`. The [`duel`](../examples/duel) example is a fight between two players with a kit and a countdown, played in [its tests](../tests/duel.rs).
 
 `level.set_weather(Weather::Rain)` makes it rain in this world, `Thunder` brings a storm, and `Clear` stops both. `level.show_lightning(position)` drops a bolt that hurts nobody and makes no noise: add `Sound::new("ambient.weather.thunder")` if you want it.
-
-`level.show_text([0.5, 66.0, 0.5], "Welcome!\nHit the bell to play")` leaves a text floating in the world and gives its number. `change_text` and `remove_text` take that number. Texts are not saved: show them again in `started`.
 
 `player.aims_at(50.0)` tells what is in front of the eyes of a player within 50 blocks: another player or a block, where, and how far. It is enough for a wand or a gun.
 

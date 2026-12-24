@@ -2,6 +2,7 @@ use xo_protocol::{ANIMATE_CRITICAL_HIT, ANIMATE_MAGIC_HIT, Animate, GameMode, Ga
 
 use super::{Level, LevelEvent, MemberState, PlayerId, push_packets};
 use crate::combat::{Cause, Combat, Harm};
+use crate::display::Touch;
 use crate::fact::{Fact, News};
 use crate::hit::{Strike, push_away};
 use crate::session::PlaySession;
@@ -37,6 +38,10 @@ impl Level {
         }
         member.swung = true;
         member.touched = true;
+        if self.reaches_display(id, target) {
+            let touched = Fact::Touched(target, Touch::Hit);
+            return self.facts.push_back(News::Of(id, touched));
+        }
         let Some(combat) = self.combat.filter(|_| sees) else {
             return;
         };
@@ -68,6 +73,7 @@ impl Level {
     }
 
     pub(super) fn click_player(&mut self, id: PlayerId, target: PlayerId, hotbar_slot: i32) {
+        let reaches_display = self.reaches_display(id, target);
         let sees = self.sees(id, target);
         let is_near = self
             .player(id)
@@ -85,10 +91,26 @@ impl Level {
             session.select(slot);
         }
         member.touched = true;
-        if sees && is_near && session.begin_actor_click() {
-            self.facts
-                .push_back(News::Of(id, Fact::ClickedPlayer(target)));
+        let fact = if reaches_display {
+            Fact::Touched(target, Touch::Click)
+        } else {
+            Fact::ClickedPlayer(target)
+        };
+        if (sees && is_near || reaches_display) && session.begin_actor_click() {
+            self.facts.push_back(News::Of(id, fact));
         }
+    }
+
+    fn reaches_display(&self, id: PlayerId, target: u64) -> bool {
+        let Some(member) = self.members.get(&id) else {
+            return false;
+        };
+        let shown = self.displays.get(target).zip(member.session());
+        member.visible_things.contains(&target)
+            && shown.is_some_and(|(display, session)| {
+                session.game_mode() != GameMode::Spectator
+                    && display.distance_from(session.eye()) <= CREATIVE_REACH + REACH_MARGIN
+            })
     }
 
     fn animate(&self, target: PlayerId, is_critical: bool, strike: &Strike, out: &mut Events) {
