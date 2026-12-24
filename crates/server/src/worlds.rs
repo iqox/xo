@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
@@ -10,6 +11,7 @@ use xo_world::{BlockUpgrades, Column, MAX_Y, MIN_Y, World};
 
 use crate::storage::Loan;
 
+const FIRST_LAYER_VERSION: i32 = 1 << 24 | 18 << 16;
 const OTHER_WORLD_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const AIR_BLOCK: &str = "minecraft:air";
 const FLAT_LAYERS: [&str; 4] = [
@@ -49,7 +51,7 @@ impl WorldOpener {
         let upgrades =
             BlockUpgrades::decode(xo_vanilla::BLOCK_UPGRADES_NBT).map_err(io::Error::other)?;
         Ok(Self {
-            air: block_named(&catalog, AIR_BLOCK)?,
+            air: block_named(&catalog, &upgrades, AIR_BLOCK)?,
             catalog,
             upgrades,
             modules,
@@ -102,9 +104,6 @@ impl WorldOpener {
 
     fn open_other(&self, name: &WorldName) -> Result<OpenWorld, io::Error> {
         let path = self.config.file_of(name);
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
         self.open_file(name.clone(), &path, OTHER_WORLD_CACHE_BYTES)
     }
 
@@ -118,6 +117,9 @@ impl WorldOpener {
         path: &Path,
         cache_bytes: usize,
     ) -> Result<OpenWorld, io::Error> {
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
         let file = path.display();
         let blocks = Arc::clone(&self.catalog.blocks);
         let upgrades = self.upgrades.clone();
@@ -163,7 +165,7 @@ impl WorldOpener {
         let layers = level_data
             .layers
             .iter()
-            .map(|name| block_named(&self.catalog, name))
+            .map(|name| block_named(&self.catalog, &self.upgrades, name))
             .collect::<Result<Vec<u32>, io::Error>>()?;
         let world = World::flat(self.air, &layers);
         let spawn = spawn_position(load, &world, level_data.spawn);
@@ -211,8 +213,16 @@ fn worlds_in_folder() -> Result<Vec<WorldName>, io::Error> {
     Ok(names)
 }
 
-fn block_named(catalog: &SpawnCatalog, name: &str) -> Result<u32, io::Error> {
-    let block = catalog.blocks.default_state(name);
+fn block_named(
+    catalog: &SpawnCatalog,
+    upgrades: &BlockUpgrades,
+    name: &str,
+) -> Result<u32, io::Error> {
+    let block = catalog.blocks.default_state(name).or_else(|| {
+        let states = BTreeMap::new();
+        let renamed = upgrades.resolve(&catalog.blocks, name, &states, FIRST_LAYER_VERSION);
+        renamed.ok().map(|renamed| renamed.block)
+    });
     block.ok_or_else(|| io::Error::other(format!("unknown block {name}")))
 }
 

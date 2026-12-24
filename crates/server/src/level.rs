@@ -434,6 +434,7 @@ impl LevelTask {
             (report, _) => report,
         };
         self.level.hear_from(world, report, &mut self.out);
+        self.send_events();
         let level = &self.level;
         self.players
             .retain(|id, _| level.whereabouts(*id).is_some());
@@ -447,6 +448,7 @@ impl LevelTask {
         {
             main.gives_up_at = Some(Instant::now() + CLOSING_WORLDS_GRACE);
             self.level.close_worlds(&server_closed());
+            self.level.request_save();
             return;
         }
         self.is_closing = true;

@@ -1,13 +1,16 @@
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
+use std::time::Duration;
 
 use tokio::sync::watch;
 use tokio::task::spawn_blocking;
+use tokio::time::timeout;
 use xo_config::AccessList;
 
 pub(crate) const ACCESS_PATH: &str = "access.toml";
 const UNFINISHED_PATH: &str = "access.toml.new";
+const RETRY_DELAY: Duration = Duration::from_secs(5);
 const MAX_ACCESS_BYTES: u64 = 32 * 1024 * 1024;
 
 pub(crate) fn read_access() -> Result<AccessList, io::Error> {
@@ -21,14 +24,34 @@ pub(crate) fn read_access() -> Result<AccessList, io::Error> {
 }
 
 pub(crate) async fn keep_access(mut changes: watch::Receiver<AccessList>) {
-    while changes.changed().await.is_ok() {
-        let access = changes.borrow_and_update().to_toml();
-        match spawn_blocking(move || write_access(&access)).await {
-            Ok(Ok(())) => tracing::info!(path = ACCESS_PATH, "access list saved"),
-            Ok(Err(err)) => {
-                tracing::error!(%err, "access list not saved, a restart loses the changes")
-            }
-            Err(err) => tracing::error!(%err, "access list not saved, a restart loses the changes"),
+    let mut is_saved = true;
+    loop {
+        let is_open = if is_saved {
+            changes.changed().await.is_ok()
+        } else {
+            let changed = timeout(RETRY_DELAY, changes.changed()).await;
+            changed.is_err() || changed.is_ok_and(|changed| changed.is_ok())
+        };
+        if is_open || !is_saved {
+            let access = changes.borrow_and_update().to_toml();
+            is_saved = save_access(access).await;
+        }
+        if !is_open {
+            return;
+        }
+    }
+}
+
+async fn save_access(access: String) -> bool {
+    let written = spawn_blocking(move || write_access(&access)).await;
+    match written.map_err(io::Error::other).flatten() {
+        Ok(()) => {
+            tracing::info!(path = ACCESS_PATH, "access list saved");
+            true
+        }
+        Err(err) => {
+            tracing::error!(%err, "access list not saved, trying again soon");
+            false
         }
     }
 }
