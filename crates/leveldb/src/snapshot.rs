@@ -9,11 +9,13 @@ use crate::manifest::Manifest;
 use crate::table::{Table, VisitEntry};
 
 pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+pub const MAX_KEPT_KEY_BYTES: usize = 1024 * 1024 * 1024;
 
 const CURRENT: &str = "CURRENT";
 const MANIFEST_PREFIX: &str = "MANIFEST-";
 const TABLE_EXTENSIONS: [&str; 2] = ["ldb", "sst"];
 const PUT: u64 = 1;
+const BYTES_PER_KEPT_KEY: usize = 64;
 
 #[derive(Debug)]
 pub struct Snapshot {
@@ -67,10 +69,15 @@ impl Snapshot {
         mut visit: impl FnMut(&[u8], &[u8]) -> Result<(), E>,
     ) -> Result<(), E> {
         let mut latest: HashMap<Vec<u8>, u64> = HashMap::new();
+        let mut kept_bytes = 0;
         self.for_each::<LevelDbError>(&mut |key, trailer, _| {
             match latest.get_mut(key) {
                 Some(known) => *known = trailer.max(*known),
                 None => {
+                    kept_bytes += key.len() + BYTES_PER_KEPT_KEY;
+                    if kept_bytes > MAX_KEPT_KEY_BYTES {
+                        return Err(LevelDbError::TooManyKeys);
+                    }
                     latest.insert(key.to_vec(), trailer);
                 }
             }

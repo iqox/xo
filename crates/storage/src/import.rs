@@ -8,7 +8,7 @@ use xo_protocol::BlockPalette;
 use xo_world::{BlockUpgrades, Column, DiskError};
 
 use crate::level_data::{LevelData, LevelDataError, read_level_data};
-use crate::{COLUMNS, LEVEL_DATA, OTHER_RECORDS, StoredRecord, create_unfinished};
+use crate::{COLUMNS, LEVEL_DATA, OTHER_RECORDS, OWN_RECORDS, StoredRecord, create_unfinished};
 
 const POSITION_BYTES: usize = 8;
 const KEY_SUB_CHUNK: u8 = 0x2f;
@@ -75,6 +75,9 @@ fn copy(source: &Snapshot, level_data: &[u8], database: &Database) -> Result<usi
             .open_table(OTHER_RECORDS)
             .map_err(redb::Error::from)?;
         source.visit(|key, value| {
+            if key.starts_with(OWN_RECORDS) {
+                return Ok(());
+            }
             let table = if is_column_key(key) {
                 &mut columns
             } else {

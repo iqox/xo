@@ -27,6 +27,8 @@ impl Folder {
     }
 
     fn manifest(&self, edits: &[Vec<u8>]) {
+        let numbers = [2, 0, 3, 9, 4, 1].map(var).concat();
+        let edits = [&[numbers], edits].concat();
         let records: Vec<u8> = edits.iter().flat_map(|edit| full_record(edit)).collect();
         self.write("MANIFEST-000007", &records);
         self.write("CURRENT", b"MANIFEST-000007\n");
@@ -371,4 +373,35 @@ fn a_database_that_changes_while_it_is_read_is_refused() {
     assert!(matches!(changed, Err(LevelDbError::Changed)));
     let changed = visit(&|| folder.write("CURRENT", b"MANIFEST-000009\n"));
     assert!(matches!(changed, Err(LevelDbError::Changed)));
+}
+
+#[test]
+fn a_manifest_without_its_numbers_is_refused() {
+    let folder = Folder::new("incomplete");
+    folder.manifest(&[]);
+    assert_eq!(folder.entries().ok(), Some(found(&[])));
+    for manifest in [Vec::new(), vec![0; 4096], full_record(&added(0, 5))] {
+        folder.write("MANIFEST-000007", &manifest);
+        assert_eq!(folder.damage(), Some(Damage::Incomplete));
+    }
+}
+
+#[test]
+fn a_small_table_cannot_ask_for_endless_work_or_memory() {
+    let folder = Folder::new("greedy");
+    let long = "k".repeat(4096);
+    one_table(&folder, &table(4, &[&[(&long, 1, PUT, "")]]));
+    assert_eq!(folder.damage(), Some(Damage::KeySize));
+
+    let stored = packed(&block(&[]), 0);
+    let handle = [var(0), var(stored.len() as u64 - 5)].concat();
+    let index = [(b"a".to_vec(), handle.clone()), (b"b".to_vec(), handle)];
+    let index = packed(&block(&index), 0);
+    let mut footer = [var(0), var(0)].concat();
+    footer.extend(var(stored.len() as u64));
+    footer.extend(var(index.len() as u64 - 5));
+    footer.resize(40, 0);
+    footer.extend(MAGIC.to_le_bytes());
+    one_table(&folder, &[stored, index, footer].concat());
+    assert_eq!(folder.damage(), Some(Damage::BlockOrder));
 }

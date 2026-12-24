@@ -22,6 +22,7 @@ const PLAYERS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("players");
 const OTHER_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("other_records");
 const LEVEL_DATA: &[u8] = b"level.dat";
 const TIME: &[u8] = b"xo:time";
+const OWN_RECORDS: &[u8] = b"xo:";
 pub const CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 type StoredRecord = (Vec<u8>, Vec<u8>);

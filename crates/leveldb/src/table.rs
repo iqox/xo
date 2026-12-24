@@ -8,6 +8,7 @@ use crate::checksum::masked_crc32c;
 use crate::error::{Damage, LevelDbError};
 
 pub const MAX_BLOCK_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_KEY_BYTES: usize = 4 * 1024;
 
 const FOOTER_BYTES: usize = 48;
 const TRAILER_BYTES: usize = 5;
@@ -55,9 +56,19 @@ impl Table {
     ) -> Result<(), E> {
         let index = self.index()?;
         let damaged = |damage: Damage| damage.of(&self.name);
-        let mut blocks = Vec::new();
+        let mut blocks: Vec<BlockHandle> = Vec::new();
+        let mut free_from = 0;
         for_each_entry(&index, |_, handle| {
-            blocks.push(BlockHandle::read(&mut Reader::new(handle))?);
+            let handle = BlockHandle::read(&mut Reader::new(handle))?;
+            if handle.offset < free_from {
+                return Err(Damage::BlockOrder);
+            }
+            free_from = handle
+                .offset
+                .checked_add(handle.length)
+                .and_then(|end| end.checked_add(TRAILER_BYTES as u64))
+                .ok_or(Damage::BlockRange)?;
+            blocks.push(handle);
             Ok::<(), Damage>(())
         })
         .map_err(damaged)?;
@@ -182,6 +193,9 @@ fn for_each_entry(
         let [shared, own, value] = [length()?, length()?, length()?];
         if shared > key.len() {
             return Err(Damage::Entry);
+        }
+        if shared.saturating_add(own) > MAX_KEY_BYTES {
+            return Err(Damage::KeySize);
         }
         key.truncate(shared);
         key.extend(reader.read_slice(own)?);

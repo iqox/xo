@@ -31,7 +31,10 @@ impl Folder {
         for (file, bytes) in [
             (folder.0.join("world").join("level.dat"), level.to_vec()),
             (database.join("CURRENT"), b"MANIFEST-000001\n".to_vec()),
-            (database.join("MANIFEST-000001"), log(&[vec![2, 0]])),
+            (
+                database.join("MANIFEST-000001"),
+                log(&[vec![2, 0, 3, 2, 4, 9]]),
+            ),
             (database.join("000002.log"), log(&batches(records))),
         ] {
             assert!(fs::write(file, bytes).is_ok());
@@ -170,6 +173,7 @@ fn a_world_keeps_everything_it_had() {
     records.insert(chest, b"\x0a\0\0\x08\x02\0id\x04\0Sign\0".to_vec());
     records.insert(b"~local_player".to_vec(), b"player".to_vec());
     records.insert(b"scoreboard".to_vec(), b"scores".to_vec());
+    records.insert(b"xo:time".to_vec(), b"broken".to_vec());
     let mut nether = [0; 13];
     nether[8] = 1;
     nether[12] = 0x2c;
@@ -200,6 +204,7 @@ fn a_world_keeps_everything_it_had() {
     assert_eq!(loaded.block([1, 70, 2]), block("oak_log"));
     assert_eq!(loaded.highest_block(1, 2), Some(70));
     assert_eq!(loaded.highest_block(1, 3), None);
+    assert!(storage.time().is_ok());
     assert!(matches!(storage.load([9, 9]), Ok(None)));
     drop(storage);
 

@@ -27,12 +27,15 @@ impl Manifest {
     pub(crate) fn read(bytes: &[u8]) -> Result<Self, Damage> {
         let mut manifest = Self::default();
         let mut tables = BTreeSet::new();
+        let mut seen = BTreeSet::new();
         for record in records(bytes)? {
             let limit = record.len();
             let mut reader = Reader::new(&record);
             let mut added = Vec::new();
             while reader.remaining() > 0 {
-                match reader.read_var_u32()? {
+                let field = reader.read_var_u32()?;
+                seen.insert(field);
+                match field {
                     COMPARATOR => {
                         let order = reader.read_byte_array(limit)?;
                         if order != KEY_ORDER {
@@ -62,6 +65,12 @@ impl Manifest {
                 }
             }
             tables.extend(added);
+        }
+        if [LOG_NUMBER, NEXT_FILE, LAST_SEQUENCE]
+            .iter()
+            .any(|field| !seen.contains(field))
+        {
+            return Err(Damage::Incomplete);
         }
         manifest.tables = tables.into_iter().map(|(_, table)| table).collect();
         Ok(manifest)

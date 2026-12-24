@@ -8,6 +8,8 @@ pub enum LevelDbError {
     File { file: String, source: io::Error },
     #[error("{file} is damaged: {damage}")]
     Damaged { file: String, damage: Damage },
+    #[error("the names of its records do not fit in memory")]
+    TooManyKeys,
     #[error("the database changed while it was being read")]
     Changed,
 }
@@ -36,6 +38,12 @@ pub enum Damage {
     Compressed,
     #[error("an entry of a block is invalid")]
     Entry,
+    #[error("a key is larger than the limit")]
+    KeySize,
+    #[error("its blocks overlap or are out of order")]
+    BlockOrder,
+    #[error("it is not complete")]
+    Incomplete,
     #[error("the file is larger than the limit")]
     FileSize,
     #[error(transparent)]
