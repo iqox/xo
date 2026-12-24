@@ -186,6 +186,8 @@ fn clicked_player(&mut self, level: &mut Control<'_, Self>, id: PlayerId, other:
 
 `cool_down("ender_pearl", 300)` stops an item from being eaten or drunk for some ticks, and `is_cooling_down` lets the module check the rest of its uses. The game only draws the shade over items that have a cooldown of their own, such as the ender pearl.
 
+A golden apple, a potion, or milk can always be taken, but bread and the like only below 20 of food, as in the game. `set_food(19)` makes a player hungry enough. The food and the cooldowns start again in another world.
+
 Food and drinks do nothing by themselves. The module that hears `consumed` decides what they give:
 
 ```rust
@@ -273,7 +275,7 @@ fn released(&mut self, level: &mut Control<'_, Self>, id: PlayerId, _: &ItemStac
 }
 ```
 
-`level.explode` shows an explosion, breaks the blocks the module accepts, and says which players it reached. TNT has a power of 4. Blocks resist as in the game, and what stood on them falls too, but nothing is dropped and nobody is hurt until the module does it.
+`level.explode` shows an explosion, breaks the blocks the module accepts, and says which players it reached. TNT has a power of 4. Blocks resist as in the game, and what stood on them falls too, but nothing is dropped and nobody is hurt until the module does it. `spilled` has what the broken chests held.
 
 ```rust
 let blast = level.explode(impact.position, 2.0, |_, name| name.ends_with("_wool"));

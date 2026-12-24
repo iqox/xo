@@ -9,25 +9,25 @@ use xo_protocol::{
     ABILITY_OPERATOR_COMMANDS, ABILITY_TELEPORT, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB,
     ACTOR_FLAG_CRAWLING, ACTOR_FLAG_GLIDING, ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_IMMOBILE,
     ACTOR_FLAG_INVISIBLE, ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SPRINTING, ACTOR_FLAG_SWIMMING,
-    ACTOR_FLAG_USING_ITEM, ATTRIBUTE_MOVEMENT, AbilityLayer, ActorMetadata, ArmourTable, Attribute,
-    BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED, BLOCK_ACTION_ABORT_BREAK,
-    BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY, BLOCK_ACTION_START_BREAK,
-    BLOCK_ACTION_STOP_BREAK, BLOCK_EVENT_LID, BlockAction, BlockActorData, BlockEvent,
-    BlockPalette, COMMAND_PERMISSION_ANY, COMMAND_PERMISSION_GAME_DIRECTORS, CONTAINER_TYPE_CHEST,
-    CONTAINER_TYPE_INVENTORY, ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose,
-    ContainerOpen, EffectChange, GameMode, GamePacket, HeldItemUpdate, INPUT_MISSED_SWING,
-    INPUT_START_CRAWLING, INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_JUMPING,
-    INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING,
-    INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING,
-    INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent, InventorySlot,
-    InventoryTransaction, ItemCooldown, ItemDrop, ItemEntry, ItemInstance, ItemStack,
-    METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
-    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MiningTable, MovePlayer,
-    NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER, PERMISSION_OPERATOR,
-    PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius, SOUND_HIT, SOUND_PLACE,
-    SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SetActorMotion, SpawnCatalog, StackAction,
-    StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, ToolKind,
-    UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK,
+    ACTOR_FLAG_USING_ITEM, ATTRIBUTE_FOOD, ATTRIBUTE_MOVEMENT, AbilityLayer, ActorMetadata,
+    ArmourTable, Attribute, BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED,
+    BLOCK_ACTION_ABORT_BREAK, BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY,
+    BLOCK_ACTION_START_BREAK, BLOCK_ACTION_STOP_BREAK, BLOCK_EVENT_LID, BlockAction,
+    BlockActorData, BlockEvent, BlockPalette, COMMAND_PERMISSION_ANY,
+    COMMAND_PERMISSION_GAME_DIRECTORS, CONTAINER_TYPE_CHEST, CONTAINER_TYPE_INVENTORY,
+    ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose, ContainerOpen, EffectChange,
+    GameMode, GamePacket, HeldItemUpdate, INPUT_MISSED_SWING, INPUT_START_CRAWLING,
+    INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_JUMPING, INPUT_START_SNEAKING,
+    INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING, INPUT_STOP_FLYING,
+    INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING,
+    INTERACT_OPEN_INVENTORY, InventoryContent, InventorySlot, InventoryTransaction, ItemCooldown,
+    ItemDrop, ItemEntry, ItemInstance, ItemStack, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO,
+    METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH,
+    MOVE_MODE_RESET, MetadataValue, MiningTable, MovePlayer, NetworkChunkPublisherUpdate, OpenSign,
+    PERMISSION_MEMBER, PERMISSION_OPERATOR, PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius,
+    SOUND_HIT, SOUND_PLACE, SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SetActorMotion,
+    SpawnCatalog, StackAction, StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK,
+    ToolKind, UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK,
     UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK,
     WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS, WORLD_EVENT_STOP_CRACKS,
     WORLD_EVENT_UPDATE_CRACKS, WorldEvent, WorldSound, clamp_chunk_radius,
@@ -40,7 +40,7 @@ use crate::chest_menu::ChestContent;
 use crate::chunks::ChunkView;
 use crate::combat::{Cause, resisted};
 use crate::connection::connected_block;
-use crate::consumable::{EARLIEST_TICKS, consumable, is_releasable};
+use crate::consumable::{EARLIEST_TICKS, consumable, is_releasable, needs_hunger};
 use crate::container::{
     ContainerKind, Containers, join_chest, new_block_data, partner, separate_chest, skull_data,
 };
@@ -95,6 +95,7 @@ const DAMAGE_PER_ARMOUR_BLOW: f32 = 4.0;
 const HEALED_BY_REGENERATION: f32 = 1.0;
 const WINDOW_NOT_OPENED: u8 = 0xff;
 const MAX_WINDOW: u8 = 99;
+pub(crate) const FULL_FOOD: u8 = 20;
 const THROW_HEIGHT: f32 = 1.3;
 const PICKUP_MARGIN: f32 = 1.0;
 const PICKUP_MARGIN_UP: f32 = 0.5;
@@ -324,7 +325,8 @@ pub struct PlaySession {
     last_click: u8,
     last_actor_click: u8,
     using: Option<(i32, u8)>,
-    cooldowns: BTreeMap<i32, u32>,
+    cooldowns: BTreeMap<i32, (String, u32)>,
+    food: u8,
     is_flight_allowed: bool,
     walk_speed: f32,
     fly_speed: f32,
@@ -388,6 +390,7 @@ impl PlaySession {
             last_actor_click: 0,
             using: None,
             cooldowns: BTreeMap::new(),
+            food: FULL_FOOD,
             is_flight_allowed: false,
             walk_speed: BASE_WALK_SPEED,
             fly_speed: BASE_FLY_SPEED,
@@ -646,6 +649,9 @@ impl PlaySession {
     pub(crate) fn show_life(&mut self, position: [f32; 3], out: &mut Vec<GamePacket>) {
         self.inventory_outdated = true;
         out.push(self.health_attribute());
+        if self.food < FULL_FOOD {
+            out.push(self.food_attribute());
+        }
         out.push(GamePacket::SetActorData(self.actor_data()));
         out.push(GamePacket::UpdateAbilities(self.abilities()));
         self.teleport(position, MOVE_MODE_RESET, out);
@@ -1015,6 +1021,40 @@ impl PlaySession {
         self.cooldowns.contains_key(&network_id)
     }
 
+    pub(crate) fn clear_cooldowns(&mut self, out: &mut Vec<GamePacket>) {
+        for (category, _) in std::mem::take(&mut self.cooldowns).into_values() {
+            let ticks = 0;
+            out.push(GamePacket::ItemCooldown(ItemCooldown { category, ticks }));
+        }
+    }
+
+    #[must_use]
+    pub fn food(&self) -> u8 {
+        self.food
+    }
+
+    pub(crate) fn set_food(&mut self, food: u8, out: &mut Vec<GamePacket>) {
+        self.food = food.min(FULL_FOOD);
+        out.push(self.food_attribute());
+    }
+
+    fn food_attribute(&self) -> GamePacket {
+        self.attributes(vec![Attribute {
+            name: ATTRIBUTE_FOOD.to_owned(),
+            min: 0.0,
+            max: f32::from(FULL_FOOD),
+            value: f32::from(self.food),
+            default_min: 0.0,
+            default_max: f32::from(FULL_FOOD),
+            default: f32::from(FULL_FOOD),
+        }])
+    }
+
+    fn check_using(&mut self) {
+        let held = self.inventory.held().map(|held| held.network_id);
+        self.using = self.using.filter(|(item, _)| Some(*item) == held);
+    }
+
     pub(crate) fn cool_down(
         &mut self,
         network_id: i32,
@@ -1025,7 +1065,8 @@ impl PlaySession {
         if ticks == 0 {
             self.cooldowns.remove(&network_id);
         } else {
-            self.cooldowns.insert(network_id, ticks);
+            self.cooldowns
+                .insert(network_id, (category.to_owned(), ticks));
         }
         out.push(GamePacket::ItemCooldown(ItemCooldown {
             category: category.to_owned(),
@@ -1132,7 +1173,10 @@ impl PlaySession {
                 let responses = requests
                     .iter()
                     .map(|request| {
-                        self.answer_stack_request(world, containers, dropped, around, request)
+                        let response =
+                            self.answer_stack_request(world, containers, dropped, around, request);
+                        self.check_using();
+                        response
                     })
                     .collect();
                 out.push(GamePacket::ItemStackResponse(responses));
@@ -1160,6 +1204,7 @@ impl PlaySession {
             },
             _ => {}
         }
+        self.check_using();
         self.scatter_fallen(dropped);
         let own = self.effects.iter();
         out.extend(own.flat_map(|effect| effect.packets_for_author()));
@@ -1191,10 +1236,11 @@ impl PlaySession {
         self.digging.pass_tick();
         self.last_click = self.last_click.saturating_sub(1);
         self.last_actor_click = self.last_actor_click.saturating_sub(1);
-        self.cooldowns.retain(|_, ticks| {
+        self.cooldowns.retain(|_, (_, ticks)| {
             *ticks = ticks.saturating_sub(1);
             *ticks > 0
         });
+        self.check_using();
         self.using = self
             .using
             .map(|(item, ticks)| (item, ticks.saturating_add(1)));
@@ -1724,6 +1770,7 @@ impl PlaySession {
 
     pub(crate) fn set_game_mode(&mut self, game_mode: GameMode, out: &mut Vec<GamePacket>) {
         self.game_mode = game_mode;
+        self.using = None;
         self.is_flight_allowed = false;
         self.fall = Fall::from(self.position[1]);
         self.inventory.set_game_mode(game_mode);
@@ -2142,22 +2189,32 @@ impl PlaySession {
         let Some(held) = self.inventory.held().cloned() else {
             return;
         };
-        if self.game_mode == GameMode::Spectator || self.is_cooling_down(held.network_id) {
+        if self.game_mode == GameMode::Spectator {
             return;
         }
         let name = self.held_name();
+        let is_used = name.is_some_and(|name| consumable(name).is_some() || is_releasable(name));
+        if is_used && self.is_cooling_down(held.network_id) {
+            self.inventory_outdated = true;
+            return;
+        }
         let Some(consumable) = name.and_then(consumable) else {
             if name.is_some_and(is_releasable) {
                 self.using = Some((held.network_id, 0));
             }
             return;
         };
+        let is_full = self.food == FULL_FOOD && self.game_mode != GameMode::Creative;
+        if is_full && name.is_some_and(needs_hunger) {
+            return;
+        }
         let using = self.using.filter(|(item, _)| *item == held.network_id);
         let Some((_, ticks)) = using else {
             self.using = Some((held.network_id, 0));
             return;
         };
         if ticks < consumable.ticks - EARLIEST_TICKS {
+            self.inventory_outdated = true;
             return;
         }
         self.using = None;
@@ -2378,6 +2435,10 @@ impl PlaySession {
         next: [i32; 3],
     ) -> Option<Vec<([i32; 3], u32)>> {
         let clicked = use_item.position;
+        let name = self.blocks.state(block).map(|state| state.name.as_str());
+        if use_item.face == 0 && name.is_some_and(is_skull) {
+            return None;
+        }
         let clicked_block = world.block(clicked)?;
         if clicked_block == world.air() {
             return None;

@@ -217,3 +217,47 @@ fn a_released_bow_tells_how_long_it_was_drawn() {
     server.ticks(2);
     assert!(released.try_recv().is_err());
 }
+
+#[test]
+fn bread_needs_hunger_and_a_golden_apple_does_not() {
+    let (mut server, ana) = kitchen(GameMode::Survival, false);
+    server.hold(ana, "bread", 5);
+    server.tick();
+    let held = |server: &TestServer| {
+        let held = server
+            .player(ana)
+            .and_then(|player| player.inventory().held());
+        held.map(|held| held.count)
+    };
+    assert_eq!(held(&server), Some(5));
+    eat(&mut server, ana, 40);
+    assert_eq!(held(&server), Some(5));
+    struct Hunger;
+    impl Module for Hunger {
+        type Player = ();
+        fn swung(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
+            assert!(
+                level
+                    .player(id)
+                    .map(|mut player| player.set_food(19).session().map(PlaySession::food))
+                    == Some(Some(19))
+            );
+        }
+    }
+    assert_eq!(server.level_mut().install(Hunger), Ok(()));
+    server.press(ana, xo_protocol::INPUT_MISSED_SWING);
+    server.ticks(2);
+    eat(&mut server, ana, 40);
+    assert_eq!(held(&server), Some(4));
+}
+
+#[test]
+fn a_meal_does_not_go_on_with_another_item_in_the_hand() {
+    let (mut server, ana) = kitchen(GameMode::Survival, false);
+    server.click_air(ana);
+    server.hold(ana, "stone", 1);
+    server.hold(ana, "golden_apple", 5);
+    server.ticks(40);
+    server.click_air(ana);
+    assert!(!has_eaten(&server, ana));
+}

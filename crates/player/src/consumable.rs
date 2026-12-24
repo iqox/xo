@@ -9,6 +9,19 @@ pub(crate) struct Consumable {
     pub(crate) leaves: Option<&'static str>,
 }
 
+pub(crate) fn needs_hunger(name: &str) -> bool {
+    !matches!(
+        name,
+        "minecraft:golden_apple"
+            | "minecraft:enchanted_golden_apple"
+            | "minecraft:chorus_fruit"
+            | "minecraft:honey_bottle"
+            | "minecraft:milk_bucket"
+            | "minecraft:potion"
+            | "minecraft:suspicious_stew"
+    )
+}
+
 pub(crate) fn is_releasable(name: &str) -> bool {
     matches!(
         name,

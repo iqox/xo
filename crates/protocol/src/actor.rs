@@ -63,6 +63,7 @@ pub const ACTOR_EVENT_HURT: u8 = 2;
 pub const ACTOR_EVENT_DEATH: u8 = 3;
 pub const ACTOR_EVENT_STACK_SIZE: u8 = 69;
 
+pub const ATTRIBUTE_FOOD: &str = "minecraft:player.hunger";
 pub const ATTRIBUTE_HEALTH: &str = "minecraft:health";
 pub const ATTRIBUTE_MOVEMENT: &str = "minecraft:movement";
 

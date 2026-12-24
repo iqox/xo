@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use xo_protocol::MiningTable;
+use xo_protocol::{ItemStack, MiningTable};
 
 use crate::dropped_item::{Body, Terrain, block_at, to_wire};
 use crate::level::PlayerId;
@@ -35,6 +35,7 @@ pub struct Reached {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Blast {
     pub broken: Vec<([i32; 3], u32)>,
+    pub spilled: Vec<([i32; 3], ItemStack)>,
     pub reached: Vec<Reached>,
 }
 

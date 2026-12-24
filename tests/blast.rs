@@ -1,8 +1,10 @@
 use std::sync::mpsc::channel;
 
-use xo_player::{Blast, Control, Module, PlayerId};
+use xo_nbt::NbtTag;
+use xo_player::{Blast, Control, Level, LevelSettings, Module, PlayerId};
 use xo_protocol::{GameMode, GamePacket};
 use xo_testing::{SPAWN, TestServer, catalog};
+use xo_world::World;
 
 type Act = Box<dyn FnOnce(&mut Control<'_, Once>) + Send>;
 
@@ -174,4 +176,88 @@ fn the_blocks_resist_explosions_like_in_the_game() {
         assert_eq!(resistance(name), Some(expected), "{name}");
     }
     assert_eq!(resistance("bedrock"), None);
+}
+
+fn compound(fields: &[(&str, NbtTag)]) -> NbtTag {
+    let fields = fields.iter();
+    NbtTag::Compound(
+        fields
+            .map(|(name, value)| ((*name).to_owned(), value.clone()))
+            .collect(),
+    )
+}
+
+fn chest_data(partner_x: i32) -> NbtTag {
+    let diamonds = compound(&[
+        ("Slot", NbtTag::Byte(0)),
+        ("Name", NbtTag::String("minecraft:diamond".to_owned())),
+        ("Count", NbtTag::Byte(3)),
+        ("Damage", NbtTag::Short(0)),
+    ]);
+    compound(&[
+        ("id", NbtTag::String("Chest".to_owned())),
+        ("Items", NbtTag::List(vec![diamonds])),
+        ("pairx", NbtTag::Int(partner_x)),
+        ("pairz", NbtTag::Int(3)),
+    ])
+}
+
+#[test]
+fn an_explosion_takes_whole_beds_and_gives_what_the_chests_held() {
+    let Ok(catalog) = catalog() else {
+        unreachable!("the game data is valid");
+    };
+    let named = |name: &str| catalog.blocks.default_state(name).unwrap_or_default();
+    let bed = |is_head: i8| {
+        let mut states = catalog.blocks.states_of("minecraft:bed");
+        let half = states.find(|state| {
+            let direction = state.states.get("direction").and_then(NbtTag::as_i32);
+            let head = state.states.get("head_piece_bit").and_then(NbtTag::as_i8);
+            direction == Some(0) && head == Some(is_head)
+        });
+        half.and_then(|half| catalog.blocks.hash(&half.name, &half.states))
+            .unwrap_or_default()
+    };
+    let (foot, head) = ([6, 64, 5], [6, 64, 6]);
+    let (near, far) = ([3, 64, 3], [4, 64, 3]);
+    let mut layers = vec![named("minecraft:air"); 127];
+    layers.push(named("minecraft:stone"));
+    let mut world = World::flat(named("minecraft:air"), &layers);
+    world.load([0, 0], world.generate([0, 0]));
+    let chest = named("minecraft:chest");
+    for (place, block) in [(foot, bed(0)), (head, bed(1)), (near, chest), (far, chest)] {
+        assert_eq!(world.set(place, block), Ok(()));
+    }
+    assert_eq!(world.set_block_data(near, chest_data(4)), Ok(()));
+    assert_eq!(world.set_block_data(far, chest_data(3)), Ok(()));
+    let settings = LevelSettings {
+        game_mode: GameMode::Survival,
+        position: SPAWN,
+        world_name: "xo".to_owned(),
+        time: 0,
+        daylight_cycle: false,
+        max_chunk_radius: 4,
+        max_players: 8,
+    };
+    let mut level = Level::new(world, catalog.clone(), settings);
+    let (sender, results) = channel();
+    let once = Once(Some(Box::new(move |level| {
+        let blast = level.explode([5.0, 64.5, 4.5], 4.0, |place, _| {
+            place == near || place == head
+        });
+        assert_eq!(sender.send(blast), Ok(()));
+    })));
+    assert_eq!(level.install(once), Ok(()));
+    level.start(&mut Vec::new());
+    let blast = results.try_recv().ok().flatten().unwrap_or_default();
+    let mut broken: Vec<_> = blast.broken.iter().map(|(place, _)| *place).collect();
+    broken.sort_unstable();
+    assert_eq!(broken, [near, foot, head]);
+    let spilled = blast.spilled.iter();
+    let spilled: Vec<_> = spilled
+        .map(|(place, stack)| (*place, stack.count))
+        .collect();
+    assert_eq!(spilled, [(near, 3)]);
+    let left = level.world().block_data(far);
+    assert!(left.is_some_and(|data| data.get("Items").is_some() && data.get("pairx").is_none()));
 }

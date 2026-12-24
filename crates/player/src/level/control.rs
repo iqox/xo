@@ -19,7 +19,8 @@ use super::{
 use crate::blast::{Blast, MAX_BLAST_POWER, blocks_reached, players_reached};
 use crate::chest_menu::{ChestContent, ChestHandler, ChestMenu};
 use crate::combat::{Cause, Combat, Harm};
-use crate::container::new_block_data;
+use crate::connection::connected_block;
+use crate::container::{new_block_data, partner, separate_chest};
 use crate::dropped_item::Terrain;
 use crate::effect::{ActiveEffect, Effect, LONGEST_EFFECT_TICKS};
 use crate::fact::{Fact, News};
@@ -27,6 +28,7 @@ use crate::form::{Answers, Confirm, FormHandler, Menu, Questions};
 use crate::inventory::ItemPlace;
 use crate::module::Module;
 use crate::note::Note;
+use crate::placement::other_half_of_bed;
 use crate::projectile::Projectile;
 use crate::puppet::{Puppet, PuppetError, Steering};
 use crate::reply::Reply;
@@ -586,6 +588,10 @@ impl PlayerControl<'_> {
         self.show(|session, out| session.heal(amount, out))
     }
 
+    pub fn set_food(&mut self, food: u8) -> &mut Self {
+        self.show(|session, out| session.set_food(food, out))
+    }
+
     pub fn set_max_health(&mut self, max: f32) -> &mut Self {
         self.show(|session, out| session.set_max_health(max, out))
     }
@@ -905,24 +911,32 @@ impl Level {
         let reached = players_reached(terrain, &self.bodies(), center, power);
         let seed = self.ticks ^ FIRST_SEED;
         let blocks = blocks_reached(terrain, &self.catalog.mining, center, power, seed);
-        let mut broken = Vec::new();
+        let mut blast = Blast {
+            reached,
+            ..Blast::default()
+        };
         for place in blocks {
             let block = self.world.block(place);
             let state = block.and_then(|block| self.catalog.blocks.state(block));
             if state.is_some_and(|state| breaks(place, &state.name)) {
-                broken.extend(self.clear(place).map(|block| (place, block)));
+                self.clear(place, &mut blast);
             }
         }
         let mut next = 0;
-        while let Some((place, _)) = broken.get(next).copied() {
+        while let Some((place, _)) = blast.broken.get(next).copied() {
             next += 1;
             for beside in (0..6).filter_map(|face| neighbour(place, face)) {
                 if !self.stands(beside) {
-                    broken.extend(self.clear(beside).map(|block| (beside, block)));
+                    self.clear(beside, &mut blast);
                 }
             }
         }
-        let places = || broken.iter().map(|(place, _)| *place);
+        for (place, _) in &blast.broken {
+            for beside in (0..6).filter_map(|face| neighbour(*place, face)) {
+                self.reconnect(beside);
+            }
+        }
+        let places = || blast.broken.iter().map(|(place, _)| *place);
         if let Some(low) =
             places().reduce(|low, place| std::array::from_fn(|axis| low[axis].min(place[axis])))
             && let Some(high) = places()
@@ -931,7 +945,19 @@ impl Level {
             self.show_containers();
             self.facts.push_back(News::Edited(Zone::between(low, high)));
         }
-        Some(Blast { broken, reached })
+        Some(blast)
+    }
+
+    fn reconnect(&mut self, position: [i32; 3]) {
+        let Some(block) = self.world.block(position) else {
+            return;
+        };
+        let around = |side| self.world.block(neighbour(position, side)?);
+        let (blocks, shapes) = (&self.catalog.blocks, &self.catalog.collision);
+        let connected = connected_block(blocks, shapes, block, &around);
+        if connected != block && self.world.set_state(position, connected).is_ok() {
+            self.record_change(position, None);
+        }
     }
 
     fn stands(&self, position: [i32; 3]) -> bool {
@@ -946,17 +972,35 @@ impl Level {
         })
     }
 
-    fn clear(&mut self, position: [i32; 3]) -> Option<u32> {
+    fn clear(&mut self, position: [i32; 3], blast: &mut Blast) {
         let air = self.world.air();
-        let block = self.world.block(position).filter(|block| *block != air)?;
-        if !self.world.is_editable(column_position(position)) {
-            return None;
+        let bed = other_half_of_bed(&self.catalog.blocks, &self.world, position);
+        let chest = partner(&self.catalog.blocks, &self.world, position);
+        for part in [Some(position), bed].into_iter().flatten() {
+            let Some(block) = self.world.block(part).filter(|block| *block != air) else {
+                continue;
+            };
+            let Some(contents) = self.dropped.contents_to_scatter(&self.world, part) else {
+                continue;
+            };
+            if !self.world.is_editable(column_position(part))
+                || self.world.drain(part).is_err()
+                || self.world.set(part, air).is_err()
+            {
+                continue;
+            }
+            self.record_change(part, None);
+            self.containers.forget(&mut self.world, part);
+            blast.broken.push((part, block));
+            let contents = contents.into_iter().map(|stack| (part, stack));
+            blast.spilled.extend(contents);
         }
-        self.world.drain(position).ok()?;
-        self.world.set(position, air).ok()?;
-        self.record_change(position, None);
-        self.containers.forget(&mut self.world, position);
-        Some(block)
+        if self.world.block(position) == Some(air)
+            && let Some(chest) = chest
+            && separate_chest(&mut self.world, chest)
+        {
+            self.record_change(chest, None);
+        }
     }
 
     fn keep(&mut self, zone: Zone) -> Result<(), EditError> {
