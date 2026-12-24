@@ -106,6 +106,10 @@ fn decodes_what_a_fighting_client_sends() {
         target: 300,
         hotbar_slot: 2,
     };
+    let click = InventoryTransaction::ClickActor {
+        target: 300,
+        hotbar_slot: 2,
+    };
     for (hex, packet) in [
         (
             "2d0000003f00008042333353c002ac02",
@@ -118,6 +122,10 @@ fn decodes_what_a_fighting_client_sends() {
         ),
         (
             "1e00000300ac020004000000000000000000000000000000000000000000000000000000000000000000",
+            GamePacket::InventoryTransaction(click),
+        ),
+        (
+            "1e00000300ac020404000000000000000000000000000000000000000000000000000000000000000000",
             GamePacket::InventoryTransaction(InventoryTransaction::Other),
         ),
     ] {
