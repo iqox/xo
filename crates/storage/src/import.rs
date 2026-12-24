@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::{fs, io};
 
 use redb::{Database, ReadableDatabase, ReadableTable};
 use xo_leveldb::{LevelDbError, Snapshot};
@@ -8,7 +8,9 @@ use xo_protocol::BlockPalette;
 use xo_world::{BlockUpgrades, Column, DiskError};
 
 use crate::level_data::{LevelData, LevelDataError, read_level_data};
-use crate::{COLUMNS, LEVEL_DATA, OTHER_RECORDS, OWN_RECORDS, StoredRecord, create_unfinished};
+use crate::{
+    COLUMNS, LEVEL_DATA, OTHER_RECORDS, OWN_RECORDS, StoredRecord, create_unfinished, put_in_place,
+};
 
 const POSITION_BYTES: usize = 8;
 const KEY_SUB_CHUNK: u8 = 0x2f;
@@ -61,7 +63,7 @@ pub fn import(
     database.compact().map_err(redb::Error::from)?;
     check_columns(&database, blocks, upgrades, &mut report)?;
     drop(database);
-    fs::rename(&unfinished, destination)?;
+    put_in_place(&unfinished, destination)?;
     Ok(report)
 }
 

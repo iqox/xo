@@ -6,6 +6,7 @@ mod level_data;
 mod snapshot;
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
@@ -242,7 +243,23 @@ impl Storage {
 fn create(path: &Path) -> Result<(), StorageError> {
     let (database, unfinished) = create_unfinished(path)?;
     drop(database);
-    Ok(fs::rename(&unfinished, path)?)
+    Ok(put_in_place(&unfinished, path)?)
+}
+
+pub fn put_in_place(unfinished: &Path, path: &Path) -> Result<(), io::Error> {
+    fs::rename(unfinished, path)?;
+    sync_folder_of(path)
+}
+
+#[cfg(unix)]
+fn sync_folder_of(path: &Path) -> Result<(), io::Error> {
+    let folder = path.parent().filter(|folder| *folder != Path::new(""));
+    fs::File::open(folder.unwrap_or(Path::new(".")))?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_folder_of(_: &Path) -> Result<(), io::Error> {
+    Ok(())
 }
 
 fn create_unfinished(path: &Path) -> Result<(Database, PathBuf), redb::Error> {
