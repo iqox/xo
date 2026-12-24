@@ -250,6 +250,8 @@ fn died(&mut self, level: &mut Control<'_, Self>, id: PlayerId, death: &Death) {
 
 `level.show_text([0.5, 66.0, 0.5], "Welcome!\nHit the bell to play")` leaves a text floating in the world and gives its number. `change_text` and `remove_text` take that number. Texts are not saved: show them again in `started`.
 
+`player.aims_at(50.0)` tells what is in front of the eyes of a player within 50 blocks: another player or a block, where, and how far. It is enough for a wand or a gun.
+
 Modules can also throw things. `player.throw(Projectile::snowball(), 1.5)` throws from the eyes of a player, and `level.launch` starts anywhere. There are `egg`, `ender_pearl`, and `arrow` too, `Projectile::new` takes any other entity, and `with_gravity` and `with_drag` change how it flies. The projectile only flies: the module decides what a hit does.
 
 ```rust

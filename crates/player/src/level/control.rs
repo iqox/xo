@@ -29,7 +29,7 @@ use crate::inventory::ItemPlace;
 use crate::module::Module;
 use crate::note::Note;
 use crate::placement::other_half_of_bed;
-use crate::projectile::Projectile;
+use crate::projectile::{Aim, Projectile, first_aimed_at};
 use crate::puppet::{Puppet, PuppetError, Steering};
 use crate::reply::Reply;
 use crate::scores::Scores;
@@ -717,6 +717,19 @@ impl PlayerControl<'_> {
         let mut is_taken = false;
         self.change(|session, _| is_taken = session.take_item(item.network_id, count));
         is_taken
+    }
+
+    #[must_use]
+    pub fn aims_at(&self, distance: f32) -> Option<Aim> {
+        let (eyes, ahead) = self.session()?.aim();
+        let mut targets = self.level.bodies();
+        targets.retain(|target| self.level.sees(self.id, target.id));
+        let terrain = Terrain {
+            world: &self.level.world,
+            blocks: &self.level.catalog.blocks,
+            collision: &self.level.catalog.collision,
+        };
+        first_aimed_at(terrain, &targets, eyes, ahead, distance)
     }
 
     pub fn throw(&mut self, projectile: Projectile, speed: f32) -> Option<u64> {

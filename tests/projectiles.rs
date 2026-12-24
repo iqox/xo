@@ -1,7 +1,7 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use xo_player::{
-    Cause, Click, Control, FIRST_PROJECTILE_ID, Impact, MAX_PROJECTILES, Module,
+    Aim, Cause, Click, Control, FIRST_PROJECTILE_ID, Impact, MAX_PROJECTILES, Module,
     PROJECTILE_LIFE_TICKS, PlayerId, Projectile, Struck,
 };
 use xo_protocol::{GameMode, GamePacket};
@@ -200,4 +200,43 @@ fn wrong_numbers_and_too_many_projectiles_are_refused() {
             .player(field.ana)
             .is_some_and(|player| player.health() > 0.0)
     );
+}
+
+#[test]
+fn a_module_knows_what_a_player_aims_at() {
+    let [x, y, z] = SPAWN;
+    let (sender, aims) = channel();
+    let mut field = field(move |level, ana, leo| {
+        face([x, y, z + 6.0], 0.0)(level, ana, leo);
+        let aim = |level: &mut Control<'_, Snowballs>, distance| {
+            level
+                .player(ana)
+                .and_then(|player| player.aims_at(distance))
+        };
+        let far = aim(level, 50.0);
+        let short = aim(level, 5.0);
+        let nothing = aim(level, f32::NAN);
+        if let Some(mut player) = level.player(ana) {
+            player.hide_player(leo);
+            assert!(player.teleport_facing(SPAWN, [90.0, 0.0]));
+        }
+        let ground = aim(level, f32::INFINITY);
+        assert_eq!(sender.send([far, short, nothing, ground]), Ok(()));
+    });
+    field.server.ticks(2);
+    let Ok([Some(far), None, None, Some(ground)]) = aims.try_recv() else {
+        unreachable!("only the player and the ground are ahead");
+    };
+    assert_eq!(far.struck, Struck::Player(field.leo));
+    assert!((far.distance - 5.7).abs() < 0.01);
+    assert!((far.position[2] - (z + 5.7)).abs() < 0.01);
+    let Aim {
+        struck: Struck::Block { position, face },
+        ..
+    } = ground
+    else {
+        unreachable!("the ground is made of blocks");
+    };
+    assert_eq!((position[1], face), (63, 1));
+    assert!((ground.distance - 1.62).abs() < 0.01);
 }

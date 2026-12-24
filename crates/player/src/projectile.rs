@@ -12,6 +12,7 @@ pub const FIRST_PROJECTILE_ID: u64 = 1 << 41;
 pub const MAX_PROJECTILES: usize = 1_024;
 pub const PROJECTILE_LIFE_TICKS: u32 = 1_200;
 pub const MAX_PROJECTILE_SPEED: f32 = 10.0;
+pub const MAX_AIM_DISTANCE: f32 = 128.0;
 
 const TICKS_PAST_THROWER: u32 = 5;
 const PLAYER_MARGIN: f64 = 0.3;
@@ -98,6 +99,13 @@ pub struct Impact {
     pub struck: Struck,
     pub position: [f32; 3],
     pub velocity: [f32; 3],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aim {
+    pub struck: Struck,
+    pub position: [f32; 3],
+    pub distance: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -310,6 +318,47 @@ impl Flying {
         self.position = std::array::from_fn(|axis| start[axis] + step[axis] * part);
         Flight::Struck(struck)
     }
+}
+
+#[allow(clippy::cast_possible_truncation)]
+pub(crate) fn first_aimed_at(
+    terrain: Terrain<'_>,
+    targets: &[Target],
+    eyes: [f32; 3],
+    ahead: [f32; 3],
+    distance: f32,
+) -> Option<Aim> {
+    let mut start = eyes.map(f64::from);
+    let ahead = ahead.map(f64::from);
+    let most = if distance > 0.0 {
+        f64::from(distance.min(MAX_AIM_DISTANCE))
+    } else {
+        0.0
+    };
+    let mut walked = 0.0;
+    while walked < most {
+        terrain.world.block(block_at(start))?;
+        let length = (most - walked).min(1.0);
+        let step = ahead.map(|axis| axis * length);
+        let players = targets.iter().filter_map(|target| {
+            let (part, _) = entry(target.body, start, step)?;
+            Some((part, Struck::Player(target.id)))
+        });
+        let first = players
+            .chain(first_solid(terrain, start, step))
+            .min_by(|(left, _), (right, _)| left.total_cmp(right));
+        if let Some((part, struck)) = first {
+            let position = std::array::from_fn(|axis| start[axis] + step[axis] * part);
+            return Some(Aim {
+                struck,
+                position: to_wire(position),
+                distance: (walked + length * part) as f32,
+            });
+        }
+        start = std::array::from_fn(|axis| start[axis] + step[axis]);
+        walked += length;
+    }
+    None
 }
 
 pub(crate) fn first_solid(
