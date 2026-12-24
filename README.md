@@ -33,7 +33,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 
 - Joining with an Xbox account, over NetherNet or RakNet
 - A flat world, or the Overworld of an imported Bedrock world
-- Several worlds at once, each with its own game, and players moving between them
+- Several worlds at once, each on its own thread, and players moving between them
 - Temporary copies of a world for each match, kept only in memory
 - Placing and breaking blocks in creative mode and in survival mode, where each block takes its time, wears the tool, and drops its items
 - The creative inventory, armour, and the offhand
@@ -129,40 +129,37 @@ Edit `xo.toml` and restart the server. The file explains each option: the name a
 
 ### Installing Modules
 
-A module adds a game or a feature to the server. To install one, copy its folder into `modules` and start the server as always:
+A module adds a game or a feature to the whole server. To install one, copy its folder into `modules`:
 
 ```text
 xo/
+  modules.toml
   modules/
     xo-bots/
       Cargo.toml
+```
+
+Write the name of the folder in `modules.toml`, which is created the first time the server starts, and start the server as always:
+
+```toml
+modules = ["xo-bots"]
 ```
 
 ```sh
 cargo run --release
 ```
 
-`xo` finds the module, builds a server that has it, and starts it. This takes a while the first time and a few seconds later. To update a module, replace its folder; to remove it, delete its folder; then restart the server.
+`xo` builds a server with the modules of the list and starts it. This takes a while the first time and a few seconds later. A folder that is not in the list is not even built, so removing its name is enough to stop using it. To update a module, replace its folder. Restart the server after each change.
 
-A module works in the main world unless `xo.toml` says otherwise. To choose its worlds, write its name, the one in its `Cargo.toml`, in the list `modules` of each one:
-
-```toml
-[[worlds]]
-name = "arena"
-modules = ["xo-bots"]
-```
+Modules work in all the worlds, also in those created later. When two modules answer the same thing, the one written first is asked first.
 
 If a module is missing or does not compile, the server does not start, and says which one. A module is a program with full access to your computer, so install only those you trust.
 
 ### Making Your Own Server
 
-Games are written in Rust as modules. The [guide](docs/modules.md) starts with a small one, and `examples/spleef` is a complete minigame:
+Games are written in Rust as modules. The [guide](docs/modules.md) starts with a small one, and the folder `examples` has two complete games that are installed like any other module: copy `examples/spleef` into `modules`, write `"spleef"` in `modules.toml`, start the server, and type `/spleef`. `examples/duel` shows combat between two players: type `/duel` in both games.
 
-```sh
-cargo run --release --example spleef
-```
-
-Join and type `/spleef`. `examples/duel` shows combat between two players: type `/duel` in both games. Modules can be tested in milliseconds with simulated players, without opening the game.
+Modules can be tested in milliseconds with simulated players, without opening the game.
 
 ## Project Structure
 

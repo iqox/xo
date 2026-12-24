@@ -1,7 +1,3 @@
-#[path = "../examples/duel/duel.rs"]
-mod duel;
-
-use duel::Duel;
 use xo_player::PlayerId;
 use xo_protocol::GameMode;
 use xo_testing::{SPAWN, TestServer};
@@ -13,7 +9,7 @@ fn server() -> (TestServer, PlayerId, PlayerId) {
         Ok(server) => server,
         Err(err) => unreachable!("{err}"),
     };
-    assert_eq!(server.level_mut().install(Duel::default()), Ok(()));
+    assert_eq!(server.level_mut().install(duel::module()), Ok(()));
     server.start();
     server.ticks(3);
     assert_eq!(server.block_at([80, 121, 90]), Some("minecraft:glass"));
@@ -96,4 +92,23 @@ fn leaving_loses_the_duel_and_the_queue_can_be_left() {
     );
     let place = server.player(ana).map(|session| session.position());
     assert_eq!(place, Some(SPAWN));
+}
+
+#[test]
+fn other_worlds_have_no_duels() {
+    let (mut server, ana, _) = server();
+    let opened = server.add_world_with("sky", GameMode::Survival, |level| {
+        level.install(duel::module())
+    });
+    assert!(opened.is_ok());
+    server.console("world tp sky Ana");
+    server.ticks(5);
+    assert_eq!(server.whereabouts(ana), Some("sky"));
+    let refusal = "Duels are played in the main world";
+    assert_eq!(server.run(ana, "/duel"), [refusal]);
+    let sky = server.world("sky").map(|level| level.world());
+    assert!(sky.is_some_and(|sky| {
+        let block = sky.block([80, 121, 90]);
+        block.is_none_or(|block| block == sky.air())
+    }));
 }

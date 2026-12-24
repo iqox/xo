@@ -1,0 +1,6 @@
+# Modules of the server: they work in all its worlds.
+# Write the name of each folder of `modules` that you want to use, and restart the server.
+# A folder that is not written here is not built.
+modules = [
+    # "xo-bots",
+]

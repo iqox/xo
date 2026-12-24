@@ -23,34 +23,6 @@ const FLAT_LAYERS: [&str; 4] = [
 ];
 const NOON: i64 = 6_000;
 
-#[derive(Debug, Default)]
-pub struct Worlds {
-    main: Modules,
-    others: BTreeMap<String, Modules>,
-}
-
-impl Worlds {
-    #[must_use]
-    pub fn new(main: Modules) -> Self {
-        Self {
-            main,
-            others: BTreeMap::new(),
-        }
-    }
-
-    #[must_use]
-    pub fn with(mut self, name: impl Into<String>, modules: Modules) -> Self {
-        self.others.insert(name.into(), modules);
-        self
-    }
-}
-
-impl From<Modules> for Worlds {
-    fn from(main: Modules) -> Self {
-        Self::new(main)
-    }
-}
-
 pub(crate) struct OpenWorld {
     pub(crate) level: Level,
     pub(crate) storage: WorldStorage,
@@ -65,7 +37,7 @@ pub(crate) struct WorldOpener {
     catalog: SpawnCatalog,
     upgrades: BlockUpgrades,
     air: u32,
-    worlds: Worlds,
+    modules: Modules,
     configured: BTreeMap<WorldName, WorldConfig>,
     main_file: PathBuf,
     game_mode: GameMode,
@@ -76,16 +48,9 @@ pub(crate) struct WorldOpener {
 impl WorldOpener {
     pub(crate) fn new(
         catalog: SpawnCatalog,
-        worlds: Worlds,
+        modules: Modules,
         config: &ServerConfig,
     ) -> Result<Self, io::Error> {
-        for name in worlds.others.keys() {
-            let name = WorldName::parse(name).map_err(io::Error::other)?;
-            if name.is_main() {
-                let reason = "the modules of the main world are the ones given to `Worlds::new`";
-                return Err(io::Error::other(reason));
-            }
-        }
         let configured = config.worlds.iter();
         let configured = configured.map(|world| (world.name.clone(), world.clone()));
         let upgrades =
@@ -94,7 +59,7 @@ impl WorldOpener {
             air: block_named(&catalog, AIR_BLOCK)?,
             catalog,
             upgrades,
-            worlds,
+            modules,
             configured: configured.collect(),
             main_file: config.world_file.clone(),
             game_mode: config.game_mode,
@@ -224,16 +189,10 @@ impl WorldOpener {
             max_chunk_radius: self.max_chunk_radius,
             max_players: self.max_players,
         };
-        let modules = if template.is_main() {
-            Some(&self.worlds.main)
-        } else {
-            self.worlds.others.get(template.as_str())
-        };
         let mut level = Level::new(world, self.catalog.clone(), settings).named(name);
         level.set_commands(vanilla_commands().map_err(io::Error::other)?);
-        if let Some(modules) = modules {
-            modules.install_in(&mut level).map_err(io::Error::other)?;
-        }
+        let installed = self.modules.install_in(&mut level);
+        installed.map_err(io::Error::other)?;
         Ok(level)
     }
 }

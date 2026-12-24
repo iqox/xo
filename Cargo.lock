@@ -527,6 +527,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "duel"
+version = "0.0.1"
+dependencies = [
+ "xo-server",
+]
+
+[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1882,6 +1889,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "spleef"
+version = "0.0.1"
+dependencies = [
+ "xo-server",
+]
+
+[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2599,11 +2613,13 @@ version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
  "bytes",
+ "duel",
  "flate2",
  "p384",
  "redb",
  "serde_json",
  "sha2",
+ "spleef",
  "str0m",
  "tokio",
  "xo-auth",
@@ -2676,7 +2692,6 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
- "xo-config",
  "xo-server",
 ]
 

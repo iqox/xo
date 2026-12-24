@@ -27,7 +27,7 @@ use tokio::time::{Instant, sleep, timeout};
 use xo_auth::{OidcKeys, RefresherConfig, spawn_key_refresher};
 use xo_config::{DEFAULT_FILE, ServerConfig};
 use xo_nethernet::{MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus, Signaling};
-use xo_player::{ChunkPace, LevelEvent, PlayerId, PlayerProfile, keep_last_movements};
+use xo_player::{ChunkPace, LevelEvent, Modules, PlayerId, PlayerProfile, keep_last_movements};
 use xo_protocol::{
     BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, BatchCodec, BatchLimits, BatchMode,
     CompressionAlgorithm, DEFAULT_COMPRESSION_THRESHOLD, DISCONNECT_BAD_PACKET,
@@ -41,7 +41,7 @@ use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement}
 
 use crate::import::WorldToImport;
 use crate::level::{Events, Hub, LEVEL_COMMANDS, LevelCommand, Route, start_main};
-use crate::worlds::{WorldOpener, Worlds};
+use crate::worlds::WorldOpener;
 
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(15);
 const SPAWN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -200,13 +200,9 @@ pub fn start_logs() {
         .try_init();
 }
 
-pub fn load_config() -> Result<ServerConfig, io::Error> {
-    read_config(Path::new(CONFIG_PATH))
-}
-
-pub async fn run(worlds: impl Into<Worlds>) -> ExitCode {
+pub async fn run(modules: Modules) -> ExitCode {
     start_logs();
-    match serve(worlds.into()).await {
+    match serve(modules).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!("{err}");
@@ -215,9 +211,9 @@ pub async fn run(worlds: impl Into<Worlds>) -> ExitCode {
     }
 }
 
-async fn serve(worlds: Worlds) -> Result<(), io::Error> {
+async fn serve(modules: Modules) -> Result<(), io::Error> {
     let world_to_import = WorldToImport::from_arguments()?;
-    let config = load_config()?;
+    let config = read_config(Path::new(CONFIG_PATH))?;
     if let Some(world) = world_to_import {
         return world.import(&config.world_file);
     }
@@ -256,7 +252,7 @@ async fn serve(worlds: Worlds) -> Result<(), io::Error> {
         block_states = catalog.blocks.len(),
         "vanilla catalog loaded"
     );
-    let opener = Arc::new(WorldOpener::new(catalog, worlds, &config)?);
+    let opener = Arc::new(WorldOpener::new(catalog, modules, &config)?);
     let mut main_world = opener.open_main()?;
     let other_worlds = opener.open_known()?;
     if config.require_xbox_auth {

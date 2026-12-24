@@ -1,3 +1,6 @@
+#![forbid(unsafe_code)]
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::BTreeSet;
 
 use xo_server::api::{
@@ -13,11 +16,17 @@ const COUNTDOWN: u32 = 5;
 
 #[derive(Default)]
 pub struct Spleef {
+    is_open: bool,
     players: BTreeSet<PlayerId>,
     countdown: Option<TimerId>,
     seconds_left: u32,
     is_playing: bool,
     is_alone: bool,
+}
+
+#[must_use]
+pub fn module() -> Spleef {
+    Spleef::default()
 }
 
 impl Module for Spleef {
@@ -42,6 +51,9 @@ impl Module for Spleef {
         let Caller::Player(id) = caller else {
             return Err(Reply::failed("Only players can join"));
         };
+        if !self.is_open {
+            return Err(Reply::failed("Spleef is played in the main world"));
+        }
         if self.is_playing || self.players.contains(&id) {
             return Err(Reply::failed("Wait for the next match"));
         }
@@ -54,6 +66,10 @@ impl Module for Spleef {
     }
 
     fn started(&mut self, level: &mut Control<'_, Self>) {
+        self.is_open = level.name().is_main();
+        if !self.is_open {
+            return;
+        }
         let kept = level.keep_loaded(floor(), |_, level| build(level));
         if let Err(error) = kept {
             level.broadcast(error.to_string());
@@ -72,7 +88,7 @@ impl Module for Spleef {
             broken.drops.clear();
         }
         let is_right = is_floor == is_in_match && (self.is_playing || !is_floor);
-        Decision::allow_if(is_right, "You cannot break that now")
+        Decision::allow_if(is_right || !self.is_open, "You cannot break that now")
     }
 
     fn may_drop(&mut self, player: &mut PlayerView<'_, u32>, _: &ItemStack) -> Decision {

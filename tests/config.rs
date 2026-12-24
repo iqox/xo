@@ -39,7 +39,7 @@ fn the_default_file_names_every_option() {
     let options = DEFAULT_FILE
         .lines()
         .filter(|line| !line.starts_with('#') && line.contains(" = "));
-    assert_eq!(options.count(), 10);
+    assert_eq!(options.count(), 9);
 }
 
 #[test]
@@ -70,7 +70,6 @@ fn every_option_can_be_changed() {
         max_connections_per_address: 1,
         world_file: "worlds/ana.redb".into(),
         game_mode: GameMode::Spectator,
-        modules: Vec::new(),
         max_chunk_radius: 12,
     };
     assert_eq!(config, expected);

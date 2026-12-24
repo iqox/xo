@@ -1,3 +1,6 @@
+#![forbid(unsafe_code)]
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use xo_server::api::{
     Access, Call, Caller, Combat, Command, Control, Damage, Death, Decision, GameMode, ItemStack,
     Module, PlayerControl, PlayerId, PlayerProfile, PlayerView, Reply, Sound, TimerId, Title, Zone,
@@ -18,10 +21,16 @@ const COUNTDOWN: u32 = 3;
 
 #[derive(Default)]
 pub struct Duel {
+    is_open: bool,
     waiting: Option<PlayerId>,
     fighters: Option<[PlayerId; 2]>,
     countdown: Option<TimerId>,
     seconds_left: u32,
+}
+
+#[must_use]
+pub fn module() -> Duel {
+    Duel::default()
 }
 
 impl Module for Duel {
@@ -46,6 +55,9 @@ impl Module for Duel {
         let Caller::Player(id) = caller else {
             return Err(Reply::failed("Only players can fight"));
         };
+        if !self.is_open {
+            return Err(Reply::failed("Duels are played in the main world"));
+        }
         if self.fighters.is_some() {
             return Err(Reply::failed("Wait for the end of this duel"));
         }
@@ -63,6 +75,10 @@ impl Module for Duel {
     }
 
     fn started(&mut self, level: &mut Control<'_, Self>) {
+        self.is_open = level.name().is_main();
+        if !self.is_open {
+            return;
+        }
         let rules = Combat::default().fall_damage(false).instant_respawn(true);
         level.set_combat(rules.keep_items(true));
         level.show_health_below_names("§c❤");
@@ -82,7 +98,7 @@ impl Module for Duel {
         let is_right = attacker.is_none_or(|attacker| {
             self.countdown.is_none() && self.is_fighter(victim.id) && self.is_fighter(attacker.id)
         });
-        Decision::allow_if(is_right, "")
+        Decision::allow_if(is_right || !self.is_open, "")
     }
 
     fn may_drop(&mut self, player: &mut PlayerView<'_, i32>, _: &ItemStack) -> Decision {

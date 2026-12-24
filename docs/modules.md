@@ -3,8 +3,6 @@
 A module is a type with the state of your game. This one gives a gold block to whoever breaks a block, at most once every ten seconds:
 
 ```rust
-use std::process::ExitCode;
-
 use xo_server::api::*;
 
 #[derive(Default)]
@@ -25,9 +23,8 @@ impl Module for Reward {
     }
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    xo_server::run(Modules::default().with(Reward::default)).await
+pub fn module() -> impl Module {
+    Reward::default()
 }
 ```
 
@@ -37,9 +34,9 @@ async fn main() -> ExitCode {
 - `Control::player` returns `None` once the player has left, so keep the `PlayerId` and ask again instead of keeping the player.
 - Call `PlayerControl::keep_state` before changing the items of a player for a match, and `restore_state` when it ends.
 
-## Sharing a module
+## Installing it
 
-A module that others can install is a library with a function called `module`. Its folder goes in `modules`, so the path to `xo` is always the same:
+A module is a library with a function called `module`. Its folder goes in `modules`, so the path to `xo` is always the same:
 
 ```toml
 [package]
@@ -51,26 +48,21 @@ edition = "2024"
 xo-server = { path = "../../crates/server" }
 ```
 
-```rust
-pub fn module() -> impl Module {
-    Reward::default()
-}
-```
+Write the name of the folder in `modules.toml` and start the server with `cargo run --release` in the folder of `xo`:
 
-`cargo run --release` in the folder of `xo` finds it, builds it, and starts the server with it. Whoever installs it chooses its worlds in `xo.toml`; the function is called once for each of them. A program of your own, like the one above, does not read those lists: it installs its modules in its code.
+```toml
+modules = ["reward"]
+```
 
 ## Several worlds
 
-Each world has its own modules, and `send_to` moves a player to another one:
+A module is installed once and works in all the worlds. Each world runs on its own thread, so `module` is called once for each of them, also for those opened later: what a module keeps in its fields belongs to that world, and is never shared with the others.
+
+`level.name()` tells a module where it is. Do not build an arena in `started` without asking, or every world will have one: check the name as the examples do, or build it when the first player asks for it.
+
+`send_to` moves a player to another world:
 
 ```rust
-#[tokio::main]
-async fn main() -> ExitCode {
-    let worlds = Worlds::new(Modules::default().with(Lobby::default))
-        .with("arena", Modules::default().with(Arena::default));
-    xo_server::run(worlds).await
-}
-
 fn play(level: &mut Control<'_, Lobby>, id: PlayerId) {
     if let Some(mut player) = level.player(id) {
         player.send_to("arena");
@@ -78,7 +70,7 @@ fn play(level: &mut Control<'_, Lobby>, id: PlayerId) {
 }
 ```
 
-`send_to` returns `false` if the world is not open. The world itself is made with `/world create arena` or written in `xo.toml`; the name given to `with` only says which modules it has.
+`send_to` returns `false` if the world is not open. The world itself is made with `/world create arena` or written in `xo.toml`.
 
 ## A copy of a world for each match
 
@@ -103,7 +95,7 @@ fn copy_failed(&mut self, level: &mut Control<'_, Self>, copy: &str, reason: &st
 }
 ```
 
-- The copy starts with the blocks that the world has at that moment and runs new modules of the same kinds. Nothing that happens in the copy reaches the world or the disk. A world that is saved but closed is opened first, and stays open.
+- The copy starts with the blocks that the world has at that moment and has its own modules, new ones. Nothing that happens in the copy reaches the world or the disk. A world that is saved but closed is opened first, and stays open.
 - Players enter with a copy of what they carry. Items, position, health, effects, and game mode are set aside when they enter and come back when they leave in any way, so give the prizes in the world where they return, not in the copy.
 - `level.close_world(&copy)` ends a copy from any world, also from inside with its own `level.name()`, and its players go to the main world. It returns `false` for worlds that are not copies.
 - A copy without players for one minute closes by itself. Closing or changing the world does not touch the copies that are already open.
@@ -177,4 +169,4 @@ fn died(&mut self, level: &mut Control<'_, Self>, id: PlayerId, death: &Death) {
 
 `PlayerControl` also hurts, heals, pushes, protects, and gives effects: `player.add_effect(Effect::Speed, 2, seconds(30))`. The [`duel`](../examples/duel) example is a fight between two players with a kit and a countdown, played in [its tests](../tests/duel.rs).
 
-The [`spleef`](../examples/spleef) example is a complete minigame with a command, a countdown, an arena, and winners. Run it with `cargo run --release --example spleef`, and see how [its tests](../tests/spleef.rs) play whole matches with `xo-testing`.
+The [`spleef`](../examples/spleef) example is a complete minigame with a command, a countdown, an arena, and winners. See how [its tests](../tests/spleef.rs) play whole matches with `xo-testing`.

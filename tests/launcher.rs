@@ -2,8 +2,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use xo_config::{ConfigError, ServerConfig};
-use xo_launcher::{InstalledModule, LaunchError, Program, files_of, installed_modules};
+use xo_launcher::{
+    InstalledModule, LaunchError, Program, files_of, folders_in, installed_modules, read_list,
+};
 
 struct Folder(PathBuf);
 
@@ -20,8 +21,9 @@ impl Folder {
         fs::write(self.0.join(folder).join("Cargo.toml"), manifest).unwrap();
     }
 
-    fn found(&self) -> Result<Vec<InstalledModule>, LaunchError> {
-        installed_modules(&self.0)
+    fn found(&self, list: &[&str]) -> Result<Vec<InstalledModule>, LaunchError> {
+        let list: Vec<String> = list.iter().map(|name| (*name).to_owned()).collect();
+        installed_modules(&self.0, &list)
     }
 }
 
@@ -38,19 +40,15 @@ fn module(name: &str, folder: &str) -> InstalledModule {
     }
 }
 
-fn config(source: &str) -> ServerConfig {
-    ServerConfig::parse(source).unwrap()
-}
-
-fn worlds_line(modules: &[InstalledModule], settings: &str) -> String {
-    let source = Program::new(modules, &config(settings)).unwrap().source;
-    let start = source.find("Worlds::new").unwrap();
+fn installs(modules: &[InstalledModule]) -> String {
+    let source = Program::new(modules).unwrap().source;
+    let start = source.find("Modules::default()").unwrap();
     let end = source[start..].find(';').unwrap();
     source[start..start + end].split_whitespace().collect()
 }
 
 #[test]
-fn a_module_is_found_by_its_folder_whatever_its_name() {
+fn only_the_folders_of_the_list_are_used_in_the_order_written() {
     let folder = Folder::new("found");
     folder.module(
         "xo-bots-main",
@@ -60,25 +58,48 @@ fn a_module_is_found_by_its_folder_whatever_its_name() {
         "A copy (2)",
         "[package]\nname = \"lobby\"\n[dependencies]\nserde = \"1\"",
     );
+    folder.module("broken", "[package");
     folder.module(".git", "not a module");
     fs::write(folder.0.join("notes.txt"), "").unwrap();
     let expected = [
-        module("lobby", "A copy (2)"),
         module("xo-bots", "xo-bots-main"),
+        module("lobby", "A copy (2)"),
     ];
-    assert_eq!(folder.found().unwrap(), expected);
-    assert!(
-        installed_modules(&folder.0.join("missing"))
-            .unwrap()
-            .is_empty()
-    );
+    let found = folder.found(&["xo-bots-main", "A copy (2)"]);
+    assert_eq!(found.unwrap(), expected);
+    assert!(folder.found(&[]).unwrap().is_empty());
+    let folders = folders_in(&folder.0).unwrap();
+    assert_eq!(folders, ["A copy (2)", "broken", "xo-bots-main"]);
+    assert!(folders_in(&folder.0.join("missing")).unwrap().is_empty());
+}
+
+#[test]
+fn the_list_is_created_empty_and_never_replaced() {
+    let folder = Folder::new("list");
+    let path = folder.0.join("modules.toml");
+    assert!(read_list(&path).unwrap().is_empty());
+    let created = fs::read_to_string(&path).unwrap();
+    assert!(created.contains("# "));
+
+    let uncommented = created.replace("# \"", "\"");
+    fs::write(&path, &uncommented).unwrap();
+    assert_eq!(read_list(&path).unwrap(), ["xo-bots"]);
+    assert_eq!(fs::read_to_string(&path).unwrap(), uncommented);
+
+    fs::write(&path, "").unwrap();
+    assert!(read_list(&path).unwrap().is_empty());
+    for source in ["modules = \"xo-bots\"", "modules = [1]", "module = []", "["] {
+        fs::write(&path, source).unwrap();
+        let err = read_list(&path).unwrap_err();
+        assert!(matches!(err, LaunchError::InvalidManifest { .. }), "{err}");
+    }
 }
 
 #[test]
 fn a_folder_that_is_not_a_module_is_explained() {
     let nested = Folder::new("nested");
     nested.module("outer/inner", "[package]\nname = \"inner\"");
-    let err = nested.found().unwrap_err();
+    let err = nested.found(&["outer"]).unwrap_err();
     assert!(matches!(&err, LaunchError::NoManifest(path) if path.ends_with("outer")));
 
     for (index, manifest) in [
@@ -92,73 +113,43 @@ fn a_folder_that_is_not_a_module_is_explained() {
     {
         let folder = Folder::new(&format!("invalid{index}"));
         folder.module("broken", manifest);
-        let err = folder.found().unwrap_err();
+        let err = folder.found(&["broken"]).unwrap_err();
         assert!(matches!(err, LaunchError::InvalidManifest { .. }), "{err}");
     }
 }
 
 #[test]
-fn a_module_without_a_world_goes_to_the_main_one() {
-    let modules = [module("lobby", "lobby"), module("xo-bots", "bots")];
+fn the_program_installs_the_modules_in_order() {
+    let modules = [module("xo-bots", "bots"), module("lobby", "lobby")];
     assert_eq!(
-        worlds_line(&modules, ""),
-        "Worlds::new(Modules::default().with(module_lobby::module).with(module_xo_bots::module))"
-    );
-    let settings =
-        "[[worlds]]\nname = \"arena\"\nmodules = [\"xo-bots\"]\n[[worlds]]\nname = \"sky\"";
-    assert_eq!(
-        worlds_line(&modules, settings),
-        "Worlds::new(Modules::default().with(module_lobby::module))\
-         .with(\"arena\",Modules::default().with(module_xo_bots::module))"
-    );
-}
-
-#[test]
-fn a_module_can_be_in_several_worlds_in_the_order_written() {
-    let modules = [module("a", "a"), module("b", "b")];
-    let settings =
-        "[world]\nmodules = [\"b\", \"a\"]\n[[worlds]]\nname = \"arena\"\nmodules = [\"a\"]";
-    assert_eq!(
-        worlds_line(&modules, settings),
-        "Worlds::new(Modules::default().with(module_b::module).with(module_a::module))\
-         .with(\"arena\",Modules::default().with(module_a::module))"
+        installs(&modules),
+        "Modules::default().with(module_xo_bots::module).with(module_lobby::module)"
     );
 }
 
 #[test]
 fn the_program_depends_on_each_folder() {
-    let program = Program::new(&[module("xo-bots", "My bots")], &config("")).unwrap();
+    let program = Program::new(&[module("xo-bots", "My bots")]).unwrap();
     let line = "module_xo_bots = { package = \"xo-bots\", path = \"../../modules/My bots\" }";
     assert!(program.manifest.lines().any(|written| written == line));
     assert!(program.manifest.contains("[workspace]"));
 }
 
 #[test]
-fn mistakes_in_the_settings_name_the_module_and_the_world() {
-    let modules = [module("lobby", "lobby")];
-    let settings = "[[worlds]]\nname = \"arena\"\nmodules = [\"duels\"]";
-    let err = Program::new(&modules, &config(settings))
-        .unwrap_err()
-        .to_string();
-    assert!(
-        ["duels", "arena", "lobby"]
-            .iter()
-            .all(|part| err.contains(part)),
-        "{err}"
-    );
-    let nothing = Program::new(&[], &config("[world]\nmodules = [\"duels\"]"));
-    assert!(matches!(nothing, Err(LaunchError::UnknownModule { .. })));
-
-    let spelled = "[world]\nmodules = [\"lobby\", \"Lobby\"]";
-    let same = Program::new(&modules, &config(spelled));
-    assert!(matches!(same, Err(LaunchError::UnknownModule { .. })));
-
-    let twice = [module("my-game", "one"), module("my_game", "two")];
-    let repeated = Program::new(&twice, &config(""));
-    assert!(matches!(repeated, Err(LaunchError::RepeatedModule { .. })));
-
-    let settings = ServerConfig::parse("[world]\nmodules = [\"a\", \"a\"]");
-    assert_eq!(settings, Err(ConfigError::RepeatedModule("a".to_owned())));
+fn mistakes_in_the_list_are_explained() {
+    let folder = Folder::new("mistakes");
+    folder.module("lobby", "[package]\nname = \"lobby\"");
+    folder.module("one", "[package]\nname = \"my-game\"");
+    folder.module("two", "[package]\nname = \"my_game\"");
+    for name in ["duels", "Lobby", "../lobby", ".", "", "lobby/"] {
+        let err = folder.found(&[name]).unwrap_err();
+        assert!(matches!(&err, LaunchError::UnknownModule { module, .. } if module == name));
+        assert!(err.to_string().contains("lobby, one, two"), "{err}");
+    }
+    let twice = folder.found(&["lobby", "lobby"]);
+    assert!(matches!(twice, Err(LaunchError::WrittenTwice(name)) if name == "lobby"));
+    let same = Program::new(&folder.found(&["one", "two"]).unwrap());
+    assert!(matches!(same, Err(LaunchError::RepeatedModule { .. })));
 }
 
 #[test]

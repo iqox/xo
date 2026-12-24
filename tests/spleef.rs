@@ -1,7 +1,3 @@
-#[path = "../examples/spleef/spleef.rs"]
-mod spleef;
-
-use spleef::Spleef;
 use xo_player::PlayerId;
 use xo_protocol::GameMode;
 use xo_testing::TestServer;
@@ -14,7 +10,7 @@ fn server() -> TestServer {
         Ok(server) => server,
         Err(err) => unreachable!("{err}"),
     };
-    assert_eq!(server.level_mut().install(Spleef::default()), Ok(()));
+    assert_eq!(server.level_mut().install(spleef::module()), Ok(()));
     server.start();
     server.ticks(3);
     assert_eq!(server.block_at(FLOOR), Some("minecraft:snow"));
@@ -110,4 +106,19 @@ fn one_player_can_practise() {
     server.messages(ana);
     server.ticks(100);
     assert!(server.messages(ana).is_empty());
+}
+
+#[test]
+fn other_worlds_have_no_spleef() {
+    let mut server = server();
+    let opened = server.add_world_with("sky", GameMode::Survival, |level| {
+        level.install(spleef::module())
+    });
+    assert!(opened.is_ok());
+    let ana = server.join("Ana");
+    server.console("world tp sky Ana");
+    server.ticks(5);
+    assert_eq!(server.whereabouts(ana), Some("sky"));
+    let refusal = "Spleef is played in the main world";
+    assert_eq!(server.run(ana, "/spleef"), [refusal]);
 }

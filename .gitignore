@@ -5,6 +5,7 @@
 /nethernet_identity.key
 /world.redb
 /xo.toml
+/modules.toml
 /access.toml
 /access.toml.new
 /world.redb.new

@@ -20,19 +20,17 @@ pub enum LaunchError {
         second: String,
     },
     #[error(
-        "xo.toml gives the module \"{module}\" to the world \"{world}\", but it is not in the folder `modules`. Modules found there: {installed}"
+        "modules.toml names \"{module}\", but `modules` has no folder with that exact name. Folders found there: {folders}"
     )]
-    UnknownModule {
-        module: String,
-        world: String,
-        installed: String,
-    },
+    UnknownModule { module: String, folders: String },
+    #[error("modules.toml names \"{0}\" twice")]
+    WrittenTwice(String),
     #[error("modules are built with the source code of xo: run it in the folder of xo")]
     NoSource,
     #[error("Rust is needed to build modules, but `{cargo}` did not start: {source}")]
     NoCargo { cargo: String, source: io::Error },
     #[error(
-        "the server could not be built with its modules: the reason is above. Update the module it names, or remove its folder from `modules`"
+        "the server could not be built with its modules: the reason is above. Update the module it names, or remove it from modules.toml"
     )]
     NotBuilt,
 }

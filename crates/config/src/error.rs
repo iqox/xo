@@ -34,8 +34,6 @@ pub enum ConfigError {
     RepeatedWorld(String),
     #[error("the world \"main\" is the one in `[world]`, choose another name in `[[worlds]]`")]
     MainWorldName,
-    #[error("the module \"{0}\" is written twice in the same world")]
-    RepeatedModule(String),
     #[error("the XUID \"{0}\" is not the number of an Xbox account")]
     InvalidXuid(String),
     #[error("the player with {player} is written twice in `{list}`")]
