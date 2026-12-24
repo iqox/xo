@@ -184,11 +184,11 @@ impl BatchCodec {
             }
         };
 
-        if result.is_ok() {
-            if let Some(cipher) = &mut self.cipher {
-                cipher.encrypt_suffix_in_place(out, body_start);
-            }
-        } else {
+        let result = result.and_then(|()| match &mut self.cipher {
+            Some(cipher) => cipher.encrypt_suffix_in_place(out, body_start),
+            None => Ok(()),
+        });
+        if result.is_err() {
             out.truncate(start_len);
         }
 

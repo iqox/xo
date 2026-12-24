@@ -86,23 +86,31 @@ impl PacketCipher {
         }
     }
 
-    pub fn encrypt_in_place(&mut self, buf: &mut BytesMut) {
-        self.encrypt_suffix_in_place(buf, 0);
+    pub fn encrypt_in_place(&mut self, buf: &mut BytesMut) -> Result<(), ProtocolError> {
+        self.encrypt_suffix_in_place(buf, 0)
     }
 
-    pub fn encrypt_suffix_in_place(&mut self, buf: &mut BytesMut, offset: usize) {
+    pub fn encrypt_suffix_in_place(
+        &mut self,
+        buf: &mut BytesMut,
+        offset: usize,
+    ) -> Result<(), ProtocolError> {
         let start = offset.min(buf.len());
         let trailer = compute_trailer(self.encrypt_counter, &buf[start..], &self.key);
         self.encrypt_counter = self.encrypt_counter.wrapping_add(1);
         buf.extend_from_slice(&trailer);
-        self.encrypt_stream.apply_keystream(&mut buf[start..]);
+        self.encrypt_stream
+            .try_apply_keystream(&mut buf[start..])
+            .map_err(|_| ProtocolError::EncryptionExhausted)
     }
 
     pub fn decrypt_in_place(&mut self, buf: &mut Vec<u8>) -> Result<(), ProtocolError> {
         if buf.len() < ENCRYPTION_TRAILER_LEN {
             return Err(ProtocolError::EncryptedPayloadTooShort);
         }
-        self.decrypt_stream.apply_keystream(buf);
+        self.decrypt_stream
+            .try_apply_keystream(buf)
+            .map_err(|_| ProtocolError::EncryptionExhausted)?;
         let payload_len = buf.len() - ENCRYPTION_TRAILER_LEN;
         let expected = compute_trailer(self.decrypt_counter, &buf[..payload_len], &self.key);
         self.decrypt_counter = self.decrypt_counter.wrapping_add(1);

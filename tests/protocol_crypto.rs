@@ -53,7 +53,7 @@ fn packet_cipher_roundtrip_across_multiple_messages_with_counters() {
     let mut encrypted_frames = Vec::with_capacity(messages.len());
     for msg in messages {
         let mut buf = BytesMut::from(msg);
-        sender.encrypt_in_place(&mut buf);
+        sender.encrypt_in_place(&mut buf).unwrap();
         assert_eq!(buf.len(), msg.len() + 8);
         assert_ne!(&buf[..msg.len()], msg);
         encrypted_frames.push(buf.to_vec());
@@ -80,7 +80,7 @@ fn packet_cipher_rejects_tampered_ciphertext_tampered_trailer_and_short_input() 
     );
 
     let mut wire = BytesMut::from(&b"hello bedrock"[..]);
-    sender.encrypt_in_place(&mut wire);
+    sender.encrypt_in_place(&mut wire).unwrap();
 
     let mut bad_ciphertext = wire.to_vec();
     bad_ciphertext[0] ^= 0x01;

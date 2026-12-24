@@ -49,6 +49,8 @@ pub enum ProtocolError {
     InvalidPublicKey,
     #[error("encrypted payload shorter than 8-byte checksum trailer")]
     EncryptedPayloadTooShort,
+    #[error("the encryption of this connection cannot be used any longer")]
+    EncryptionExhausted,
     #[error("encrypted packet checksum mismatch")]
     InvalidPacketChecksum,
     #[error("bedrock packet encryption is not supported on nethernet")]
