@@ -1042,7 +1042,7 @@ impl PlaySession {
                 }
                 if is_any || open.is_some() {
                     self.inventory_open = false;
-                    self.return_cursor(world, dropped);
+                    self.return_cursor(world, dropped, Some(around));
                 }
                 out.push(GamePacket::ContainerClose(ContainerClose {
                     window: close.window,
@@ -1151,7 +1151,7 @@ impl PlaySession {
                 || !self.within_reach(open.container)
         });
         if is_lost {
-            self.close_container(world, containers, dropped, out);
+            self.close_container(world, containers, dropped, None, out);
         }
     }
 
@@ -1235,12 +1235,21 @@ impl PlaySession {
         out.push(self.inventory_slot(item.slot, left));
     }
 
-    fn return_cursor(&mut self, world: &World, dropped: &mut DroppedItems) {
+    fn return_cursor(
+        &mut self,
+        world: &World,
+        dropped: &mut DroppedItems,
+        around: Option<&mut dyn Surroundings>,
+    ) {
         self.inventory_outdated |= self.inventory.return_cursor();
-        if self.inventory.cursor().is_some()
-            && self.drop_room(world, dropped) > 0
-            && let Some(stack) = self.inventory.take_cursor()
-        {
+        let Some(stack) = self.inventory.cursor().cloned() else {
+            return;
+        };
+        let is_allowed =
+            |around: &mut dyn Surroundings| around.allows(self, world, Attempt::Drop(&stack));
+        if self.drop_room(world, dropped) > 0 && around.is_none_or(is_allowed) {
+            self.inventory.take_cursor();
+            self.facts.push(Fact::Dropped(stack.clone()));
             self.throw(world, dropped, stack);
         }
     }
@@ -1250,12 +1259,13 @@ impl PlaySession {
         world: &mut World,
         containers: &mut Containers,
         dropped: &mut DroppedItems,
+        around: Option<&mut dyn Surroundings>,
         out: &mut Vec<GamePacket>,
     ) {
         if let Some(open) = self.container.take() {
             self.facts.push(Fact::Closed(open.container));
             containers.leave(world, open.container, self.runtime_id);
-            self.return_cursor(world, dropped);
+            self.return_cursor(world, dropped, around);
             out.push(GamePacket::ContainerClose(ContainerClose {
                 window: open.window,
                 container_type: CONTAINER_TYPE_CHEST,
@@ -1317,7 +1327,7 @@ impl PlaySession {
         if !around.allows(self, world, Attempt::Use(position)) {
             return true;
         }
-        self.close_container(world, containers, dropped, out);
+        self.close_container(world, containers, dropped, Some(around), out);
         let opened = containers.enter(world, position, self.runtime_id);
         self.show_containers(world, containers, out);
         if let Some(container) = opened {
@@ -1482,14 +1492,10 @@ impl PlaySession {
                 None => item,
             })
         });
-        let moved = StackRequest {
-            id: 0,
-            actions: Vec::new(),
-        };
         let Some(item) = item else {
             return;
         };
-        if !around.allows(self, world, Attempt::MoveItems(&moved)) {
+        if !around.allows(self, world, Attempt::MoveItems(&no_request())) {
             return;
         }
         let can_create = self.game_mode == GameMode::Creative;
@@ -1963,7 +1969,7 @@ impl PlaySession {
                 self.finish_break(world, dropped, around, use_item.position, out);
             }
             USE_ITEM_CLICK_AIR => {
-                self.wear_held(use_item, out);
+                self.wear_held(world, around, use_item, out);
                 self.click(use_item);
             }
             _ => {}
@@ -1984,18 +1990,22 @@ impl PlaySession {
         self.last_click = TICKS_BETWEEN_USES;
     }
 
-    fn wear_held(&mut self, use_item: &UseItem, out: &mut Vec<GamePacket>) {
+    fn wear_held(
+        &mut self,
+        world: &World,
+        around: &mut dyn Surroundings,
+        use_item: &UseItem,
+        out: &mut Vec<GamePacket>,
+    ) {
         if !self.inventory.is_wearable(use_item.held.network_id) {
             return;
         }
         if let Ok(hotbar_slot) = u8::try_from(use_item.hotbar_slot) {
             self.select(hotbar_slot);
         }
-        if self
-            .inventory
-            .held()
-            .is_some_and(|held| held.network_id == use_item.held.network_id)
-        {
+        let held = self.inventory.held();
+        let is_held = held.is_some_and(|held| held.network_id == use_item.held.network_id);
+        if is_held && around.allows(self, world, Attempt::MoveItems(&no_request())) {
             self.inventory.wear_held();
         }
         out.push(self.window(WINDOW_INVENTORY, self.inventory.instances()));
@@ -2923,4 +2933,11 @@ pub(crate) fn actor_flags(pose: Pose, is_invisible: bool) -> impl Iterator<Item 
     ];
     let active = flags.into_iter().filter(|(is_active, _)| *is_active);
     active.map(|(_, flag)| flag)
+}
+
+fn no_request() -> StackRequest {
+    StackRequest {
+        id: 0,
+        actions: Vec::new(),
+    }
 }

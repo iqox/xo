@@ -1,5 +1,8 @@
 use xo_player::{ChatLine, Control, Decision, Module, PlayerId, PlayerView};
-use xo_protocol::{GameMode, ItemStack, StackRequest};
+use xo_protocol::{
+    CONTAINER_CURSOR, CONTAINER_HOTBAR, ContainerClose, GameMode, GamePacket, ItemStack, SlotRef,
+    StackAction, StackRequest,
+};
 use xo_testing::{GROUND, TestServer};
 
 type Act = fn(&mut Control<'_, Script>, PlayerId);
@@ -103,4 +106,112 @@ fn a_large_drop_falls_as_several_piles() {
         .collect();
     counts.sort_unstable();
     assert_eq!(counts, [22, 64, 64]);
+}
+
+fn dress(level: &mut Control<'_, Script>, id: PlayerId) {
+    let plate = level.item("iron_chestplate", 1);
+    if let Some(mut player) = level.player(id) {
+        player.set_item(0, plate).hold(0);
+    }
+}
+
+#[test]
+fn armour_put_on_with_a_click_asks_like_any_other_move() {
+    for refuses in [false, true] {
+        let (mut server, ana) = server(refuses, &[dress]);
+        act(&mut server, ana, 0);
+        server.click_air(ana);
+        assert_eq!(count(&server, ana, 0), u16::from(refuses));
+    }
+}
+
+fn fill_slots(level: &mut Control<'_, Script>, id: PlayerId) {
+    let stone = level.item("stone", 64);
+    if let Some(mut player) = level.player(id) {
+        for slot in 0..36 {
+            player.set_item(slot, stone.clone());
+        }
+    }
+}
+
+fn lift(server: &mut TestServer, id: PlayerId) {
+    let slot = |container| SlotRef {
+        container,
+        dynamic_id: None,
+        slot: 0,
+        stack_id: 0,
+    };
+    let source = server
+        .player(id)
+        .map_or(0, |player| player.inventory().instances()[0].stack_id);
+    let take = StackAction::Take {
+        count: 64,
+        source: SlotRef {
+            stack_id: source,
+            ..slot(CONTAINER_HOTBAR)
+        },
+        destination: slot(CONTAINER_CURSOR),
+    };
+    let request = StackRequest {
+        id: -1,
+        actions: vec![take],
+    };
+    server.send(id, GamePacket::ItemStackRequest(vec![request]));
+}
+
+#[test]
+fn an_item_left_on_the_cursor_asks_before_it_is_dropped() {
+    for (is_locked, on_ground) in [(false, 1), (true, 0)] {
+        let (mut server, ana) = server(
+            false,
+            &[fill_slots, |level, _| {
+                level.after(1, |script, _| script.refuses = true);
+            }],
+        );
+        act(&mut server, ana, 0);
+        lift(&mut server, ana);
+        let cursor = |server: &TestServer| {
+            let player = server.player(ana);
+            player.is_some_and(|player| player.inventory().cursor().is_some())
+        };
+        assert!(cursor(&server));
+        act(&mut server, ana, 0);
+        if is_locked {
+            act(&mut server, ana, 1);
+        }
+        let close = ContainerClose {
+            window: 0,
+            container_type: 0,
+            server_side: false,
+        };
+        server.send(ana, GamePacket::ContainerClose(close));
+        assert_eq!(server.level().dropped_items().iter().count(), on_ground);
+        assert_eq!(cursor(&server), is_locked);
+        server.messages(ana);
+        server.say(ana, "dropped");
+        let told = format!("dropped {on_ground}");
+        assert!(server.messages(ana).contains(&told));
+    }
+}
+
+#[test]
+fn replacing_an_open_container_closes_it() {
+    let (mut server, ana) = server(
+        false,
+        &[|level, _| {
+            let barrel = level.block("barrel").unwrap_or_default();
+            assert_eq!(level.set_block([1, GROUND + 1, 1], barrel), Ok(()));
+        }],
+    );
+    act(&mut server, ana, 0);
+    let place = [1, GROUND + 1, 1];
+    server.click_block(ana, place);
+    let open = |server: &TestServer| {
+        server
+            .player(ana)
+            .and_then(|player| player.open_container())
+    };
+    assert_eq!(open(&server), Some(place));
+    act(&mut server, ana, 0);
+    assert_eq!(open(&server), None);
 }

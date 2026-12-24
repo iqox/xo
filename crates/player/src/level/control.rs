@@ -627,6 +627,7 @@ impl Level {
             &mut self.world,
             &mut self.containers,
             &mut self.dropped,
+            None,
             &mut packets,
         );
         let is_shown = session.show_menu(&self.world, self.last_form, content, &mut packets);
@@ -722,7 +723,7 @@ impl Level {
                 self.world.set_block_data(position, data.clone())?;
             }
             self.record_change(position, None);
-            self.containers.refresh(&mut self.world, position);
+            self.containers.forget(&mut self.world, position);
         }
         self.show_containers();
         self.facts.push_back(News::Edited(zone));
@@ -832,6 +833,7 @@ impl Level {
             &mut self.world,
             &mut self.containers,
             &mut self.dropped,
+            None,
             &mut packets,
         );
         session.stop_digging();

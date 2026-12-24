@@ -155,13 +155,21 @@ impl Containers {
         }
     }
 
+    fn key_of(&self, position: [i32; 3]) -> Option<[i32; 3]> {
+        let mut open = self.open.iter();
+        let (key, _) = open.find(|(_, container)| container.halves.contains(&position))?;
+        Some(*key)
+    }
+
+    pub(crate) fn forget(&mut self, world: &mut World, position: [i32; 3]) {
+        let key = self.key_of(position);
+        if let Some(container) = key.and_then(|key| self.open.remove(&key)) {
+            self.move_lid(world, container.kind, &container.halves, false);
+        }
+    }
+
     pub(crate) fn refresh(&mut self, world: &mut World, position: [i32; 3]) {
-        let Some(key) = self
-            .open
-            .iter()
-            .find(|(_, container)| container.halves.contains(&position))
-            .map(|(key, _)| *key)
-        else {
+        let Some(key) = self.key_of(position) else {
             return;
         };
         let layout = self.layout(world, key);

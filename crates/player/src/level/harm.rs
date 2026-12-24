@@ -265,6 +265,7 @@ impl Level {
             &mut self.world,
             &mut self.containers,
             &mut self.dropped,
+            None,
             &mut packets,
         );
         session.stop_digging();

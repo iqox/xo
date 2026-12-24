@@ -133,6 +133,7 @@ impl Level {
             &mut self.world,
             &mut self.containers,
             &mut self.dropped,
+            None,
             &mut packets,
         );
         kept.get_or_insert_with(|| session.record());
