@@ -7,6 +7,7 @@ mod backup_folder;
 mod console;
 mod import;
 mod level;
+mod logs;
 mod private_file;
 mod shutdown;
 mod stamp;
@@ -45,6 +46,7 @@ use xo_protocol::{
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
 
 pub use backup_folder::{BackupFolder, NewBackup};
+pub use logs::{LogFolder, MAX_LOG_BYTES, one_entry, start_logs};
 
 use crate::import::WorldToImport;
 use crate::level::{Events, Hub, LEVEL_COMMANDS, LevelCommand, Route, start_main};
@@ -63,6 +65,7 @@ const CHUNKS_PER_BATCH: usize = 8;
 const BATCH_BYTES: usize = 1024 * 1024;
 const PLAYER_EVENTS: usize = 256;
 const CONFIG_PATH: &str = "xo.toml";
+const LOGS_FOLDER: &str = "logs";
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 const ALLOWLIST_WITHOUT_ACCOUNTS: &str = "the allowlist in access.toml is on, but it needs `xbox_auth = true` in xo.toml to know who joins";
 const MAX_RAW_PAYLOAD: usize = 65_536;
@@ -201,29 +204,23 @@ impl Wire {
     }
 }
 
-pub fn start_logs() {
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .try_init();
-}
-
 pub async fn run(modules: Modules) -> ExitCode {
     start_logs();
-    match serve(modules).await {
+    let code = match serve(modules).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!("{err}");
             ExitCode::FAILURE
         }
-    }
+    };
+    logs::finish();
+    code
 }
 
 async fn serve(modules: Modules) -> Result<(), io::Error> {
     let world_to_import = WorldToImport::from_arguments()?;
     let config = read_config(Path::new(CONFIG_PATH))?;
+    logs::write_files(LogFolder::new(LOGS_FOLDER.into(), config.logs_kept))?;
     if let Some(world) = world_to_import {
         return world.import(&config);
     }

@@ -49,6 +49,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Modules in Rust that change the rules, react to what players do, and add commands, timers, protected zones, menus, forms, scoreboards, and players controlled by code
 - Saving the world and the players every 30 seconds and on shutdown
 - Backups of every world while the server runs
+- A log file for each day
 
 **What does not exist yet**
 
@@ -103,6 +104,7 @@ The server creates these files in the folder you run it from:
 | `world.redb` | The world and its players. Do not copy it while the server runs, use `backup now`. |
 | `worlds` | The other worlds, one file for each. The players are always in the main one. |
 | `backups` | The copies of the worlds, one folder for each backup. |
+| `logs` | What the terminal shows, one file for each day in UTC. The last 14 days are kept. They hold names and addresses of players, so do not publish them. |
 | `nethernet_identity.key` | The private key that identifies the server. Never share it. |
 
 ### Commands and Operators
@@ -158,7 +160,7 @@ The original is only read. The copy becomes the world file named in `xo.toml`, s
 
 ### Settings
 
-Edit `xo.toml` and restart the server. The file explains each option: the name and description in the server list, the port, the player limit, Xbox accounts, connections per address, the worlds and their game modes, the view distance, and the backups. The server does not start if an option is misspelled or has a value that is not allowed, and says which one. Set the `RUST_LOG` environment variable to `debug` to see more detail in the log.
+Edit `xo.toml` and restart the server. The file explains each option: the name and description in the server list, the port, the player limit, Xbox accounts, connections per address, the worlds and their game modes, the view distance, the backups, and the days of logs to keep. The server does not start if an option is misspelled or has a value that is not allowed, and says which one. Set the `RUST_LOG` environment variable to `debug` to see more detail in the log.
 
 ### Installing Modules
 

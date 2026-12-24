@@ -42,6 +42,23 @@ game_mode = "survival"
 | --- | --- | --- |
 | `max_chunk_radius` | `8` | How far players see, in chunks, 4 to 12. More uses more memory and network |
 
+## [backups]
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `interval` | `360` | Minutes between automatic copies of every world, up to 10080. `0` leaves only those made with `/backup now` |
+| `keep` | `10` | Backups kept, 1 to 1000 |
+
+The copies go to the folder `backups`.
+
+## [logs]
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `keep` | `14` | Days kept in the folder `logs`, up to 1000. `0` writes no files |
+
+There is one file for each day, in UTC. The files hold names and addresses of players: read them before you send them to someone.
+
 ## Other files
 
 | File | Contents |

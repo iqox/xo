@@ -44,3 +44,8 @@ max_chunk_radius = 8
 interval = 360
 # Backups kept, from 1 to 1000. The oldest one is removed when there are more.
 keep = 10
+
+[logs]
+# Days kept in the folder `logs`, one file for each day, from 1 to 1000. 0 writes
+# no files, only the terminal.
+keep = 14

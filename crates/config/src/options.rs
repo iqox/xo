@@ -8,6 +8,7 @@ pub(crate) struct Options {
     pub(crate) worlds: Vec<OtherWorldOptions>,
     pub(crate) view: ViewOptions,
     pub(crate) backups: BackupOptions,
+    pub(crate) logs: LogOptions,
 }
 
 #[derive(Deserialize)]
@@ -87,5 +88,17 @@ impl Default for BackupOptions {
             interval: 360,
             keep: 10,
         }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct LogOptions {
+    pub(crate) keep: i64,
+}
+
+impl Default for LogOptions {
+    fn default() -> Self {
+        Self { keep: 14 }
     }
 }

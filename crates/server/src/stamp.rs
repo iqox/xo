@@ -25,6 +25,10 @@ pub(crate) fn read_moment(text: &str) -> Option<SystemTime> {
     (moment_is(known, text)).then_some(known)
 }
 
+pub(crate) fn is_day(text: &str) -> bool {
+    read_moment(&format!("{text}_00-00-00")).is_some()
+}
+
 fn moment_is(known: SystemTime, text: &str) -> bool {
     moment(known) == text
 }

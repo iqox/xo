@@ -30,6 +30,7 @@ fn the_default_file_holds_the_default_values() {
     assert_eq!(config.game_mode, GameMode::Creative);
     assert_eq!(config.max_chunk_radius, 8);
     assert_eq!((config.backup_minutes, config.backups_kept), (360, 10));
+    assert_eq!(config.logs_kept, 14);
 }
 
 #[test]
@@ -41,7 +42,7 @@ fn the_default_file_names_every_option() {
     let options = DEFAULT_FILE
         .lines()
         .filter(|line| !line.starts_with('#') && line.contains(" = "));
-    assert_eq!(options.count(), 12);
+    assert_eq!(options.count(), 13);
 }
 
 #[test]
@@ -64,6 +65,8 @@ fn every_option_can_be_changed() {
         [backups]
         interval = 0
         keep = 1000
+        [logs]
+        keep = 0
         "#,
     );
     let expected = ServerConfig {
@@ -80,6 +83,7 @@ fn every_option_can_be_changed() {
         max_chunk_radius: 12,
         backup_minutes: 0,
         backups_kept: 1_000,
+        logs_kept: 0,
     };
     assert_eq!(config, expected);
 }
