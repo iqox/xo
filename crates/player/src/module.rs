@@ -13,6 +13,7 @@ use crate::combat::{Damage, Death};
 use crate::fact::{Click, Fact, News};
 use crate::form::FormHandler;
 use crate::level::{Caller, Control, Level, LevelEvent, PlayerId, PlayerProfile};
+use crate::note::Note;
 use crate::reply::Reply;
 use crate::session::PlaySession;
 use crate::terrain::Terrain;
@@ -215,6 +216,8 @@ pub trait Module: Send + Sized + 'static {
     fn edited(&mut self, _level: &mut Control<'_, Self>, _zone: Zone) {}
 
     fn copy_failed(&mut self, _level: &mut Control<'_, Self>, _copy: &str, _reason: &str) {}
+
+    fn heard(&mut self, _level: &mut Control<'_, Self>, _note: &Note) {}
 }
 
 type Events = Vec<(PlayerId, LevelEvent)>;
@@ -447,6 +450,9 @@ impl<M: Module> Installed for Installation<M> {
             Moment::Told(News::Of(id, fact)) => self.tell(level, out, *id, fact),
             Moment::Told(News::Edited(zone)) => {
                 self.run(level, out, |module, control| module.edited(control, *zone));
+            }
+            Moment::Told(News::Heard(note)) => {
+                self.run(level, out, |module, control| module.heard(control, note));
             }
             Moment::Told(News::CopyFailed { name, reason }) => {
                 self.run(level, out, |module, control| {

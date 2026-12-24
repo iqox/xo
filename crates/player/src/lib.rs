@@ -24,6 +24,7 @@ mod menu_window;
 mod mining;
 mod module;
 mod modules;
+mod note;
 mod pace;
 mod placement;
 mod puppet;
@@ -84,6 +85,7 @@ pub use mining::{
 };
 pub use module::{Decision, Module, PlayerView};
 pub use modules::Modules;
+pub use note::Note;
 pub use pace::{ChunkPace, INITIAL_WINDOW_BYTES, MAX_QUEUE_MS, MAX_WINDOW_BYTES, MIN_WINDOW_BYTES};
 pub use placement::{
     Placing, REPLACEABLE_BLOCKS, completed_slab, hinged_door, is_replaceable, merged_slab,

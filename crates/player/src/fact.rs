@@ -3,6 +3,7 @@ use xo_protocol::{GameMode, ItemStack};
 use crate::attempt::{BlockBreak, BlockPlacement, ChatLine};
 use crate::combat::{Damage, Death};
 use crate::level::{PlayerId, PlayerProfile};
+use crate::note::Note;
 use crate::zone::Zone;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,4 +46,5 @@ pub(crate) enum News {
     Of(PlayerId, Fact),
     Edited(Zone),
     CopyFailed { name: String, reason: String },
+    Heard(Note),
 }

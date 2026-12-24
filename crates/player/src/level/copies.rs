@@ -62,6 +62,10 @@ impl Copies {
         self.asked.contains_key(name)
     }
 
+    pub(super) fn is_ordered(&self, name: &WorldName) -> bool {
+        self.ordered.contains_key(name)
+    }
+
     pub(super) fn wait(&mut self, id: PlayerId, name: &WorldName) {
         if let Some(waiting) = self.asked.get_mut(name) {
             waiting.insert(id);
@@ -118,7 +122,8 @@ impl Level {
         let mut known = [&main, &self.atlas.name]
             .into_iter()
             .chain(&self.atlas.open)
-            .chain(self.copies.asked.keys());
+            .chain(self.copies.asked.keys())
+            .chain(self.copies.ordered.keys());
         known.find(|known| known.as_str() == name).cloned()
     }
 

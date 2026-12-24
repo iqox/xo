@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::ops::Deref;
@@ -22,6 +23,7 @@ use crate::fact::{Fact, News};
 use crate::form::{Answers, Confirm, FormHandler, Menu, Questions};
 use crate::inventory::ItemPlace;
 use crate::module::Module;
+use crate::note::Note;
 use crate::puppet::{Puppet, PuppetError, Steering};
 use crate::reply::Reply;
 use crate::scores::Scores;
@@ -88,7 +90,8 @@ impl<M: Module> Control<'_, M> {
     }
 
     pub fn tell(&mut self, id: PlayerId, message: impl Into<String>) {
-        if self.level.player(id).is_some() {
+        let member = self.level.members.get(&id);
+        if member.is_some_and(Member::is_reachable) {
             self.level.tell(id, Text::System(message.into()), self.out);
         }
     }
@@ -290,6 +293,25 @@ impl<M: Module> Control<'_, M> {
 
     pub fn close_world(&mut self, copy: &str) -> bool {
         self.level.close_copy(copy)
+    }
+
+    pub fn notify(&mut self, world: &str, message: impl Any + Send + Sync) -> bool {
+        let world = self.level.world_called(world);
+        if let Some(world) = &world {
+            let note = Note::new(self.level.atlas.name.clone(), message);
+            self.level.notify(world, note);
+        }
+        world.is_some()
+    }
+
+    pub fn notify_all(&mut self, message: impl Any + Send + Sync) {
+        let note = Note::new(self.level.atlas.name.clone(), message);
+        self.level.notify_all(note);
+    }
+
+    pub fn send_player(&mut self, id: PlayerId, world: &str) -> bool {
+        let world = self.level.world_called(world);
+        world.is_some_and(|world| self.level.send_to(id, &world))
     }
 
     pub fn stop_server(&mut self) {

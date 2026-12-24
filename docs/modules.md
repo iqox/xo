@@ -105,6 +105,39 @@ fn copy_failed(&mut self, level: &mut Control<'_, Self>, copy: &str, reason: &st
 
 In `xo-testing`, add the world with `TestServer::add_template` so that it can be copied; the copy opens on the next tick. To copy `main`, call it with `main`, the game mode of the server, and the modules of the main world, instead of installing them yourself.
 
+## Notes between worlds and modules
+
+Worlds share nothing, but their modules can write to each other. A note is any type of yours, and `heard` reads it on the other side:
+
+```rust
+enum LobbyNote {
+    WantsToPlay(PlayerId),
+    Won(String),
+}
+
+fn run(&mut self, level: &mut Control<'_, Self>, caller: Caller, _: &Call) -> Result<Vec<Reply>, Reply> {
+    if let Caller::Player(id) = caller {
+        level.notify("main", LobbyNote::WantsToPlay(id));
+    }
+    Ok(vec![Reply::done("Looking for a match")])
+}
+
+fn heard(&mut self, level: &mut Control<'_, Self>, note: &Note) {
+    match note.read() {
+        Some(LobbyNote::WantsToPlay(id)) => self.queue(level, *id),
+        Some(LobbyNote::Won(name)) => level.broadcast(format!("{name} won in {}", note.from)),
+        None => {}
+    }
+}
+```
+
+- `notify` writes to one world and returns `false` if there is no such world. `notify_all` writes to all the open ones, also to yours.
+- All the modules of that world hear the note, and `read` returns `None` for the types that are not yours. To write to a module of somebody else, add its folder as a dependency and use its public types.
+- Nobody waits for an answer: a note to another world takes a few hundredths of a second, and an answer is another note, sent to `note.from`.
+- What you write before sending a player is heard before the player arrives. Write to a copy right after `open_copy` to tell it the kit or the teams of its match.
+
+The main world is always open and knows everybody, so it is the place for what belongs to the whole server, such as a queue: the others write to it, and only its module keeps the list. There, `level.len()` counts the players of the whole server, `level.whereabouts(id)` tells where a player is, and `level.tell` and `level.send_player` also reach players who are in other worlds.
+
 ## Asking and showing
 
 Each button carries the code it runs, and each answer has the type of its question:

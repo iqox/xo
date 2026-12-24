@@ -43,6 +43,7 @@ use crate::stored_item::item_named;
 use crate::terrain::Terrain;
 use atlas::Atlas;
 use copies::Copies;
+use post::Post;
 
 mod admission;
 mod atlas;
@@ -52,6 +53,7 @@ mod copies;
 mod gate;
 mod harm;
 mod orders;
+mod post;
 mod puppets;
 mod speech;
 mod travel;
@@ -335,6 +337,7 @@ pub struct Level {
     stop_requested: bool,
     modules: InstalledModules,
     facts: VecDeque<News>,
+    post: Post,
     kept: BTreeMap<[i32; 2], usize>,
     last_form: u32,
     combat: Option<Combat>,
@@ -424,6 +427,7 @@ impl Level {
             stop_requested: false,
             modules: InstalledModules::default(),
             facts: VecDeque::new(),
+            post: Post::new(),
             kept: BTreeMap::new(),
             last_form: 0,
             combat: None,
@@ -1244,6 +1248,7 @@ impl Level {
         self.expel_transferred(out);
         self.request_missing_columns();
         self.close_empty_copies();
+        self.send_post();
         if self.ticks.is_multiple_of(UNLOAD_INTERVAL_TICKS) {
             self.unload_columns();
         }

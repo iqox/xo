@@ -32,6 +32,7 @@ impl Level {
                 level.send_waiting();
             }
             Order::LoseCopy(copy, reason) => level.lose_copy(&copy, reason),
+            Order::Hear(notes) => level.receive_notes(notes),
             Order::Close(reason) => level.shut(reason.as_ref(), out),
         });
     }
@@ -47,6 +48,7 @@ impl Level {
             }
             Report::OpenCopy(copy) => level.order_copy(copy, world.clone()),
             Report::CloseCopy(copy) => level.end_copy(&copy),
+            Report::Notified(world, notes) => level.pass_notes(world.as_ref(), notes),
             Report::Failed => level.close_world(world),
             Report::Stopped => level.stop_requested = true,
         });
@@ -75,8 +77,13 @@ impl Level {
             MemberState::Away {
                 world: from,
                 is_leaving: false,
-            } if from != world && !is_asked => {
+            } if from != world => {
                 let from = from.clone();
+                self.copies.stop_waiting(id);
+                if is_asked {
+                    self.copies.wait(id, world);
+                    return true;
+                }
                 self.dispatch(from, Order::Send(id, world.clone()));
                 true
             }

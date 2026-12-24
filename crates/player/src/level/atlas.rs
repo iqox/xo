@@ -6,6 +6,7 @@ use xo_protocol::{CommandRequest, Disconnect, Text};
 
 use super::orders::Events;
 use super::{Caller, Level, LevelEvent, Member, PlayerId, PlayerProfile};
+use crate::note::Note;
 use crate::record::PlayerRecord;
 use crate::reply::{Phrase, Reply};
 
@@ -63,6 +64,7 @@ pub enum Order {
     SetOperators(BTreeMap<String, String>),
     SetWorlds(BTreeSet<WorldName>),
     LoseCopy(WorldName, String),
+    Hear(Vec<Note>),
     Close(Option<Disconnect>),
 }
 
@@ -81,6 +83,7 @@ pub enum Report {
     Asked(PlayerId, Box<CommandRequest>),
     OpenCopy(WorldName),
     CloseCopy(WorldName),
+    Notified(Option<WorldName>, Vec<Note>),
     Failed,
     Stopped,
 }
@@ -217,6 +220,9 @@ impl Level {
     }
 
     pub(super) fn dispatch(&mut self, world: WorldName, order: Order) {
+        if matches!(order, Order::Arrive(_) | Order::Close(_)) {
+            self.send_post_to(&world);
+        }
         self.atlas.dispatches.push(Dispatch::To(world, order));
     }
 
