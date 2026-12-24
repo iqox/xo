@@ -480,7 +480,9 @@ impl<M: Module> Installed for Installation<M> {
             Moment::Stopping => self.run(level, out, M::stopping),
             Moment::Told(News::Of(id, fact)) => self.tell(level, out, *id, fact),
             Moment::Told(News::Edited(zone)) => {
+                level.answers_an_edit = true;
                 self.run(level, out, |module, control| module.edited(control, *zone));
+                level.answers_an_edit = false;
             }
             Moment::Told(News::Landed(impact)) => {
                 self.run(level, out, |module, control| {

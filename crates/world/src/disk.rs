@@ -193,7 +193,7 @@ fn read_entities(bytes: &[u8]) -> Result<Vec<Arc<NbtTag>>, DiskError> {
     let mut reader = Reader::new(bytes);
     let mut entities = Vec::new();
     while reader.remaining() != 0 {
-        let (_, entity) = xo_nbt::decode(&mut reader, NbtEncoding::LittleEndian)?;
+        let (_, entity) = xo_nbt::decode_stored(&mut reader, NbtEncoding::LittleEndian)?;
         entities.push(Arc::new(entity));
     }
     Ok(entities)

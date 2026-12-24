@@ -7,7 +7,7 @@ use xo_protocol::{
     SOUND_BARREL_OPEN, SOUND_CHEST_CLOSE, SOUND_CHEST_OPEN, SOUND_SHULKER_BOX_CLOSE,
     SOUND_SHULKER_BOX_OPEN, SpawnCatalog, StackOutcome, StackRequest, StackResponse,
 };
-use xo_world::{World, column_position};
+use xo_world::{ITEM_TAG_FIELD, World, column_position};
 
 use crate::inventory::{ContainerItems, ContainerSlot, PlayerInventory};
 use crate::placement::is_skull;
@@ -576,10 +576,22 @@ pub(crate) fn holds_items(data: &NbtTag) -> bool {
     items.is_some_and(|items| !matches!(items, NbtTag::List(items) if items.is_empty()))
 }
 
+pub(crate) fn is_marked(data: &NbtTag) -> bool {
+    let marks = [CUSTOM_NAME, ITEM_TAG_FIELD];
+    holds_items(data) || marks.iter().any(|field| data.get(field).is_some())
+}
+
 pub(crate) fn box_data(stack: &ItemStack, face: u8) -> NbtTag {
     let mut data = empty_data(ContainerKind::ShulkerBox.id());
     if let NbtTag::Compound(fields) = &mut data {
         fields.insert(BOX_FACING.to_owned(), NbtTag::Byte(face.cast_signed()));
+        if let Some(NbtTag::Compound(tag)) = stack.nbt.as_deref() {
+            let mut tag = tag.clone();
+            tag.remove(ITEMS);
+            if !tag.is_empty() {
+                fields.insert(ITEM_TAG_FIELD.to_owned(), NbtTag::Compound(tag));
+            }
+        }
         let held = stack.nbt.as_ref();
         let items = held.and_then(|held| held.get(ITEMS));
         let name = held.and_then(|held| held.get(DISPLAY)?.get(DISPLAY_NAME));
@@ -591,15 +603,18 @@ pub(crate) fn box_data(stack: &ItemStack, face: u8) -> NbtTag {
 }
 
 pub(crate) fn filled_box(name: &str, data: &NbtTag, catalog: &SpawnCatalog) -> Option<ItemStack> {
-    if ContainerKind::named(name)? != ContainerKind::ShulkerBox || !holds_items(data) {
+    if ContainerKind::named(name)? != ContainerKind::ShulkerBox || !is_marked(data) {
         return None;
     }
     let mut stack = item_named(name, catalog)?;
-    let mut fields = BTreeMap::new();
-    if let Some(items) = data.get(ITEMS) {
+    let tag = data.get(ITEM_TAG_FIELD).and_then(NbtTag::as_compound);
+    let mut fields = tag.cloned().unwrap_or_default();
+    if let Some(items) = data.get(ITEMS).filter(|_| holds_items(data)) {
         fields.insert(ITEMS.to_owned(), items.clone());
     }
-    if let Some(name) = data.get(CUSTOM_NAME) {
+    if let Some(name) = data.get(CUSTOM_NAME)
+        && !fields.contains_key(DISPLAY)
+    {
         let display = [(DISPLAY_NAME.to_owned(), name.clone())];
         fields.insert(DISPLAY.to_owned(), NbtTag::Compound(display.into()));
     }

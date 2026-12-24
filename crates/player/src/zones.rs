@@ -191,6 +191,10 @@ impl Module for Zones {
     }
 
     fn edited(&mut self, _: &mut Control<'_, Self>, zone: Zone) {
-        self.placed.retain(|position| !zone.contains(*position));
+        if zone.min() == zone.max() {
+            self.placed.remove(&zone.min());
+        } else {
+            self.placed.retain(|position| !zone.contains(*position));
+        }
     }
 }

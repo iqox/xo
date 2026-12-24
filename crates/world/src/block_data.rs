@@ -10,8 +10,9 @@ use crate::disk::DiskError;
 
 const ID: &str = "id";
 const AXES: [&str; 3] = ["x", "y", "z"];
-const HIDDEN_FIELDS: [&str; 3] = ["Items", "LootTable", "LootTableSeed"];
+const HIDDEN_FIELDS: [&str; 4] = ["Items", "LootTable", "LootTableSeed", ITEM_TAG_FIELD];
 const ITEM_HOLDERS_ON_SHOW: [&str; 1] = ["Shelf"];
+pub const ITEM_TAG_FIELD: &str = "xo:tag";
 const DECORATED_POT: &str = "DecoratedPot";
 const POT_ITEM: &str = "item";
 const SIGN_SIDES: [&str; 2] = ["FrontText", "BackText"];

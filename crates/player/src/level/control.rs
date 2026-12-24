@@ -938,7 +938,7 @@ impl Level {
                 self.record_change(chest, None);
             }
         }
-        if has_changed {
+        if has_changed || !self.answers_an_edit {
             self.show_containers();
             self.facts.push_back(News::Edited(zone));
         }

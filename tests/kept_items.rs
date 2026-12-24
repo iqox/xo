@@ -39,8 +39,15 @@ impl Module for Giver {
         ]
         .map(|(name, value)| (name.to_owned(), value));
         let items = NbtTag::List(vec![NbtTag::Compound(diamond.into())]);
+        let name = [("Name".to_owned(), NbtTag::String("Loot".to_owned()))];
+        let display = NbtTag::Compound(name.into());
         shulker.nbt = Some(Arc::new(NbtTag::Compound(
-            [("Items".to_owned(), items)].into(),
+            [
+                ("Items".to_owned(), items),
+                ("display".to_owned(), display),
+                ("mine:kit".to_owned(), NbtTag::Byte(1)),
+            ]
+            .into(),
         )));
         if let Some(mut player) = level.player(id) {
             player.give(shulker);

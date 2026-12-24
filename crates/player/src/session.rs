@@ -43,8 +43,8 @@ use crate::combat::{Cause, resisted};
 use crate::connection::connected_block;
 use crate::consumable::{EARLIEST_TICKS, consumable, is_releasable, needs_hunger};
 use crate::container::{
-    ContainerKind, Containers, box_data, holds_items, join_chest, new_block_data, partner,
-    separate_chest, skull_data,
+    ContainerKind, Containers, box_data, holds_items, is_marked, join_chest, new_block_data,
+    partner, separate_chest, skull_data,
 };
 use crate::dropped_item::{Body, DROPPED_ITEM_SIZE, DroppedItems, Terrain};
 use crate::effect::{ActiveEffect, Effect, Effects, LONGEST_EFFECT_TICKS, effect_packet};
@@ -3081,7 +3081,7 @@ impl PlaySession {
         let tool = held.and_then(|held| self.mining.tool(held.network_id));
         let mining = self.mining.block(&state.name);
         let data = world.block_data(position);
-        let is_filled = data.is_some_and(|data| holds_items(data))
+        let is_filled = data.is_some_and(|data| is_marked(data))
             && ContainerKind::at(&self.blocks, world, position) == Some(ContainerKind::ShulkerBox);
         if is_filled
             || self.game_mode != GameMode::Survival

@@ -170,3 +170,18 @@ fn what_stands_on_a_block_outside_the_zone_protects_it() {
     server.break_block(ana, FLOOR);
     assert_eq!(server.block_at(FLOOR), Some("minecraft:air"));
 }
+
+#[test]
+fn a_block_put_back_exactly_as_it_was_belongs_to_the_map() {
+    let (mut server, ana) = arena(only_placed());
+    for x in 0..5 {
+        for z in 0..5 {
+            assert!(server.hold(ana, "dirt", 1));
+            server.click_block(ana, [x, GROUND, z]);
+            server.ticks(4);
+        }
+    }
+    server.say(ana, "dirt");
+    server.break_block(ana, ABOVE);
+    assert_eq!(server.block_at(ABOVE), Some("minecraft:dirt"));
+}
