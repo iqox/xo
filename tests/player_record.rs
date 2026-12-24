@@ -2,6 +2,7 @@ use std::sync::LazyLock;
 
 use bytes::BytesMut;
 use xo_binary::{Reader, Writer};
+use xo_config::WorldName;
 use xo_nbt::{NbtEncoding, NbtTag};
 use xo_player::{
     ARMOUR_SLOTS, AccountKey, ActiveEffect, Effect, INVENTORY_SLOTS, InventoryItems, PlaySession,
@@ -32,6 +33,7 @@ fn stack(name: &str, count: u16) -> ItemStack {
 
 fn record() -> PlayerRecord {
     let mut record = PlayerRecord {
+        world: WorldName::parse("arena").ok(),
         position: [-12.25, 71.5, 30_000.5],
         rotation: [-12.0, 270.5, 269.0],
         items: InventoryItems::default(),
@@ -340,6 +342,7 @@ fn a_session_keeps_what_was_set_aside() {
         max_chunk_radius: 4,
     };
     let session = PlaySession::with_record(settings, &CATALOG, record.clone());
+    record.world = None;
     assert_eq!(session.record(), record);
 }
 

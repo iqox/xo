@@ -5,11 +5,11 @@ use std::sync::{Arc, LazyLock};
 use bytes::{Bytes, BytesMut};
 use xo_nbt::NbtTag;
 use xo_player::{
-    AccountKey, CHUNKS_PER_TICK, COLUMNS_LOADED_AHEAD, LOW_POSE_HEIGHT, Level, LevelEvent,
-    LevelSettings, LoadedPlayer, MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK,
-    MAX_LOADING_PLAYERS, PlayerId, PlayerProfile, PlayerRecord, SAVE_INTERVAL_TICKS,
-    SNEAKING_HEIGHT, STONE_BUTTON_TICKS, SavedPlayer, TIME_INTERVAL_TICKS, UNLOAD_INTERVAL_TICKS,
-    UnsavedPlayer, WOODEN_BUTTON_TICKS, keep_last_movements,
+    AccountKey, LOW_POSE_HEIGHT, Level, LevelEvent, LevelSettings, LoadedPlayer,
+    MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK, MAX_LOADING_PLAYERS, PlayerId,
+    PlayerProfile, PlayerRecord, SAVE_INTERVAL_TICKS, SNEAKING_HEIGHT, STONE_BUTTON_TICKS,
+    SavedPlayer, TIME_INTERVAL_TICKS, UNLOAD_INTERVAL_TICKS, UnsavedPlayer, WOODEN_BUTTON_TICKS,
+    keep_last_movements,
 };
 use xo_protocol::{
     ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SWIMMING, ANIMATE_SWING_ARM, BLOCK_ACTION_PREDICT_DESTROY,
@@ -983,7 +983,7 @@ fn chunks_follow_the_tick_and_not_the_input() {
     assert!(sent_chunks(&out, 1).is_empty());
     out.clear();
     level.tick(&mut out);
-    assert_eq!(sent_chunks(&out, 1).len(), CHUNKS_PER_TICK);
+    assert_eq!(sent_chunks(&out, 1).len(), 37);
 }
 
 #[test]
@@ -1253,16 +1253,16 @@ fn spawning_waits_for_its_columns_in_order() {
     assert!(!play_status(&out));
 
     let requests = level.take_column_requests();
-    assert_eq!(requests.len(), COLUMNS_LOADED_AHEAD);
+    let spawn_columns = 49;
+    assert_eq!(requests.len(), spawn_columns);
     assert!(level.take_column_requests().is_empty());
     for position in requests.into_iter().rev() {
         assert!(sent_chunks(&out, 1).is_empty());
+        assert!(!play_status(&out));
         let column = level.world().generate(position);
         level.load(position, column, &mut out);
     }
-    assert_eq!(sent_chunks(&out, 1).len(), COLUMNS_LOADED_AHEAD);
-    assert!(!play_status(&out));
-    level.serve(&mut out);
+    assert_eq!(sent_chunks(&out, 1).len(), spawn_columns);
     assert_eq!(sent_chunks(&out, 1)[0], [0, 0]);
     assert!(play_status(&out));
 }

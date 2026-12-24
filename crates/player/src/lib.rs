@@ -24,6 +24,7 @@ mod menu_window;
 mod mining;
 mod module;
 mod modules;
+mod pace;
 mod placement;
 mod puppet;
 mod record;
@@ -46,7 +47,7 @@ pub use chat::{
     clean_message,
 };
 pub use chest_menu::{ChestMenu, Rows};
-pub use chunks::{CHUNKS_PER_TICK, ChunkView};
+pub use chunks::{CHUNKS_PER_TICK, ChunkView, MAX_CHUNKS_PER_TICK};
 pub use combat::{ATTACK_DELAY_TICKS, Cause, Combat, Damage, Death};
 pub use commands::{MAX_GIVEN_ITEMS, vanilla_commands};
 pub use connection::connected_block;
@@ -70,18 +71,20 @@ pub use inventory::{
     OFFHAND_PROTOCOL_SLOT, PlayerInventory,
 };
 pub use level::{
-    COLUMNS_LOADED_AHEAD, Caller, Control, EditError, JournalEntry, LISTED_PLAYERS_SHOWN, Level,
-    LevelEvent, LevelSettings, LoadedPlayer, MAX_BLOCK_EFFECTS_PER_TICK,
+    COLUMNS_LOADED_AHEAD, Caller, Control, Dispatch, EditError, JournalEntry, LISTED_PLAYERS_SHOWN,
+    Level, LevelEvent, LevelSettings, LoadedPlayer, MAX_BLOCK_EFFECTS_PER_TICK,
     MAX_BLOCK_UPDATES_PER_CHUNK, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, MAX_LOADING_COLUMNS,
-    MAX_LOADING_PLAYERS, MAX_RECENT_PLAYERS, PlayerControl, PlayerId, PlayerProfile,
-    SAVE_INTERVAL_TICKS, SavedPlayer, TICKS_PER_SECOND, TIME_INTERVAL_TICKS, UNLOAD_INTERVAL_TICKS,
-    UnsavedLevel, UnsavedPlayer, VOID_DEPTH, keep_last_movements,
+    MAX_LOADING_PLAYERS, MAX_OTHER_WORLDS, MAX_RECENT_PLAYERS, Order, PlayerControl, PlayerId,
+    PlayerProfile, Report, SAVE_INTERVAL_TICKS, SavedPlayer, Stage, TICKS_PER_SECOND,
+    TIME_INTERVAL_TICKS, Traveller, UNLOAD_INTERVAL_TICKS, UnsavedLevel, UnsavedPlayer, VOID_DEPTH,
+    keep_last_movements,
 };
 pub use mining::{
     MAX_BLOCKS_PER_INPUT, MAX_LATE_INPUTS, MiningConditions, TICKS_BETWEEN_HITS, progress_per_tick,
 };
 pub use module::{Decision, Module, PlayerView};
 pub use modules::Modules;
+pub use pace::{ChunkPace, INITIAL_WINDOW_BYTES, MAX_QUEUE_MS, MAX_WINDOW_BYTES, MIN_WINDOW_BYTES};
 pub use placement::{
     Placing, REPLACEABLE_BLOCKS, completed_slab, hinged_door, is_replaceable, merged_slab,
     oriented_block, upper_half,

@@ -37,7 +37,7 @@ impl Level {
     }
 
     pub fn close(&mut self, reason: &Disconnect, out: &mut Events) {
-        self.settle(out, |level, out| level.shut(reason, out));
+        self.settle(out, |level, out| level.shut(Some(reason), out));
     }
 
     pub(super) fn settle<R>(
@@ -48,6 +48,7 @@ impl Level {
         let first = out.len();
         let result = change(self, out);
         self.report(out);
+        self.send_departures(out);
         if let Some(sent) = out.get_mut(first..) {
             self.modules.screen(sent);
             self.note_failures();

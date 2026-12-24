@@ -84,7 +84,7 @@ impl Level {
         member.latency = Some(Duration::from_secs(1) / TICKS_PER_SECOND * delay);
         self.members.insert(id, member);
         self.puppets.insert(id, strings);
-        self.announce(id, out);
+        self.announce(id, false, out);
         self.facts.push_back(News::Of(id, Fact::Joined));
         Ok(id)
     }

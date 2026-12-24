@@ -4,8 +4,8 @@ use std::sync::{Arc, LazyLock};
 
 use xo_player::{
     CHUNKS_PER_TICK, ChunkView, Containers, DroppedItems, INTERFACE_SLOTS, INVENTORY_SLOTS,
-    MAX_MOVE_DISTANCE, PlayOutcome, PlaySession, PlaySettings, PlayerInventory, Pose,
-    WINDOW_ARMOUR, WINDOW_INTERFACE, WINDOW_INVENTORY, WINDOW_OFFHAND,
+    MAX_CHUNKS_PER_TICK, MAX_MOVE_DISTANCE, PlayOutcome, PlaySession, PlaySettings,
+    PlayerInventory, Pose, WINDOW_ARMOUR, WINDOW_INTERFACE, WINDOW_INVENTORY, WINDOW_OFFHAND,
 };
 use xo_protocol::{
     ABILITY_BUILD, ABILITY_FLYING, ABILITY_INVULNERABLE, ABILITY_MAY_FLY, ACTOR_FLAG_BREATHING,
@@ -976,7 +976,7 @@ fn chunk_views_at_the_coordinate_limit_do_not_overflow() {
     assert!(view.move_to([i32::MAX - 1, i32::MIN + 1]));
     let mut sent = Vec::new();
     while !view.pending().is_empty() {
-        sent.extend(view.next_batch(|_| true));
+        sent.extend(view.next_batch(usize::MAX, |_| true));
     }
     assert!(!sent.is_empty());
     assert!(
@@ -1457,15 +1457,68 @@ fn right_click_wears_the_held_armour_and_swaps_it() {
 }
 
 #[test]
+fn a_new_view_fills_in_less_than_a_second_and_a_walk_sends_few_chunks() {
+    for radius in [4, 8, 12] {
+        let mut view = ChunkView::new([0, 0], radius, -1);
+        let mut ticks = 0;
+        while !view.pending().is_empty() {
+            assert!(view.next_batch(usize::MAX, |_| true).len() <= MAX_CHUNKS_PER_TICK);
+            ticks += 1;
+        }
+        assert!(ticks < 20, "{radius}: {ticks}");
+        for step in 1..=3 {
+            assert!(view.move_to([step, 0]));
+            while !view.pending().is_empty() {
+                assert!(view.next_batch(usize::MAX, |_| true).len() <= CHUNKS_PER_TICK + 2);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_client_cannot_ask_for_the_whole_view_again_and_again() {
+    let mut session = session_at([0.5, 64.0, 0.5], GameMode::Creative);
+    let mut sent = 0;
+    let mut radius = 0;
+    for _ in 0..200 {
+        let mut out = Vec::new();
+        for radius in [1, 8] {
+            let request = RequestChunkRadius {
+                radius,
+                max_radius: 8,
+            };
+            session.handle(GamePacket::RequestChunkRadius(request), &mut out);
+        }
+        session.tick(&mut out);
+        sent += chunk_packets(&out).len();
+        let answers = out.iter().filter_map(|packet| match packet {
+            GamePacket::ChunkRadiusUpdated(updated) => Some(updated.radius),
+            _ => None,
+        });
+        radius = answers.last().unwrap_or(radius);
+    }
+    assert!(sent <= circle([0, 0], 8).len() * 11, "{sent}");
+    assert_eq!(radius, 8);
+}
+
+#[test]
+fn a_view_never_sends_more_chunks_than_it_is_allowed() {
+    let mut view = ChunkView::new([0, 0], 8, -1);
+    assert!(view.next_batch(0, |_| true).is_empty());
+    assert_eq!(view.next_batch(1, |_| true), [[0, 0]]);
+    assert_eq!(view.next_batch(3, |_| true).len(), 3);
+}
+
+#[test]
 fn chunks_that_are_not_loaded_wait_without_blocking_the_others() {
     let mut view = ChunkView::new([0, 0], 2, 0);
     let total = view.pending().len();
-    let sent = view.next_batch(|chunk| chunk != [1, 0] && chunk != [0, 1]);
+    let sent = view.next_batch(usize::MAX, |chunk| chunk != [1, 0] && chunk != [0, 1]);
     assert_eq!(sent.len(), CHUNKS_PER_TICK);
     assert_eq!(view.pending().len(), total - CHUNKS_PER_TICK);
     assert!(view.pending().starts_with(&[[0, 1], [1, 0]]));
     assert!(!view.is_sent([1, 0]));
-    assert!(view.next_batch(|_| false).is_empty());
+    assert!(view.next_batch(usize::MAX, |_| false).is_empty());
 }
 
 fn windows(session: &mut Player) -> Vec<(u32, Vec<ItemInstance>)> {

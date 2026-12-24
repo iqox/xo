@@ -33,6 +33,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 
 - Joining with an Xbox account, over NetherNet or RakNet
 - A flat world, or the Overworld of an imported Bedrock world
+- Several worlds at once, each with its own game, and players moving between them
 - Placing and breaking blocks in creative mode and in survival mode, where each block takes its time, wears the tool, and drops its items
 - The creative inventory, armour, and the offhand
 - Doors, trapdoors, fence gates, levers, buttons, chests, barrels, and signs
@@ -49,7 +50,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 
 - The rest of survival: crafting, health, hunger, experience, and combat
 - Mobs, redstone, terrain generation, the Nether, and the End
-- The rest of the module API: menus, scoreboards, combat, teams, and matches in several worlds
+- The rest of the module API: menus, scoreboards, combat, teams, and temporary copies of a world for each match
 
 `xo` has been tested mainly on Windows, with few players, and by clients on the same computer. Do not run it as a public server yet.
 
@@ -78,6 +79,7 @@ The server creates these files in the folder you run it from:
 | `xo.toml` | The settings. It is created once and never overwritten. |
 | `access.toml` | The operators, the banned players, and the allowlist. It is created with the first change. |
 | `world.redb` | The world and its players. Copy it while the server is stopped to make a backup. |
+| `worlds` | The other worlds, one file for each. The players are always in the main one. |
 | `nethernet_identity.key` | The private key that identifies the server. Never share it. |
 
 ### Commands and Operators
@@ -90,6 +92,20 @@ op "Player Name"
 
 Operators are kept by Xbox account in `access.toml`, so changing name does not affect them. Type `help` to see every command, and `stop` to save the world and stop. Use `ban "Player Name" reason` and `unban` to keep a player out, and `allowlist on` with `allowlist add` to admit only the players you choose. If `xbox_auth` is `false`, bans and the allowlist are not available, and only the terminal can run operator commands, because names are not verified.
 
+### Several Worlds
+
+An operator, or the terminal without the `/`, can open more worlds while the server runs:
+
+| Command | Effect |
+| --- | --- |
+| `/world list` | Shows the open worlds and their players |
+| `/world create <name>` | Makes a flat world in the folder `worlds` |
+| `/world tp <name> [player]` | Sends you, or another player, to a world |
+| `/world unload <name>` | Saves and closes a world, and sends its players to the main one |
+| `/world load <name>` | Opens a world that was closed |
+
+The main world is called `main`. Players keep their items when they change world, and return to the one they left when they join again. The worlds of the folder are opened every time the server starts.
+
 ### Importing a World
 
 `xo` can copy a Bedrock world saved by Minecraft 1.18 or newer. Close the world in the game first, then pass the folder that contains `level.dat`:
@@ -98,11 +114,11 @@ Operators are kept by Xbox account in `access.toml`, so changing name does not a
 cargo run --release -- import "path/to/world"
 ```
 
-The original is only read. The copy becomes the world file named in `xo.toml`, so the command refuses to run if that file already exists. Player inventories, mobs, and other dimensions are not used yet, and a world cannot be exported back to the game.
+The original is only read. The copy becomes the world file named in `xo.toml`, so the command refuses to run if that file already exists. Add a name at the end, as in `import "path/to/world" arena`, to make it one of the other worlds. Player inventories, mobs, and other dimensions are not used yet, and a world cannot be exported back to the game.
 
 ### Settings
 
-Edit `xo.toml` and restart the server. The file explains each option: the name and description in the server list, the port, the player limit, Xbox accounts, connections per address, the world file, the game mode, and the view distance. The server does not start if an option is misspelled or has a value that is not allowed, and says which one. Set the `RUST_LOG` environment variable to `debug` to see more detail in the log.
+Edit `xo.toml` and restart the server. The file explains each option: the name and description in the server list, the port, the player limit, Xbox accounts, connections per address, the worlds and their game modes, and the view distance. The server does not start if an option is misspelled or has a value that is not allowed, and says which one. Set the `RUST_LOG` environment variable to `debug` to see more detail in the log.
 
 ### Making Your Own Server
 

@@ -42,6 +42,12 @@ impl Board {
         self.title = title;
     }
 
+    fn hide_from(&mut self, viewer: PlayerId, out: &mut Vec<GamePacket>) {
+        if self.viewers.remove(&viewer) {
+            out.push(GamePacket::RemoveObjective(self.objective));
+        }
+    }
+
     fn show(&mut self, points: Points, views: &mut Views) {
         let Some(title) = &self.title else {
             return;
@@ -117,6 +123,11 @@ impl Scores {
 
     pub(crate) fn set(&mut self, id: PlayerId, score: i32) {
         self.points.insert(id, score);
+    }
+
+    pub(crate) fn hide_from(&mut self, id: PlayerId, out: &mut Vec<GamePacket>) {
+        self.below_names.hide_from(id, out);
+        self.in_list.hide_from(id, out);
     }
 
     pub(crate) fn forget(&mut self, id: PlayerId) {

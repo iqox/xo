@@ -4,6 +4,7 @@ use std::ops::Deref;
 
 use thiserror::Error;
 use xo_command::Target;
+use xo_config::WorldName;
 use xo_protocol::{
     FormRequest, GameMode, GamePacket, ItemStack, SetTitle, SpawnParticle, StopSound, Text,
     ToastRequest, Transfer,
@@ -403,6 +404,10 @@ impl PlayerControl<'_> {
 
     pub fn kick(&mut self, reason: &str) {
         self.level.expel(self.id, reason, self.out);
+    }
+
+    pub fn send_to(&mut self, world: &str) -> bool {
+        WorldName::parse(world).is_ok_and(|world| self.level.send_to(self.id, &world))
     }
 
     pub fn teleport(&mut self, position: [f32; 3]) -> bool {

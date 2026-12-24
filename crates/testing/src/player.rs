@@ -19,7 +19,7 @@ const LONGEST_STEP: f32 = 4.0;
 impl TestServer {
     #[must_use]
     pub fn form(&self, id: PlayerId) -> Option<Value> {
-        serde_json::from_str(&self.level.open_form(id)?.json).ok()
+        serde_json::from_str(&self.level_of(id).open_form(id)?.json).ok()
     }
 
     pub fn press_button(&mut self, id: PlayerId, text: &str) -> bool {
@@ -103,7 +103,7 @@ impl TestServer {
     }
 
     fn respond(&mut self, id: PlayerId, answer: FormAnswer) {
-        if let Some(form) = self.level.open_form(id).map(|form| form.id) {
+        if let Some(form) = self.level_of(id).open_form(id).map(|form| form.id) {
             self.send(
                 id,
                 GamePacket::FormResponse(FormResponse { id: form, answer }),
@@ -256,8 +256,10 @@ impl TestServer {
 
     pub fn hold(&mut self, id: PlayerId, item: &str, count: u16) -> bool {
         let (Some(name), Some(stack)) = (
-            self.level.profile(id).map(|profile| profile.name.clone()),
-            self.level.item(item, count),
+            self.level_of(id)
+                .profile(id)
+                .map(|profile| profile.name.clone()),
+            self.level_of(id).item(item, count),
         ) else {
             return false;
         };
@@ -327,7 +329,11 @@ impl TestServer {
             held: held_item(session.inventory().held()),
             player_position: [x, y + PLAYER_EYE_HEIGHT, z],
             clicked_position: [0.5, 1.0, 0.5],
-            block_runtime_id: self.level.world().block(position).unwrap_or_default(),
+            block_runtime_id: self
+                .level_of(id)
+                .world()
+                .block(position)
+                .unwrap_or_default(),
             prediction: PREDICTED_SUCCESS,
         };
         let transaction = InventoryTransaction::UseItem(use_item);

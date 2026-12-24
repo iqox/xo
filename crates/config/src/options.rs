@@ -5,6 +5,7 @@ use serde::Deserialize;
 pub(crate) struct Options {
     pub(crate) server: ServerOptions,
     pub(crate) world: WorldOptions,
+    pub(crate) worlds: Vec<OtherWorldOptions>,
     pub(crate) view: ViewOptions,
 }
 
@@ -46,6 +47,14 @@ impl Default for WorldOptions {
             game_mode: "creative".to_owned(),
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OtherWorldOptions {
+    pub(crate) name: String,
+    pub(crate) file: Option<String>,
+    pub(crate) game_mode: Option<String>,
 }
 
 #[derive(Deserialize)]

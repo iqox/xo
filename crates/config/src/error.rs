@@ -26,6 +26,14 @@ pub enum ConfigError {
         "`world.game_mode` is \"{0}\", but it must be \"creative\", \"survival\", \"adventure\", or \"spectator\""
     )]
     UnknownGameMode(String),
+    #[error(
+        "\"{0}\" is not a world name, which has from 1 to 32 lowercase letters, digits, `-`, or `_`"
+    )]
+    InvalidWorldName(String),
+    #[error("the world \"{0}\" is written twice")]
+    RepeatedWorld(String),
+    #[error("the world \"main\" is the one in `[world]`, choose another name in `[[worlds]]`")]
+    MainWorldName,
     #[error("the XUID \"{0}\" is not the number of an Xbox account")]
     InvalidXuid(String),
     #[error("the player with {player} is written twice in `{list}`")]

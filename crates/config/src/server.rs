@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use xo_protocol::GameMode;
 
 use crate::error::ConfigError;
-use crate::options::Options;
+use crate::options::{Options, OtherWorldOptions};
+use crate::world_name::WorldName;
 
 pub const DEFAULT_FILE: &str = include_str!("../default.toml");
 pub const NAME_CHARACTERS: RangeInclusive<usize> = 1..=64;
@@ -13,6 +14,13 @@ pub const PORTS: RangeInclusive<u16> = 1..=u16::MAX;
 pub const PLAYERS: RangeInclusive<u16> = 1..=256;
 pub const CONNECTIONS_PER_ADDRESS: RangeInclusive<u16> = 1..=256;
 pub const CHUNK_RADIUS: RangeInclusive<u16> = 4..=12;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WorldConfig {
+    pub name: WorldName,
+    pub file: Option<PathBuf>,
+    pub game_mode: GameMode,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ServerConfig {
@@ -24,6 +32,7 @@ pub struct ServerConfig {
     pub max_connections_per_address: u16,
     pub world_file: PathBuf,
     pub game_mode: GameMode,
+    pub worlds: Vec<WorldConfig>,
     pub max_chunk_radius: u16,
 }
 
@@ -32,11 +41,13 @@ impl ServerConfig {
         let Options {
             server,
             world,
+            worlds,
             view,
         } = toml::from_str(source)?;
         if world.file.is_empty() {
             return Err(ConfigError::NoWorldFile);
         }
+        let main_mode = game_mode(world.game_mode)?;
         Ok(Self {
             name: text("server.name", server.name, &NAME_CHARACTERS)?,
             description: text(
@@ -53,7 +64,8 @@ impl ServerConfig {
                 &CONNECTIONS_PER_ADDRESS,
             )?,
             world_file: world.file.into(),
-            game_mode: game_mode(world.game_mode)?,
+            game_mode: main_mode,
+            worlds: other_worlds(worlds, main_mode)?,
             max_chunk_radius: number(
                 "view.max_chunk_radius",
                 view.max_chunk_radius,
@@ -61,6 +73,31 @@ impl ServerConfig {
             )?,
         })
     }
+}
+
+fn other_worlds(
+    options: Vec<OtherWorldOptions>,
+    main_mode: GameMode,
+) -> Result<Vec<WorldConfig>, ConfigError> {
+    let mut worlds: Vec<WorldConfig> = Vec::new();
+    for world in options {
+        let name = WorldName::parse(&world.name)?;
+        if name.is_main() {
+            return Err(ConfigError::MainWorldName);
+        }
+        if worlds.iter().any(|known| known.name == name) {
+            return Err(ConfigError::RepeatedWorld(world.name));
+        }
+        if world.file.as_ref().is_some_and(String::is_empty) {
+            return Err(ConfigError::NoWorldFile);
+        }
+        worlds.push(WorldConfig {
+            name,
+            file: world.file.map(PathBuf::from),
+            game_mode: world.game_mode.map_or(Ok(main_mode), game_mode)?,
+        });
+    }
+    Ok(worlds)
 }
 
 fn number(

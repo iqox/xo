@@ -23,6 +23,13 @@ file = "world.redb"
 # A player whose mode was changed with /gamemode keeps it.
 game_mode = "creative"
 
+# Other worlds are opened with the server. Repeat this block for each one.
+# Files in the folder `worlds` are opened too, without writing them here.
+# [[worlds]]
+# name = "arena"
+# file = "worlds/arena.redb"
+# game_mode = "survival"
+
 [view]
 # Greatest distance, in chunks, that a player can see, from 4 to 12.
 # A higher value needs more memory and more bandwidth.

@@ -70,6 +70,7 @@ pub const WINDOW_OFFHAND: u32 = 119;
 pub const WINDOW_ARMOUR: u32 = 120;
 pub const WINDOW_INTERFACE: u32 = 124;
 pub const INTERFACE_SLOTS: usize = 54;
+pub const TICKS_BETWEEN_RADIUS_CHANGES: u32 = 20;
 pub const MAX_REACH: f32 = 12.0;
 pub const MAX_SURVIVAL_REACH: f32 = 7.0;
 pub const PLAYER_HALF_WIDTH: f32 = 0.3;
@@ -280,10 +281,13 @@ pub struct PlaySession {
     position: [f32; 3],
     rotation: [f32; 3],
     resync: Option<[f32; 3]>,
+    awaits_terrain: bool,
     flying: bool,
     pose: Pose,
     swung: bool,
     max_chunk_radius: i32,
+    asked_radius: Option<RequestChunkRadius>,
+    ticks_to_radius: u32,
     blocks: Arc<BlockPalette>,
     collision: Arc<CollisionShapes>,
     inventory: PlayerInventory,
@@ -292,6 +296,7 @@ pub struct PlaySession {
     container: Option<OpenWindow>,
     last_window: u8,
     chunks: ChunkView,
+    chunk_allowance: usize,
     changed: Vec<[i32; 3]>,
     effects: Vec<BlockEffect>,
     last_use: Option<([i32; 3], u8)>,
@@ -333,10 +338,13 @@ impl PlaySession {
             position: settings.position,
             rotation: [0.0; 3],
             resync: None,
+            awaits_terrain: false,
             flying: false,
             pose: Pose::default(),
             swung: false,
             max_chunk_radius: settings.max_chunk_radius,
+            asked_radius: None,
+            ticks_to_radius: 0,
             blocks: Arc::clone(&catalog.blocks),
             collision: Arc::clone(&catalog.collision),
             inventory: PlayerInventory::new(catalog, settings.game_mode),
@@ -345,6 +353,7 @@ impl PlaySession {
             container: None,
             last_window: 0,
             chunks: ChunkView::new([0, 0], 0, 0),
+            chunk_allowance: usize::MAX,
             changed: Vec::new(),
             effects: Vec::new(),
             last_use: None,
@@ -411,6 +420,7 @@ impl PlaySession {
     pub fn record(&self) -> PlayerRecord {
         let (health, max) = (self.health.value(), self.health.max());
         PlayerRecord {
+            world: None,
             position: if self.is_alive() {
                 self.position
             } else {
@@ -815,6 +825,25 @@ impl PlaySession {
         }
     }
 
+    pub(crate) fn enter(&mut self, out: &mut Vec<GamePacket>) {
+        self.watch_from_here(self.chunks.radius());
+        self.resync = Some(self.position);
+        self.awaits_terrain = true;
+        self.publish_chunks(out);
+        out.push(GamePacket::SetPlayerGameType(self.game_mode));
+        self.start(out);
+        if self.inventory.held_slot() == 0 {
+            out.push(self.held_item());
+        }
+    }
+
+    pub(crate) fn step_on_terrain(&mut self, out: &mut Vec<GamePacket>) {
+        if self.awaits_terrain && self.chunks.is_sent(self.chunk_position()) {
+            self.awaits_terrain = false;
+            self.reset_position(0, out);
+        }
+    }
+
     fn attributes(&self, attributes: Vec<Attribute>) -> GamePacket {
         GamePacket::UpdateAttributes(UpdateAttributes {
             runtime_id: self.runtime_id,
@@ -1030,7 +1059,10 @@ impl PlaySession {
                 self.on_input(world, containers, dropped, around, *input, out);
             }
             GamePacket::BlockActorData(written) => self.write_sign(world, &written, out),
-            GamePacket::RequestChunkRadius(request) => self.on_chunk_radius(request, out),
+            GamePacket::RequestChunkRadius(request) => {
+                self.asked_radius = Some(request);
+                self.answer_radius(out);
+            }
             GamePacket::InventoryTransaction(transaction) => match transaction {
                 InventoryTransaction::UseItem(use_item) => {
                     self.on_use_item(world, containers, dropped, around, &use_item, out);
@@ -1054,7 +1086,7 @@ impl PlaySession {
     }
 
     pub fn tick(&mut self, world: &World, out: &mut Vec<GamePacket>) {
-        let batch = self.pass_tick(world);
+        let batch = self.pass_tick(world, out);
         out.extend(
             batch
                 .into_iter()
@@ -1063,7 +1095,9 @@ impl PlaySession {
         );
     }
 
-    pub(crate) fn pass_tick(&mut self, world: &World) -> Vec<[i32; 2]> {
+    pub(crate) fn pass_tick(&mut self, world: &World, out: &mut Vec<GamePacket>) -> Vec<[i32; 2]> {
+        self.ticks_to_radius = self.ticks_to_radius.saturating_sub(1);
+        self.answer_radius(out);
         self.trail.push_back(self.position);
         if self.trail.len() > REMEMBERED_POSITIONS {
             self.trail.pop_front();
@@ -1074,7 +1108,12 @@ impl PlaySession {
             .last_use
             .and_then(|(position, ticks)| Some((position, ticks.checked_sub(1)?)))
             .filter(|(_, ticks)| *ticks > 0);
-        self.chunks.next_batch(|chunk| world.is_loaded(chunk))
+        self.chunks
+            .next_batch(self.chunk_allowance, |chunk| world.is_loaded(chunk))
+    }
+
+    pub(crate) fn allow_chunks(&mut self, allowance: usize) {
+        self.chunk_allowance = allowance;
     }
 
     pub(crate) fn watch_from_here(&mut self, radius: i32) {
@@ -1735,6 +1774,9 @@ impl PlaySession {
     }
 
     fn move_to(&mut self, position: [f32; 3], tick: u64, out: &mut Vec<GamePacket>) {
+        if self.awaits_terrain {
+            return;
+        }
         if let Some(expected) = self.resync {
             if distance_squared(position, expected) <= RESYNC_DISTANCE * RESYNC_DISTANCE {
                 self.resync = None;
@@ -1792,7 +1834,14 @@ impl PlaySession {
         }));
     }
 
-    fn on_chunk_radius(&mut self, request: RequestChunkRadius, out: &mut Vec<GamePacket>) {
+    fn answer_radius(&mut self, out: &mut Vec<GamePacket>) {
+        if self.ticks_to_radius > 0 {
+            return;
+        }
+        let Some(request) = self.asked_radius.take() else {
+            return;
+        };
+        self.ticks_to_radius = TICKS_BETWEEN_RADIUS_CHANGES;
         let radius = clamp_chunk_radius(request, self.max_chunk_radius);
         self.chunks.set_radius(radius);
         out.push(GamePacket::ChunkRadiusUpdated(ChunkRadiusUpdated {

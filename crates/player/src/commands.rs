@@ -46,6 +46,19 @@ const QUERY: Kind = Kind::Choice {
     values: &["query"],
 };
 
+const WORLD_LIST: Kind = Kind::Choice {
+    name: "WorldList",
+    values: &["list"],
+};
+const WORLD_TRAVEL: Kind = Kind::Choice {
+    name: "WorldTravel",
+    values: &["tp"],
+};
+const WORLD_ACTIONS: Kind = Kind::Choice {
+    name: "WorldAction",
+    values: &["create", "load", "unload"],
+};
+
 pub fn vanilla_commands() -> Result<CommandSet, CommandSetError> {
     let anyone = |name, description, overloads| Command {
         name,
@@ -60,6 +73,7 @@ pub fn vanilla_commands() -> Result<CommandSet, CommandSetError> {
     };
     let player = || Parameter::required("player", Kind::Player);
     let value = |range| Parameter::required("value", Kind::Integer(range));
+    let world = || Parameter::required("world", Kind::Word);
     CommandSet::new(vec![
         Command {
             aliases: &["?"],
@@ -162,6 +176,19 @@ pub fn vanilla_commands() -> Result<CommandSet, CommandSetError> {
             vec![
                 vec![Parameter::required("action", ALLOWLIST_ACTIONS)],
                 vec![Parameter::required("change", ALLOWLIST_CHANGES), player()],
+            ],
+        ),
+        operator(
+            "world",
+            "Lists, opens, and closes worlds, or sends a player to one",
+            vec![
+                vec![Parameter::required("list", WORLD_LIST)],
+                vec![
+                    Parameter::required("tp", WORLD_TRAVEL),
+                    world(),
+                    Parameter::optional("player", Kind::Player),
+                ],
+                vec![Parameter::required("action", WORLD_ACTIONS), world()],
             ],
         ),
         operator("stop", "Saves the world and stops the server", vec![vec![]]),

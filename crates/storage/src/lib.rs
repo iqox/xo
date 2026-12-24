@@ -69,13 +69,23 @@ impl Storage {
         blocks: Arc<BlockPalette>,
         upgrades: BlockUpgrades,
     ) -> Result<Self, StorageError> {
+        Self::open_with_cache(path, CACHE_BYTES, air, blocks, upgrades)
+    }
+
+    pub fn open_with_cache(
+        path: &Path,
+        cache_bytes: usize,
+        air: u32,
+        blocks: Arc<BlockPalette>,
+        upgrades: BlockUpgrades,
+    ) -> Result<Self, StorageError> {
         if !path.try_exists()? {
             create(path)?;
         }
         let path = path.to_owned();
         let open = move || {
             Ok(Database::builder()
-                .set_cache_size(CACHE_BYTES)
+                .set_cache_size(cache_bytes)
                 .open(&path)?)
         };
         Self::opened_by(open, air, blocks, upgrades)

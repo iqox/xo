@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
 pub const CHUNKS_PER_TICK: usize = 4;
+pub const MAX_CHUNKS_PER_TICK: usize = 48;
+const TICKS_TO_CATCH_UP: usize = 4;
 
 #[derive(Clone, Debug)]
 pub struct ChunkView {
@@ -61,13 +63,19 @@ impl ChunkView {
         self.refresh();
     }
 
-    pub fn next_batch(&mut self, ready: impl Fn([i32; 2]) -> bool) -> Vec<[i32; 2]> {
+    pub fn next_batch(
+        &mut self,
+        allowance: usize,
+        ready: impl Fn([i32; 2]) -> bool,
+    ) -> Vec<[i32; 2]> {
+        let share = self.pending.len() / TICKS_TO_CATCH_UP;
+        let share = share.clamp(CHUNKS_PER_TICK, MAX_CHUNKS_PER_TICK);
         let batch: Vec<[i32; 2]> = self
             .pending
             .iter()
             .copied()
             .filter(|chunk| ready(*chunk))
-            .take(CHUNKS_PER_TICK)
+            .take(share.min(allowance))
             .collect();
         self.pending.retain(|chunk| !batch.contains(chunk));
         self.sent.extend(batch.iter().copied());

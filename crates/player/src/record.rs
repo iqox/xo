@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use bytes::BytesMut;
 use xo_binary::{Reader, Writer};
+use xo_config::WorldName;
 use xo_nbt::{NbtEncoding, NbtError, NbtTag};
 use xo_protocol::{EquipmentSlot, GameMode, ItemStack, SpawnCatalog};
 use xo_world::BLOCK_STATE_VERSION;
@@ -23,6 +24,7 @@ const ARMOUR: &str = "Armor";
 const OFFHAND: &str = "Offhand";
 const CURSOR: &str = "Cursor";
 const GAME_MODE: &str = "PlayerGameMode";
+const WORLD: &str = "World";
 const SET_ASIDE: &str = "SetAside";
 const HEALTH: &str = "Health";
 const MAX_HEALTH: &str = "MaxHealth";
@@ -75,6 +77,7 @@ impl AccountKey {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlayerRecord {
+    pub world: Option<WorldName>,
     pub position: [f32; 3],
     pub rotation: [f32; 3],
     pub items: InventoryItems,
@@ -113,7 +116,10 @@ impl PlayerRecord {
             let mode = self.game_mode.map(|mode| NbtTag::Int(mode.to_wire()));
             let effects = self.effects.iter().map(write_effect).collect();
             let effects = (!self.effects.is_empty()).then_some(NbtTag::List(effects));
+            let world = self.world.as_ref().filter(|world| !world.is_main());
+            let world = world.map(|world| NbtTag::String(world.to_string()));
             for (name, value) in [
+                (WORLD, world),
                 (GAME_MODE, mode),
                 (EFFECTS, effects),
                 (HEALTH, self.health.map(NbtTag::Float)),
@@ -155,6 +161,15 @@ impl PlayerRecord {
             ),
             None => None,
         };
+        let world = match root.get(WORLD) {
+            Some(stored) => Some(
+                stored
+                    .as_str()
+                    .and_then(|name| WorldName::parse(name).ok())
+                    .ok_or(RecordError::InvalidField(WORLD))?,
+            ),
+            None => None,
+        };
         let max_health = read_health(&root, MAX_HEALTH, HIGHEST_MAX_HEALTH)?;
         let most = max_health.unwrap_or(DEFAULT_MAX_HEALTH);
         let health = read_health(&root, HEALTH, most)?;
@@ -176,6 +191,7 @@ impl PlayerRecord {
         let [cursor] = read_stacks(&root, CURSOR, catalog, &mut unusable, |_, _| true)?;
         let set_aside = return_to_free_slots(unusable, &mut slots, catalog)?;
         Ok(Self {
+            world,
             position: read_floats(&root, POSITION)?,
             rotation: read_floats(&root, ROTATION)?,
             items: InventoryItems {

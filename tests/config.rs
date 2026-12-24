@@ -1,6 +1,6 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use xo_config::{ConfigError, DEFAULT_FILE, ServerConfig};
+use xo_config::{ConfigError, DEFAULT_FILE, ServerConfig, WorldName};
 use xo_protocol::GameMode;
 
 fn parse(source: &str) -> ServerConfig {
@@ -65,6 +65,7 @@ fn every_option_can_be_changed() {
         description: String::new(),
         port: 65_535,
         max_players: 256,
+        worlds: Vec::new(),
         require_xbox_auth: false,
         max_connections_per_address: 1,
         world_file: "worlds/ana.redb".into(),
@@ -174,4 +175,61 @@ fn mistakes_in_the_file_say_where_they_are() {
         assert!(message.contains(line), "{message}");
         assert!(message.contains(detail), "{message}");
     }
+}
+
+fn names(source: &str) -> Vec<String> {
+    let config = ServerConfig::parse(source);
+    let worlds = config.map(|config| config.worlds).unwrap_or_default();
+    worlds.iter().map(|world| world.name.to_string()).collect()
+}
+
+#[test]
+fn other_worlds_use_the_mode_of_the_main_one_unless_they_have_their_own() {
+    let source = r#"
+        [world]
+        game_mode = "adventure"
+        [[worlds]]
+        name = "arena"
+        file = "maps/arena.redb"
+        game_mode = "survival"
+        [[worlds]]
+        name = "lobby-2"
+    "#;
+    let Ok(config) = ServerConfig::parse(source) else {
+        unreachable!("the configuration is valid");
+    };
+    let [arena, lobby] = &config.worlds[..] else {
+        unreachable!("there are two worlds");
+    };
+    assert_eq!(arena.name.as_str(), "arena");
+    assert_eq!(arena.file, Some(PathBuf::from("maps/arena.redb")));
+    assert_eq!(arena.game_mode, GameMode::Survival);
+    assert_eq!(lobby.name.as_str(), "lobby-2");
+    assert_eq!((&lobby.file, lobby.game_mode), (&None, GameMode::Adventure));
+}
+
+#[test]
+fn a_world_name_cannot_leave_its_folder_or_name_a_device() {
+    for name in ["arena", "a", "sky_wars-1", "com", "com10", "console"] {
+        assert!(WorldName::parse(name).is_ok(), "{name}");
+    }
+    let long = "a".repeat(33);
+    let refused = [
+        "", "..", "../x", "a/b", "a\\b", "c:", "Arena", "a b", "a.redb", "ñ", "nul", "con", "com1",
+        "lpt9", &long,
+    ];
+    for name in refused {
+        assert!(WorldName::parse(name).is_err(), "{name}");
+    }
+}
+
+#[test]
+fn a_world_cannot_be_written_twice_or_be_the_main_one() {
+    let world = |name: &str| format!("[[worlds]]\nname = \"{name}\"\n");
+    assert_eq!(names(&world("arena")), ["arena"]);
+    let twice = world("arena") + &world("arena");
+    let error = ServerConfig::parse(&twice).err();
+    assert_eq!(error, Some(ConfigError::RepeatedWorld("arena".to_owned())));
+    let error = ServerConfig::parse(&world("main")).err();
+    assert_eq!(error, Some(ConfigError::MainWorldName));
 }

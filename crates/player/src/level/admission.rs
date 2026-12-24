@@ -53,11 +53,15 @@ const fn plain(english: &'static str) -> Phrase {
 impl Level {
     pub fn set_access(&mut self, access: AccessList) {
         self.access = Some(access);
+        self.tell_all_operators();
     }
 
     pub fn take_changed_access(&mut self) -> Option<AccessList> {
         std::mem::take(&mut self.access_changed)
-            .then(|| self.access.clone())
+            .then(|| {
+                self.tell_all_operators();
+                self.access.clone()
+            })
             .flatten()
     }
 
@@ -126,7 +130,7 @@ impl Level {
             .collect();
         for id in online {
             out.push((id, LevelEvent::Kick(farewell.clone())));
-            self.leave(id, out);
+            self.remove(id, out);
         }
         Ok(vec![Reply::success(BANNED, [name])])
     }

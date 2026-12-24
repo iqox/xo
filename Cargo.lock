@@ -2787,6 +2787,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "xo-command",
+ "xo-config",
  "xo-player",
  "xo-protocol",
  "xo-vanilla",

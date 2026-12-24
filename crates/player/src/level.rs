@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use xo_command::{CommandSet, CommandSetError};
-use xo_config::{AccessList, ListedPlayer};
+use xo_config::{AccessList, ListedPlayer, WorldName};
 use xo_protocol::{
     ACTOR_FLAG_ALWAYS_SHOW_NAME, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_GRAVITY,
     ACTOR_FLAG_SHOW_NAME, ANIMATE_SWING_ARM, ActorMetadata, AddPlayer, Animate, BlockPalette,
@@ -41,8 +41,10 @@ use crate::session::{
 
 use crate::stored_item::item_named;
 use crate::terrain::Terrain;
+use atlas::Atlas;
 
 mod admission;
+mod atlas;
 mod attack;
 mod control;
 mod gate;
@@ -50,8 +52,10 @@ mod harm;
 mod orders;
 mod puppets;
 mod speech;
+mod travel;
 
 pub use admission::{LISTED_PLAYERS_SHOWN, MAX_RECENT_PLAYERS};
+pub use atlas::{Dispatch, MAX_OTHER_WORLDS, Order, Report, Stage, Traveller};
 pub use control::{Control, EditError, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, PlayerControl};
 pub use harm::VOID_DEPTH;
 pub use orders::Caller;
@@ -62,7 +66,7 @@ pub const MAX_BLOCK_UPDATES_PER_CHUNK: usize = 512;
 pub const MAX_BLOCK_EFFECTS_PER_TICK: usize = 64;
 pub const MAX_LOADING_COLUMNS: usize = 512;
 pub const MAX_LOADING_PLAYERS: usize = 64;
-pub const COLUMNS_LOADED_AHEAD: usize = 32;
+pub const COLUMNS_LOADED_AHEAD: usize = 64;
 pub const UNLOAD_INTERVAL_TICKS: u64 = 200;
 pub const SAVE_INTERVAL_TICKS: u64 = 600;
 pub const TIME_INTERVAL_TICKS: u64 = 200;
@@ -74,6 +78,7 @@ const NAMESPACE: &str = "minecraft:";
 const REFUSALS_PER_SECOND: u32 = 1;
 const LUNAR_CYCLE_TICKS: i64 = 8 * 24_000;
 
+const MESSAGE_WORLD_CLOSED: &str = "This world was closed, you can join again";
 const MESSAGE_SERVER_FULL: &str = "The server is full";
 const MESSAGE_UNREADABLE_PLAYER: &str =
     "Your player data could not be read. It has not been changed; contact the server owner.";
@@ -169,6 +174,10 @@ enum MemberState {
         sent: BTreeSet<[i32; 2]>,
     },
     Playing(Box<PlaySession>),
+    Away {
+        world: WorldName,
+        is_leaving: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -241,7 +250,7 @@ impl Member {
 
     fn has_chunk(&self, chunk: [i32; 2]) -> bool {
         match &self.state {
-            MemberState::Loading => false,
+            MemberState::Loading | MemberState::Away { .. } => false,
             MemberState::Spawning { sent, .. } => sent.contains(&chunk),
             MemberState::Playing(session) => session.chunks().is_sent(chunk),
         }
@@ -249,7 +258,7 @@ impl Member {
 
     fn missing_columns(&self, world: &World) -> Vec<[i32; 2]> {
         match &self.state {
-            MemberState::Loading => Vec::new(),
+            MemberState::Loading | MemberState::Away { .. } => Vec::new(),
             MemberState::Spawning { actions, .. } => {
                 missing(world, actions.iter().filter_map(chunk_to_send))
             }
@@ -261,7 +270,7 @@ impl Member {
 
     fn used_columns(&self, used: &mut BTreeSet<[i32; 2]>) {
         match &self.state {
-            MemberState::Loading => {}
+            MemberState::Loading | MemberState::Away { .. } => {}
             MemberState::Spawning { actions, sent, .. } => {
                 used.extend(sent);
                 used.extend(actions.iter().filter_map(chunk_to_send));
@@ -273,8 +282,23 @@ impl Member {
     fn session(&self) -> Option<&PlaySession> {
         match &self.state {
             MemberState::Playing(session) => Some(session),
-            MemberState::Loading | MemberState::Spawning { .. } => None,
+            MemberState::Loading | MemberState::Spawning { .. } | MemberState::Away { .. } => None,
         }
+    }
+
+    fn away_in(&self) -> Option<&WorldName> {
+        match &self.state {
+            MemberState::Away { world, .. } => Some(world),
+            _ => None,
+        }
+    }
+
+    fn is_reachable(&self) -> bool {
+        self.session().is_some() || (self.away_in().is_some() && !self.is_leaving())
+    }
+
+    fn is_leaving(&self) -> bool {
+        matches!(self.state, MemberState::Away { is_leaving, .. } if is_leaving)
     }
 }
 
@@ -315,6 +339,7 @@ pub struct Level {
     harms: Vec<(PlayerId, Harm)>,
     puppets: BTreeMap<PlayerId, Strings>,
     last_puppet: PlayerId,
+    atlas: Atlas,
 }
 
 #[derive(Debug)]
@@ -402,6 +427,7 @@ impl Level {
             harms: Vec::new(),
             puppets: BTreeMap::new(),
             last_puppet: 0,
+            atlas: Atlas::default(),
         }
     }
 
@@ -425,7 +451,8 @@ impl Level {
 
     #[must_use]
     pub fn len(&self) -> usize {
-        self.members.len().saturating_sub(self.puppets.len())
+        let staying = self.members.values().filter(|member| !member.is_leaving());
+        staying.count().saturating_sub(self.puppets.len())
     }
 
     #[must_use]
@@ -459,7 +486,7 @@ impl Level {
     fn session_mut(&mut self, id: PlayerId) -> Option<&mut PlaySession> {
         match &mut self.members.get_mut(&id)?.state {
             MemberState::Playing(session) => Some(session),
-            MemberState::Loading | MemberState::Spawning { .. } => None,
+            MemberState::Loading | MemberState::Spawning { .. } | MemberState::Away { .. } => None,
         }
     }
 
@@ -482,6 +509,16 @@ impl Level {
     #[must_use]
     pub fn block(&self, name: &str) -> Option<u32> {
         self.catalog.blocks.default_state(&full_name(name))
+    }
+
+    pub fn allow_chunks(&mut self, id: PlayerId, allowance: usize) {
+        if let Some(Member {
+            state: MemberState::Playing(session),
+            ..
+        }) = self.members.get_mut(&id)
+        {
+            session.allow_chunks(allowance);
+        }
     }
 
     #[must_use]
@@ -537,7 +574,7 @@ impl Level {
                 return;
             }
         };
-        self.start_spawn(id, member, out);
+        self.let_in(id, member, out);
     }
 
     pub fn take_unsaved(&mut self) -> Option<UnsavedLevel> {
@@ -583,13 +620,20 @@ impl Level {
             return;
         };
         let kept = member.kept.clone();
-        let record = kept.unwrap_or_else(|| session.record());
-        if member.record.as_ref() != Some(&record) {
+        let mut record = kept.unwrap_or_else(|| session.record());
+        record.world = (!self.is_main()).then(|| self.atlas.name.clone());
+        if member.record.as_ref() == Some(&record) {
+            return;
+        }
+        if self.is_main() {
             self.revision += 1;
             self.unsaved
                 .insert(member.profile.account(), (self.revision, record.clone()));
-            member.record = Some(record);
+        } else {
+            let kept = Report::Kept(id, Box::new(record.clone()));
+            self.atlas.reports.push(kept);
         }
+        member.record = Some(record);
     }
 
     fn starting_record(&self, member: &Member) -> PlayerRecord {
@@ -597,7 +641,7 @@ impl Level {
             position: self.settings.position,
             ..PlayerRecord::default()
         });
-        if record.position[1] < MIN_Y as f32 {
+        if record.position[1] < MIN_Y as f32 || !self.is_home(&record) {
             record.position = self.settings.position;
         }
         record
@@ -631,7 +675,7 @@ impl Level {
                 MemberState::Spawning { actions, .. } => {
                     actions.front().and_then(chunk_to_send) == Some(position)
                 }
-                MemberState::Loading | MemberState::Playing(_) => false,
+                MemberState::Loading | MemberState::Playing(_) | MemberState::Away { .. } => false,
             })
             .map(|(id, _)| *id)
             .collect();
@@ -665,7 +709,7 @@ impl Level {
         let replaced: Vec<PlayerId> = self
             .members
             .iter()
-            .filter(|(id, _)| !Self::is_puppet(**id))
+            .filter(|(id, member)| !Self::is_puppet(**id) && !member.is_leaving())
             .filter(|(_, member)| member.profile.same_account(&profile))
             .map(|(other, _)| *other)
             .collect();
@@ -680,15 +724,9 @@ impl Level {
             out.push((id, LevelEvent::Kick(reason)));
             return;
         }
-        let unsaved = self.unsaved.get(&profile.account());
-        let record = unsaved.map(|(_, record)| record.clone());
-        let member = self.member(profile, record);
-        if member.record.is_some() {
-            self.start_spawn(id, member, out);
-        } else {
-            self.members.insert(id, member);
-            self.waiting.push_back(id);
-        }
+        let member = self.member(profile, None);
+        self.members.insert(id, member);
+        self.seat(id, out);
     }
 
     fn member(&self, profile: PlayerProfile, record: Option<PlayerRecord>) -> Member {
@@ -749,9 +787,32 @@ impl Level {
     }
 
     fn remove(&mut self, id: PlayerId, out: &mut Vec<(PlayerId, LevelEvent)>) -> bool {
-        let Some(mut member) = self.members.remove(&id) else {
+        if let Some(member) = self.members.get_mut(&id)
+            && let MemberState::Away { world, is_leaving } = &mut member.state
+        {
+            if !std::mem::replace(is_leaving, true) {
+                let world = world.clone();
+                self.dispatch(world, Order::Leave(id));
+            }
+            return true;
+        }
+        if !self.members.contains_key(&id) {
             return false;
-        };
+        }
+        self.vacate(id, true, out);
+        if !self.is_main() && !Self::is_puppet(id) {
+            self.atlas.reports.push(Report::Left(id));
+        }
+        true
+    }
+
+    fn vacate(
+        &mut self,
+        id: PlayerId,
+        says_goodbye: bool,
+        out: &mut Vec<(PlayerId, LevelEvent)>,
+    ) -> Option<PlayerRecord> {
+        let mut member = self.members.remove(&id)?;
         self.puppets.remove(&id);
         self.leave_container(id, &member);
         self.scores.forget(id);
@@ -760,6 +821,7 @@ impl Level {
             self.effects.extend(mended);
         }
         self.keep_record(id, &mut member);
+        let record = member.record.clone();
         let was_playing = member.session().is_some();
         for (&viewer, other) in &mut self.members {
             let mut packets = Vec::new();
@@ -773,12 +835,12 @@ impl Level {
             push_packets(viewer, packets, out);
         }
         if was_playing {
-            if !Self::is_puppet(id) {
+            if says_goodbye && !Self::is_puppet(id) {
                 self.tell_left(&member.profile.name, out);
             }
             self.record_exit(id, member);
         }
-        true
+        record
     }
 
     pub(crate) fn transfer(
@@ -890,8 +952,16 @@ impl Level {
         }
     }
 
-    fn shut(&mut self, reason: &Disconnect, out: &mut Vec<(PlayerId, LevelEvent)>) {
+    fn shut(&mut self, reason: Option<&Disconnect>, out: &mut Vec<(PlayerId, LevelEvent)>) {
         self.with_modules(out, |modules, level, out| modules.stopping(level, out));
+        if reason.is_none() {
+            let playing: Vec<PlayerId> = self.playing().collect();
+            for id in playing {
+                self.depart(id, WorldName::main(), out);
+            }
+        }
+        let closed = Disconnect::new(DISCONNECT_KICKED, MESSAGE_WORLD_CLOSED);
+        let reason = reason.unwrap_or(&closed);
         self.save_due = true;
         self.closed = true;
         self.release_buttons(u64::MAX);
@@ -899,6 +969,9 @@ impl Level {
             self.leave_container(id, &member);
             self.keep_record(id, &mut member);
             out.push((id, LevelEvent::Kick(reason.clone())));
+            if !self.is_main() && !Self::is_puppet(id) {
+                self.atlas.reports.push(Report::Left(id));
+            }
             self.record_exit(id, member);
         }
         self.puppets.clear();
@@ -962,7 +1035,7 @@ impl Level {
         member.touched = true;
         let is_operator = self.is_operator(&member);
         match &mut member.state {
-            MemberState::Loading => {
+            MemberState::Loading | MemberState::Away { .. } => {
                 self.members.insert(id, member);
             }
             MemberState::Spawning {
@@ -972,6 +1045,8 @@ impl Level {
                 if let Err(err) = sequence.handle(packet, &mut next) {
                     let reason = Disconnect::new(DISCONNECT_BAD_PACKET, &err.to_string());
                     out.push((id, LevelEvent::Kick(reason)));
+                    self.members.insert(id, member);
+                    self.remove(id, out);
                     return;
                 }
                 actions.extend(next);
@@ -1100,18 +1175,23 @@ impl Level {
         self.pass_harm(out);
         for (&id, member) in &mut self.members {
             if let MemberState::Playing(session) = &mut member.state {
-                let chunks = session.pass_tick(&self.world);
+                let mut packets = Vec::new();
+                let chunks = session.pass_tick(&self.world, &mut packets);
                 if !chunks.is_empty() {
                     relocated.insert(id);
                 }
-                if !chunks.is_empty() && !Self::is_puppet(id) {
-                    let packets = chunks.into_iter();
-                    let packets = packets.filter_map(|chunk| self.world.packet(chunk));
-                    views.insert(id, packets.map(GamePacket::LevelChunk).collect());
+                if !Self::is_puppet(id) {
+                    let chunks = chunks.into_iter();
+                    let chunks = chunks.filter_map(|chunk| self.world.packet(chunk));
+                    packets.extend(chunks.map(GamePacket::LevelChunk));
+                    if !packets.is_empty() {
+                        views.insert(id, packets);
+                    }
                 }
                 let mut windows = Vec::new();
                 member.forms.retry(self.ticks, &mut windows);
                 member.touched |= session.tick_effects(&mut windows);
+                session.step_on_terrain(&mut windows);
                 session.tick_menu(&mut windows);
                 session.check_container(
                     &mut self.world,
@@ -1470,7 +1550,7 @@ impl Level {
         self.request_columns(&member);
         self.members.insert(id, member);
         if spawned {
-            self.announce(id, out);
+            self.announce(id, true, out);
             self.facts.push_back(News::Of(id, Fact::Joined));
         }
     }
@@ -1531,7 +1611,7 @@ impl Level {
         spawned
     }
 
-    fn announce(&self, id: PlayerId, out: &mut Vec<(PlayerId, LevelEvent)>) {
+    fn announce(&self, id: PlayerId, says_hello: bool, out: &mut Vec<(PlayerId, LevelEvent)>) {
         let Some(newcomer) = self.members.get(&id) else {
             return;
         };
@@ -1549,7 +1629,7 @@ impl Level {
             known.push(GamePacket::PlayerList(list));
         }
         push_packets(id, known, out);
-        if !Self::is_puppet(id) {
+        if says_hello && !Self::is_puppet(id) {
             self.tell_joined(&newcomer.profile.name, out);
         }
     }

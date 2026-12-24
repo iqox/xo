@@ -2,7 +2,7 @@ use std::io::{self, BufRead, Read};
 
 use tokio::sync::mpsc;
 
-use crate::LevelCommand;
+use crate::level::LevelCommand;
 
 const MAX_LINE_BYTES: usize = 4_096;
 

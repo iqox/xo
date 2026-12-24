@@ -5,6 +5,7 @@ mod access;
 mod error;
 mod options;
 mod server;
+mod world_name;
 
 pub use access::{
     AccessList, BAN_REASON_CHARACTERS, BannedPlayer, ListedPlayer, MAX_LISTED_PLAYERS,
@@ -13,5 +14,6 @@ pub use access::{
 pub use error::ConfigError;
 pub use server::{
     CHUNK_RADIUS, CONNECTIONS_PER_ADDRESS, DEFAULT_FILE, DESCRIPTION_CHARACTERS, NAME_CHARACTERS,
-    PLAYERS, PORTS, ServerConfig,
+    PLAYERS, PORTS, ServerConfig, WorldConfig,
 };
+pub use world_name::{WORLD_NAME_CHARACTERS, WorldName};

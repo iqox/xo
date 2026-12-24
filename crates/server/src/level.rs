@@ -1,0 +1,653 @@
+use std::collections::BTreeMap;
+use std::io;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::runtime::Handle;
+use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::spawn_blocking;
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep};
+use xo_config::{AccessList, WorldName};
+use xo_player::{
+    Dispatch, JournalEntry, Level, LevelEvent, Order, PlayerId, PlayerProfile, Report,
+    TICKS_PER_SECOND, clean_message,
+};
+use xo_protocol::GamePacket;
+
+use crate::server_closed;
+use crate::storage::{STORAGE_REQUESTS, StorageReply, StorageRequest, run_storage};
+use crate::worlds::{OpenWorld, WorldOpener};
+
+pub(crate) const LEVEL_COMMANDS: usize = 4_096;
+const WORLD_ORDERS: usize = 4_096;
+const TICK_INTERVAL: Duration = Duration::from_millis(1_000 / TICKS_PER_SECOND as u64);
+const CLOSING_SAVE_ATTEMPTS: u32 = 5;
+const CLOSING_SAVE_DELAY: Duration = Duration::from_secs(2);
+const CLOSING_WORLDS_GRACE: Duration = Duration::from_secs(20);
+
+pub(crate) struct Events {
+    sender: mpsc::Sender<LevelEvent>,
+    allowed_chunks: watch::Receiver<u64>,
+    sent_chunks: u64,
+}
+
+impl Events {
+    pub(crate) fn new(
+        sender: mpsc::Sender<LevelEvent>,
+        allowed_chunks: watch::Receiver<u64>,
+    ) -> Self {
+        Self {
+            sender,
+            allowed_chunks,
+            sent_chunks: 0,
+        }
+    }
+
+    fn send(&mut self, event: LevelEvent) -> bool {
+        if let LevelEvent::Packets(packets) = &event {
+            let chunks = packets.iter();
+            let chunks = chunks.filter(|packet| matches!(packet, GamePacket::LevelChunk(_)));
+            self.sent_chunks += chunks.count() as u64;
+        }
+        self.sender.try_send(event).is_ok()
+    }
+
+    fn chunk_allowance(&self) -> usize {
+        let allowed = *self.allowed_chunks.borrow();
+        usize::try_from(allowed.saturating_sub(self.sent_chunks)).unwrap_or(usize::MAX)
+    }
+}
+
+pub(crate) type Route = Option<mpsc::Sender<LevelCommand>>;
+
+pub(crate) enum LevelCommand {
+    Join {
+        id: PlayerId,
+        profile: Box<PlayerProfile>,
+        events: Events,
+        route: watch::Sender<Route>,
+    },
+    Packet {
+        id: PlayerId,
+        packet: GamePacket,
+    },
+    Latency {
+        id: PlayerId,
+        latency: Duration,
+    },
+    Leave {
+        id: PlayerId,
+    },
+    Console(String),
+    Hear {
+        world: WorldName,
+        report: Report,
+        events: Option<Events>,
+    },
+    Opened {
+        name: WorldName,
+        world: Result<Box<OpenWorld>, io::Error>,
+    },
+    Ended(WorldName),
+    Close,
+}
+
+pub(crate) struct Instruction {
+    order: Order,
+    events: Option<Events>,
+}
+
+struct OtherWorld {
+    orders: mpsc::Sender<Instruction>,
+    commands: mpsc::Sender<LevelCommand>,
+}
+
+pub(crate) struct Hub {
+    pub(crate) opener: Arc<WorldOpener>,
+    pub(crate) commands: mpsc::Sender<LevelCommand>,
+    pub(crate) online: watch::Sender<u32>,
+    pub(crate) stop: mpsc::Sender<()>,
+    pub(crate) access: watch::Sender<AccessList>,
+}
+
+struct MainRole {
+    hub: Hub,
+    worlds: BTreeMap<WorldName, OtherWorld>,
+    routes: BTreeMap<PlayerId, watch::Sender<Route>>,
+    gives_up_at: Option<Instant>,
+}
+
+struct OtherRole {
+    main: mpsc::Sender<LevelCommand>,
+    has_failed: bool,
+}
+
+enum Role {
+    Main(MainRole),
+    Other(OtherRole),
+}
+
+struct LevelTask {
+    level: Level,
+    role: Role,
+    players: BTreeMap<PlayerId, Events>,
+    storage: mpsc::Sender<StorageRequest>,
+    out: Vec<(PlayerId, LevelEvent)>,
+    is_closing: bool,
+    failed_saves: u32,
+}
+
+struct StorageLink {
+    requests: mpsc::Sender<StorageRequest>,
+    replies: mpsc::Receiver<StorageReply>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+pub(crate) fn start_main(
+    main: OpenWorld,
+    others: Vec<OpenWorld>,
+    hub: Hub,
+    commands: mpsc::Receiver<LevelCommand>,
+) -> Result<oneshot::Receiver<()>, io::Error> {
+    let OpenWorld { level, storage } = main;
+    let link = start_storage(storage, &hub.opener)?;
+    let role = MainRole {
+        hub,
+        worlds: BTreeMap::new(),
+        routes: BTreeMap::new(),
+        gives_up_at: None,
+    };
+    let mut task = LevelTask::new(level, Role::Main(role), link.requests);
+    for world in others {
+        task.add_world(world)?;
+    }
+    let (_, orders) = mpsc::channel(1);
+    run_apart(task, commands, orders, link.replies, link.thread)
+}
+
+fn start_storage(
+    mut storage: xo_storage::Storage,
+    opener: &WorldOpener,
+) -> Result<StorageLink, io::Error> {
+    let (requests, received) = mpsc::channel(STORAGE_REQUESTS);
+    let (answers, replies) = mpsc::channel(STORAGE_REQUESTS);
+    let catalog = opener.catalog().clone();
+    let thread = std::thread::Builder::new()
+        .name("storage".to_owned())
+        .spawn(move || run_storage(&mut storage, &catalog, received, &answers))?;
+    Ok(StorageLink {
+        requests,
+        replies,
+        thread,
+    })
+}
+
+fn run_apart(
+    task: LevelTask,
+    commands: mpsc::Receiver<LevelCommand>,
+    orders: mpsc::Receiver<Instruction>,
+    replies: mpsc::Receiver<StorageReply>,
+    storage: std::thread::JoinHandle<()>,
+) -> Result<oneshot::Receiver<()>, io::Error> {
+    let runtime = Handle::current();
+    let (ended, has_ended) = oneshot::channel();
+    std::thread::Builder::new()
+        .name(format!("world {}", task.level.name()))
+        .spawn(move || {
+            let storage = ClosingStorage(Some(storage));
+            let mut task = task;
+            runtime.block_on(task.run(commands, orders, replies));
+            drop(task);
+            drop(storage);
+            let _ = ended.send(());
+        })?;
+    Ok(has_ended)
+}
+
+struct ClosingStorage(Option<std::thread::JoinHandle<()>>);
+
+impl Drop for ClosingStorage {
+    fn drop(&mut self) {
+        if self.0.take().is_some_and(|thread| thread.join().is_err()) {
+            tracing::error!("the storage stopped before the world was closed");
+        }
+    }
+}
+
+fn start_other(world: OpenWorld, hub: &Hub) -> Result<OtherWorld, io::Error> {
+    let OpenWorld { level, storage } = world;
+    let name = level.name().clone();
+    let link = start_storage(storage, &hub.opener)?;
+    let (orders, received_orders) = mpsc::channel(WORLD_ORDERS);
+    let (commands, received) = mpsc::channel(LEVEL_COMMANDS);
+    let main = hub.commands.clone();
+    let role = OtherRole {
+        main: main.clone(),
+        has_failed: false,
+    };
+    let task = LevelTask::new(level, Role::Other(role), link.requests);
+    let ended = run_apart(task, received, received_orders, link.replies, link.thread)?;
+    tokio::spawn(async move {
+        if ended.await.is_ok() {
+            tracing::info!(world = %name, "world closed");
+        } else {
+            tracing::error!(world = %name, "the world stopped before it was saved");
+        }
+        let _ = main.send(LevelCommand::Ended(name)).await;
+    });
+    Ok(OtherWorld { orders, commands })
+}
+
+impl LevelTask {
+    fn new(level: Level, role: Role, storage: mpsc::Sender<StorageRequest>) -> Self {
+        Self {
+            level,
+            role,
+            players: BTreeMap::new(),
+            storage,
+            out: Vec::new(),
+            is_closing: false,
+            failed_saves: 0,
+        }
+    }
+
+    fn add_world(&mut self, world: OpenWorld) -> Result<(), io::Error> {
+        let name = world.level.name().clone();
+        if let Role::Main(main) = &mut self.role {
+            main.worlds
+                .insert(name.clone(), start_other(world, &main.hub)?);
+            self.level.add_world(name, &mut self.out);
+        }
+        Ok(())
+    }
+
+    async fn run(
+        &mut self,
+        mut commands: mpsc::Receiver<LevelCommand>,
+        mut orders: mpsc::Receiver<Instruction>,
+        mut replies: mpsc::Receiver<StorageReply>,
+    ) {
+        let mut ticker = interval(TICK_INTERVAL);
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let is_main = matches!(self.role, Role::Main(_));
+        self.level.start(&mut self.out);
+        loop {
+            tokio::select! {
+                reply = replies.recv() => {
+                    let Some(reply) = reply else {
+                        tracing::error!(world = %self.level.name(), "the storage stopped");
+                        return;
+                    };
+                    self.hear_storage(reply).await;
+                }
+                order = orders.recv(), if !is_main && !self.is_closing => {
+                    self.follow(order);
+                }
+                command = commands.recv(), if !self.is_closing => {
+                    self.obey(command);
+                }
+                _ = ticker.tick(), if !self.is_closing => self.tick(),
+            }
+            self.deliver().await;
+            self.report();
+            if !self.ask_storage() {
+                tracing::error!(world = %self.level.name(), "the storage does not answer");
+                return;
+            }
+            if self.is_closing && !self.level.is_saving() {
+                return;
+            }
+        }
+    }
+
+    async fn hear_storage(&mut self, reply: StorageReply) {
+        let (level, out) = (&mut self.level, &mut self.out);
+        match reply {
+            StorageReply::Loaded(position, column) => {
+                let column =
+                    column.map_or_else(|| level.world().generate(position), |column| *column);
+                level.load(position, column, out);
+            }
+            StorageReply::Unreadable(position) => {
+                let column = level.world().generate(position).protect();
+                level.load(position, column, out);
+            }
+            StorageReply::PlayerLoaded(id, loaded) => level.load_player(id, loaded, out),
+            StorageReply::Saved(columns, players) => level.finish_save(&columns, &players),
+            StorageReply::NotSaved => {
+                level.finish_save(&[], &[]);
+                if !self.is_closing {
+                    return;
+                }
+                self.failed_saves += 1;
+                if self.failed_saves < CLOSING_SAVE_ATTEMPTS {
+                    sleep(CLOSING_SAVE_DELAY).await;
+                    level.request_save();
+                } else {
+                    tracing::error!("closing without saving the latest changes");
+                }
+            }
+        }
+    }
+
+    fn follow(&mut self, instruction: Option<Instruction>) {
+        let Some(Instruction { order, events }) = instruction else {
+            return self.close();
+        };
+        if let (Order::Arrive(traveller), Some(events)) = (&order, events) {
+            self.players.insert(traveller.id, events);
+        }
+        self.is_closing |= matches!(order, Order::Close(_));
+        self.level.follow(order, &mut self.out);
+    }
+
+    fn obey(&mut self, command: Option<LevelCommand>) {
+        let (level, out) = (&mut self.level, &mut self.out);
+        match command {
+            Some(LevelCommand::Join {
+                id,
+                profile,
+                events,
+                route,
+            }) => {
+                let Role::Main(main) = &mut self.role else {
+                    return;
+                };
+                if main.gives_up_at.is_some() {
+                    let mut events = events;
+                    events.send(LevelEvent::Kick(server_closed()));
+                    return;
+                }
+                main.routes.insert(id, route);
+                self.players.insert(id, events);
+                level.join(id, *profile, out);
+            }
+            Some(LevelCommand::Packet { id, packet }) => level.handle(id, packet, out),
+            Some(LevelCommand::Latency { id, latency }) => level.set_ping(id, latency),
+            Some(LevelCommand::Leave { id }) => {
+                self.players.remove(&id);
+                if let Role::Main(main) = &mut self.role {
+                    main.routes.remove(&id);
+                }
+                level.leave(id, out);
+            }
+            Some(LevelCommand::Console(line)) => {
+                for reply in level.run_console(&line, out) {
+                    let text = clean_message(&reply.in_english());
+                    if reply.is_success {
+                        tracing::info!("{text}");
+                    } else {
+                        tracing::warn!("{text}");
+                    }
+                }
+            }
+            Some(LevelCommand::Hear {
+                world,
+                report,
+                events,
+            }) => self.hear(&world, report, events),
+            Some(LevelCommand::Opened { name, world }) => {
+                if matches!(&self.role, Role::Main(main) if main.gives_up_at.is_some()) {
+                    return;
+                }
+                let opened = world.and_then(|world| self.add_world(*world));
+                if let Err(err) = opened {
+                    tracing::error!(world = %name, %err, "world not opened");
+                    self.level
+                        .refuse_world(&name, &err.to_string(), &mut self.out);
+                }
+            }
+            Some(LevelCommand::Ended(name)) => self.forget_world(&name),
+            Some(LevelCommand::Close) | None => self.close(),
+        }
+    }
+
+    fn hear(&mut self, world: &WorldName, report: Report, events: Option<Events>) {
+        let report = match (report, events) {
+            (Report::Returned(traveller), Some(events)) => {
+                self.players.insert(traveller.id, events);
+                if let Role::Main(main) = &mut self.role
+                    && let Some(route) = main.routes.get(&traveller.id)
+                {
+                    route.send_replace(None);
+                }
+                Report::Returned(traveller)
+            }
+            (Report::Returned(traveller), None) => {
+                let (id, record) = (traveller.id, Box::new(traveller.record));
+                let kept = Report::Kept(id, record);
+                self.level.hear_from(world, kept, &mut self.out);
+                Report::Left(id)
+            }
+            (report, _) => report,
+        };
+        self.level.hear_from(world, report, &mut self.out);
+        let level = &self.level;
+        self.players
+            .retain(|id, _| level.whereabouts(*id).is_some());
+    }
+
+    fn close(&mut self) {
+        let has_worlds = self.level.has_other_worlds();
+        if let Role::Main(main) = &mut self.role
+            && main.gives_up_at.is_none()
+            && has_worlds
+        {
+            main.gives_up_at = Some(Instant::now() + CLOSING_WORLDS_GRACE);
+            self.level.close_worlds(&server_closed());
+            return;
+        }
+        self.is_closing = true;
+        self.level.close(&server_closed(), &mut self.out);
+    }
+
+    fn forget_world(&mut self, name: &WorldName) {
+        if let Role::Main(main) = &mut self.role {
+            main.worlds.remove(name);
+        }
+        self.level.forget_world(name, &mut self.out);
+    }
+
+    fn tick(&mut self) {
+        let started = Instant::now();
+        for (&id, events) in &self.players {
+            self.level.allow_chunks(id, events.chunk_allowance());
+        }
+        self.level.tick(&mut self.out);
+        let elapsed = started.elapsed();
+        if elapsed > TICK_INTERVAL {
+            let players = self.level.len();
+            let world = self.level.name();
+            tracing::warn!(%world, ?elapsed, players, "level tick took too long");
+        }
+        if let Role::Main(main) = &self.role
+            && let Some(gives_up_at) = main.gives_up_at
+        {
+            let is_late = gives_up_at <= Instant::now();
+            if is_late {
+                tracing::error!("closing without waiting for the other worlds");
+            }
+            if is_late || !self.level.has_other_worlds() {
+                self.is_closing = true;
+                self.level.close(&server_closed(), &mut self.out);
+            }
+        }
+    }
+
+    async fn deliver(&mut self) {
+        loop {
+            self.send_events();
+            if matches!(self.role, Role::Main(_)) {
+                self.dispatch();
+            } else {
+                self.tell_main().await;
+            }
+            if self.out.is_empty() {
+                return;
+            }
+        }
+    }
+
+    fn send_events(&mut self) {
+        let mut dropped = Vec::new();
+        for (id, event) in std::mem::take(&mut self.out) {
+            let kicked = matches!(event, LevelEvent::Kick(_));
+            if let Some(events) = self.players.get_mut(&id) {
+                if !events.send(event) || kicked {
+                    self.players.remove(&id);
+                    dropped.push(id);
+                }
+                continue;
+            }
+            let world = self.level.whereabouts(id);
+            if let Some(world) = world.filter(|world| *world != self.level.name()) {
+                let world = world.clone();
+                self.send_order(&world, Order::Deliver(id, event), None);
+            }
+        }
+        for id in dropped {
+            self.level.leave(id, &mut self.out);
+        }
+    }
+
+    fn send_order(&mut self, world: &WorldName, order: Order, events: Option<Events>) {
+        let Role::Main(main) = &mut self.role else {
+            return;
+        };
+        let instruction = Instruction { order, events };
+        let unsent = match main.worlds.get(world) {
+            Some(other) => match other.orders.try_send(instruction) {
+                Ok(()) => return,
+                Err(TrySendError::Full(unsent) | TrySendError::Closed(unsent)) => unsent,
+            },
+            None => instruction,
+        };
+        if main.worlds.remove(world).is_some() {
+            tracing::error!(%world, "the world does not answer, closing it");
+            self.level.lose_world(world);
+        }
+        if let Order::Arrive(traveller) = unsent.order {
+            self.hear(world, Report::Returned(traveller), unsent.events);
+        }
+    }
+
+    fn dispatch(&mut self) {
+        if let Some(changed) = self.level.take_changed_access()
+            && let Role::Main(main) = &self.role
+        {
+            main.hub.access.send_replace(changed);
+        }
+        for dispatch in self.level.take_dispatches() {
+            match dispatch {
+                Dispatch::Open { name, is_new } => self.open_world(name, is_new),
+                Dispatch::To(world, Order::Arrive(traveller)) => {
+                    let id = traveller.id;
+                    let Some(events) = self.players.remove(&id) else {
+                        self.level
+                            .hear_from(&world, Report::Left(id), &mut self.out);
+                        continue;
+                    };
+                    if let Role::Main(main) = &self.role
+                        && let Some(other) = main.worlds.get(&world)
+                        && let Some(route) = main.routes.get(&id)
+                    {
+                        route.send_replace(Some(other.commands.clone()));
+                    }
+                    self.send_order(&world, Order::Arrive(traveller), Some(events));
+                }
+                Dispatch::To(world, order) => self.send_order(&world, order, None),
+            }
+        }
+    }
+
+    fn open_world(&self, name: WorldName, is_new: bool) {
+        let Role::Main(main) = &self.role else {
+            return;
+        };
+        let opener = Arc::clone(&main.hub.opener);
+        let commands = main.hub.commands.clone();
+        tokio::spawn(async move {
+            let opened = name.clone();
+            let world = spawn_blocking(move || opener.open(&opened, is_new)).await;
+            let world = world.map_err(io::Error::other).flatten().map(Box::new);
+            let _ = commands.send(LevelCommand::Opened { name, world }).await;
+        });
+    }
+
+    async fn tell_main(&mut self) {
+        let reports = self.level.take_reports();
+        let Role::Other(other) = &self.role else {
+            return;
+        };
+        for report in reports {
+            let events = match &report {
+                Report::Returned(traveller) => self.players.remove(&traveller.id),
+                Report::Left(id) => {
+                    self.players.remove(id);
+                    None
+                }
+                _ => None,
+            };
+            let world = self.level.name().clone();
+            let hear = LevelCommand::Hear {
+                world,
+                report,
+                events,
+            };
+            if other.main.send(hear).await.is_err() {
+                return;
+            }
+        }
+    }
+
+    fn report(&mut self) {
+        let world = self.level.name().clone();
+        for entry in self.level.take_journal() {
+            match entry {
+                JournalEntry::Said { name, message } => {
+                    tracing::info!(%world, %name, %message, "chat");
+                }
+                JournalEntry::Ran { name, line } => {
+                    tracing::info!(%world, %name, %line, "command");
+                }
+                JournalEntry::ModuleFailed { name } => {
+                    tracing::error!(%world, name, "a module failed, saving and closing its world");
+                }
+            }
+        }
+        let has_stopped = self.level.take_stop();
+        let players = u32::try_from(self.level.len()).unwrap_or(u32::MAX);
+        match &mut self.role {
+            Role::Main(main) => {
+                if has_stopped {
+                    let _ = main.hub.stop.try_send(());
+                }
+                main.hub
+                    .online
+                    .send_if_modified(|shown| std::mem::replace(shown, players) != players);
+            }
+            Role::Other(other) if has_stopped && !other.has_failed => {
+                let hear = LevelCommand::Hear {
+                    world,
+                    report: Report::Failed,
+                    events: None,
+                };
+                other.has_failed = other.main.try_send(hear).is_ok();
+            }
+            Role::Other(_) => {}
+        }
+    }
+
+    fn ask_storage(&mut self) -> bool {
+        let level = &mut self.level;
+        let columns = level.take_column_requests().into_iter();
+        let mut requests: Vec<StorageRequest> = columns.map(StorageRequest::Load).collect();
+        let players = level.take_player_requests().into_iter();
+        requests.extend(players.map(|(id, account)| StorageRequest::LoadPlayer(id, account)));
+        requests.extend(level.take_unsaved().map(StorageRequest::Save));
+        requests
+            .into_iter()
+            .all(|request| self.storage.try_send(request).is_ok())
+    }
+}

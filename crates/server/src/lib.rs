@@ -4,14 +4,17 @@
 mod access;
 pub mod api;
 mod console;
+mod import;
+mod level;
 mod shutdown;
+mod storage;
+mod worlds;
 
-use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::pin::pin;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -20,95 +23,43 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use bytes::{Bytes, BytesMut};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
-use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 use xo_auth::{OidcKeys, RefresherConfig, spawn_key_refresher};
-use xo_config::{AccessList, DEFAULT_FILE, ServerConfig};
+use xo_config::{DEFAULT_FILE, ServerConfig};
 use xo_nethernet::{MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus, Signaling};
-use xo_player::{
-    AccountKey, JournalEntry, Level, LevelEvent, LevelSettings, LoadedPlayer, MAX_LOADING_COLUMNS,
-    MAX_LOADING_PLAYERS, Modules, PlayerId, PlayerProfile, PlayerRecord, SavedPlayer,
-    TICKS_PER_SECOND, UnsavedLevel, UnsavedPlayer, clean_message, keep_last_movements,
-    vanilla_commands,
-};
+use xo_player::{ChunkPace, LevelEvent, PlayerId, PlayerProfile, keep_last_movements};
 use xo_protocol::{
     BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, BatchCodec, BatchLimits, BatchMode,
     CompressionAlgorithm, DEFAULT_COMPRESSION_THRESHOLD, DISCONNECT_BAD_PACKET,
     DISCONNECT_SHUTDOWN, DISCONNECT_SKIN_ISSUE, DISCONNECT_TIMEOUT, Disconnect, GAME_VERSION,
     GamePacket, HandshakePacket, ID_DISCONNECT, LoginAction, LoginSequence, LoginSettings,
     LoginVerifier, NetworkSettings, PACKET_BUDGET_CAPACITY, PACKET_BUDGET_PER_SECOND,
-    PROTOCOL_VERSION, PacketBudget, SctpRecoveryProfile, Skin, SpawnCatalog, StackOutcome,
-    VerifiedLogin, public_key_spki_from_scalar,
+    PROTOCOL_VERSION, PacketBudget, SctpRecoveryProfile, Skin, StackOutcome, VerifiedLogin,
+    public_key_spki_from_scalar,
 };
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
-use xo_storage::{LevelData, Storage, StoredPlayer};
-use xo_world::{BlockUpgrades, Column, MAX_Y, MIN_Y, SavedColumn, World};
+
+use crate::import::WorldToImport;
+use crate::level::{Events, Hub, LEVEL_COMMANDS, LevelCommand, Route, start_main};
+use crate::worlds::{WorldOpener, Worlds};
 
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(15);
 const SPAWN_TIMEOUT: Duration = Duration::from_secs(30);
 const DISCONNECT_FLUSH_DELAY: Duration = Duration::from_millis(250);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
-const CLOSING_SAVE_ATTEMPTS: u32 = 5;
-const CLOSING_SAVE_DELAY: Duration = Duration::from_secs(2);
 const MESSAGE_SHUTDOWN: &str = "Server closed";
 const PACKETS_PER_BATCH: usize = 256;
+const CHUNKS_PER_BATCH: usize = 8;
 const BATCH_BYTES: usize = 1024 * 1024;
-const LEVEL_COMMANDS: usize = 4_096;
 const PLAYER_EVENTS: usize = 256;
-const TICK_INTERVAL: Duration = Duration::from_millis(1_000 / TICKS_PER_SECOND as u64);
-const AIR_BLOCK: &str = "minecraft:air";
-const FLAT_LAYERS: [&str; 4] = [
-    "minecraft:bedrock",
-    "minecraft:dirt",
-    "minecraft:dirt",
-    "minecraft:grass_block",
-];
-const WORLD_NAME: &str = "xo";
-const NOON: i64 = 6_000;
 const CONFIG_PATH: &str = "xo.toml";
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 const ALLOWLIST_WITHOUT_ACCOUNTS: &str = "the allowlist in access.toml is on, but it needs `xbox_auth = true` in xo.toml to know who joins";
-const USAGE: &str = "usage: xo [import <world folder>]";
 const MAX_RAW_PAYLOAD: usize = 65_536;
-const STORAGE_REQUESTS: usize = MAX_LOADING_COLUMNS + MAX_LOADING_PLAYERS + 1;
 const IDENTITY_KEY_PATH: &str = "nethernet_identity.key";
 const IDENTITY_DOMAIN: &str = "self";
 
 type BoxError = Box<dyn Error + Send + Sync>;
-
-enum LevelCommand {
-    Join {
-        id: PlayerId,
-        profile: Box<PlayerProfile>,
-        events: mpsc::Sender<LevelEvent>,
-    },
-    Packet {
-        id: PlayerId,
-        packet: GamePacket,
-    },
-    Latency {
-        id: PlayerId,
-        latency: Duration,
-    },
-    Leave {
-        id: PlayerId,
-    },
-    Console(String),
-    Close,
-}
-
-enum StorageRequest {
-    Load([i32; 2]),
-    LoadPlayer(PlayerId, AccountKey),
-    Save(UnsavedLevel),
-}
-
-enum StorageReply {
-    Loaded([i32; 2], Option<Box<Column>>),
-    Unreadable([i32; 2]),
-    PlayerLoaded(PlayerId, LoadedPlayer),
-    Saved(Vec<SavedColumn>, Vec<SavedPlayer>),
-    NotSaved,
-}
 
 enum Link {
     RakNet(Connection),
@@ -127,6 +78,13 @@ impl Link {
         match self {
             Self::RakNet(connection) => connection.latency(),
             Self::NetherNet(connection) => connection.latency(),
+        }
+    }
+
+    fn delivered(&self) -> watch::Receiver<u64> {
+        match self {
+            Self::RakNet(connection) => connection.delivered(),
+            Self::NetherNet(connection) => connection.delivered(),
         }
     }
 
@@ -155,39 +113,69 @@ impl Link {
 struct Wire {
     link: Link,
     codec: BatchCodec,
+    pace: ChunkPace,
+    opened_at: Instant,
+    allowed_chunks: watch::Sender<u64>,
 }
 
 impl Wire {
+    async fn send_frame(&mut self, frame: Bytes, chunks: usize) -> Result<(), BoxError> {
+        self.pace.send(frame.len(), chunks, self.now_ms());
+        self.allowed_chunks.send_replace(self.pace.allowed());
+        self.link.send(frame).await
+    }
+
+    fn deliver(&mut self, messages: u64) {
+        self.pace.deliver(messages, self.now_ms());
+        self.allowed_chunks.send_replace(self.pace.allowed());
+    }
+
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.opened_at.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
     async fn send(&mut self, packet: &HandshakePacket) -> Result<(), BoxError> {
         let mut raw = BytesMut::new();
         packet.encode(&mut raw)?;
         let mut frame = BytesMut::new();
         self.codec.encode(&[&raw], &mut frame)?;
-        self.link.send(frame.freeze()).await
+        self.send_frame(frame.freeze(), 0).await
     }
 
     async fn send_game(&mut self, packets: &[GamePacket]) -> Result<(), BoxError> {
         let mut raw = BytesMut::new();
         let mut ends = Vec::with_capacity(packets.len().min(PACKETS_PER_BATCH));
+        let mut chunks = 0;
         for packet in packets {
             let start = raw.len();
+            let is_chunk = matches!(packet, GamePacket::LevelChunk(_));
             packet.encode(&mut raw)?;
-            let full = ends.len() >= PACKETS_PER_BATCH || raw.len() > BATCH_BYTES;
+            let full = ends.len() >= PACKETS_PER_BATCH
+                || raw.len() > BATCH_BYTES
+                || chunks >= CHUNKS_PER_BATCH
+                || (chunks > 0) != is_chunk;
             if full && !ends.is_empty() {
                 let next = raw.split_off(start);
-                self.send_batch(&raw, &ends).await?;
+                self.send_batch(&raw, &ends, chunks).await?;
+                chunks = 0;
                 raw = next;
                 ends.clear();
             }
             ends.push(raw.len());
+            chunks += usize::from(is_chunk);
         }
         if ends.is_empty() {
             return Ok(());
         }
-        self.send_batch(&raw, &ends).await
+        self.send_batch(&raw, &ends, chunks).await
     }
 
-    async fn send_batch(&mut self, raw: &[u8], ends: &[usize]) -> Result<(), BoxError> {
+    async fn send_batch(
+        &mut self,
+        raw: &[u8],
+        ends: &[usize],
+        chunks: usize,
+    ) -> Result<(), BoxError> {
         let mut start = 0;
         let slices: Vec<&[u8]> = ends
             .iter()
@@ -199,18 +187,18 @@ impl Wire {
             .collect();
         let mut frame = BytesMut::new();
         self.codec.encode(&slices, &mut frame)?;
-        self.link.send(frame.freeze()).await
+        self.send_frame(frame.freeze(), chunks).await
     }
 }
 
-pub async fn run(modules: Modules) -> ExitCode {
+pub async fn run(worlds: impl Into<Worlds>) -> ExitCode {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .try_init();
-    match serve(modules).await {
+    match serve(worlds.into()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!("{err}");
@@ -219,11 +207,11 @@ pub async fn run(modules: Modules) -> ExitCode {
     }
 }
 
-async fn serve(modules: Modules) -> Result<(), io::Error> {
-    let world_to_import = world_to_import()?;
+async fn serve(worlds: Worlds) -> Result<(), io::Error> {
+    let world_to_import = WorldToImport::from_arguments()?;
     let config = read_config(Path::new(CONFIG_PATH))?;
     if let Some(world) = world_to_import {
-        return import_world(&world, &config.world_file);
+        return world.import(&config.world_file);
     }
     let access_list = access::read_access()?;
     if !config.require_xbox_auth {
@@ -260,90 +248,28 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         block_states = catalog.blocks.len(),
         "vanilla catalog loaded"
     );
-    let block_hash = |name: &str| {
-        catalog
-            .blocks
-            .default_state(name)
-            .ok_or_else(|| io::Error::other(format!("unknown block {name}")))
-    };
-    let air = block_hash(AIR_BLOCK)?;
-    let upgrades =
-        BlockUpgrades::decode(xo_vanilla::BLOCK_UPGRADES_NBT).map_err(io::Error::other)?;
-    let blocks = Arc::clone(&catalog.blocks);
-    let world_file = config.world_file.display();
-    let mut storage = Storage::open(&config.world_file, air, blocks, upgrades)
-        .map_err(|err| io::Error::other(format!("cannot open {world_file}: {err}")))?;
-    let level_data = storage
-        .level()
-        .map_err(io::Error::other)?
-        .unwrap_or_else(|| LevelData {
-            name: WORLD_NAME.to_owned(),
-            spawn: [0, MIN_Y + FLAT_LAYERS.len() as i32, 0],
-            layers: FLAT_LAYERS.map(str::to_owned).to_vec(),
-            time: NOON,
-            daylight_cycle: true,
-        });
-    let time = storage
-        .time()
-        .map_err(io::Error::other)?
-        .unwrap_or(level_data.time);
-    let layers = level_data
-        .layers
-        .iter()
-        .map(|name| block_hash(name))
-        .collect::<Result<Vec<u32>, io::Error>>()?;
-    let world = World::flat(air, &layers);
-    let spawn = spawn_position(&mut storage, &world, level_data.spawn)?;
-    tracing::info!(
-        path = %world_file,
-        name = level_data.name,
-        ?spawn,
-        time,
-        "world opened"
-    );
-    let (storage_requests, requests) = mpsc::channel(STORAGE_REQUESTS);
-    let (replies, storage_replies) = mpsc::channel(STORAGE_REQUESTS);
-    let storage_catalog = catalog.clone();
-    let storage_thread = std::thread::Builder::new()
-        .name("storage".to_owned())
-        .spawn(move || run_storage(&mut storage, &storage_catalog, requests, &replies))?;
-    let (level, level_commands) = mpsc::channel(LEVEL_COMMANDS);
-    let (online_tx, mut online) = watch::channel(0_u32);
-    let (stop_tx, mut stop) = mpsc::channel(1);
-    let mut shared_level = Level::new(
-        world,
-        catalog,
-        LevelSettings {
-            game_mode: config.game_mode,
-            position: spawn,
-            world_name: level_data.name,
-            time,
-            daylight_cycle: level_data.daylight_cycle,
-            max_chunk_radius: i32::from(config.max_chunk_radius),
-            max_players: usize::from(config.max_players),
-        },
-    );
-    shared_level.set_commands(vanilla_commands().map_err(io::Error::other)?);
-    modules
-        .install_in(&mut shared_level)
-        .map_err(io::Error::other)?;
+    let opener = Arc::new(WorldOpener::new(catalog, worlds, &config)?);
+    let mut main_world = opener.open_main()?;
+    let other_worlds = opener.open_known()?;
     if config.require_xbox_auth {
         if access_list.operators.is_empty() {
             tracing::info!("no operators yet, type `op \"Player Name\"` here to add one");
         }
-        shared_level.set_access(access_list.clone());
+        main_world.level.set_access(access_list.clone());
     }
+    let (level, level_commands) = mpsc::channel(LEVEL_COMMANDS);
+    let (online_tx, mut online) = watch::channel(0_u32);
+    let (stop_tx, mut stop) = mpsc::channel(1);
     let (access_tx, access) = watch::channel(access_list);
     let access_task = tokio::spawn(access::keep_access(access));
-    let mut level_task = tokio::spawn(run_level(
-        shared_level,
-        level_commands,
-        storage_requests,
-        storage_replies,
-        online_tx,
-        stop_tx,
-        access_tx,
-    ));
+    let hub = Hub {
+        opener,
+        commands: level.clone(),
+        online: online_tx,
+        stop: stop_tx,
+        access: access_tx,
+    };
+    let mut level_task = start_main(main_world, other_worlds, hub, level_commands)?;
     console::read_console(level.downgrade())?;
     let mut next_id: PlayerId = 0;
 
@@ -454,16 +380,20 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     }
 
     signaling_task.abort();
-    let farewell = async {
-        let _ = level.send(LevelCommand::Close).await;
-        while sessions.join_next().await.is_some() {}
-    };
+    let _ = level.send(LevelCommand::Close).await;
+    if !level_task.is_terminated() {
+        tokio::select! {
+            _ = &mut level_task => {}
+            () = async { while sessions.join_next().await.is_some() {} } => {}
+        }
+    }
+    let farewell = async { while sessions.join_next().await.is_some() {} };
     if timeout(SHUTDOWN_GRACE, farewell).await.is_err() {
         tracing::warn!("closing with unfinished connections");
     }
     sessions.shutdown().await;
     drop(level);
-    if !level_task.is_finished() {
+    if !level_task.is_terminated() {
         tracing::info!("saving the world");
         if (&mut level_task).await.is_err() {
             tracing::error!("the level stopped before the world was saved");
@@ -472,24 +402,10 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     if access_task.await.is_err() {
         tracing::error!("the access list may not be saved");
     }
-    if storage_thread.join().is_err() {
-        tracing::error!("the storage stopped before the world was closed");
-    }
     refresher.abort();
     listener.close().await;
     tracing::info!("listener closed");
     outcome
-}
-
-fn world_to_import() -> Result<Option<PathBuf>, io::Error> {
-    let mut arguments = std::env::args_os().skip(1);
-    let Some(command) = arguments.next() else {
-        return Ok(None);
-    };
-    match (command.to_str(), arguments.next(), arguments.next()) {
-        (Some("import"), Some(world), None) => Ok(Some(PathBuf::from(world))),
-        _ => Err(io::Error::new(io::ErrorKind::InvalidInput, USAGE)),
-    }
 }
 
 fn read_config(path: &Path) -> Result<ServerConfig, io::Error> {
@@ -514,58 +430,6 @@ fn read_settings(path: &Path, max_bytes: u64) -> Result<String, io::Error> {
         return Err(io::Error::other(format!("{} is too large", path.display())));
     }
     Ok(source)
-}
-
-fn import_world(world: &Path, destination: &Path) -> Result<(), io::Error> {
-    let blocks =
-        xo_vanilla::block_palette(xo_vanilla::BLOCK_STATES_NBT).map_err(io::Error::other)?;
-    let upgrades =
-        BlockUpgrades::decode(xo_vanilla::BLOCK_UPGRADES_NBT).map_err(io::Error::other)?;
-    tracing::info!(world = %world.display(), "importing, the original is only read");
-    let report = xo_storage::import(world, destination, &blocks, &upgrades)
-        .map_err(|err| io::Error::other(err.to_string()))?;
-    tracing::info!(
-        name = report.level.name,
-        columns = report.columns,
-        other_records = report.other_records,
-        path = %destination.display(),
-        "world imported"
-    );
-    if report.outdated > 0 {
-        tracing::warn!(
-            columns = report.outdated,
-            "columns older than Minecraft 1.18 are kept but shown empty"
-        );
-    }
-    for (reason, columns) in &report.unreadable {
-        tracing::warn!(
-            columns,
-            reason,
-            "unreadable columns are kept but shown empty"
-        );
-    }
-    Ok(())
-}
-
-#[allow(clippy::cast_precision_loss)]
-fn spawn_position(
-    storage: &mut Storage,
-    world: &World,
-    [x, y, z]: [i32; 3],
-) -> Result<[f32; 3], io::Error> {
-    let y = if (MIN_Y..=MAX_Y).contains(&y) {
-        y
-    } else {
-        let position = [x >> 4, z >> 4];
-        let column = storage
-            .load(position)
-            .unwrap_or_default()
-            .unwrap_or_else(|| world.generate(position));
-        column
-            .highest_block(x, z)
-            .map_or(MAX_Y, |highest| highest + 1)
-    };
-    Ok([x as f32 + 0.5, y as f32, z as f32 + 0.5])
 }
 
 fn random_guid() -> Result<i64, io::Error> {
@@ -651,9 +515,13 @@ async fn serve_connection(
             BatchMode::NetherNet
         }
     };
+    let (allowed_chunks, chunks) = watch::channel(ChunkPace::default().allowed());
     let mut wire = Wire {
         link,
         codec: BatchCodec::new(mode, BatchLimits::default()),
+        pace: ChunkPace::default(),
+        opened_at: Instant::now(),
+        allowed_chunks,
     };
 
     let login = timeout(
@@ -686,13 +554,15 @@ async fn serve_connection(
                 skin: Arc::new(skin),
             };
             let (events_tx, events) = mpsc::channel(PLAYER_EVENTS);
+            let (route_tx, route) = watch::channel(None);
             let join = LevelCommand::Join {
                 id,
                 profile: Box::new(profile),
-                events: events_tx,
+                events: Events::new(events_tx, chunks),
+                route: route_tx,
             };
             if level.send(join).await.is_ok() {
-                play(&mut wire, id, &level, events, &name).await;
+                play(&mut wire, id, &level, &route, events, &name).await;
             } else {
                 kick(&mut wire, server_closed()).await;
             }
@@ -773,252 +643,17 @@ async fn run_login(
     }
 }
 
-fn run_storage(
-    storage: &mut Storage,
-    catalog: &SpawnCatalog,
-    mut requests: mpsc::Receiver<StorageRequest>,
-    replies: &mpsc::Sender<StorageReply>,
-) {
-    while let Some(request) = requests.blocking_recv() {
-        let reply = match request {
-            StorageRequest::Load(position) => match storage.load(position) {
-                Ok(column) => StorageReply::Loaded(position, column.map(Box::new)),
-                Err(err) => {
-                    tracing::error!(?position, %err, "unreadable column, protecting it");
-                    StorageReply::Unreadable(position)
-                }
-            },
-            StorageRequest::LoadPlayer(id, account) => {
-                let loaded = load_player(storage, catalog, &account).unwrap_or_else(|err| {
-                    tracing::error!(id, %err, "unreadable player, keeping the stored data");
-                    LoadedPlayer::Unreadable
-                });
-                StorageReply::PlayerLoaded(id, loaded)
-            }
-            StorageRequest::Save(UnsavedLevel {
-                columns,
-                players,
-                time,
-            }) => {
-                let (saved_players, players) = encode_players(&players, catalog);
-                match storage.save(&columns, &players, time) {
-                    Ok(report) => {
-                        for (position, err) in &report.refused {
-                            tracing::error!(?position, %err, "column not saved");
-                        }
-                        tracing::info!(
-                            columns = report.saved.len(),
-                            players = players.len(),
-                            "world saved"
-                        );
-                        StorageReply::Saved(report.saved, saved_players)
-                    }
-                    Err(err) => {
-                        tracing::error!(
-                            %err,
-                            columns = columns.len(),
-                            players = players.len(),
-                            "world not saved"
-                        );
-                        StorageReply::NotSaved
-                    }
-                }
-            }
-        };
-        if replies.blocking_send(reply).is_err() {
-            return;
-        }
-    }
-}
-
-fn load_player(
-    storage: &mut Storage,
-    catalog: &SpawnCatalog,
-    account: &AccountKey,
-) -> Result<LoadedPlayer, BoxError> {
-    let Some(bytes) = storage.load_player(&account.to_bytes())? else {
-        return Ok(LoadedPlayer::New);
-    };
-    let record = PlayerRecord::from_disk(&bytes, catalog)?;
-    if !record.set_aside.is_empty() {
-        tracing::warn!(
-            ?account,
-            items = record.set_aside.len(),
-            "keeping items this version cannot use"
-        );
-    }
-    Ok(LoadedPlayer::Saved(Box::new(record)))
-}
-
-fn encode_players(
-    players: &[UnsavedPlayer],
-    catalog: &SpawnCatalog,
-) -> (Vec<SavedPlayer>, Vec<StoredPlayer>) {
-    let encode = |player: &UnsavedPlayer| match player.record.to_disk(catalog) {
-        Ok(value) => {
-            let key = player.account.to_bytes();
-            Some((player.saved(), StoredPlayer { key, value }))
-        }
-        Err(err) => {
-            tracing::error!(account = ?player.account, %err, "player not saved");
-            None
-        }
-    };
-    players.iter().filter_map(encode).unzip()
-}
-
-async fn run_level(
-    mut level: Level,
-    mut commands: mpsc::Receiver<LevelCommand>,
-    storage: mpsc::Sender<StorageRequest>,
-    mut replies: mpsc::Receiver<StorageReply>,
-    online: watch::Sender<u32>,
-    stop: mpsc::Sender<()>,
-    access: watch::Sender<AccessList>,
-) {
-    let mut players: BTreeMap<PlayerId, mpsc::Sender<LevelEvent>> = BTreeMap::new();
-    let mut out = Vec::new();
-    let mut ticker = interval(TICK_INTERVAL);
-    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut closing = false;
-    let mut failed_saves = 0;
-    level.start(&mut out);
-    loop {
-        tokio::select! {
-            reply = replies.recv() => match reply {
-                Some(StorageReply::Loaded(position, column)) => {
-                    let column =
-                        column.map_or_else(|| level.world().generate(position), |column| *column);
-                    level.load(position, column, &mut out);
-                }
-                Some(StorageReply::Unreadable(position)) => {
-                    let column = level.world().generate(position).protect();
-                    level.load(position, column, &mut out);
-                }
-                Some(StorageReply::PlayerLoaded(id, loaded)) => {
-                    level.load_player(id, loaded, &mut out);
-                }
-                Some(StorageReply::Saved(columns, players)) => {
-                    level.finish_save(&columns, &players);
-                }
-                Some(StorageReply::NotSaved) => {
-                    level.finish_save(&[], &[]);
-                    if closing {
-                        failed_saves += 1;
-                        if failed_saves < CLOSING_SAVE_ATTEMPTS {
-                            sleep(CLOSING_SAVE_DELAY).await;
-                            level.request_save();
-                        } else {
-                            tracing::error!("closing without saving the latest changes");
-                        }
-                    }
-                }
-                None => {
-                    tracing::error!("the storage stopped");
-                    return;
-                }
-            },
-            command = commands.recv(), if !closing => match command {
-                Some(LevelCommand::Join { id, profile, events }) => {
-                    players.insert(id, events);
-                    level.join(id, *profile, &mut out);
-                }
-                Some(LevelCommand::Packet { id, packet }) => level.handle(id, packet, &mut out),
-                Some(LevelCommand::Latency { id, latency }) => level.set_ping(id, latency),
-                Some(LevelCommand::Leave { id }) => {
-                    players.remove(&id);
-                    level.leave(id, &mut out);
-                }
-                Some(LevelCommand::Console(line)) => {
-                    for reply in level.run_console(&line, &mut out) {
-                        let text = clean_message(&reply.in_english());
-                        if reply.is_success {
-                            tracing::info!("{text}");
-                        } else {
-                            tracing::warn!("{text}");
-                        }
-                    }
-                }
-                Some(LevelCommand::Close) | None => {
-                    level.close(&server_closed(), &mut out);
-                    closing = true;
-                }
-            },
-            _ = ticker.tick(), if !closing => {
-                let started = Instant::now();
-                level.tick(&mut out);
-                let elapsed = started.elapsed();
-                if elapsed > TICK_INTERVAL {
-                    tracing::warn!(?elapsed, players = level.len(), "level tick took too long");
-                }
-            }
-        }
-        while !out.is_empty() {
-            let mut dropped = Vec::new();
-            for (id, event) in out.drain(..) {
-                let kicked = matches!(event, LevelEvent::Kick(_));
-                let Some(events) = players.get(&id) else {
-                    continue;
-                };
-                if events.try_send(event).is_err() || kicked {
-                    players.remove(&id);
-                    dropped.push(id);
-                }
-            }
-            for id in dropped {
-                level.leave(id, &mut out);
-            }
-        }
-        for entry in level.take_journal() {
-            match entry {
-                JournalEntry::Said { name, message } => tracing::info!(%name, %message, "chat"),
-                JournalEntry::Ran { name, line } => tracing::info!(%name, %line, "command"),
-                JournalEntry::ModuleFailed { name } => {
-                    tracing::error!(name, "a module failed, saving and stopping");
-                }
-            }
-        }
-        if let Some(changed) = level.take_changed_access() {
-            access.send_replace(changed);
-        }
-        if level.take_stop() {
-            let _ = stop.try_send(());
-        }
-        let mut requests: Vec<StorageRequest> = level
-            .take_column_requests()
-            .into_iter()
-            .map(StorageRequest::Load)
-            .collect();
-        let players = level.take_player_requests();
-        requests.extend(
-            players
-                .into_iter()
-                .map(|(id, account)| StorageRequest::LoadPlayer(id, account)),
-        );
-        requests.extend(level.take_unsaved().map(StorageRequest::Save));
-        for request in requests {
-            if storage.try_send(request).is_err() {
-                tracing::error!("the storage does not answer");
-                return;
-            }
-        }
-        let players = u32::try_from(level.len()).unwrap_or(u32::MAX);
-        online.send_if_modified(|shown| std::mem::replace(shown, players) != players);
-        if closing && !level.is_saving() {
-            return;
-        }
-    }
-}
-
 async fn play(
     wire: &mut Wire,
     id: PlayerId,
     level: &mpsc::Sender<LevelCommand>,
+    route: &watch::Receiver<Route>,
     mut events: mpsc::Receiver<LevelEvent>,
     name: &str,
 ) {
     let peer = wire.link.peer();
     let mut latency = wire.link.latency();
+    let mut delivered = wire.link.delivered();
     let started = Instant::now();
     let now_millis = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let mut batches = PacketBudget::new(BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, 0);
@@ -1063,6 +698,10 @@ async fn play(
                 }
                 outbound.clear();
             }
+            Ok(()) = delivered.changed() => {
+                let messages = *delivered.borrow_and_update();
+                wire.deliver(messages);
+            }
             frame = wire.link.recv() => {
                 let Some(frame) = frame else {
                     return;
@@ -1101,7 +740,8 @@ async fn play(
                             } else {
                                 tracing::debug!(%peer, id = packet.packet_id(), "game packet");
                             }
-                            if level.send(LevelCommand::Packet { id, packet }).await.is_err() {
+                            let packet = LevelCommand::Packet { id, packet };
+                            if !send_to_world(level, route, packet).await {
                                 kick(wire, server_closed()).await;
                                 return;
                             }
@@ -1120,7 +760,7 @@ async fn play(
             Ok(()) = latency.changed() => {
                 let measured = *latency.borrow_and_update();
                 if let Some(latency) = measured
-                    && level.send(LevelCommand::Latency { id, latency }).await.is_err()
+                    && !send_to_world(level, route, LevelCommand::Latency { id, latency }).await
                 {
                     kick(wire, server_closed()).await;
                     return;
@@ -1131,6 +771,21 @@ async fn play(
                 return;
             }
         }
+    }
+}
+
+async fn send_to_world(
+    main: &mpsc::Sender<LevelCommand>,
+    route: &watch::Receiver<Route>,
+    command: LevelCommand,
+) -> bool {
+    let route = route.borrow().clone();
+    match route {
+        Some(world) => {
+            let _ = world.send(command).await;
+            true
+        }
+        None => main.send(command).await.is_ok(),
     }
 }
 

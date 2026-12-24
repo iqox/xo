@@ -1,11 +1,12 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, LazyLock};
 
 use thiserror::Error;
 use xo_command::CommandSetError;
+use xo_config::{ConfigError, WorldName};
 use xo_player::{
-    Level, LevelEvent, LevelSettings, LoadedPlayer, PlaySession, PlayerId, PlayerProfile,
-    vanilla_commands,
+    AccountKey, Dispatch, Level, LevelEvent, LevelSettings, LoadedPlayer, Order, PlaySession,
+    PlayerId, PlayerProfile, PlayerRecord, Report, vanilla_commands,
 };
 use xo_protocol::{
     Disconnect, GameMode, GamePacket, PackResponse, RequestChunkRadius, ResourcePackClientResponse,
@@ -29,6 +30,8 @@ static CATALOG: LazyLock<Result<SpawnCatalog, VanillaError>> = LazyLock::new(xo_
 pub enum TestError {
     #[error("the game data cannot be read: {0}")]
     Catalog(&'static VanillaError),
+    #[error(transparent)]
+    WorldName(#[from] ConfigError),
     #[error("the game commands are not valid: {0}")]
     Commands(#[from] CommandSetError),
 }
@@ -37,6 +40,8 @@ pub fn catalog() -> Result<&'static SpawnCatalog, TestError> {
     CATALOG.as_ref().map_err(TestError::Catalog)
 }
 
+type Events = Vec<(PlayerId, LevelEvent)>;
+
 #[derive(Debug)]
 pub struct TestServer {
     pub(crate) level: Level,
@@ -44,33 +49,73 @@ pub struct TestServer {
     pub(crate) sent: BTreeMap<PlayerId, Vec<GamePacket>>,
     kicked: BTreeMap<PlayerId, Disconnect>,
     last_id: PlayerId,
+    worlds: BTreeMap<WorldName, Level>,
+    here: BTreeSet<PlayerId>,
+    stored: BTreeMap<AccountKey, PlayerRecord>,
+    asked: Vec<(WorldName, bool)>,
 }
 
 impl TestServer {
     pub fn new(game_mode: GameMode) -> Result<Self, TestError> {
-        let catalog = catalog()?;
-        let block = |name| catalog.blocks.default_state(name).unwrap_or_default();
-        let ground = (MIN_Y..=GROUND).map(|y| if y == GROUND { STONE } else { AIR });
-        let layers: Vec<u32> = ground.map(block).collect();
-        let world = World::flat(block(AIR), &layers);
-        let settings = LevelSettings {
-            game_mode,
-            position: SPAWN,
-            world_name: String::new(),
-            time: NOON,
-            daylight_cycle: false,
-            max_chunk_radius: CHUNK_RADIUS,
-            max_players: MAX_PLAYERS,
-        };
-        let mut level = Level::new(world, catalog.clone(), settings);
-        level.set_commands(vanilla_commands()?);
+        let level = flat_level(game_mode)?;
         Ok(Self {
             level,
             input_tick: 0,
             sent: BTreeMap::new(),
             kicked: BTreeMap::new(),
             last_id: 0,
+            worlds: BTreeMap::new(),
+            here: BTreeSet::new(),
+            stored: BTreeMap::new(),
+            asked: Vec::new(),
         })
+    }
+
+    pub fn add_world(&mut self, name: &str, game_mode: GameMode) -> Result<(), TestError> {
+        self.add_world_with(name, game_mode, |_| Ok(()))
+    }
+
+    pub fn add_world_with(
+        &mut self,
+        name: &str,
+        game_mode: GameMode,
+        prepare: impl FnOnce(&mut Level) -> Result<(), CommandSetError>,
+    ) -> Result<(), TestError> {
+        let name = WorldName::parse(name)?;
+        let mut level = flat_level(game_mode)?.named(name.clone());
+        prepare(&mut level)?;
+        self.worlds.insert(name.clone(), level);
+        self.change(|level, out| level.add_world(name, out));
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn world(&self, name: &str) -> Option<&Level> {
+        let mut worlds = self.worlds.iter();
+        let found = worlds.find(|(known, _)| known.as_str() == name);
+        found.map(|(_, level)| level)
+    }
+
+    pub fn close_world(&mut self, name: &str) {
+        self.worlds.retain(|known, _| known.as_str() != name);
+        if let Ok(name) = WorldName::parse(name) {
+            self.change(|level, out| level.forget_world(&name, out));
+        }
+    }
+
+    pub fn asked_worlds(&mut self) -> Vec<(WorldName, bool)> {
+        std::mem::take(&mut self.asked)
+    }
+
+    #[must_use]
+    pub fn whereabouts(&self, id: PlayerId) -> Option<&str> {
+        self.level.whereabouts(id).map(WorldName::as_str)
+    }
+
+    pub(crate) fn level_of(&self, id: PlayerId) -> &Level {
+        let world = self.level.whereabouts(id);
+        let world = world.and_then(|world| self.worlds.get(world));
+        world.unwrap_or(&self.level)
     }
 
     #[must_use]
@@ -84,7 +129,7 @@ impl TestServer {
 
     #[must_use]
     pub fn player(&self, id: PlayerId) -> Option<&PlaySession> {
-        self.level.player(id)
+        self.level_of(id).player(id)
     }
 
     pub fn join(&mut self, name: &str) -> PlayerId {
@@ -101,9 +146,20 @@ impl TestServer {
     }
 
     pub fn join_as(&mut self, profile: PlayerProfile) -> PlayerId {
+        let id = self.begin_join(profile);
+        self.connect(id);
+        id
+    }
+
+    pub fn begin_join(&mut self, profile: PlayerProfile) -> PlayerId {
         self.last_id += 1;
         let id = self.last_id;
+        self.here.insert(id);
         self.change(|level, out| level.join(id, profile, out));
+        id
+    }
+
+    pub fn connect(&mut self, id: PlayerId) {
         for response in [PackResponse::HaveAllPacks, PackResponse::Completed] {
             let response = ResourcePackClientResponse { response };
             self.send(id, GamePacket::ResourcePackClientResponse(response));
@@ -115,7 +171,6 @@ impl TestServer {
         self.send(id, GamePacket::RequestChunkRadius(radius));
         let initialised = SetLocalPlayerAsInitialised { runtime_id: id };
         self.send(id, GamePacket::SetLocalPlayerAsInitialised(initialised));
-        id
     }
 
     pub fn leave(&mut self, id: PlayerId) {
@@ -123,15 +178,25 @@ impl TestServer {
     }
 
     pub fn send(&mut self, id: PlayerId, packet: GamePacket) {
-        self.change(|level, out| level.handle(id, packet, out));
+        let world = self.level.whereabouts(id).cloned();
+        let world = world.filter(|world| self.worlds.contains_key(world));
+        self.change_in(world.as_ref(), |level, out| level.handle(id, packet, out));
     }
 
     pub fn start(&mut self) {
         self.change(|level, out| level.start(out));
+        let names: Vec<WorldName> = self.worlds.keys().cloned().collect();
+        for name in &names {
+            self.change_in(Some(name), |level, out| level.start(out));
+        }
     }
 
     pub fn tick(&mut self) {
         self.change(|level, out| level.tick(out));
+        let names: Vec<WorldName> = self.worlds.keys().cloned().collect();
+        for name in &names {
+            self.change_in(Some(name), |level, out| level.tick(out));
+        }
     }
 
     pub fn ticks(&mut self, count: u32) {
@@ -161,34 +226,164 @@ impl TestServer {
         Some(&state.name)
     }
 
-    pub(crate) fn change<R>(
+    pub(crate) fn change<R: Default>(
         &mut self,
-        change: impl FnOnce(&mut Level, &mut Vec<(PlayerId, LevelEvent)>) -> R,
+        change: impl FnOnce(&mut Level, &mut Events) -> R,
+    ) -> R {
+        self.change_in(None, change)
+    }
+
+    pub fn change_in<R: Default>(
+        &mut self,
+        world: Option<&WorldName>,
+        change: impl FnOnce(&mut Level, &mut Events) -> R,
     ) -> R {
         let mut out = Vec::new();
-        let result = change(&mut self.level, &mut out);
+        let level = match world {
+            Some(name) => self.worlds.get_mut(name),
+            None => Some(&mut self.level),
+        };
+        let Some(level) = level else {
+            return R::default();
+        };
+        let result = change(level, &mut out);
+        self.settle(world, out);
+        result
+    }
+
+    fn settle(&mut self, world: Option<&WorldName>, mut out: Events) {
+        let level = match world {
+            Some(name) => self.worlds.get_mut(name),
+            None => Some(&mut self.level),
+        };
+        let Some(level) = level else {
+            return;
+        };
         loop {
-            for (id, _) in self.level.take_player_requests() {
-                self.level.load_player(id, LoadedPlayer::New, &mut out);
+            for (id, account) in level.take_player_requests() {
+                let stored = self.stored.get(&account).cloned();
+                let loaded = stored.map_or(LoadedPlayer::New, |record| {
+                    LoadedPlayer::Saved(Box::new(record))
+                });
+                level.load_player(id, loaded, &mut out);
             }
-            let columns = self.level.take_column_requests();
+            let columns = level.take_column_requests();
             for position in &columns {
-                let column = self.level.world().generate(*position);
-                self.level.load(*position, column, &mut out);
+                let column = level.world().generate(*position);
+                level.load(*position, column, &mut out);
             }
             if columns.is_empty() {
                 break;
             }
         }
+        let reports = level.take_reports();
         for (id, event) in out {
-            match event {
-                LevelEvent::Packets(packets) => self.sent.entry(id).or_default().extend(packets),
-                LevelEvent::Kick(reason) => {
-                    self.kicked.insert(id, reason);
+            if world.is_none() && !self.here.contains(&id) {
+                if let Some(away) = self.level.whereabouts(id).cloned() {
+                    self.order(&away, Order::Deliver(id, event));
                 }
-                LevelEvent::Spawned => {}
+                continue;
+            }
+            self.receive(id, event);
+        }
+        if let Some(world) = world {
+            for report in reports {
+                if let Report::Returned(traveller) = &report {
+                    self.here.insert(traveller.id);
+                }
+                self.change(|level, out| level.hear_from(world, report, out));
+            }
+            return;
+        }
+        for dispatch in self.level.take_dispatches() {
+            match dispatch {
+                Dispatch::To(world, order) => {
+                    if let Order::Arrive(traveller) = &order {
+                        self.here.remove(&traveller.id);
+                    }
+                    self.order(&world, order);
+                }
+                Dispatch::Open { name, is_new } => self.asked.push((name, is_new)),
             }
         }
-        result
     }
+
+    fn order(&mut self, world: &WorldName, order: Order) {
+        self.change_in(Some(world), |level, out| level.follow(order, out));
+    }
+
+    fn receive(&mut self, id: PlayerId, event: LevelEvent) {
+        match event {
+            LevelEvent::Packets(packets) => self.sent.entry(id).or_default().extend(packets),
+            LevelEvent::Kick(reason) => {
+                self.kicked.insert(id, reason);
+            }
+            LevelEvent::Spawned => {}
+        }
+    }
+
+    pub fn save(&mut self) {
+        for level in self.worlds.values_mut() {
+            level.request_save();
+        }
+        let names: Vec<WorldName> = self.worlds.keys().cloned().collect();
+        for name in &names {
+            self.change_in(Some(name), |level, _| {
+                if let Some(unsaved) = level.take_unsaved() {
+                    let saved: Vec<_> = unsaved
+                        .columns
+                        .iter()
+                        .map(|column| column.saved())
+                        .collect();
+                    level.finish_save(&saved, &[]);
+                }
+            });
+        }
+        self.level.request_save();
+        if let Some(unsaved) = self.level.take_unsaved() {
+            let saved: Vec<_> = unsaved
+                .columns
+                .iter()
+                .map(|column| column.saved())
+                .collect();
+            let players: Vec<_> = unsaved
+                .players
+                .iter()
+                .map(|player| player.saved())
+                .collect();
+            for player in unsaved.players {
+                self.stored.insert(player.account, player.record);
+            }
+            self.level.finish_save(&saved, &players);
+        }
+    }
+
+    #[must_use]
+    pub fn stored(&self, account: &AccountKey) -> Option<&PlayerRecord> {
+        self.stored.get(account)
+    }
+
+    pub fn store(&mut self, account: AccountKey, record: PlayerRecord) {
+        self.stored.insert(account, record);
+    }
+}
+
+fn flat_level(game_mode: GameMode) -> Result<Level, TestError> {
+    let catalog = catalog()?;
+    let block = |name| catalog.blocks.default_state(name).unwrap_or_default();
+    let ground = (MIN_Y..=GROUND).map(|y| if y == GROUND { STONE } else { AIR });
+    let layers: Vec<u32> = ground.map(block).collect();
+    let world = World::flat(block(AIR), &layers);
+    let settings = LevelSettings {
+        game_mode,
+        position: SPAWN,
+        world_name: String::new(),
+        time: NOON,
+        daylight_cycle: false,
+        max_chunk_radius: CHUNK_RADIUS,
+        max_players: MAX_PLAYERS,
+    };
+    let mut level = Level::new(world, catalog.clone(), settings);
+    level.set_commands(vanilla_commands()?);
+    Ok(level)
 }

@@ -1,9 +1,12 @@
+use std::collections::BTreeMap;
+
 use xo_command::{Access, Argument, Call, Command, CommandSet, Coordinate, Target};
 use xo_config::MAX_LISTED_PLAYERS;
 use xo_protocol::{
     AuthoredText, AvailableCommand, CommandOutput, CommandRequest, GameMode, GamePacket, Text,
 };
 
+use super::atlas::Report;
 use super::control::is_inside;
 use super::{
     JournalEntry, Level, LevelEvent, Member, MemberState, NAMESPACE, PlayerId, push_packets,
@@ -13,6 +16,18 @@ use crate::chat::{MAX_CHAT_CHARACTERS, clean_message};
 use crate::module::Decision;
 use crate::reply::{Phrase, Reply};
 
+const SERVER_COMMANDS: [&str; 9] = [
+    "list",
+    "say",
+    "op",
+    "deop",
+    "ban",
+    "unban",
+    "banlist",
+    "allowlist",
+    "world",
+];
+const PLAYER_COMMANDS: [&str; 2] = ["kick", "tell"];
 const CONSOLE: &str = "Server";
 const HELP: &str = "help";
 const TICKS_PER_DAY: i64 = 24_000;
@@ -155,10 +170,24 @@ impl Level {
             vec![Reply::failure(Phrase::TOO_FAST, [])]
         } else {
             match self.ask(id, Attempt::Run(&request.line)) {
+                Decision::Allow if self.asks_main(id, &request.line) => {
+                    let asked = Report::Asked(id, Box::new(request));
+                    return self.atlas.reports.push(asked);
+                }
                 Decision::Allow => self.run(Caller::Player(id), &request.line, out),
                 Decision::Refuse(reason) => vec![Reply::failure(Phrase::PLAIN, [reason])],
             }
         };
+        self.answer_command(id, request, replies, out);
+    }
+
+    pub(super) fn answer_command(
+        &self,
+        id: PlayerId,
+        request: CommandRequest,
+        replies: Vec<Reply>,
+        out: &mut Events,
+    ) {
         let output = CommandOutput {
             origin: request.origin,
             messages: replies.into_iter().map(Reply::into_message).collect(),
@@ -167,7 +196,49 @@ impl Level {
         push_packets(id, packets, out);
     }
 
-    fn run(&mut self, caller: Caller, line: &str, out: &mut Events) -> Vec<Reply> {
+    fn asks_main(&self, id: PlayerId, line: &str) -> bool {
+        if self.is_main() {
+            return false;
+        }
+        let Some(member) = self.members.get(&id) else {
+            return false;
+        };
+        let access = if self.is_operator(member) {
+            Access::Operator
+        } else {
+            Access::Player
+        };
+        let Ok(call) = self.commands.parse(line, access) else {
+            return false;
+        };
+        let is_local_puppet = || match call.arguments.first() {
+            Some(Argument::Player(Target::Named(name))) => self
+                .puppets
+                .keys()
+                .any(|puppet| self.member_name(*puppet).eq_ignore_ascii_case(name)),
+            _ => false,
+        };
+        SERVER_COMMANDS.contains(&call.command)
+            || (PLAYER_COMMANDS.contains(&call.command) && !is_local_puppet())
+    }
+
+    pub(super) fn set_operators(&mut self, operators: BTreeMap<String, String>, out: &mut Events) {
+        let known = self.access.get_or_insert_default();
+        let before = std::mem::replace(&mut known.operators, operators);
+        let changed: Vec<(PlayerId, bool)> = self
+            .members
+            .iter()
+            .map(|(id, member)| (*id, member, before.contains_key(&member.profile.xuid)))
+            .filter(|(_, member, was)| self.is_operator(member) != *was)
+            .map(|(id, _, was)| (id, was))
+            .collect();
+        for (id, was_operator) in changed {
+            let message = if was_operator { DEOPPED } else { OPPED };
+            self.show_access(id, message, out);
+        }
+    }
+
+    pub(super) fn run(&mut self, caller: Caller, line: &str, out: &mut Events) -> Vec<Reply> {
         let access = match caller {
             Caller::Console => Access::Operator,
             Caller::Player(id) => match self.members.get(&id) {
@@ -220,6 +291,17 @@ impl Level {
                 Ok(found)
             }
             ("list", ..) => Ok(self.list_players()),
+            ("world", Some(Argument::Choice("tp")), Some(Argument::Word(world)), target) => {
+                let target = match target {
+                    Some(Argument::Player(target)) => target,
+                    _ => Target::Caller,
+                };
+                self.send_players(caller, &world, &target)
+            }
+            ("world", Some(Argument::Choice(action)), Some(Argument::Word(world)), _) => {
+                self.change_worlds(caller, action, &world)
+            }
+            ("world", ..) => Ok(self.list_worlds()),
             ("ping", target, ..) => {
                 let target = match target {
                     Some(Argument::Player(target)) => target,
@@ -299,10 +381,25 @@ impl Level {
     }
 
     pub(super) fn targets(&self, caller: Caller, target: &Target) -> Result<Vec<PlayerId>, Reply> {
-        let playing = self
-            .members
-            .iter()
-            .filter(|(_, member)| member.session().is_some());
+        self.targets_among(caller, target, |member| member.session().is_some())
+    }
+
+    pub(super) fn targets_anywhere(
+        &self,
+        caller: Caller,
+        target: &Target,
+    ) -> Result<Vec<PlayerId>, Reply> {
+        self.targets_among(caller, target, Member::is_reachable)
+    }
+
+    fn targets_among(
+        &self,
+        caller: Caller,
+        target: &Target,
+        is_reachable: impl Fn(&Member) -> bool,
+    ) -> Result<Vec<PlayerId>, Reply> {
+        let members = self.members.iter();
+        let playing = members.filter(|(_, member)| is_reachable(member));
         let found: Vec<PlayerId> = match (target, caller) {
             (Target::Caller, Caller::Player(id)) => vec![id],
             (Target::Caller, Caller::Console) => Vec::new(),
@@ -341,7 +438,7 @@ impl Level {
         let playing = self
             .members
             .iter()
-            .filter(|(id, member)| !Self::is_puppet(**id) && member.session().is_some());
+            .filter(|(id, member)| !Self::is_puppet(**id) && member.is_reachable());
         let names: Vec<&str> = playing
             .map(|(_, member)| member.profile.name.as_str())
             .collect();
@@ -378,7 +475,7 @@ impl Level {
         out: &mut Events,
     ) -> Result<Vec<Reply>, Reply> {
         let message = clean_message(message);
-        let mut targets = self.targets(caller, target)?;
+        let mut targets = self.targets_anywhere(caller, target)?;
         targets.retain(|id| Caller::Player(*id) != caller);
         if targets.is_empty() {
             return Err(Reply::failure(WHISPER_TO_SELF, []));
@@ -419,7 +516,11 @@ impl Level {
             key: ANNOUNCEMENT,
             parameters: said.to_vec(),
         };
-        self.broadcast(&text, out);
+        let everyone = self.members.iter();
+        let everyone = everyone.filter(|(_, member)| member.is_reachable());
+        for (&id, _) in everyone {
+            self.tell(id, text.clone(), out);
+        }
         match caller {
             Caller::Console => vec![Reply::success(ANNOUNCED, said)],
             Caller::Player(_) => Vec::new(),
@@ -561,7 +662,7 @@ impl Level {
         reason: &str,
         out: &mut Events,
     ) -> Result<Vec<Reply>, Reply> {
-        let targets = self.targets(caller, target)?;
+        let targets = self.targets_anywhere(caller, target)?;
         let mut replies = Vec::new();
         for id in targets {
             let name = self.member_name(id);
@@ -583,7 +684,7 @@ impl Level {
         target: &Target,
         out: &mut Events,
     ) -> Result<Vec<Reply>, Reply> {
-        let targets = self.targets(caller, target)?;
+        let targets = self.targets_anywhere(caller, target)?;
         let mut replies = Vec::new();
         for id in targets {
             let Some(profile) = self.members.get(&id).map(|member| member.profile.clone()) else {
@@ -617,7 +718,7 @@ impl Level {
         target: &Target,
         out: &mut Events,
     ) -> Result<Vec<Reply>, Reply> {
-        let online = self.targets(caller, target);
+        let online = self.targets_anywhere(caller, target);
         let mut accounts: Vec<(String, String)> = Vec::new();
         for id in online.iter().flatten() {
             if let Some(member) = self.members.get(id) {
