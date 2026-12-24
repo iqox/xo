@@ -129,12 +129,14 @@ impl Level {
             visible_things,
             profile,
             latency,
+            camera,
             ..
         }) = self.members.get_mut(&id)
         else {
             return;
         };
         forms.close(&mut packets);
+        camera.release(&mut packets);
         session.close_menu(&self.world, &mut packets);
         session.close_container(
             &mut self.world,

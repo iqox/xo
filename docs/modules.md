@@ -239,6 +239,42 @@ if let Some(mut player) = level.player(id) {
 
 `clear_name_tag`, `clear_list_name`, and `show_player` undo it. The name in the chat stays the same. Changing the name in the player list sends the skin again to everybody, so do it when a team is chosen and not on every tick. A hidden player is only hidden from that one player, cannot be hit by them, and is seen again after either of the two leaves the world. Use either `set_text_below_name` or `show_health_below_names`, because both use the same place.
 
+## The camera
+
+A scene moves the camera of one player away from its eyes and gives it back at the end:
+
+```rust
+fn show_arena(level: &mut Control<'_, Arena>, id: PlayerId, rival: PlayerId) {
+    let centre = [0.5, 64.0, 0.5];
+    let corners = [[30.5, 90.0, 30.5], [30.5, 80.0, -30.5], [-30.5, 75.0, -30.5]];
+    let scene = Scene::new()
+        .fade(Fade::black().times(10, 10, 20))
+        .wait(10)
+        .travel(corners.map(|place| CameraView::at(place).looking_at(centre)), seconds(8))
+        .glide(CameraView::at([0.5, 70.0, 12.5]).looking_at(centre), 40, Easing::InOutSine)
+        .wait(20)
+        .follow(rival, [0.0, 2.0, -4.0])
+        .wait(seconds(3));
+    if let Some(mut player) = level.player(id) {
+        player.play_scene(scene);
+    }
+}
+
+fn camera_returned(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
+    level.tell(id, "Fight!");
+}
+```
+
+- `cut` jumps to a view, `glide` goes there with an easing, and `travel` flies through 2 to 64 views, starting at the first. `follow` keeps a player in view from a fixed distance, and `watch` looks through its eyes. `perspective` uses the cameras that the game already has. Only `glide`, `travel`, and `wait` take time.
+- `fade`, `zoom`, and `shake` go on while the next steps run. The first number of a fade is how long the screen takes to become dark, so wait that long before a cut to hide it.
+- The player cannot walk or turn during a scene, unless it is `unlocked`. It can still be hurt: use `protect`.
+- `stay` leaves the last view on until `release_camera` or another scene. A security camera is `Scene::new().cut(view).stay()`.
+- The camera comes back when the scene ends, when the followed player leaves or dies, and when the player itself dies. `camera_returned` tells about all these. It also comes back, without telling, with `release_camera` and when the player changes worlds.
+- `play_scene` returns `false` for a dead player and for a scene without steps, with more than 256, or with a step of more than ten minutes.
+- The game only draws the chunks around the player, not around the camera. Teleport the player near a scene that is far away. A player in spectator mode is carried along with whom it follows or watches.
+
+`fade`, `zoom`, and `shake_camera` also work without a scene. `lock_input(&[InputLock::Jumping])` takes keys away from a player until `unlock_input`, `release_camera`, death, or another world. A changed game can ignore these locks: use `freeze` when it matters that nobody moves.
+
 ## Fighting
 
 Nobody can be hurt until a module says so:

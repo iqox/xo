@@ -4,6 +4,7 @@
 mod attempt;
 mod blast;
 mod block_drops;
+mod camera;
 mod chat;
 mod chest_menu;
 mod chunks;
@@ -49,6 +50,10 @@ mod zones;
 pub use attempt::{Attempt, BlockBreak, BlockPlacement, ChatLine, Surroundings};
 pub use blast::{Blast, MAX_BLAST_POWER, Reached};
 pub use block_drops::{Harvest, drops_of, picked_item};
+pub use camera::{
+    CameraView, Fade, InputLock, LONGEST_SCENE_STEP_TICKS, MAX_SCENE_STEPS, MAX_TRAVEL_VIEWS,
+    Perspective, Scene,
+};
 pub use chat::{
     CHAT_BURST, CHAT_PER_SECOND, COMMAND_BURST, COMMANDS_PER_SECOND, MAX_CHAT_CHARACTERS,
     clean_message,

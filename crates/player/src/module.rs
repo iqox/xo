@@ -235,6 +235,8 @@ pub trait Module: Send + Sized + 'static {
 
     fn respawned(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId) {}
 
+    fn camera_returned(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId) {}
+
     fn wrote_sign(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _position: [i32; 3]) {}
 
     fn edited(&mut self, _level: &mut Control<'_, Self>, _zone: Zone) {}
@@ -421,6 +423,7 @@ impl<M: Module> Installation<M> {
             Fact::Hurt(damage) => module.hurt(control, id, damage),
             Fact::Died(death) => module.died(control, id, death),
             Fact::Respawned => module.respawned(control, id),
+            Fact::CameraReturned => module.camera_returned(control, id),
             Fact::Answered(..) | Fact::MenuClicked(..) | Fact::MenuClosed(_) => {}
         });
         if matches!(fact, Fact::Left(_)) {

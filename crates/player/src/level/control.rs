@@ -416,9 +416,9 @@ impl<M: Module> Control<'_, M> {
 }
 
 pub struct PlayerControl<'a> {
-    level: &'a mut Level,
-    out: &'a mut Vec<(PlayerId, LevelEvent)>,
-    id: PlayerId,
+    pub(super) level: &'a mut Level,
+    pub(super) out: &'a mut Vec<(PlayerId, LevelEvent)>,
+    pub(super) id: PlayerId,
 }
 
 impl PlayerControl<'_> {

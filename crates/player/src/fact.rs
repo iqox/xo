@@ -44,6 +44,7 @@ pub(crate) enum Fact {
     Hurt(Damage),
     Died(Box<Death>),
     Respawned,
+    CameraReturned,
 }
 
 #[derive(Clone, Debug, PartialEq)]

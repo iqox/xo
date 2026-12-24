@@ -20,6 +20,7 @@ use xo_protocol::{
 use xo_world::{Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 
 use crate::attempt::{Attempt, Surroundings};
+use crate::camera::{Camera, camera_presets};
 use crate::chat::{CHAT_BURST, CHAT_PER_SECOND, COMMAND_BURST, COMMANDS_PER_SECOND};
 use crate::combat::{Combat, Harm};
 use crate::connection::connected_block;
@@ -52,6 +53,7 @@ use post::Post;
 mod admission;
 mod atlas;
 mod attack;
+mod camera;
 mod control;
 mod copies;
 mod gate;
@@ -264,6 +266,7 @@ struct Member {
     leaves_at: Option<u64>,
     latency: Option<Duration>,
     name_tag: NameTag,
+    camera: Camera,
 }
 
 impl Member {
@@ -821,6 +824,7 @@ impl Level {
             leaves_at: None,
             latency: None,
             name_tag: NameTag::default(),
+            camera: Camera::default(),
         }
     }
 
@@ -1323,6 +1327,7 @@ impl Level {
                 views.entry(viewer).or_default().push(packet);
             }
         }
+        self.tick_cameras(&mut views, out);
         self.show_players(&mut relocated, &mut views);
         let refused = self.tick_items(&relocated, &mut views);
         self.tick_projectiles(&mut views);
@@ -1815,6 +1820,7 @@ impl Level {
                         packets.push(GamePacket::AvailableCommands(commands));
                     }
                     packets.push(self.shown_time());
+                    packets.push(camera_presets());
                     packets.extend(self.weather.packets());
                     member.state = MemberState::Playing(Box::new(session));
                     spawned = true;
@@ -1905,6 +1911,7 @@ impl Level {
             && target_session.game_mode() != GameMode::Spectator
             && !self.is_gone(target)
             && !viewer_member.hidden.contains(&target)
+            && viewer_member.camera.watched() != Some(target)
             && viewer_member.has_chunk(chunk_of(target_session.position()));
         let sees = viewer_member.visible.contains(&target);
         if should_see == sees {
