@@ -318,3 +318,14 @@ fn sends_only_the_inner_spawn_circle_before_spawning() {
         Some(SpawnAction::Send(GamePacket::ChunkRadiusUpdated(updated))) if updated.radius == 8
     ));
 }
+
+#[test]
+fn remembers_a_radius_asked_while_the_world_is_shown() {
+    let mut spawn = ready_for_radius(6);
+    let mut out = Vec::new();
+    assert_eq!(spawn.handle(radius(4), &mut out), Ok(()));
+    assert_eq!(spawn.later_radius(), None);
+    assert_eq!(spawn.handle(radius(5), &mut out), Ok(()));
+    assert_eq!(spawn.later_radius().map(|asked| asked.radius), Some(5));
+    assert_eq!(spawn.chunk_radius(), 4);
+}

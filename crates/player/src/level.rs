@@ -1760,6 +1760,7 @@ impl Level {
                     out.push((id, LevelEvent::Spawned));
                     let is_operator = self.is_operator(member);
                     session.set_operator(is_operator);
+                    session.ask_radius(sequence.later_radius());
                     session.start(&mut packets);
                     let commands = self.command_list(is_operator);
                     if !commands.is_empty() {

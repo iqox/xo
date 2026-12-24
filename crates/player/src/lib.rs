@@ -107,10 +107,11 @@ pub use record::{AccountKey, PlayerRecord, RECORD_VERSION, RecordError};
 pub use reply::{Phrase, Reply};
 pub use screen::{BarColour, BarStyle, BossBar, MAX_SIDEBAR_LINES, Sidebar, Sound, Title};
 pub use session::{
-    BlockEffect, INTERFACE_SLOTS, LOW_POSE_HEIGHT, MAX_AIR_SUPPLY, MAX_CLICK_DRIFT,
-    MAX_MOVE_DISTANCE, MAX_SAVED_MOVE_BLOCKS, MOVE_BLOCKS_PER_TICK, PlayOutcome, PlaySession,
-    PlaySettings, Pose, REMEMBERED_POSITIONS, RESYNC_DISTANCE, SNEAKING_HEIGHT, TICKS_BETWEEN_USES,
-    WINDOW_ARMOUR, WINDOW_INTERFACE, WINDOW_INVENTORY, WINDOW_OFFHAND, block_updates,
+    BlockEffect, INPUTS_BEFORE_ANOTHER_CORRECTION, INTERFACE_SLOTS, LOW_POSE_HEIGHT,
+    MAX_AIR_SUPPLY, MAX_CLICK_DRIFT, MAX_MOVE_DISTANCE, MAX_SAVED_MOVE_BLOCKS,
+    MOVE_BLOCKS_PER_TICK, PlayOutcome, PlaySession, PlaySettings, Pose, REMEMBERED_POSITIONS,
+    RESYNC_DISTANCE, SNEAKING_HEIGHT, TICKS_BETWEEN_USES, WINDOW_ARMOUR, WINDOW_INTERFACE,
+    WINDOW_INVENTORY, WINDOW_OFFHAND, block_updates,
 };
 pub use sign::{MAX_SIGN_CHARACTERS, sign_block};
 pub use support::{attached_block, is_supported};

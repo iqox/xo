@@ -89,6 +89,7 @@ pub const MOVE_BLOCKS_PER_TICK: f32 = 6.0;
 pub const MAX_SAVED_MOVE_BLOCKS: f32 = 200.0;
 pub const RESYNC_DISTANCE: f32 = 1.0;
 const FROZEN_DISTANCE: f32 = 1.0;
+pub const INPUTS_BEFORE_ANOTHER_CORRECTION: u8 = 60;
 pub const MAX_AIR_SUPPLY: i16 = 300;
 pub const TICKS_BETWEEN_USES: u8 = 2;
 pub const MAX_CLICK_DRIFT: f32 = 1.0;
@@ -297,6 +298,7 @@ pub struct PlaySession {
     position: [f32; 3],
     rotation: [f32; 3],
     resync: Option<[f32; 3]>,
+    ignored_inputs: u8,
     awaits_terrain: bool,
     frozen_at: Option<[f32; 3]>,
     flying: bool,
@@ -364,6 +366,7 @@ impl PlaySession {
             position: settings.position,
             rotation: [0.0; 3],
             resync: None,
+            ignored_inputs: 0,
             awaits_terrain: false,
             frozen_at: None,
             flying: false,
@@ -901,6 +904,7 @@ impl PlaySession {
     pub(crate) fn enter(&mut self, out: &mut Vec<GamePacket>) {
         self.watch_from_here(self.chunks.radius());
         self.resync = Some(self.position);
+        self.ignored_inputs = 0;
         self.awaits_terrain = true;
         self.publish_chunks(out);
         out.push(GamePacket::SetPlayerGameType(self.game_mode));
@@ -1332,6 +1336,10 @@ impl PlaySession {
 
     pub(crate) fn allow_chunks(&mut self, allowance: usize) {
         self.chunk_allowance = allowance;
+    }
+
+    pub(crate) fn ask_radius(&mut self, request: Option<RequestChunkRadius>) {
+        self.asked_radius = request;
     }
 
     pub(crate) fn watch_from_here(&mut self, radius: i32) {
@@ -2085,6 +2093,11 @@ impl PlaySession {
             if distance_squared(position, expected) <= RESYNC_DISTANCE * RESYNC_DISTANCE {
                 self.resync = None;
                 self.position = position;
+                return;
+            }
+            self.ignored_inputs += 1;
+            if self.ignored_inputs >= INPUTS_BEFORE_ANOTHER_CORRECTION {
+                self.reset_position(tick, out);
             }
             return;
         }
@@ -2142,6 +2155,7 @@ impl PlaySession {
 
     fn send_position(&mut self, mode: u8, tick: u64, out: &mut Vec<GamePacket>) {
         self.resync = Some(self.position);
+        self.ignored_inputs = 0;
         let [x, y, z] = self.position;
         let [pitch, yaw, head_yaw] = self.rotation;
         out.push(GamePacket::MovePlayer(MovePlayer {

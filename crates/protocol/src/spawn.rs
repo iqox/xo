@@ -50,6 +50,7 @@ pub struct SpawnSequence {
     settings: SpawnSettings,
     state: SpawnState,
     chunk_radius: i32,
+    later_radius: Option<RequestChunkRadius>,
 }
 
 impl SpawnSequence {
@@ -59,12 +60,18 @@ impl SpawnSequence {
             settings,
             state: SpawnState::Idle,
             chunk_radius: 0,
+            later_radius: None,
         }
     }
 
     #[must_use]
     pub fn chunk_radius(&self) -> i32 {
         self.chunk_radius
+    }
+
+    #[must_use]
+    pub fn later_radius(&self) -> Option<RequestChunkRadius> {
+        self.later_radius
     }
 
     #[must_use]
@@ -96,7 +103,10 @@ impl SpawnSequence {
                 self.send_world(request, out);
                 Ok(())
             }
-            (SpawnState::AwaitInitialised, GamePacket::RequestChunkRadius(_)) => Ok(()),
+            (SpawnState::AwaitInitialised, GamePacket::RequestChunkRadius(request)) => {
+                self.later_radius = Some(request);
+                Ok(())
+            }
             (
                 SpawnState::AwaitInitialised,
                 GamePacket::SetLocalPlayerAsInitialised(initialised),

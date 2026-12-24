@@ -1,6 +1,6 @@
 use xo_player::{
-    Combat, Control, LevelEvent, MAX_MOVE_DISTANCE, MAX_SAVED_MOVE_BLOCKS, MOVE_BLOCKS_PER_TICK,
-    Module, PlaySession, PlayerId, join_packets,
+    Combat, Control, INPUTS_BEFORE_ANOTHER_CORRECTION, LevelEvent, MAX_MOVE_DISTANCE,
+    MAX_SAVED_MOVE_BLOCKS, MOVE_BLOCKS_PER_TICK, Module, PlaySession, PlayerId, join_packets,
 };
 use xo_protocol::{
     Disconnect, GameMode, GamePacket, INPUT_START_GLIDING, MOVE_MODE_RESET, PLAYER_EYE_HEIGHT,
@@ -176,4 +176,24 @@ fn a_correction_in_the_air_does_not_soften_the_fall() {
     };
     assert!(fall(false) < 20.0);
     assert_eq!(fall(true), fall(false));
+}
+
+#[test]
+fn a_correction_that_never_arrives_is_sent_again() {
+    let mut server = server();
+    let id = server.join("Ana");
+    server.ticks(100);
+    let [x, y, z] = SPAWN;
+    claim(&mut server, id, [x + 40.0, y, z]);
+    assert_eq!(resets(&mut server, id), 1);
+    let refused = usize::from(INPUTS_BEFORE_ANOTHER_CORRECTION);
+    for sent in [0, 1, 1] {
+        for _ in 0..refused - 1 {
+            claim(&mut server, id, [x + 2.0, y, z]);
+            server.tick();
+        }
+        assert_eq!(resets(&mut server, id), sent);
+    }
+    claim(&mut server, id, SPAWN);
+    assert!(!server.player(id).is_some_and(PlaySession::is_resyncing));
 }
