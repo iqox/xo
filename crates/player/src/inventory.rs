@@ -416,6 +416,11 @@ impl PlayerInventory {
     }
 
     pub(crate) fn set_item(&mut self, place: ItemPlace, item: Option<ItemStack>) {
+        let item = item.filter(|item| item.network_id != 0 && item.count > 0);
+        let item = item.map(|item| ItemStack {
+            count: item.count.min(self.max_stack(item.network_id)),
+            ..item
+        });
         let id = self.contents.next_id();
         let contents = &mut self.contents;
         let (slot, location) = match place {
@@ -424,7 +429,6 @@ impl PlayerInventory {
             ItemPlace::Offhand => (Some(&mut contents.offhand), Location::Offhand),
         };
         if let Some(slot) = slot {
-            let item = item.filter(|item| item.network_id != 0 && item.count > 0);
             *slot = item.map(|item| Slot { item, id });
             self.last_requests.remove(&location);
         }

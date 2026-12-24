@@ -761,10 +761,22 @@ impl Level {
     }
 
     fn drop_item(&mut self, position: [i32; 3], stack: ItemStack) -> bool {
-        let has_room = self.dropped.room(&self.world, column_position(position)) > 0;
-        let is_dropped = has_room && stack.count > 0;
+        let largest = u16::from(self.catalog.stack_sizes.max(stack.network_id)).max(1);
+        let piles = usize::from(stack.count.div_ceil(largest));
+        let room = self.dropped.room(&self.world, column_position(position));
+        let is_dropped = (1..=room).contains(&piles);
         if is_dropped {
-            self.dropped.scatter(position, vec![stack]);
+            let mut left = stack.count;
+            let piles = std::iter::from_fn(|| {
+                let count = left.min(largest);
+                left -= count;
+                let pile = ItemStack {
+                    count,
+                    ..stack.clone()
+                };
+                (count > 0).then_some(pile)
+            });
+            self.dropped.scatter(position, piles.collect());
         }
         is_dropped
     }
