@@ -71,7 +71,7 @@ pub fn parse_offer(sdp: &[u8]) -> Result<ParsedOffer, SdpError> {
         if index >= MAX_SDP_LINES {
             return Err(SdpError::TooManyLines);
         }
-        if raw_line.len() > MAX_SDP_LINE_BYTES {
+        if raw_line.len() > MAX_SDP_LINE_BYTES && !raw_line.starts_with(IDENTITY_PREFIX) {
             return Err(SdpError::LineTooLong);
         }
         let line = raw_line.trim_end_matches(['\r', '\n']);

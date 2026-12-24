@@ -141,6 +141,16 @@ fn sdp_limits_and_malformed_attributes_are_rejected() {
 }
 
 #[test]
+fn an_identity_may_be_longer_than_the_other_lines() {
+    let long = "a".repeat(5_000);
+    let offer = parse_offer(format!("v=0\r\na=identity:{long}\r\n").as_bytes());
+    assert_eq!(offer.map(|offer| offer.identity), Ok(Some(long)));
+    let endless = "a".repeat(16 * 1024 + 1);
+    let offer = parse_offer(format!("v=0\r\na=identity:{endless}\r\n").as_bytes());
+    assert_eq!(offer.err(), Some(SdpError::IdentityTooLarge));
+}
+
+#[test]
 fn accepts_a_valid_client_assertion() {
     let client = scalar(3);
     let attribute = identity_attribute(
