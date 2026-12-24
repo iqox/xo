@@ -240,3 +240,22 @@ fn a_module_knows_what_a_player_aims_at() {
     assert_eq!((position[1], face), (63, 1));
     assert!((ground.distance - 1.62).abs() < 0.01);
 }
+
+#[test]
+fn a_snowball_passes_through_a_player_hidden_from_its_thrower() {
+    let [x, y, z] = SPAWN;
+    let mut field = field(move |level, ana, leo| {
+        face([x, y, z + 6.0], 0.0)(level, ana, leo);
+        if let Some(mut player) = level.player(ana) {
+            player.hide_player(leo);
+        }
+    });
+    field.server.ticks(5);
+    let before = health(&field.server, field.leo);
+    field.server.click_air(field.ana);
+    field.server.ticks(60);
+    let struck: Vec<Struck> = field.impacts.try_iter().map(|hit| hit.struck).collect();
+    assert_eq!(struck.len(), 1);
+    assert!(!struck.contains(&Struck::Player(field.leo)));
+    assert_eq!(health(&field.server, field.leo), before);
+}

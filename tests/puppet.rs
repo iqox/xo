@@ -413,3 +413,26 @@ fn there_is_a_limit_and_no_puppet_takes_the_place_of_a_player() {
     assert!(server.player(id).is_some());
     works(&mut server);
 }
+
+fn drop_at_its_feet(level: &mut Control<'_, Driver>, _: PlayerId, age: u64) {
+    if age == 5
+        && let Some(dirt) = level.item("dirt", 4)
+    {
+        assert!(level.drop_item(SPAWN.map(|axis| axis.floor() as i32), dirt));
+    }
+}
+
+#[test]
+fn it_leaves_the_items_on_the_ground_for_the_players() {
+    let (mut server, id) = server(puppet(), drop_at_its_feet);
+    let ana = server.join("Ana");
+    server.walk_to(ana, SPAWN);
+    server.ticks(60);
+    works(&mut server);
+    let carried = |id| {
+        let player = server.player(id);
+        let items = player.map(|player| player.inventory().items().slots);
+        items.map_or(0, |slots| slots.into_iter().flatten().count())
+    };
+    assert_eq!([carried(id), carried(ana)], [0, 1]);
+}

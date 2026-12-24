@@ -849,6 +849,7 @@ impl Level {
         }
         self.vacate(id, true, out);
         if !self.is_main() && !Self::is_puppet(id) {
+            self.request_save();
             self.atlas.reports.push(Report::Left(id));
         }
         true
@@ -1316,6 +1317,9 @@ impl Level {
         let access = self.access.as_ref();
         let mut refused = Vec::new();
         for (&id, member) in &mut self.members {
+            if Self::is_puppet(id) {
+                continue;
+            }
             let MemberState::Playing(session) = &mut member.state else {
                 continue;
             };
@@ -1434,7 +1438,9 @@ impl Level {
             blocks: &self.catalog.blocks,
             collision: &self.catalog.collision,
         };
-        let impacts = self.projectiles.tick(terrain, &targets);
+        let members = &self.members;
+        let hidden_from = |id| members.get(&id).map(|member| &member.hidden);
+        let impacts = self.projectiles.tick(terrain, &targets, hidden_from);
         self.facts.extend(impacts.into_iter().map(News::Landed));
         let gone = self.projectiles.take_gone();
         for (&id, member) in &mut self.members {

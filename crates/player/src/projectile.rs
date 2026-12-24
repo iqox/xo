@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use xo_protocol::{
     ACTOR_FLAG_HAS_COLLISION, ACTOR_FLAG_HAS_GRAVITY, ActorMetadata, AddActor, GamePacket,
@@ -200,11 +200,18 @@ impl Projectiles {
         std::mem::take(&mut self.gone)
     }
 
-    pub(crate) fn tick(&mut self, terrain: Terrain<'_>, targets: &[Target]) -> Vec<Impact> {
+    pub(crate) fn tick<'a>(
+        &mut self,
+        terrain: Terrain<'_>,
+        targets: &[Target],
+        hidden_from: impl Fn(PlayerId) -> Option<&'a BTreeSet<PlayerId>>,
+    ) -> Vec<Impact> {
         let mut impacts = Vec::new();
         let gone = &mut self.gone;
         self.flying.retain(|id, flying| {
-            let flight = flying.pass_tick(terrain, targets);
+            let hidden = flying.thrower.and_then(&hidden_from);
+            let is_seen = |target: &Target| hidden.is_none_or(|ids| !ids.contains(&target.id));
+            let flight = flying.pass_tick(terrain, targets, &is_seen);
             if let Flight::Struck(struck) = flight {
                 impacts.push(Impact {
                     id: *id,
@@ -263,7 +270,12 @@ impl Flying {
         [y.atan2(x.hypot(z)).to_degrees(), yaw, yaw]
     }
 
-    fn pass_tick(&mut self, terrain: Terrain<'_>, targets: &[Target]) -> Flight {
+    fn pass_tick(
+        &mut self,
+        terrain: Terrain<'_>,
+        targets: &[Target],
+        is_seen: &impl Fn(&Target) -> bool,
+    ) -> Flight {
         self.age += 1;
         if self.age > PROJECTILE_LIFE_TICKS {
             return Flight::Lost;
@@ -285,7 +297,7 @@ impl Flying {
         let mut part = 0.0;
         while part < parts {
             part += 1.0;
-            match self.advance(step, terrain, targets) {
+            match self.advance(step, terrain, targets, is_seen) {
                 Flight::Going => {}
                 ended => return ended,
             }
@@ -293,7 +305,13 @@ impl Flying {
         Flight::Going
     }
 
-    fn advance(&mut self, step: [f64; 3], terrain: Terrain<'_>, targets: &[Target]) -> Flight {
+    fn advance(
+        &mut self,
+        step: [f64; 3],
+        terrain: Terrain<'_>,
+        targets: &[Target],
+        is_seen: &impl Fn(&Target) -> bool,
+    ) -> Flight {
         let start = self.position;
         let end: [f64; 3] = std::array::from_fn(|axis| start[axis] + step[axis]);
         if terrain.world.block(block_at(end)).is_none() {
@@ -303,7 +321,7 @@ impl Flying {
         let thrower = self.thrower.filter(|_| is_near_thrower);
         let players = targets
             .iter()
-            .filter(|target| Some(target.id) != thrower)
+            .filter(|target| Some(target.id) != thrower && is_seen(target))
             .filter_map(|target| {
                 let (part, _) = entry(target.body.grown(PLAYER_MARGIN), start, step)?;
                 Some((part, Struck::Player(target.id)))
