@@ -142,6 +142,9 @@ impl Level {
                 };
                 self.receive(id, GamePacket::InventoryTransaction(attack), out);
             }
+            if self.members.get(&id).is_some_and(|member| member.swung) {
+                self.facts.push_back(News::Of(id, Fact::Swung));
+            }
         }
     }
 

@@ -12,6 +12,7 @@ struct Driver {
     act: Act,
     id: PlayerId,
     age: u64,
+    swings: u32,
 }
 
 impl Module for Driver {
@@ -20,6 +21,13 @@ impl Module for Driver {
     fn started(&mut self, level: &mut Control<'_, Self>) {
         level.set_combat(Combat::default().instant_respawn(true));
         self.id = level.add_puppet(self.puppet.clone()).unwrap_or_default();
+    }
+
+    fn swung(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
+        if id == self.id {
+            self.swings += 1;
+            level.broadcast(format!("swing {}", self.swings));
+        }
     }
 
     fn ticked(&mut self, level: &mut Control<'_, Self>) {
@@ -42,6 +50,7 @@ fn server(puppet: Puppet, act: Act) -> (TestServer, PlayerId) {
         act,
         id: 0,
         age: 0,
+        swings: 0,
     };
     assert_eq!(server.level_mut().install(driver), Ok(()));
     server.start();
@@ -435,4 +444,21 @@ fn it_leaves_the_items_on_the_ground_for_the_players() {
         items.map_or(0, |slots| slots.into_iter().flatten().count())
     };
     assert_eq!([carried(id), carried(ana)], [0, 1]);
+}
+
+fn click_twice(level: &mut Control<'_, Driver>, id: PlayerId, age: u64) {
+    if age == 30 || age == 45 {
+        assert!(level.click(id));
+    }
+}
+
+#[test]
+fn a_module_hears_each_swing_of_its_puppet() {
+    let (mut server, _) = server(puppet(), click_twice);
+    let ana = server.join("Ana");
+    server.messages(ana);
+    server.ticks(80);
+    works(&mut server);
+    let heard = server.messages(ana);
+    assert_eq!(heard, ["swing 1", "swing 2"]);
 }
