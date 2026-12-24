@@ -45,14 +45,15 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Dropping items, picking them up, and saving them with the world
 - Day and night, with the same time for everyone
 - Health, armour, fall damage, and combat between players, for the modules that turn it on
+- Eating and drinking, projectiles, explosions, floating texts, and the weather, for the modules that use them
 - Modules in Rust that change the rules, react to what players do, and add commands, timers, protected zones, menus, forms, scoreboards, and players controlled by code
 - Saving the world and the players every 30 seconds and on shutdown
 
 **What does not exist yet**
 
-- Crafting, hunger, and experience
+- Crafting, and hunger or experience that change by themselves
 - Terrain generation, the Nether, and the End
-- Projectiles, floating text, and other entities besides players and dropped items
+- Vehicles, item frames, and other entities
 
 **What `xo` will not have**
 
