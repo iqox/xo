@@ -743,3 +743,35 @@ async fn an_old_connection_cannot_close_the_next_one_of_the_same_address() {
     assert_eq!(timeout(wait, second.recv()).await.unwrap(), Some(message));
     listener.close().await;
 }
+
+#[tokio::test]
+async fn strangers_of_the_same_address_cannot_block_a_connected_peer() {
+    let mut config = ListenerConfig::new(sample_advertisement(0));
+    config.packet_limit = 40;
+    let mut listener = RakNetListener::bind(loopback(), config).await.unwrap();
+    let addr = listener.local_addr();
+    let mut client = TestClient::connect(addr, 1, true).await;
+    let mut conn = timeout(Duration::from_secs(2), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let stranger = UdpSocket::bind(loopback()).await.unwrap();
+    for _ in 0..2_000 {
+        stranger.send_to(&[0x01], addr).await.unwrap();
+    }
+    let ping = OfflinePacket::UnconnectedPing {
+        ping_time: 1,
+        client_guid: 2,
+    };
+    send_offline_packet(&stranger, addr, &ping).await;
+    let mut answer = [0_u8; 2048];
+    let answered = timeout(Duration::from_millis(300), stranger.recv_from(&mut answer)).await;
+    assert!(answered.is_err());
+
+    let payload = Bytes::from_static(&[0xfe, 7]);
+    client.send_payload(payload.clone()).await;
+    let received = timeout(Duration::from_secs(2), conn.recv()).await.unwrap();
+    assert_eq!(received, Some(payload));
+    listener.close().await;
+}

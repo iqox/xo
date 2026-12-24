@@ -125,7 +125,7 @@ pub(crate) fn release(held: &mut HashMap<IpAddr, usize>, ip: IpAddr) {
     }
 }
 
-fn network_of(ip: IpAddr) -> IpAddr {
+pub(crate) fn network_of(ip: IpAddr) -> IpAddr {
     match ip.to_canonical() {
         IpAddr::V6(v6) => Ipv6Addr::from_bits(v6.to_bits() & IPV6_NETWORK_MASK).into(),
         v4 => v4,

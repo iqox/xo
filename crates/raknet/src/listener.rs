@@ -338,6 +338,7 @@ struct Driver {
     last_session: u64,
     cookies: CookieJar,
     block_list: BlockList,
+    stranger_block_list: BlockList,
     stranger_limiter: RateLimiter,
     session_limiter: RateLimiter,
     start: Instant,
@@ -370,6 +371,7 @@ impl Driver {
             last_session: 0,
             cookies: CookieJar::new(0),
             block_list: BlockList::new(),
+            stranger_block_list: BlockList::new(),
             stranger_limiter,
             session_limiter,
             start,
@@ -444,18 +446,19 @@ impl Driver {
         if self.block_list.is_blocked(peer.ip(), now_ms) {
             return;
         }
-        let has_session = self.sessions.contains_key(&peer);
-        let limiter = if has_session {
-            &mut self.session_limiter
+        let (limiter, block_list) = if self.sessions.contains_key(&peer) {
+            (&mut self.session_limiter, &mut self.block_list)
         } else {
-            &mut self.stranger_limiter
+            if self.stranger_block_list.is_blocked(peer.ip(), now_ms) {
+                return;
+            }
+            (&mut self.stranger_limiter, &mut self.stranger_block_list)
         };
         match limiter.admit(peer.ip(), now_ms) {
             Admission::Accept => {}
             Admission::Drop => return,
             Admission::Exceeded => {
-                self.block_list
-                    .block(peer.ip(), now_ms, self.config.block_duration_ms);
+                block_list.block(peer.ip(), now_ms, self.config.block_duration_ms);
                 return;
             }
         }
@@ -482,7 +485,7 @@ impl Driver {
             return;
         }
 
-        if has_session {
+        if self.sessions.contains_key(&peer) {
             self.handle_existing_peer(raw, packet_id, peer, now_ms)
                 .await;
             return;

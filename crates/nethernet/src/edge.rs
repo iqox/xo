@@ -14,7 +14,7 @@ use xo_protocol::{LoginVerifier, OidcTokenVerifier};
 
 use crate::http::{Parsed, ServerStatus, SignalingRequest, encode_response, parse_request};
 use crate::identity::{ServerIdentity, verify_client_assertion};
-use crate::peer::{NetherNetConnection, PeerLink, PeerSlot, PeerSlots, drive, release};
+use crate::peer::{NetherNetConnection, PeerLink, PeerSlot, PeerSlots, drive, network_of, release};
 use crate::rtc::PeerSession;
 use crate::sdp::parse_offer;
 
@@ -70,7 +70,7 @@ where
                     sleep(ACCEPT_RETRY_DELAY).await;
                     continue;
                 };
-                let ip = peer.ip();
+                let ip = network_of(peer.ip());
                 let held = per_ip.get(&ip).copied().unwrap_or(0);
                 if connections.len() < MAX_SIGNALING_CONNECTIONS
                     && held < max_connections_per_ip
@@ -102,7 +102,7 @@ where
     V: OidcTokenVerifier + Send + Sync + 'static,
 {
     let _ = timeout(SIGNALING_TIMEOUT, exchange(&mut stream, peer, &shared)).await;
-    peer.ip()
+    network_of(peer.ip())
 }
 
 async fn exchange<V>(stream: &mut TcpStream, peer: SocketAddr, shared: &Shared<V>)
