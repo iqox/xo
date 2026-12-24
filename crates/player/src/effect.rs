@@ -48,6 +48,41 @@ impl Effect {
         Self::SlowFalling,
     ];
 
+    pub const NAMES: [&'static str; Self::ALL.len()] = {
+        let mut names = [""; Self::ALL.len()];
+        let mut index = 0;
+        while index < names.len() {
+            names[index] = Self::ALL[index].name();
+            index += 1;
+        }
+        names
+    };
+
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Speed => "speed",
+            Self::Slowness => "slowness",
+            Self::Haste => "haste",
+            Self::MiningFatigue => "mining_fatigue",
+            Self::Strength => "strength",
+            Self::JumpBoost => "jump_boost",
+            Self::Regeneration => "regeneration",
+            Self::Resistance => "resistance",
+            Self::Invisibility => "invisibility",
+            Self::Blindness => "blindness",
+            Self::NightVision => "night_vision",
+            Self::Weakness => "weakness",
+            Self::Absorption => "absorption",
+            Self::SlowFalling => "slow_falling",
+        }
+    }
+
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|effect| effect.name() == name)
+    }
+
     pub(crate) fn from_wire(id: i32) -> Option<Self> {
         Self::ALL.into_iter().find(|effect| *effect as i32 == id)
     }

@@ -275,7 +275,7 @@ fn only_operators_may_use_and_see_their_commands() {
     server.spawn(LUIS, "Luis Dos", LoadedPlayer::New);
     let (ana, luis) = (server.take(ANA), server.take(LUIS));
     assert_eq!(listed(&luis), ["list", "ping", "tell"]);
-    assert_eq!(listed(&ana).len(), 20);
+    assert_eq!(listed(&ana).len(), 21);
     let operator = |packets| {
         abilities(packets).map(|(values, level)| (values & ABILITY_OPERATOR_COMMANDS != 0, level))
     };
@@ -585,7 +585,7 @@ fn operators_are_named_by_their_account() {
     assert_eq!(changed_operators(&mut server), Some(both));
     assert_eq!(changed_operators(&mut server), None);
     let packets = server.take(LUIS);
-    assert_eq!(listed(&packets).len(), 20);
+    assert_eq!(listed(&packets).len(), 21);
     assert_eq!(abilities(&packets).map(|(_, level)| level), Some(2));
     assert_eq!(
         server.console("op \"Luis Dos\""),
@@ -661,7 +661,7 @@ fn help_shows_only_what_the_caller_may_use() {
     let mut server = Server::playing(GameMode::Survival);
     let lines = server.run(LUIS, "/help");
     assert_eq!(lines.len(), 4);
-    assert_eq!(server.run(ANA, "/?").len(), 21);
+    assert_eq!(server.run(ANA, "/?").len(), 22);
     let lines = server.run(LUIS, "/help tell");
     assert_eq!(lines[1].1, "/tell <player: target> <message: text>");
     assert_eq!(
@@ -755,4 +755,40 @@ fn an_operator_changes_the_weather() {
     server.console("weather thunder");
     assert!(!server.take(LUIS).iter().any(is_weather));
     assert_eq!(server.run(ANA, "/weather snow").len(), 1);
+}
+
+#[test]
+fn an_operator_gives_and_takes_effects() {
+    let mut server = Server::playing(GameMode::Survival);
+    assert_eq!(
+        server.run(ANA, "/effect @s speed 10 1"),
+        done("%commands.effect.success|speed|1|Ana|10")
+    );
+    let shown = server.take(ANA);
+    let given = shown.iter().find_map(|packet| match packet {
+        GamePacket::MobEffect(effect) => Some((effect.effect, effect.amplifier, effect.ticks)),
+        _ => None,
+    });
+    assert_eq!(given, Some((1, 1, 200)));
+    assert_eq!(
+        server.run(ANA, "/effect @s haste 0"),
+        failed("%commands.effect.failure.notActive|haste|Ana")
+    );
+    assert_eq!(
+        server.console("effect Ana night_vision"),
+        ["Gave night_vision * 0 to Ana for 30 seconds"]
+    );
+    assert_eq!(
+        server.run(ANA, "/effect @s speed 0"),
+        done("%commands.effect.success.removed|speed|Ana")
+    );
+    assert_eq!(
+        server.console("effect Ana clear"),
+        ["Took all effects from Ana"]
+    );
+    assert_eq!(
+        server.run(ANA, "/effect @s clear"),
+        failed("%commands.effect.failure.notActive.all|Ana")
+    );
+    assert_eq!(server.run(ANA, "/effect @s flying").len(), 1);
 }

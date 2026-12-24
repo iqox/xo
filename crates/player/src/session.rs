@@ -598,6 +598,10 @@ impl PlaySession {
         }
     }
 
+    pub(crate) fn has_effect(&self, effect: Effect) -> bool {
+        self.active.has(effect)
+    }
+
     pub(crate) fn clear_effects(&mut self, out: &mut Vec<GamePacket>) {
         for effect in Effect::ALL {
             self.remove_effect(effect, out);

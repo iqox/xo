@@ -9,13 +9,16 @@ use xo_protocol::{
 use super::atlas::Report;
 use super::control::is_inside;
 use super::{
-    JournalEntry, Level, LevelEvent, Member, MemberState, NAMESPACE, PlayerId, push_packets,
+    JournalEntry, Level, LevelEvent, Member, MemberState, NAMESPACE, PlayerId, TICKS_PER_SECOND,
+    push_packets,
 };
 use crate::attempt::Attempt;
 use crate::chat::{MAX_CHAT_CHARACTERS, clean_message};
 use crate::combat::Harm;
+use crate::effect::{ActiveEffect, Effect};
 use crate::module::Decision;
 use crate::reply::{Phrase, Reply};
+use crate::session::PlaySession;
 use crate::weather::Weather;
 
 const SERVER_COMMANDS: [&str; 10] = [
@@ -112,6 +115,24 @@ const NOTHING_TO_CLEAR: Phrase = Phrase::new(
     "Could not clear the inventory of {}, no items to remove",
 );
 const KILLED: Phrase = Phrase::new("%commands.kill.successful", "Killed {}");
+const EFFECT_GIVEN: Phrase = Phrase::new(
+    "%commands.effect.success",
+    "Gave {} * {} to {} for {} seconds",
+);
+const EFFECT_REMOVED: Phrase = Phrase::new("%commands.effect.success.removed", "Took {} from {}");
+const EFFECT_MISSING: Phrase = Phrase::new(
+    "%commands.effect.failure.notActive",
+    "Couldn't take {} from {} as they do not have the effect",
+);
+const EFFECTS_REMOVED: Phrase = Phrase::new(
+    "%commands.effect.success.removed.all",
+    "Took all effects from {}",
+);
+const EFFECTS_MISSING: Phrase = Phrase::new(
+    "%commands.effect.failure.notActive.all",
+    "Couldn't take any effects from {} as they do not have any",
+);
+const USUAL_EFFECT_SECONDS: u32 = 30;
 const KICKED: Phrase = Phrase::new("%commands.kick.success", "Kicked {} from the game");
 const KICKED_WITH_REASON: Phrase = Phrase::new(
     "%commands.kick.success.reason",
@@ -304,6 +325,7 @@ impl Level {
         let first = arguments.next();
         let second = arguments.next();
         let third = arguments.next();
+        let fourth = arguments.next();
         match (name, first, second, third) {
             (HELP, None, ..) => Ok(self.describe(access, None)),
             (HELP, Some(Argument::Word(command)), ..) => {
@@ -346,6 +368,23 @@ impl Level {
             }
             ("time", Some(Argument::Choice(action)), Some(value), _) => {
                 Ok(vec![self.change_time(action, &value, out)])
+            }
+            ("effect", Some(Argument::Player(target)), Some(Argument::Choice(effect)), seconds) => {
+                let Some(effect) = Effect::named(effect) else {
+                    return self.end_effects(caller, &target, out);
+                };
+                let number = |argument| match argument {
+                    Some(Argument::Integer(number)) => u32::try_from(number).ok(),
+                    _ => None,
+                };
+                let seconds = number(seconds).unwrap_or(USUAL_EFFECT_SECONDS);
+                let amplifier = number(fourth).and_then(|it| u8::try_from(it).ok());
+                let active = ActiveEffect {
+                    effect,
+                    level: amplifier.unwrap_or(0).saturating_add(1),
+                    ticks: seconds.saturating_mul(TICKS_PER_SECOND),
+                };
+                self.give_effect(caller, &target, active, out)
             }
             ("weather", Some(Argument::Choice(weather)), ..) => {
                 Ok(vec![self.order_weather(weather, out)])
@@ -584,6 +623,76 @@ impl Level {
             replies.push(Reply::success(GIVEN, [item, given.to_string(), name]));
         }
         Ok(replies)
+    }
+
+    fn give_effect(
+        &mut self,
+        caller: Caller,
+        target: &Target,
+        active: ActiveEffect,
+        out: &mut Events,
+    ) -> Result<Vec<Reply>, Reply> {
+        let effect = active.effect.name().to_owned();
+        let mut replies = Vec::new();
+        for id in self.targets(caller, target)? {
+            let name = self.member_name(id);
+            let session = self.player(id).filter(|session| session.is_alive());
+            let Some(session) = session else {
+                replies.push(Reply::failure(NO_TARGET, []));
+                continue;
+            };
+            let had_it = session.has_effect(active.effect);
+            self.change_session(id, |session, out| session.add_effect(active, out), out);
+            let named = [effect.clone(), name.clone()];
+            replies.push(match (active.ticks, had_it) {
+                (0, true) => Reply::success(EFFECT_REMOVED, named),
+                (0, false) => Reply::failure(EFFECT_MISSING, named),
+                (ticks, _) => {
+                    let amplifier = (active.level - 1).to_string();
+                    let seconds = (ticks / TICKS_PER_SECOND).to_string();
+                    Reply::success(EFFECT_GIVEN, [effect.clone(), amplifier, name, seconds])
+                }
+            });
+        }
+        Ok(replies)
+    }
+
+    fn end_effects(
+        &mut self,
+        caller: Caller,
+        target: &Target,
+        out: &mut Events,
+    ) -> Result<Vec<Reply>, Reply> {
+        let mut replies = Vec::new();
+        for id in self.targets(caller, target)? {
+            let name = self.member_name(id);
+            let session = self.player(id);
+            let had_any =
+                session.is_some_and(|it| Effect::ALL.iter().any(|effect| it.has_effect(*effect)));
+            self.change_session(id, PlaySession::clear_effects, out);
+            replies.push(if had_any {
+                Reply::success(EFFECTS_REMOVED, [name])
+            } else {
+                Reply::failure(EFFECTS_MISSING, [name])
+            });
+        }
+        Ok(replies)
+    }
+
+    fn change_session(
+        &mut self,
+        id: PlayerId,
+        change: impl FnOnce(&mut PlaySession, &mut Vec<GamePacket>),
+        out: &mut Events,
+    ) {
+        if let Some(member) = self.members.get_mut(&id)
+            && let MemberState::Playing(session) = &mut member.state
+        {
+            member.touched = true;
+            let mut packets = Vec::new();
+            change(session, &mut packets);
+            push_packets(id, packets, out);
+        }
     }
 
     fn empty_inventories(&mut self, caller: Caller, target: &Target) -> Result<Vec<Reply>, Reply> {

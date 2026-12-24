@@ -1,6 +1,10 @@
 use xo_command::{Access, Command, CommandSet, CommandSetError, Parameter, ParameterKind as Kind};
 
+use crate::effect::Effect;
+
 pub const MAX_GIVEN_ITEMS: i32 = 2_304;
+const LONGEST_EFFECT_SECONDS: i32 = 1_000_000;
+const HIGHEST_AMPLIFIER: i32 = 254;
 
 const MODES: Kind = Kind::Choice {
     name: "GameMode",
@@ -24,6 +28,14 @@ const MOMENTS: Kind = Kind::Choice {
 const WEATHERS: Kind = Kind::Choice {
     name: "WeatherType",
     values: &["clear", "rain", "thunder"],
+};
+const EFFECTS: Kind = Kind::Choice {
+    name: "EffectName",
+    values: &Effect::NAMES,
+};
+const NO_EFFECTS: Kind = Kind::Choice {
+    name: "EffectClear",
+    values: &["clear"],
 };
 const TIMES: Kind = Kind::Choice {
     name: "TimeQuery",
@@ -144,6 +156,19 @@ pub fn vanilla_commands() -> Result<CommandSet, CommandSetError> {
                 vec![
                     Parameter::required("query", QUERY),
                     Parameter::required("time", TIMES),
+                ],
+            ],
+        ),
+        operator(
+            "effect",
+            "Gives an effect to a player or removes them all",
+            vec![
+                vec![player(), Parameter::required("clear", NO_EFFECTS)],
+                vec![
+                    player(),
+                    Parameter::required("effect", EFFECTS),
+                    Parameter::optional("seconds", Kind::Integer(0..=LONGEST_EFFECT_SECONDS)),
+                    Parameter::optional("amplifier", Kind::Integer(0..=HIGHEST_AMPLIFIER)),
                 ],
             ],
         ),
