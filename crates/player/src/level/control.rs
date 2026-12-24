@@ -640,6 +640,22 @@ impl PlayerControl<'_> {
         is_taken
     }
 
+    pub fn cool_down(&mut self, name: &str, ticks: u32) -> bool {
+        let Some(item) = self.level.item(name, 1) else {
+            return false;
+        };
+        let category = name.strip_prefix("minecraft:").unwrap_or(name);
+        self.show(|session, out| session.cool_down(item.network_id, category, ticks, out));
+        true
+    }
+
+    #[must_use]
+    pub fn is_cooling_down(&self, name: &str) -> bool {
+        let item = self.level.item(name, 1);
+        let session = self.session().zip(item);
+        session.is_some_and(|(session, item)| session.is_cooling_down(item.network_id))
+    }
+
     pub fn set_item(&mut self, slot: usize, item: Option<ItemStack>) -> &mut Self {
         self.change(|session, _| session.set_item(ItemPlace::Slot(slot), item))
     }

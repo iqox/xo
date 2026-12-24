@@ -95,6 +95,12 @@ pub struct BossEvent {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ItemCooldown {
+    pub category: String,
+    pub ticks: i32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ToastRequest {
     pub title: String,
     pub message: String,
@@ -254,6 +260,15 @@ pub(crate) fn write_boss_event(
     writer.write_f32_le(event.progress);
     writer.write_u8(event.colour);
     writer.write_u8(event.overlay);
+    Ok(())
+}
+
+pub(crate) fn write_item_cooldown(
+    writer: &mut Writer<'_>,
+    cooldown: &ItemCooldown,
+) -> Result<(), ProtocolError> {
+    writer.write_str(&cooldown.category)?;
+    writer.write_var_i32(cooldown.ticks);
     Ok(())
 }
 

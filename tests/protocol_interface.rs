@@ -1,6 +1,6 @@
 use bytes::BytesMut;
 use xo_protocol::{
-    BossChange, BossEvent, FormAnswer, FormRequest, FormResponse, GamePacket,
+    BossChange, BossEvent, FormAnswer, FormRequest, FormResponse, GamePacket, ItemCooldown,
     MAX_FORM_RESPONSE_BYTES, NetworkStackLatency, PlaySound, ProtocolError, SIDEBAR_SLOT,
     ScoreChange, SetDisplayObjective, SetTitle, SpawnParticle, StopSound, Text, ToastRequest,
     Transfer,
@@ -89,6 +89,10 @@ fn sidebars_and_boss_bars_match_gophertunnel() {
 #[test]
 fn effects_and_notices_match_gophertunnel() {
     let position = [0.5, 64.0, -3.3];
+    let cooldown = ItemCooldown {
+        category: "A".to_owned(),
+        ticks: 100,
+    };
     let toast = ToastRequest {
         title: "A".to_owned(),
         message: "B".to_owned(),
@@ -114,6 +118,7 @@ fn effects_and_notices_match_gophertunnel() {
     let hi = || "Hi".to_owned();
     for (packet, bytes) in [
         (GamePacket::ToastRequest(toast), "ba0101410142"),
+        (GamePacket::ItemCooldown(cooldown), "b0010141c801"),
         (
             GamePacket::PlaySound(sound),
             "560a72616e646f6d2e6f7262088008330000803f0000c03f000000000000",

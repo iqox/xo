@@ -32,11 +32,12 @@ use crate::interaction::{
     write_update_block,
 };
 use crate::interface::{
-    BossEvent, FormRequest, FormResponse, NetworkStackLatency, PlaySound, ScoreChange,
-    SetDisplayObjective, SetTitle, SpawnParticle, StopSound, ToastRequest, Transfer,
+    BossEvent, FormRequest, FormResponse, ItemCooldown, NetworkStackLatency, PlaySound,
+    ScoreChange, SetDisplayObjective, SetTitle, SpawnParticle, StopSound, ToastRequest, Transfer,
     read_form_response, read_network_stack_latency, write_boss_event, write_form_request,
-    write_network_stack_latency, write_play_sound, write_set_display_objective, write_set_score,
-    write_set_title, write_spawn_particle, write_stop_sound, write_toast_request, write_transfer,
+    write_item_cooldown, write_network_stack_latency, write_play_sound,
+    write_set_display_objective, write_set_score, write_set_title, write_spawn_particle,
+    write_stop_sound, write_toast_request, write_transfer,
 };
 use crate::inventory::{
     ContainerClose, ContainerOpen, Interact, InventoryContent, InventorySlot, MobEquipment,
@@ -112,6 +113,7 @@ pub const ID_REMOVE_OBJECTIVE: u16 = 106;
 pub const ID_SET_SCORE: u16 = 108;
 pub const ID_BOSS_EVENT: u16 = 74;
 pub const ID_TOAST_REQUEST: u16 = 186;
+pub const ID_ITEM_COOLDOWN: u16 = 176;
 pub const ID_PLAY_SOUND: u16 = 86;
 pub const ID_STOP_SOUND: u16 = 87;
 pub const ID_SPAWN_PARTICLE: u16 = 118;
@@ -357,6 +359,7 @@ pub enum GamePacket {
     DeathInfo(DeathInfo),
     BossEvent(BossEvent),
     ToastRequest(ToastRequest),
+    ItemCooldown(ItemCooldown),
     PlaySound(PlaySound),
     StopSound(StopSound),
     SpawnParticle(SpawnParticle),
@@ -435,6 +438,7 @@ impl GamePacket {
             Self::DeathInfo(_) => ID_DEATH_INFO,
             Self::BossEvent(_) => ID_BOSS_EVENT,
             Self::ToastRequest(_) => ID_TOAST_REQUEST,
+            Self::ItemCooldown(_) => ID_ITEM_COOLDOWN,
             Self::PlaySound(_) => ID_PLAY_SOUND,
             Self::StopSound(_) => ID_STOP_SOUND,
             Self::SpawnParticle(_) => ID_SPAWN_PARTICLE,
@@ -512,6 +516,7 @@ impl GamePacket {
             Self::DeathInfo(value) => write_death_info(&mut writer, value)?,
             Self::BossEvent(value) => write_boss_event(&mut writer, value)?,
             Self::ToastRequest(value) => write_toast_request(&mut writer, value)?,
+            Self::ItemCooldown(value) => write_item_cooldown(&mut writer, value)?,
             Self::PlaySound(value) => write_play_sound(&mut writer, value)?,
             Self::StopSound(value) => write_stop_sound(&mut writer, value)?,
             Self::SpawnParticle(value) => write_spawn_particle(&mut writer, value)?,

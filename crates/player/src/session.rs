@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use xo_nbt::NbtTag;
@@ -20,9 +20,9 @@ use xo_protocol::{
     INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING,
     INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING,
     INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent, InventorySlot,
-    InventoryTransaction, ItemDrop, ItemEntry, ItemInstance, ItemStack, METADATA_AIR_SUPPLY,
-    METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS,
-    METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MiningTable, MovePlayer,
+    InventoryTransaction, ItemCooldown, ItemDrop, ItemEntry, ItemInstance, ItemStack,
+    METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
+    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MiningTable, MovePlayer,
     NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER, PERMISSION_OPERATOR,
     PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius, SOUND_HIT, SOUND_PLACE,
     SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SetActorMotion, SpawnCatalog, StackAction,
@@ -324,6 +324,7 @@ pub struct PlaySession {
     last_click: u8,
     last_actor_click: u8,
     using: Option<(i32, u8)>,
+    cooldowns: BTreeMap<i32, u32>,
     is_flight_allowed: bool,
     walk_speed: f32,
     fly_speed: f32,
@@ -386,6 +387,7 @@ impl PlaySession {
             last_click: 0,
             last_actor_click: 0,
             using: None,
+            cooldowns: BTreeMap::new(),
             is_flight_allowed: false,
             walk_speed: BASE_WALK_SPEED,
             fly_speed: BASE_FLY_SPEED,
@@ -984,6 +986,29 @@ impl PlaySession {
         self.set_fly_speed(BASE_FLY_SPEED, out);
     }
 
+    #[must_use]
+    pub fn is_cooling_down(&self, network_id: i32) -> bool {
+        self.cooldowns.contains_key(&network_id)
+    }
+
+    pub(crate) fn cool_down(
+        &mut self,
+        network_id: i32,
+        category: &str,
+        ticks: u32,
+        out: &mut Vec<GamePacket>,
+    ) {
+        if ticks == 0 {
+            self.cooldowns.remove(&network_id);
+        } else {
+            self.cooldowns.insert(network_id, ticks);
+        }
+        out.push(GamePacket::ItemCooldown(ItemCooldown {
+            category: category.to_owned(),
+            ticks: i32::try_from(ticks).unwrap_or(i32::MAX),
+        }));
+    }
+
     pub(crate) fn take_item(&mut self, network_id: i32, count: u32) -> bool {
         let is_taken = self.inventory.take_item(network_id, count);
         self.inventory_outdated |= is_taken;
@@ -1142,6 +1167,10 @@ impl PlaySession {
         self.digging.pass_tick();
         self.last_click = self.last_click.saturating_sub(1);
         self.last_actor_click = self.last_actor_click.saturating_sub(1);
+        self.cooldowns.retain(|_, ticks| {
+            *ticks = ticks.saturating_sub(1);
+            *ticks > 0
+        });
         self.using = self
             .using
             .map(|(item, ticks)| (item, ticks.saturating_add(1)));
@@ -2071,7 +2100,7 @@ impl PlaySession {
         let Some(consumable) = entry.and_then(|item| consumable(&item.name)) else {
             return;
         };
-        if self.game_mode == GameMode::Spectator {
+        if self.game_mode == GameMode::Spectator || self.is_cooling_down(held.network_id) {
             return;
         }
         let using = self.using.filter(|(item, _)| *item == held.network_id);

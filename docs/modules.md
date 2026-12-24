@@ -184,6 +184,8 @@ fn clicked_player(&mut self, level: &mut Control<'_, Self>, id: PlayerId, other:
 
 `take_item` takes the whole price or nothing.
 
+`cool_down("ender_pearl", 300)` stops an item from being eaten or drunk for some ticks, and `is_cooling_down` lets the module check the rest of its uses. The game only draws the shade over items that have a cooldown of their own, such as the ender pearl.
+
 Food and drinks do nothing by themselves. The module that hears `consumed` decides what they give:
 
 ```rust

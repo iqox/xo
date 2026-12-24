@@ -32,6 +32,10 @@ impl Module for Kitchen {
         assert_eq!(stack.count, 1);
         if let Some(mut player) = level.player(id) {
             player.add_effect(Effect::Regeneration, 2, seconds(5));
+            assert!(!player.is_cooling_down("golden_apple"));
+            assert!(player.cool_down("golden_apple", 100));
+            assert!(player.is_cooling_down("golden_apple"));
+            assert!(!player.cool_down("no_such_item", 100));
         }
     }
 }
@@ -152,4 +156,19 @@ fn the_others_see_the_player_eating() {
     server.click_air(ana);
     server.ticks(2);
     assert_eq!(shown(&mut server), Some(false));
+}
+
+#[test]
+fn an_item_that_cools_down_cannot_be_eaten_yet() {
+    let (mut server, ana) = kitchen(GameMode::Survival, false);
+    server.packets(ana);
+    eat(&mut server, ana, 32);
+    assert_eq!(count(&server, ana, 0), 4);
+    let told = |packet: &GamePacket| matches!(packet, GamePacket::ItemCooldown(cooldown) if cooldown.ticks == 100);
+    assert!(server.packets(ana).iter().any(told));
+    eat(&mut server, ana, 40);
+    assert_eq!(count(&server, ana, 0), 4);
+    server.ticks(60);
+    eat(&mut server, ana, 32);
+    assert_eq!(count(&server, ana, 0), 3);
 }
