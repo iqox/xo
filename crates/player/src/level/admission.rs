@@ -251,8 +251,15 @@ impl Level {
             let mut listed = banned.chain(&access.allowed);
             listed.find(|known| is_named(&known.name)).cloned()
         };
-        recent
-            .cloned()
+        let members = self.members.values().map(|member| &member.profile);
+        let mut online = members.filter(|profile| !profile.xuid.is_empty());
+        let online = online.find(|profile| is_named(&profile.name));
+        online
+            .map(|profile| ListedPlayer {
+                xuid: Some(profile.xuid.clone()),
+                name: profile.name.clone(),
+            })
+            .or_else(|| recent.cloned())
             .or_else(listed)
             .unwrap_or(ListedPlayer { xuid: None, name })
     }

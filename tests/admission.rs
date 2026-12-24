@@ -338,3 +338,18 @@ fn only_the_latest_visitors_are_remembered() {
     let expected = [ban(None, "p1", ""), ban(Some("2"), "p2", "")];
     assert_eq!(door.saved().banned, expected);
 }
+
+#[test]
+fn a_player_still_online_is_banned_by_account_after_many_visitors() {
+    let mut door = Door::open();
+    let (ana, _) = door.join("9000000", "Ana");
+    for visitor in 1..=MAX_RECENT_PLAYERS + 1 {
+        door.visit(&visitor.to_string(), &format!("p{visitor}"));
+    }
+    let mut out = Vec::new();
+    door.level.run_console("ban Ana", &mut out);
+    assert_eq!(door.saved().banned, [ban(Some("9000000"), "Ana", "")]);
+    let is_kicked =
+        |(id, event): &(PlayerId, LevelEvent)| *id == ana && matches!(event, LevelEvent::Kick(_));
+    assert!(out.iter().any(is_kicked));
+}
