@@ -12,6 +12,10 @@ use crate::actor::{
     write_update_attributes,
 };
 use crate::biome::{BiomeDefinition, write_biome_definitions};
+use crate::camera::{
+    CameraInstruction, CameraPreset, CameraShake, write_camera_instruction, write_camera_presets,
+    write_camera_shake,
+};
 use crate::combat::{
     DeathInfo, MobEffect, PlayerAction, Respawn, read_player_action, read_respawn,
     write_death_info, write_mob_effect, write_respawn,
@@ -133,6 +137,10 @@ pub const ID_MOB_EFFECT: u16 = 28;
 pub const ID_PLAYER_ACTION: u16 = 36;
 pub const ID_RESPAWN: u16 = 45;
 pub const ID_DEATH_INFO: u16 = 189;
+pub const ID_CAMERA_SHAKE: u16 = 159;
+pub const ID_INPUT_LOCKS: u16 = 196;
+pub const ID_CAMERA_PRESETS: u16 = 198;
+pub const ID_CAMERA_INSTRUCTION: u16 = 300;
 const DAYLIGHT_CYCLE_RULE: &str = "dodaylightcycle";
 const BOOLEAN_RULE: u32 = 1;
 
@@ -378,6 +386,10 @@ pub enum GamePacket {
     FormRequest(FormRequest),
     FormResponse(FormResponse),
     CloseForms,
+    CameraPresets(&'static [CameraPreset]),
+    CameraInstruction(Box<CameraInstruction>),
+    CameraShake(CameraShake),
+    InputLocks(u32),
     NetworkStackLatency(NetworkStackLatency),
     Raw(RawPacket),
 }
@@ -461,6 +473,10 @@ impl GamePacket {
             Self::FormRequest(_) => ID_FORM_REQUEST,
             Self::FormResponse(_) => ID_FORM_RESPONSE,
             Self::CloseForms => ID_CLOSE_FORMS,
+            Self::CameraPresets(_) => ID_CAMERA_PRESETS,
+            Self::CameraInstruction(_) => ID_CAMERA_INSTRUCTION,
+            Self::CameraShake(_) => ID_CAMERA_SHAKE,
+            Self::InputLocks(_) => ID_INPUT_LOCKS,
             Self::NetworkStackLatency(_) => ID_NETWORK_STACK_LATENCY,
             Self::Raw(raw) => raw.id,
         }
@@ -547,6 +563,10 @@ impl GamePacket {
             Self::Emote(value) => write_emote(&mut writer, value)?,
             Self::FormRequest(value) => write_form_request(&mut writer, value)?,
             Self::CloseForms => {}
+            Self::CameraPresets(value) => write_camera_presets(&mut writer, value)?,
+            Self::CameraInstruction(value) => write_camera_instruction(&mut writer, value)?,
+            Self::CameraShake(value) => write_camera_shake(&mut writer, value),
+            Self::InputLocks(locks) => writer.write_var_u32(*locks),
             Self::NetworkStackLatency(value) => write_network_stack_latency(&mut writer, value),
             Self::Raw(raw) => writer.write_slice(&raw.payload),
             Self::ResourcePackClientResponse(_)

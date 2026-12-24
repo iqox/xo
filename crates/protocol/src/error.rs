@@ -8,6 +8,8 @@ pub enum ProtocolError {
     BinaryDecode(#[from] xo_binary::DecodeError),
     #[error(transparent)]
     BinaryEncode(#[from] xo_binary::EncodeError),
+    #[error("a camera spline cannot have {0} points")]
+    InvalidSpline(usize),
     #[error("invalid skin: {0}")]
     InvalidSkin(&'static str),
     #[error("input flag {0} is out of range or repeated")]
