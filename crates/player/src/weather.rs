@@ -1,7 +1,9 @@
 use xo_protocol::{
-    GamePacket, WORLD_EVENT_START_RAIN, WORLD_EVENT_START_THUNDER, WORLD_EVENT_STOP_RAIN,
-    WORLD_EVENT_STOP_THUNDER, WorldEvent,
+    ActorMetadata, AddActor, GamePacket, WORLD_EVENT_START_RAIN, WORLD_EVENT_START_THUNDER,
+    WORLD_EVENT_STOP_RAIN, WORLD_EVENT_STOP_THUNDER, WorldEvent,
 };
+
+pub const FIRST_LIGHTNING_ID: u64 = 1 << 43;
 
 const STRENGTH: i32 = 50_000;
 
@@ -31,4 +33,15 @@ impl Weather {
             })
         })
     }
+}
+
+pub(crate) fn lightning(id: u64, position: [f32; 3]) -> GamePacket {
+    GamePacket::AddActor(Box::new(AddActor {
+        runtime_id: id,
+        kind: "minecraft:lightning_bolt".to_owned(),
+        position,
+        velocity: [0.0; 3],
+        rotation: [0.0; 3],
+        metadata: ActorMetadata::default(),
+    }))
 }

@@ -40,7 +40,7 @@ use crate::session::{
     BlockEffect, MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PlaySession, PlaySettings, Pose,
     WINDOW_OFFHAND, actor_flags, block_updates, neighbour,
 };
-use crate::weather::Weather;
+use crate::weather::{FIRST_LIGHTNING_ID, Weather};
 
 use crate::stored_item::item_named;
 use crate::terrain::Terrain;
@@ -356,6 +356,7 @@ pub struct Level {
     post: Post,
     kept: BTreeMap<[i32; 2], usize>,
     last_form: u32,
+    next_lightning_id: u64,
     weather: Weather,
     combat: Option<Combat>,
     scores: Scores,
@@ -451,6 +452,7 @@ impl Level {
             kept: BTreeMap::new(),
             last_form: 0,
             weather: Weather::default(),
+            next_lightning_id: FIRST_LIGHTNING_ID,
             combat: None,
             scores: Scores::default(),
             harms: Vec::new(),

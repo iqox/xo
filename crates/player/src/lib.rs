@@ -116,6 +116,6 @@ pub use sign::{MAX_SIGN_CHARACTERS, sign_block};
 pub use support::{attached_block, is_supported};
 pub use terrain::Terrain;
 pub use timer::{Cooldown, TimerId, seconds};
-pub use weather::Weather;
+pub use weather::{FIRST_LIGHTNING_ID, Weather};
 pub use zone::Zone;
 pub use zones::{Breaking, ZoneRules, Zones};

@@ -246,7 +246,7 @@ fn died(&mut self, level: &mut Control<'_, Self>, id: PlayerId, death: &Death) {
 
 `PlayerControl` also hurts, heals, pushes, protects, and gives effects: `player.add_effect(Effect::Speed, 2, seconds(30))`. The [`duel`](../examples/duel) example is a fight between two players with a kit and a countdown, played in [its tests](../tests/duel.rs).
 
-`level.set_weather(Weather::Rain)` makes it rain in this world, `Thunder` brings a storm, and `Clear` stops both.
+`level.set_weather(Weather::Rain)` makes it rain in this world, `Thunder` brings a storm, and `Clear` stops both. `level.show_lightning(position)` drops a bolt that hurts nobody and makes no noise: add `Sound::new("ambient.weather.thunder")` if you want it.
 
 `level.show_text([0.5, 66.0, 0.5], "Welcome!\nHit the bell to play")` leaves a text floating in the world and gives its number. `change_text` and `remove_text` take that number. Texts are not saved: show them again in `started`.
 

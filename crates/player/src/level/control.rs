@@ -37,7 +37,7 @@ use crate::screen::{BossBar, Sidebar, Sound, Title};
 use crate::session::{PlaySession, neighbour};
 use crate::support::is_supported;
 use crate::timer::{TimerId, Timers, Work};
-use crate::weather::Weather;
+use crate::weather::{Weather, lightning};
 use crate::zone::Zone;
 
 pub const MAX_FILLED_BLOCKS: u64 = 262_144;
@@ -348,6 +348,14 @@ impl<M: Module> Control<'_, M> {
         let ids: Vec<PlayerId> = self.level.playing().collect();
         for id in ids {
             push_packets(id, weather.packets().into(), self.out);
+        }
+    }
+
+    pub fn show_lightning(&mut self, position: [f32; 3]) {
+        if position.iter().all(|axis| axis.is_finite()) {
+            let bolt = lightning(self.level.next_lightning_id, position);
+            self.level.next_lightning_id += 1;
+            self.level.show_around(position, bolt, self.out);
         }
     }
 
