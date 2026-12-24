@@ -212,3 +212,19 @@ fn a_zone_released_by_another_answer_is_not_answered() {
     server.ticks(5);
     assert_eq!(take(&log), ["first"]);
 }
+
+#[test]
+fn a_zone_kept_twice_and_released_once_is_answered_once() {
+    let (mut server, ana, log) = clock(|_, level, _| {
+        let zone = Zone::between([0, GROUND, 0], [1, GROUND, 1]);
+        for _ in 0..2 {
+            let kept = level.keep_loaded(zone, |clock: &mut Clock, _| clock.note("loaded"));
+            assert_eq!(kept, Ok(()));
+        }
+        level.release(zone);
+    });
+    server.ticks(20);
+    server.say(ana, "go");
+    server.ticks(5);
+    assert_eq!(take(&log), ["loaded"]);
+}

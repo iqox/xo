@@ -104,7 +104,10 @@ impl<M: Module> Timers<M> {
     }
 
     pub(crate) fn stop_waiting(&mut self, zone: Zone) {
-        self.waiting.retain(|(waited, _)| *waited != zone);
+        let waited = self.waiting.iter().position(|(waited, _)| *waited == zone);
+        if let Some(waited) = waited {
+            drop(self.waiting.remove(waited));
+        }
     }
 
     pub(crate) fn waiting(&self) -> usize {
