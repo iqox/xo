@@ -88,6 +88,10 @@ const QUERY: Kind = Kind::Choice {
     values: &["query"],
 };
 
+const BACKUP_ACTIONS: Kind = Kind::Choice {
+    name: "BackupAction",
+    values: &["now"],
+};
 const WORLD_LIST: Kind = Kind::Choice {
     name: "WorldList",
     values: &["list"],
@@ -332,6 +336,11 @@ pub fn vanilla_commands() -> Result<CommandSet, CommandSetError> {
                 ],
                 vec![Parameter::required("action", WORLD_ACTIONS), world()],
             ],
+        ),
+        operator(
+            "backup",
+            "Copies every world into the folder of backups",
+            vec![vec![Parameter::required("action", BACKUP_ACTIONS)]],
         ),
         operator("stop", "Saves the world and stops the server", vec![vec![]]),
     ])

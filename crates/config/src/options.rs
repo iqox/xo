@@ -7,6 +7,7 @@ pub(crate) struct Options {
     pub(crate) world: WorldOptions,
     pub(crate) worlds: Vec<OtherWorldOptions>,
     pub(crate) view: ViewOptions,
+    pub(crate) backups: BackupOptions,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +70,22 @@ impl Default for ViewOptions {
     fn default() -> Self {
         Self {
             max_chunk_radius: 8,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct BackupOptions {
+    pub(crate) interval: i64,
+    pub(crate) keep: i64,
+}
+
+impl Default for BackupOptions {
+    fn default() -> Self {
+        Self {
+            interval: 360,
+            keep: 10,
         }
     }
 }

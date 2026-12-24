@@ -48,6 +48,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Eating and drinking, projectiles, explosions, floating texts, and the weather, for the modules that use them
 - Modules in Rust that change the rules, react to what players do, and add commands, timers, protected zones, menus, forms, scoreboards, and players controlled by code
 - Saving the world and the players every 30 seconds and on shutdown
+- Backups of every world while the server runs
 
 **What does not exist yet**
 
@@ -99,8 +100,9 @@ The server creates these files in the folder you run it from:
 | --- | --- |
 | `xo.toml` | The settings. It is created once and never overwritten. |
 | `access.toml` | The operators, the banned players, and the allowlist. It is created with the first change. |
-| `world.redb` | The world and its players. Copy it while the server is stopped to make a backup. |
+| `world.redb` | The world and its players. Do not copy it while the server runs, use `backup now`. |
 | `worlds` | The other worlds, one file for each. The players are always in the main one. |
+| `backups` | The copies of the worlds, one folder for each backup. |
 | `nethernet_identity.key` | The private key that identifies the server. Never share it. |
 
 ### Commands and Operators
@@ -127,6 +129,23 @@ An operator, or the terminal without the `/`, can open more worlds while the ser
 
 A name such as `arena#3` is a temporary copy of `arena`, opened by a module: it can be visited and unloaded, but never loaded or saved. Unloading a world leaves its copies open. The main world is called `main`. Players keep their items when they change world, and return to the one they left when they join again. The worlds of the folder are opened every time the server starts.
 
+### Backups
+
+While it runs, the server copies every world and `access.toml` into a new folder of `backups` every six hours, and keeps the last ten copies. Change both numbers in the `[backups]` part of `xo.toml`. Type `backup now` to make one at once, for example before trying a new module.
+
+The game does not stop meanwhile. The players and the main world are always of the same moment; the other worlds are copied a few moments apart. Each folder is named with its date and hour in UTC, as in `2026-12-24_18-00-00`, and one ending in `.unfinished` was interrupted and is not complete.
+
+To restore a backup:
+
+1. Stop the server.
+2. Move the files `world.redb`, `access.toml`, and the folder `worlds` of the server to another place.
+3. Copy the ones of the backup to where they were. The file `xo-backup.txt` is only a list and is not needed.
+4. Start the server.
+
+To restore one world only, replace only its file. The players are in the main one.
+
+Old backups are removed by themselves, but never the last copy of a world that newer backups do not have, nor files that you put there. The key `nethernet_identity.key` and `xo.toml` are not copied. The backups are on the same disk as the worlds, so copy them to another computer from time to time.
+
 ### Importing a World
 
 `xo` can copy a Bedrock world saved by Minecraft 1.18 or newer. Close the world in the game first, then pass the folder that contains `level.dat`:
@@ -139,7 +158,7 @@ The original is only read. The copy becomes the world file named in `xo.toml`, s
 
 ### Settings
 
-Edit `xo.toml` and restart the server. The file explains each option: the name and description in the server list, the port, the player limit, Xbox accounts, connections per address, the worlds and their game modes, and the view distance. The server does not start if an option is misspelled or has a value that is not allowed, and says which one. Set the `RUST_LOG` environment variable to `debug` to see more detail in the log.
+Edit `xo.toml` and restart the server. The file explains each option: the name and description in the server list, the port, the player limit, Xbox accounts, connections per address, the worlds and their game modes, the view distance, and the backups. The server does not start if an option is misspelled or has a value that is not allowed, and says which one. Set the `RUST_LOG` environment variable to `debug` to see more detail in the log.
 
 ### Installing Modules
 

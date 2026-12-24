@@ -29,6 +29,7 @@ fn the_default_file_holds_the_default_values() {
     assert_eq!(config.world_file, Path::new("world.redb"));
     assert_eq!(config.game_mode, GameMode::Creative);
     assert_eq!(config.max_chunk_radius, 8);
+    assert_eq!((config.backup_minutes, config.backups_kept), (360, 10));
 }
 
 #[test]
@@ -40,7 +41,7 @@ fn the_default_file_names_every_option() {
     let options = DEFAULT_FILE
         .lines()
         .filter(|line| !line.starts_with('#') && line.contains(" = "));
-    assert_eq!(options.count(), 10);
+    assert_eq!(options.count(), 12);
 }
 
 #[test]
@@ -60,6 +61,9 @@ fn every_option_can_be_changed() {
         game_mode = "spectator"
         [view]
         max_chunk_radius = 12
+        [backups]
+        interval = 0
+        keep = 1000
         "#,
     );
     let expected = ServerConfig {
@@ -74,6 +78,8 @@ fn every_option_can_be_changed() {
         world_file: "worlds/ana.redb".into(),
         game_mode: GameMode::Spectator,
         max_chunk_radius: 12,
+        backup_minutes: 0,
+        backups_kept: 1_000,
     };
     assert_eq!(config, expected);
 }

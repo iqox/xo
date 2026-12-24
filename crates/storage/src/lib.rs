@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod backup;
 mod import;
 mod level_data;
 mod snapshot;
@@ -14,6 +15,7 @@ use redb::{Database, ReadableDatabase, TableDefinition};
 use xo_protocol::BlockPalette;
 use xo_world::{BlockUpgrades, Column, DiskError, SavedColumn, UnsavedColumn};
 
+pub use backup::Backup;
 pub use import::{ImportError, ImportReport, import};
 pub use level_data::{LevelData, LevelDataError, MAX_LEVEL_DATA_BYTES};
 pub use snapshot::{MAX_SNAPSHOT_BYTES, Snapshot};
@@ -47,6 +49,8 @@ pub enum StorageError {
     Spawn,
     #[error("the stored time is damaged")]
     Time,
+    #[error("the backup was interrupted")]
+    Interrupted,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -135,6 +139,11 @@ impl Storage {
         });
         self.shared = Arc::downgrade(&snapshot);
         Ok(snapshot)
+    }
+
+    pub fn backup(&mut self) -> Result<Backup, StorageError> {
+        let world = self.attempt(|database| Ok(database.begin_read()?))?;
+        Ok(Backup { world })
     }
 
     pub fn load(&mut self, position: [i32; 2]) -> Result<Option<Column>, StorageError> {

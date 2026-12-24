@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, UdpSocket};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -42,6 +42,15 @@ impl RunningServer {
         let id = self.process.id().to_string();
         let sent = Command::new("kill").args(["-s", name, &id]).status();
         assert!(sent.unwrap().success());
+    }
+
+    fn type_line(&mut self, line: &str) {
+        let input = self.process.stdin.as_mut().unwrap();
+        writeln!(input, "{line}").unwrap();
+    }
+
+    fn wait_for(&mut self, text: &str) -> String {
+        self.lines.find(|line| line.contains(text)).unwrap()
     }
 
     fn mode(&self, file: &str) -> u32 {
@@ -93,4 +102,24 @@ fn only_the_owner_reads_the_key_and_the_access_list() {
     let server = RunningServer::start("private");
     assert_eq!(server.mode("nethernet_identity.key"), 0o600);
     assert_eq!(server.mode("access.toml"), 0o600);
+}
+
+#[test]
+fn a_backup_is_made_while_the_server_runs() {
+    let mut server = RunningServer::start("backup");
+    server.type_line("world create arena");
+    loop {
+        server.type_line("world list");
+        if server.wait_for(" worlds:").contains("2 worlds") {
+            break;
+        }
+    }
+    server.type_line("backup now");
+    let told = server.wait_for(" finished, with ");
+    assert!(told.contains("with 2 worlds"), "{told}");
+    let backups = std::fs::read_dir(server.folder.join("backups")).unwrap();
+    let backup = backups.map(|entry| entry.unwrap().path()).next().unwrap();
+    for file in ["world.redb", "worlds/arena.redb", "access.toml"] {
+        assert!(backup.join(file).is_file(), "{file}");
+    }
 }

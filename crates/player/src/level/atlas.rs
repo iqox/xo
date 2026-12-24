@@ -73,6 +73,12 @@ pub enum Dispatch {
     To(WorldName, Order),
     Open { name: WorldName, is_new: bool },
     Copy(WorldName),
+    Ask(Caller, ServerRequest),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ServerRequest {
+    BackUp,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -244,6 +250,17 @@ impl Level {
     pub(super) fn tell_all_operators(&mut self) {
         for name in self.atlas.open.clone() {
             self.tell_operators(&name);
+        }
+    }
+
+    pub(super) fn ask_server(&mut self, caller: Caller, request: ServerRequest) {
+        self.atlas.dispatches.push(Dispatch::Ask(caller, request));
+    }
+
+    pub fn answer(&self, caller: Caller, replies: &[Reply], out: &mut Events) {
+        for reply in replies {
+            let colour = if reply.is_success { "" } else { "§c" };
+            self.inform(caller, format!("{colour}{}", reply.in_english()), out);
         }
     }
 

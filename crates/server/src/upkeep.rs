@@ -1,0 +1,243 @@
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::{JoinSet, spawn_blocking};
+use tokio::time::{Instant, MissedTickBehavior, interval_at, timeout};
+use xo_config::{ServerConfig, WorldName};
+use xo_player::{Caller, Reply, ServerRequest};
+use xo_storage::{Backup, StorageError};
+
+use crate::access::ACCESS_PATH;
+use crate::backup_folder::{BackupFolder, NewBackup, is_inside};
+use crate::level::{Answers, LevelCommand};
+use crate::private_file;
+use crate::worlds::WorldOpener;
+
+pub(crate) const WAITING_REQUESTS: usize = 8;
+const BACKUPS_FOLDER: &str = "backups";
+const CHECK_INTERVAL: Duration = Duration::from_secs(60);
+const SAVE_PATIENCE: Duration = Duration::from_secs(60);
+const NO_ANSWER: &str = "it does not answer";
+
+pub(crate) type Request = (Option<Caller>, ServerRequest);
+
+pub(crate) struct Upkeep {
+    pub(crate) level: mpsc::WeakSender<LevelCommand>,
+    pub(crate) opener: Arc<WorldOpener>,
+    pub(crate) settings: watch::Receiver<ServerConfig>,
+    pub(crate) is_closing: watch::Receiver<bool>,
+}
+
+struct BackupReport {
+    name: String,
+    worlds: usize,
+    missing: Vec<(WorldName, String)>,
+}
+
+struct Copying {
+    level: mpsc::WeakSender<LevelCommand>,
+    opener: Arc<WorldOpener>,
+    is_closing: watch::Receiver<bool>,
+    keep: usize,
+}
+
+impl Upkeep {
+    pub(crate) async fn run(mut self, mut requests: mpsc::Receiver<Request>) {
+        let mut ticker = interval_at(Instant::now() + CHECK_INTERVAL, CHECK_INTERVAL);
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut backups = JoinSet::new();
+        let mut last_backup = None;
+        loop {
+            let request = tokio::select! {
+                _ = self.is_closing.changed() => break,
+                request = requests.recv() => {
+                    let Some(request) = request else {
+                        break;
+                    };
+                    request
+                }
+                Some(_) = backups.join_next(), if !backups.is_empty() => continue,
+                _ = ticker.tick() => {
+                    let interval = self.settings.borrow().backup_minutes;
+                    let interval = Duration::from_secs(u64::from(interval) * 60);
+                    if !backups.is_empty() || !is_backup_due(interval, last_backup).await {
+                        continue;
+                    }
+                    (None, ServerRequest::BackUp)
+                }
+            };
+            match request {
+                (caller, ServerRequest::BackUp) if backups.is_empty() => {
+                    last_backup = Some(Instant::now());
+                    let copying = Copying {
+                        level: self.level.clone(),
+                        opener: Arc::clone(&self.opener),
+                        is_closing: self.is_closing.clone(),
+                        keep: usize::from(self.settings.borrow().backups_kept),
+                    };
+                    let level = self.level.clone();
+                    backups.spawn(async move {
+                        let replies = report(copying.back_up().await);
+                        answer(&level, caller.unwrap_or(Caller::Console), replies).await;
+                    });
+                }
+                (Some(caller), ServerRequest::BackUp) => {
+                    let replies = vec![Reply::failed("A backup is already being made")];
+                    answer(&self.level, caller, replies).await;
+                }
+                (None, ServerRequest::BackUp) => {}
+            }
+        }
+        while backups.join_next().await.is_some() {}
+    }
+}
+
+impl Copying {
+    async fn back_up(self) -> Result<BackupReport, io::Error> {
+        let answers = ask(&self.level, LevelCommand::BackUp).await;
+        let answers = answers.ok_or_else(|| io::Error::other("the server is closing"))?;
+        let mut worlds = Vec::new();
+        for (name, answer) in answers {
+            let world = match timeout(SAVE_PATIENCE, answer).await {
+                Ok(Ok(world)) => world.map_err(|err| err.to_string()),
+                Ok(Err(_)) | Err(_) => Err(NO_ANSWER.to_owned()),
+            };
+            worlds.push((name, world));
+        }
+        let copied = spawn_blocking(move || self.copy(worlds)).await;
+        copied.map_err(io::Error::other).flatten()
+    }
+
+    fn copy(
+        &self,
+        mut worlds: Vec<(WorldName, Result<Backup, String>)>,
+    ) -> Result<BackupReport, io::Error> {
+        for (name, file) in self.opener.files()? {
+            let is_open = worlds.iter().any(|(open, _)| *open == name);
+            if !is_open && file.try_exists()? {
+                let world = Backup::of_closed(&file).map_err(|err| err.to_string());
+                worlds.push((name, world));
+            }
+        }
+        let mut files: Vec<PathBuf> = worlds.iter().map(|(name, _)| self.place(name)).collect();
+        let access = Path::new(ACCESS_PATH);
+        if access.try_exists()? {
+            files.push(access.to_owned());
+        }
+        let folder = BackupFolder::new(BACKUPS_FOLDER.into());
+        let backup = folder.begin(SystemTime::now(), &files)?;
+        let missing = match self.fill(&backup, &worlds) {
+            Ok(missing) => missing,
+            Err(err) => {
+                backup.abandon();
+                return Err(err);
+            }
+        };
+        let name = backup.finish()?;
+        if let Err(err) = folder.prune(self.keep) {
+            tracing::warn!(%err, "old backups not removed");
+        }
+        Ok(BackupReport {
+            name,
+            worlds: worlds.len() - missing.len(),
+            missing,
+        })
+    }
+
+    fn fill(
+        &self,
+        backup: &NewBackup,
+        worlds: &[(WorldName, Result<Backup, String>)],
+    ) -> Result<Vec<(WorldName, String)>, io::Error> {
+        let mut missing = Vec::new();
+        for (name, world) in worlds {
+            let place = backup.place_for(&self.place(name))?;
+            let copied = match world {
+                Ok(world) => world.write(&place, || *self.is_closing.borrow()),
+                Err(reason) => {
+                    missing.push((name.clone(), reason.clone()));
+                    continue;
+                }
+            };
+            match copied {
+                Ok(()) => {}
+                Err(StorageError::Interrupted) => {
+                    return Err(io::Error::other(StorageError::Interrupted));
+                }
+                Err(err) => {
+                    if place.try_exists()? {
+                        std::fs::remove_file(&place)?;
+                    }
+                    missing.push((name.clone(), err.to_string()));
+                }
+            }
+        }
+        if let Some((_, reason)) = missing.iter().find(|(name, _)| name.is_main()) {
+            return Err(io::Error::other(format!("the main world: {reason}")));
+        }
+        let access = Path::new(ACCESS_PATH);
+        if access.try_exists()? {
+            private_file::write(&backup.place_for(access)?, &std::fs::read(access)?)?;
+        }
+        Ok(missing)
+    }
+
+    fn place(&self, name: &WorldName) -> PathBuf {
+        let file = self.opener.file_of(name);
+        if is_inside(&file) && file.to_str().is_some() {
+            file
+        } else {
+            PathBuf::from(format!("{name}.{}", xo_config::WORLD_EXTENSION))
+        }
+    }
+}
+
+async fn is_backup_due(interval: Duration, last: Option<Instant>) -> bool {
+    if interval.is_zero() {
+        return false;
+    }
+    if let Some(last) = last {
+        return last.elapsed() >= interval;
+    }
+    let newest = spawn_blocking(|| BackupFolder::new(BACKUPS_FOLDER.into()).newest());
+    match newest.await.map_err(io::Error::other).flatten() {
+        Ok(Some(newest)) => newest.elapsed().map_or(true, |age| age >= interval),
+        Ok(None) => true,
+        Err(err) => {
+            tracing::warn!(%err, "the folder of backups is not readable");
+            true
+        }
+    }
+}
+
+fn report(result: Result<BackupReport, io::Error>) -> Vec<Reply> {
+    let report = match result {
+        Ok(report) => report,
+        Err(err) => return vec![Reply::failed(format!("No backup was made: {err}"))],
+    };
+    let BackupReport { name, worlds, .. } = report;
+    let text = format!("Backup {name} finished, with {worlds} worlds");
+    let missing = report.missing.into_iter();
+    let missing = missing.map(|(name, reason)| {
+        Reply::failed(format!("The world {name} is not in the backup: {reason}"))
+    });
+    std::iter::once(Reply::done(text)).chain(missing).collect()
+}
+
+async fn ask<T>(
+    level: &mpsc::WeakSender<LevelCommand>,
+    question: impl FnOnce(oneshot::Sender<Answers<T>>) -> LevelCommand,
+) -> Option<Answers<T>> {
+    let (sender, answers) = oneshot::channel();
+    level.upgrade()?.send(question(sender)).await.ok()?;
+    answers.await.ok()
+}
+
+async fn answer(level: &mpsc::WeakSender<LevelCommand>, caller: Caller, replies: Vec<Reply>) {
+    if let Some(level) = level.upgrade() {
+        let _ = level.send(LevelCommand::Answer { caller, replies }).await;
+    }
+}

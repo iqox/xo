@@ -10,15 +10,17 @@ use tokio::task::spawn_blocking;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep};
 use xo_config::{AccessList, WorldName};
 use xo_player::{
-    Dispatch, JournalEntry, Level, LevelEvent, Order, PlayerId, PlayerProfile, Report,
-    TICKS_PER_SECOND, clean_message, join_packets,
+    Caller, Dispatch, JournalEntry, Level, LevelEvent, Order, PlayerId, PlayerProfile, Reply,
+    Report, TICKS_PER_SECOND, clean_message, join_packets,
 };
 use xo_protocol::GamePacket;
+use xo_storage::{Backup, StorageError};
 
 use crate::server_closed;
 use crate::storage::{
-    Borrower, STORAGE_REQUESTS, StorageReply, StorageRequest, run_copy, run_storage,
+    BackupTaker, Borrower, STORAGE_REQUESTS, StorageReply, StorageRequest, run_copy, run_storage,
 };
+use crate::upkeep::Request;
 use crate::worlds::{OpenWorld, WorldOpener, WorldStorage};
 
 pub(crate) const LEVEL_COMMANDS: usize = 4_096;
@@ -63,6 +65,8 @@ impl Events {
 
 pub(crate) type Route = Option<mpsc::Sender<LevelCommand>>;
 
+pub(crate) type Answers<T> = Vec<(WorldName, oneshot::Receiver<T>)>;
+
 pub(crate) enum LevelCommand {
     Join {
         id: PlayerId,
@@ -82,6 +86,11 @@ pub(crate) enum LevelCommand {
         id: PlayerId,
     },
     Console(String),
+    BackUp(oneshot::Sender<Answers<Result<Backup, StorageError>>>),
+    Answer {
+        caller: Caller,
+        replies: Vec<Reply>,
+    },
     Hear {
         world: WorldName,
         report: Report,
@@ -101,6 +110,7 @@ pub(crate) enum Instruction {
         events: Option<Events>,
     },
     Lend(Borrower),
+    BackUp(BackupTaker),
 }
 
 struct OtherWorld {
@@ -110,6 +120,7 @@ struct OtherWorld {
 
 pub(crate) struct Hub {
     pub(crate) opener: Arc<WorldOpener>,
+    pub(crate) requests: mpsc::Sender<Request>,
     pub(crate) commands: mpsc::Sender<LevelCommand>,
     pub(crate) online: watch::Sender<u32>,
     pub(crate) stop: mpsc::Sender<()>,
@@ -139,6 +150,7 @@ struct LevelTask {
     players: BTreeMap<PlayerId, Events>,
     storage: mpsc::Sender<StorageRequest>,
     borrowers: Vec<Borrower>,
+    backup_takers: Vec<BackupTaker>,
     out: Vec<(PlayerId, LevelEvent)>,
     is_closing: bool,
     failed_saves: u32,
@@ -254,6 +266,7 @@ impl LevelTask {
             players: BTreeMap::new(),
             storage,
             borrowers: Vec::new(),
+            backup_takers: Vec::new(),
             out: Vec::new(),
             is_closing: false,
             failed_saves: 0,
@@ -327,7 +340,10 @@ impl LevelTask {
             StorageReply::NotSaved => {
                 level.fail_save();
                 for borrower in self.borrowers.drain(..) {
-                    let _ = borrower.send(Err(xo_storage::StorageError::NotSaved));
+                    let _ = borrower.send(Err(StorageError::NotSaved));
+                }
+                for taker in self.backup_takers.drain(..) {
+                    let _ = taker.send(Err(StorageError::NotSaved));
                 }
                 if !self.is_closing {
                     return;
@@ -347,6 +363,10 @@ impl LevelTask {
         let (order, events) = match instruction {
             Some(Instruction::Follow { order, events }) => (order, events),
             Some(Instruction::Lend(borrower)) => return self.lend(borrower),
+            Some(Instruction::BackUp(taker)) => {
+                self.level.request_save();
+                return self.backup_takers.push(taker);
+            }
             None => return self.close(),
         };
         if let (Order::Arrive(traveller), Some(events)) = (&order, events) {
@@ -387,14 +407,16 @@ impl LevelTask {
                 level.leave(id, out);
             }
             Some(LevelCommand::Console(line)) => {
-                for reply in level.run_console(&line, out) {
-                    let text = clean_message(&reply.in_english());
-                    if reply.is_success {
-                        tracing::info!("{text}");
-                    } else {
-                        tracing::warn!("{text}");
-                    }
+                log_replies(&level.run_console(&line, out));
+            }
+            Some(LevelCommand::BackUp(answers)) => {
+                let _ = answers.send(self.ask_worlds(Instruction::BackUp));
+            }
+            Some(LevelCommand::Answer { caller, replies }) => {
+                if caller == Caller::Console {
+                    log_replies(&replies);
                 }
+                level.answer(caller, &replies, out);
             }
             Some(LevelCommand::Hear {
                 world,
@@ -415,6 +437,25 @@ impl LevelTask {
             Some(LevelCommand::Ended(name)) => self.forget_world(&name),
             Some(LevelCommand::Close) | None => self.close(),
         }
+    }
+
+    fn ask_worlds<T>(
+        &mut self,
+        question: impl Fn(oneshot::Sender<T>) -> Instruction,
+    ) -> Answers<T> {
+        let mut answers = Answers::new();
+        if let Role::Main(main) = &self.role {
+            let worlds = main.worlds.iter().filter(|(name, _)| !name.is_copy());
+            for (name, world) in worlds {
+                let (sender, answer) = oneshot::channel();
+                let _ = world.orders.try_send(question(sender));
+                answers.push((name.clone(), answer));
+            }
+        }
+        let (sender, answer) = oneshot::channel();
+        self.follow(Some(question(sender)));
+        answers.push((self.level.name().clone(), answer));
+        answers
     }
 
     fn hear(&mut self, world: &WorldName, report: Report, events: Option<Events>) {
@@ -567,6 +608,13 @@ impl LevelTask {
             match dispatch {
                 Dispatch::Open { name, is_new } => self.open_world(name, is_new),
                 Dispatch::Copy(name) => self.copy_world(name),
+                Dispatch::Ask(caller, request) => {
+                    if let Role::Main(main) = &self.role
+                        && main.hub.requests.try_send((Some(caller), request)).is_err()
+                    {
+                        tracing::warn!(?request, "too many requests, ignoring this one");
+                    }
+                }
                 Dispatch::To(world, Order::Arrive(traveller)) => {
                     let id = traveller.id;
                     let Some(events) = self.players.remove(&id) else {
@@ -698,9 +746,21 @@ impl LevelTask {
             let time = level.time();
             let borrowers = self.borrowers.drain(..);
             requests.extend(borrowers.map(|borrower| StorageRequest::Lend(borrower, time)));
+            requests.extend(self.backup_takers.drain(..).map(StorageRequest::BackUp));
         }
         requests
             .into_iter()
             .all(|request| self.storage.try_send(request).is_ok())
+    }
+}
+
+fn log_replies(replies: &[Reply]) {
+    for reply in replies {
+        let text = clean_message(&reply.in_english());
+        if reply.is_success {
+            tracing::info!("{text}");
+        } else {
+            tracing::warn!("{text}");
+        }
     }
 }

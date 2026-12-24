@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use xo_config::{ServerConfig, WORLD_EXTENSION, WORLDS_FOLDER, WorldConfig, WorldName};
@@ -100,6 +100,20 @@ impl WorldOpener {
             (false, false) => Err(io::Error::other("it does not exist, use create")),
             _ => self.open_other(name),
         }
+    }
+
+    pub(crate) fn file_of(&self, name: &WorldName) -> PathBuf {
+        self.config.file_of(name)
+    }
+
+    pub(crate) fn files(&self) -> Result<BTreeMap<WorldName, PathBuf>, io::Error> {
+        let configured = self.config.worlds.iter().map(|world| world.name.clone());
+        let names = configured.chain(worlds_in_folder()?);
+        let files = names.map(|name| {
+            let file = self.file_of(&name);
+            (name, file)
+        });
+        Ok(files.collect())
     }
 
     fn open_other(&self, name: &WorldName) -> Result<OpenWorld, io::Error> {

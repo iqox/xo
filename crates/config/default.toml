@@ -37,3 +37,10 @@ game_mode = "creative"
 # Greatest distance, in chunks, that a player can see, from 4 to 12.
 # A higher value needs more memory and more bandwidth.
 max_chunk_radius = 8
+
+[backups]
+# Minutes between automatic copies of every world, from 1 to 10080, which is a
+# week. They go to the folder `backups`. 0 leaves only those made with /backup now.
+interval = 360
+# Backups kept, from 1 to 1000. The oldest one is removed when there are more.
+keep = 10

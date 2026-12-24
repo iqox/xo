@@ -15,6 +15,8 @@ pub const PLAYERS: RangeInclusive<u16> = 1..=256;
 pub const CONNECTIONS_PER_ADDRESS: RangeInclusive<u16> = 1..=256;
 pub const MAX_COPIES: u16 = 512;
 pub const COPIES: RangeInclusive<u16> = 0..=MAX_COPIES;
+pub const BACKUP_MINUTES: RangeInclusive<u16> = 0..=10_080;
+pub const BACKUPS_KEPT: RangeInclusive<u16> = 1..=1_000;
 pub const CHUNK_RADIUS: RangeInclusive<u16> = 4..=12;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -40,6 +42,8 @@ pub struct ServerConfig {
     pub game_mode: GameMode,
     pub worlds: Vec<WorldConfig>,
     pub max_chunk_radius: u16,
+    pub backup_minutes: u16,
+    pub backups_kept: u16,
 }
 
 impl ServerConfig {
@@ -59,6 +63,7 @@ impl ServerConfig {
             world,
             worlds,
             view,
+            backups,
         } = toml::from_str(source)?;
         if world.file.is_empty() {
             return Err(ConfigError::NoWorldFile);
@@ -88,6 +93,8 @@ impl ServerConfig {
                 view.max_chunk_radius,
                 &CHUNK_RADIUS,
             )?,
+            backup_minutes: number("backups.interval", backups.interval, &BACKUP_MINUTES)?,
+            backups_kept: number("backups.keep", backups.keep, &BACKUPS_KEPT)?,
         })
     }
 }

@@ -3,12 +3,15 @@
 
 mod access;
 pub mod api;
+mod backup_folder;
 mod console;
 mod import;
 mod level;
 mod private_file;
 mod shutdown;
+mod stamp;
 mod storage;
+mod upkeep;
 mod worlds;
 
 use std::error::Error;
@@ -41,14 +44,18 @@ use xo_protocol::{
 };
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
 
+pub use backup_folder::{BackupFolder, NewBackup};
+
 use crate::import::WorldToImport;
 use crate::level::{Events, Hub, LEVEL_COMMANDS, LevelCommand, Route, start_main};
+use crate::upkeep::{Upkeep, WAITING_REQUESTS};
 use crate::worlds::WorldOpener;
 
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(15);
 const SPAWN_TIMEOUT: Duration = Duration::from_secs(30);
 const DISCONNECT_FLUSH_DELAY: Duration = Duration::from_millis(250);
 const LAST_WORLDS_GRACE: Duration = Duration::from_secs(10);
+const UPKEEP_GRACE: Duration = Duration::from_secs(5);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 const MESSAGE_SHUTDOWN: &str = "Server closed";
 const PACKETS_PER_BATCH: usize = 256;
@@ -272,8 +279,19 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     let (open_worlds, mut worlds_closed) = mpsc::channel(1);
     let (access_tx, access) = watch::channel(access_list);
     let access_task = tokio::spawn(access::keep_access(access));
+    let (requests_tx, requests) = mpsc::channel(WAITING_REQUESTS);
+    let (closing, is_closing) = watch::channel(false);
+    let (_settings_tx, settings) = watch::channel(config.clone());
+    let upkeep = Upkeep {
+        level: level.downgrade(),
+        opener: Arc::clone(&opener),
+        settings,
+        is_closing,
+    };
+    let upkeep_task = tokio::spawn(upkeep.run(requests));
     let hub = Hub {
         opener,
+        requests: requests_tx,
         commands: level.clone(),
         online: online_tx,
         stop: stop_tx,
@@ -390,6 +408,7 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     }
 
     signaling_task.abort();
+    closing.send_replace(true);
     let _ = level.send(LevelCommand::Close).await;
     if !level_task.is_terminated() {
         tokio::select! {
@@ -417,6 +436,9 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     }
     if access_task.await.is_err() {
         tracing::error!("the access list may not be saved");
+    }
+    if timeout(UPKEEP_GRACE, upkeep_task).await.is_err() {
+        tracing::error!("closing before the backup stopped");
     }
     refresher.abort();
     listener.close().await;

@@ -6,7 +6,7 @@ use xo_protocol::{
     AuthoredText, AvailableCommand, CommandOutput, CommandRequest, GameMode, GamePacket, Text,
 };
 
-use super::atlas::Report;
+use super::atlas::{Report, ServerRequest};
 use super::control::is_inside;
 use super::{
     JournalEntry, Level, LevelEvent, Member, MemberState, NAMESPACE, PlayerId, TICKS_PER_SECOND,
@@ -21,7 +21,7 @@ use crate::reply::{Phrase, Reply};
 use crate::session::PlaySession;
 use crate::weather::Weather;
 
-const SERVER_COMMANDS: [&str; 10] = [
+const SERVER_COMMANDS: [&str; 11] = [
     "list",
     "say",
     "op",
@@ -31,6 +31,7 @@ const SERVER_COMMANDS: [&str; 10] = [
     "banlist",
     "allowlist",
     "world",
+    "backup",
     "stop",
 ];
 const PLAYER_COMMANDS: [&str; 2] = ["kick", "tell"];
@@ -416,6 +417,10 @@ impl Level {
                 self.change_allowlist(caller, action, &target)
             }
             ("allowlist", Some(Argument::Choice(action)), ..) => self.turn_allowlist(action),
+            ("backup", ..) => {
+                self.ask_server(caller, ServerRequest::BackUp);
+                Ok(vec![Reply::done("Saving the worlds and copying them")])
+            }
             ("stop", ..) => {
                 self.ask_to_stop();
                 Ok(vec![Reply::success(STOPPING, [])])

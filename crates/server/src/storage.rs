@@ -7,13 +7,13 @@ use xo_player::{
     SavedPlayer, UnsavedLevel, UnsavedPlayer,
 };
 use xo_protocol::SpawnCatalog;
-use xo_storage::{MAX_SNAPSHOT_BYTES, Snapshot, Storage, StorageError, StoredPlayer};
+use xo_storage::{Backup, MAX_SNAPSHOT_BYTES, Snapshot, Storage, StorageError, StoredPlayer};
 use xo_world::{Column, SavedColumn};
 
 use crate::BoxError;
 
 pub(crate) const STORAGE_REQUESTS: usize =
-    MAX_LOADING_COLUMNS + MAX_LOADING_PLAYERS + MAX_COPIES as usize + 1;
+    MAX_LOADING_COLUMNS + MAX_LOADING_PLAYERS + MAX_COPIES as usize + 2;
 
 pub(crate) struct Loan {
     pub(crate) snapshot: Arc<Snapshot>,
@@ -23,11 +23,14 @@ pub(crate) struct Loan {
 
 pub(crate) type Borrower = oneshot::Sender<Result<Loan, StorageError>>;
 
+pub(crate) type BackupTaker = oneshot::Sender<Result<Backup, StorageError>>;
+
 pub(crate) enum StorageRequest {
     Load([i32; 2]),
     LoadPlayer(PlayerId, AccountKey),
     Save(UnsavedLevel),
     Lend(Borrower, i64),
+    BackUp(BackupTaker),
 }
 
 pub(crate) enum StorageReply {
@@ -48,6 +51,10 @@ pub(crate) fn run_storage(
         let reply = match request {
             StorageRequest::Lend(borrower, time) => {
                 let _ = borrower.send(lend(storage, time));
+                continue;
+            }
+            StorageRequest::BackUp(taker) => {
+                let _ = taker.send(storage.backup());
                 continue;
             }
             StorageRequest::Load(position) => match storage.load(position) {

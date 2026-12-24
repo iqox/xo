@@ -66,7 +66,7 @@ mod speech;
 mod travel;
 
 pub use admission::{LISTED_PLAYERS_SHOWN, MAX_RECENT_PLAYERS};
-pub use atlas::{Dispatch, MAX_OTHER_WORLDS, Order, Report, Stage, Traveller};
+pub use atlas::{Dispatch, MAX_OTHER_WORLDS, Order, Report, ServerRequest, Stage, Traveller};
 pub use control::{Control, EditError, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, PlayerControl};
 pub use copies::{CopyError, EMPTY_COPY_TICKS};
 pub use harm::VOID_DEPTH;

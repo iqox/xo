@@ -5,8 +5,9 @@ use thiserror::Error;
 use xo_command::CommandSetError;
 use xo_config::{ConfigError, WorldName};
 use xo_player::{
-    AccountKey, Dispatch, Level, LevelEvent, LevelSettings, LoadedPlayer, Modules, Order,
-    PlaySession, PlayerId, PlayerProfile, PlayerRecord, Report, UnsavedPlayer, vanilla_commands,
+    AccountKey, Caller, Dispatch, Level, LevelEvent, LevelSettings, LoadedPlayer, Modules, Order,
+    PlaySession, PlayerId, PlayerProfile, PlayerRecord, Report, ServerRequest, UnsavedPlayer,
+    vanilla_commands,
 };
 use xo_protocol::{
     Disconnect, GameMode, GamePacket, PackResponse, RequestChunkRadius, ResourcePackClientResponse,
@@ -57,6 +58,7 @@ pub struct TestServer {
     here: BTreeSet<PlayerId>,
     stored: BTreeMap<AccountKey, PlayerRecord>,
     asked: Vec<(WorldName, bool)>,
+    requests: Vec<(Caller, ServerRequest)>,
     templates: BTreeMap<WorldName, (GameMode, Modules)>,
     disk: BTreeMap<WorldName, Columns>,
     copying: Vec<WorldName>,
@@ -77,6 +79,7 @@ impl TestServer {
             here: BTreeSet::new(),
             stored: BTreeMap::new(),
             asked: Vec::new(),
+            requests: Vec::new(),
             templates: BTreeMap::new(),
             disk: BTreeMap::new(),
             copying: Vec::new(),
@@ -178,6 +181,10 @@ impl TestServer {
 
     pub fn asked_worlds(&mut self) -> Vec<(WorldName, bool)> {
         std::mem::take(&mut self.asked)
+    }
+
+    pub fn asked_of_server(&mut self) -> Vec<(Caller, ServerRequest)> {
+        std::mem::take(&mut self.requests)
     }
 
     #[must_use]
@@ -388,6 +395,7 @@ impl TestServer {
                     self.order(&world, order);
                 }
                 Dispatch::Copy(copy) => self.copying.push(copy),
+                Dispatch::Ask(caller, request) => self.requests.push((caller, request)),
                 Dispatch::Open { name, is_new } => self.asked.push((name, is_new)),
             }
         }
