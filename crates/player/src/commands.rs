@@ -347,6 +347,11 @@ pub fn vanilla_commands() -> Result<CommandSet, CommandSetError> {
             "Shows the memory in use and how fast each world runs",
             vec![vec![]],
         ),
+        operator(
+            "reload",
+            "Reads xo.toml again without stopping the server",
+            vec![vec![]],
+        ),
         operator("stop", "Saves the world and stops the server", vec![vec![]]),
     ])
 }

@@ -734,6 +734,10 @@ impl Level {
         self.save_due = true;
     }
 
+    pub const fn limit_players(&mut self, limit: usize) {
+        self.settings.max_players = limit;
+    }
+
     #[must_use]
     pub fn is_saving(&self) -> bool {
         self.saving || self.save_due

@@ -280,11 +280,11 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     let access_task = tokio::spawn(access::keep_access(access));
     let (requests_tx, requests) = mpsc::channel(WAITING_REQUESTS);
     let (closing, is_closing) = watch::channel(false);
-    let (_settings_tx, settings) = watch::channel(config.clone());
+    let (settings_tx, mut settings) = watch::channel(config.clone());
     let upkeep = Upkeep {
         level: level.downgrade(),
         opener: Arc::clone(&opener),
-        settings,
+        settings: settings_tx,
         is_closing,
     };
     let upkeep_task = tokio::spawn(upkeep.run(requests));
@@ -381,6 +381,20 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
                 status_publisher.send_modify(|status| status.players = players);
                 continue;
             }
+            Ok(()) = settings.changed() => {
+                let written = settings.borrow_and_update().clone();
+                let max_players = u32::from(written.max_players);
+                advertisement.motd.clone_from(&written.name);
+                advertisement.sub_motd.clone_from(&written.description);
+                advertisement.max_players = max_players;
+                listener.set_advertisement(&advertisement);
+                status_publisher.send_modify(|status| {
+                    status.name = written.name;
+                    status.level = written.description;
+                    status.max_players = max_players;
+                });
+                continue;
+            }
             () = &mut shutdown => break Ok(()),
             Some(()) = stop.recv() => break Ok(()),
         };
@@ -454,6 +468,10 @@ fn read_config(path: &Path) -> Result<ServerConfig, io::Error> {
         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
         Err(err) => return Err(err),
     }
+    parse_config(path)
+}
+
+fn parse_config(path: &Path) -> Result<ServerConfig, io::Error> {
     ServerConfig::parse(&read_settings(path, MAX_CONFIG_BYTES)?)
         .map_err(|err| io::Error::other(format!("{}: {err}", path.display())))
 }

@@ -80,6 +80,7 @@ pub enum Dispatch {
 pub enum ServerRequest {
     BackUp,
     Status,
+    Reload,
 }
 
 #[derive(Clone, Debug, PartialEq)]

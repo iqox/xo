@@ -127,3 +127,16 @@ fn text_of_a_player_stays_in_its_entry() {
         "\u{1b}[32mINFO\u{1b}[0m\n"
     );
 }
+
+#[test]
+fn the_days_to_keep_change_while_it_writes() {
+    let folder = Folder::new("change");
+    let mut logs = LogFolder::new(folder.0.clone(), 5);
+    for number in 0..4 {
+        assert!(logs.write("line\n", day(number)).is_ok());
+    }
+    logs.keep(1);
+    assert!(logs.write("last\n", day(3)).is_ok());
+    assert_eq!(folder.names(), ["1970-01-04.log"]);
+    assert_eq!(read(&folder.0, "1970-01-04.log"), "line\nlast\n");
+}

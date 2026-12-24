@@ -21,7 +21,7 @@ use crate::reply::{Phrase, Reply};
 use crate::session::PlaySession;
 use crate::weather::Weather;
 
-const SERVER_COMMANDS: [&str; 12] = [
+const SERVER_COMMANDS: [&str; 13] = [
     "list",
     "say",
     "op",
@@ -33,6 +33,7 @@ const SERVER_COMMANDS: [&str; 12] = [
     "world",
     "backup",
     "status",
+    "reload",
     "stop",
 ];
 const PLAYER_COMMANDS: [&str; 2] = ["kick", "tell"];
@@ -424,6 +425,10 @@ impl Level {
             }
             ("status", ..) => {
                 self.ask_server(caller, ServerRequest::Status);
+                Ok(Vec::new())
+            }
+            ("reload", ..) => {
+                self.ask_server(caller, ServerRequest::Reload);
                 Ok(Vec::new())
             }
             ("stop", ..) => {

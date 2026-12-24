@@ -65,9 +65,12 @@ fn the_status_is_read_at_a_glance() {
 }
 
 #[test]
-fn the_console_asks_for_the_status() {
+fn the_console_asks_for_the_status_and_a_reload() {
     let mut server = TestServer::new(GameMode::Survival).unwrap();
     server.console("status");
     let asked = server.asked_of_server();
     assert_eq!(asked, [(Caller::Console, ServerRequest::Status)]);
+    server.console("reload");
+    let asked = server.asked_of_server();
+    assert_eq!(asked, [(Caller::Console, ServerRequest::Reload)]);
 }

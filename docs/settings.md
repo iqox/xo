@@ -4,6 +4,8 @@ The settings are in `xo.toml`, in the folder where you start the server. The ser
 
 Stop the server, edit the file, and start it again. If an option is misspelled or has a wrong value, the server does not start and tells you which one. A missing option uses the default.
 
+`name`, `description`, `max_players`, `[backups]`, and `[logs]` can change without a restart: save the file and type `reload`. If the file has a mistake, nothing changes and the server says where it is.
+
 ## [server]
 
 | Option | Default | Meaning |

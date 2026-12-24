@@ -59,6 +59,22 @@ impl ServerConfig {
         file.unwrap_or_else(|| Path::new(WORLDS_FOLDER).join(format!("{name}.{WORLD_EXTENSION}")))
     }
 
+    #[must_use]
+    pub fn reload(&self, written: Self) -> (Self, bool) {
+        let current = self.clone();
+        let reloaded = Self {
+            name: written.name.clone(),
+            description: written.description.clone(),
+            max_players: written.max_players,
+            backup_minutes: written.backup_minutes,
+            backups_kept: written.backups_kept,
+            logs_kept: written.logs_kept,
+            ..current
+        };
+        let needs_restart = reloaded != written;
+        (reloaded, needs_restart)
+    }
+
     pub fn parse(source: &str) -> Result<Self, ConfigError> {
         let Options {
             server,

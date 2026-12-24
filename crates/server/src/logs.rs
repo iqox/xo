@@ -27,6 +27,7 @@ static LOST_LINES: AtomicU64 = AtomicU64::new(0);
 
 enum Entry {
     Line(String),
+    Keep(u16),
     Finish(SyncSender<()>),
 }
 
@@ -52,6 +53,12 @@ impl LogFolder {
             today: None,
             retry_at: None,
         }
+    }
+
+    pub fn keep(&mut self, days: u16) {
+        self.keep = days;
+        self.today = None;
+        self.retry_at = None;
     }
 
     pub fn write(&mut self, line: &str, now: SystemTime) -> Result<(), io::Error> {
@@ -192,6 +199,14 @@ pub(crate) fn write_files(folder: LogFolder) -> Result<(), io::Error> {
     Ok(())
 }
 
+pub(crate) fn keep(days: u16) {
+    if let Some(writer) = WRITER.get()
+        && writer.try_send(Entry::Keep(days)).is_err()
+    {
+        tracing::warn!("the days of logs to keep did not change, type `reload` again");
+    }
+}
+
 pub(crate) fn finish() {
     let (written, all_written) = sync_channel(1);
     if let Some(writer) = WRITER.get()
@@ -205,6 +220,10 @@ fn run(mut folder: LogFolder, entries: &Receiver<Entry>) {
     while let Ok(entry) = entries.recv() {
         let line = match entry {
             Entry::Line(line) => line,
+            Entry::Keep(days) => {
+                folder.keep(days);
+                continue;
+            }
             Entry::Finish(written) => {
                 let _ = written.send(());
                 continue;

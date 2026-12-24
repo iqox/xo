@@ -15,7 +15,7 @@ use crate::access::ACCESS_PATH;
 use crate::backup_folder::{BackupFolder, NewBackup, is_inside};
 use crate::level::{Answers, LevelCommand};
 use crate::worlds::WorldOpener;
-use crate::{private_file, status};
+use crate::{CONFIG_PATH, logs, parse_config, private_file, status};
 
 pub(crate) const WAITING_REQUESTS: usize = 8;
 const BACKUPS_FOLDER: &str = "backups";
@@ -23,6 +23,7 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const SAVE_PATIENCE: Duration = Duration::from_secs(60);
 const STATUS_PATIENCE: Duration = Duration::from_secs(3);
 const LISTED_WORLDS: usize = 10;
+const NEEDS_RESTART: &str = "The name, the description, the player limit, the backups, and the logs are applied. The other changes need a restart";
 const NO_ANSWER: &str = "it does not answer";
 
 pub(crate) type Request = (Option<Caller>, ServerRequest);
@@ -30,7 +31,7 @@ pub(crate) type Request = (Option<Caller>, ServerRequest);
 pub(crate) struct Upkeep {
     pub(crate) level: mpsc::WeakSender<LevelCommand>,
     pub(crate) opener: Arc<WorldOpener>,
-    pub(crate) settings: watch::Receiver<ServerConfig>,
+    pub(crate) settings: watch::Sender<ServerConfig>,
     pub(crate) is_closing: watch::Receiver<bool>,
 }
 
@@ -99,10 +100,34 @@ impl Upkeep {
                         answer(&level, caller, replies).await;
                     });
                 }
+                (Some(caller), ServerRequest::Reload) => {
+                    let reply = self.reload().await;
+                    answer(&self.level, caller, vec![reply]).await;
+                }
                 (None, _) => {}
             }
         }
         while backups.join_next().await.is_some() {}
+    }
+
+    async fn reload(&self) -> Reply {
+        let read = spawn_blocking(|| parse_config(Path::new(CONFIG_PATH))).await;
+        let written = match read.map_err(io::Error::other).flatten() {
+            Ok(written) => written,
+            Err(err) => return Reply::failed(format!("Nothing changed: {err}")),
+        };
+        let (settings, needs_restart) = self.settings.borrow().reload(written);
+        if let Some(level) = self.level.upgrade() {
+            let limit = usize::from(settings.max_players);
+            let _ = level.send(LevelCommand::LimitPlayers(limit)).await;
+        }
+        logs::keep(settings.logs_kept);
+        self.settings.send_replace(settings);
+        if needs_restart {
+            Reply::failed(NEEDS_RESTART)
+        } else {
+            Reply::done(format!("{CONFIG_PATH} is applied"))
+        }
     }
 }
 

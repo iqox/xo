@@ -278,3 +278,21 @@ fn an_imported_world_goes_to_the_file_that_is_opened() {
     }
     assert_eq!(config.file_of(&WorldName::main()), Path::new("main.redb"));
 }
+
+#[test]
+fn a_reload_changes_only_what_can_change_while_players_are_in() {
+    let running = parse(DEFAULT_FILE);
+    let written = parse(
+        "[server]\nname = \"New\"\nmax_players = 40\n[backups]\ninterval = 5\n[logs]\nkeep = 1",
+    );
+    let (reloaded, needs_restart) = running.reload(written.clone());
+    assert!(!needs_restart);
+    assert_eq!(reloaded, written);
+
+    let moved = parse("[server]\nname = \"Other\"\nport = 19140");
+    let (reloaded, needs_restart) = running.reload(moved.clone());
+    assert!(needs_restart);
+    assert_eq!(reloaded.name, "Other");
+    assert_eq!(reloaded.port, running.port);
+    assert!(reloaded.reload(moved).1);
+}

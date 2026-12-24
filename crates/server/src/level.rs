@@ -89,6 +89,7 @@ pub(crate) enum LevelCommand {
     Console(String),
     BackUp(oneshot::Sender<Answers<Result<Backup, StorageError>>>),
     Measure(oneshot::Sender<Answers<WorldStatus>>),
+    LimitPlayers(usize),
     Answer {
         caller: Caller,
         replies: Vec<Reply>,
@@ -431,6 +432,7 @@ impl LevelTask {
             Some(LevelCommand::BackUp(answers)) => {
                 let _ = answers.send(self.ask_worlds(Instruction::BackUp, false));
             }
+            Some(LevelCommand::LimitPlayers(limit)) => level.limit_players(limit),
             Some(LevelCommand::Measure(answers)) => {
                 let _ = answers.send(self.ask_worlds(Instruction::Measure, true));
             }
