@@ -108,6 +108,16 @@ pub struct SetActorData {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct AddActor {
+    pub runtime_id: u64,
+    pub kind: String,
+    pub position: [f32; 3],
+    pub velocity: [f32; 3],
+    pub rotation: [f32; 3],
+    pub metadata: ActorMetadata,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct AddItemActor {
     pub runtime_id: u64,
     pub item: ItemInstance,
@@ -181,6 +191,29 @@ pub(crate) fn write_set_actor_data(
     writer.write_var_u32(0);
     writer.write_var_u32(0);
     writer.write_var_u64(data.tick);
+    Ok(())
+}
+
+pub(crate) fn write_add_actor(
+    writer: &mut Writer<'_>,
+    actor: &AddActor,
+) -> Result<(), ProtocolError> {
+    writer.write_var_i64(i64::try_from(actor.runtime_id).unwrap_or(i64::MAX));
+    writer.write_var_u64(actor.runtime_id);
+    writer.write_str(&actor.kind)?;
+    write_vec3(writer, actor.position);
+    write_vec3(writer, actor.velocity);
+    let [pitch, yaw, head_yaw] = actor.rotation;
+    for angle in [pitch, yaw, head_yaw, yaw] {
+        writer.write_f32_le(angle);
+    }
+    write_len(writer, 0)?;
+    write_metadata(writer, &actor.metadata)?;
+    let (integers, floats, links) = (0, 0, 0);
+    for length in [integers, floats, links] {
+        write_len(writer, length)?;
+    }
+    writer.write_bool(false);
     Ok(())
 }
 

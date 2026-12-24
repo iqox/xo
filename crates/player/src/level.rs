@@ -24,13 +24,14 @@ use crate::chat::{CHAT_BURST, CHAT_PER_SECOND, COMMAND_BURST, COMMANDS_PER_SECON
 use crate::combat::{Combat, Harm};
 use crate::connection::connected_block;
 use crate::container::Containers;
-use crate::dropped_item::{DroppedItems, ItemChange};
+use crate::dropped_item::{DroppedItems, ItemChange, Terrain as SolidTerrain};
 use crate::fact::{Fact, News};
 use crate::form::FormQueue;
 use crate::interaction::{pressed_ticks, released_button};
 use crate::inventory::ARMOUR_SLOTS;
 use crate::mining::without_damage;
 use crate::module::{Author, Decision, InstalledModules, Module};
+use crate::projectile::{Projectiles, Target};
 use crate::puppet::Strings;
 use crate::record::{AccountKey, PlayerRecord};
 use crate::scores::Scores;
@@ -241,7 +242,7 @@ struct Member {
     state: MemberState,
     visible: BTreeSet<PlayerId>,
     hidden: BTreeSet<PlayerId>,
-    visible_items: BTreeSet<u64>,
+    visible_things: BTreeSet<u64>,
     shown: Option<Appearance>,
     touched: bool,
     reappears: bool,
@@ -322,6 +323,7 @@ pub struct Level {
     world: World,
     containers: Containers,
     dropped: DroppedItems,
+    projectiles: Projectiles,
     catalog: SpawnCatalog,
     settings: LevelSettings,
     members: BTreeMap<PlayerId, Member>,
@@ -413,6 +415,7 @@ impl Level {
             world,
             containers: Containers::new(catalog.clone()),
             dropped,
+            projectiles: Projectiles::new(),
             catalog,
             settings,
             members: BTreeMap::new(),
@@ -765,7 +768,7 @@ impl Level {
             state: MemberState::Loading,
             visible: BTreeSet::new(),
             hidden: BTreeSet::new(),
-            visible_items: BTreeSet::new(),
+            visible_things: BTreeSet::new(),
             shown: None,
             touched: false,
             reappears: false,
@@ -1258,6 +1261,7 @@ impl Level {
         }
         self.show_players(&mut relocated, &mut views);
         let refused = self.tick_items(&relocated, &mut views);
+        self.tick_projectiles(&mut views);
         for id in relocated {
             self.refresh_visibility(id, &mut views);
         }
@@ -1356,6 +1360,49 @@ impl Level {
             }
         }
         refused
+    }
+
+    fn tick_projectiles(&mut self, views: &mut BTreeMap<PlayerId, Vec<GamePacket>>) {
+        if self.projectiles.is_empty() {
+            return;
+        }
+        let targets: Vec<Target> = self
+            .members
+            .iter()
+            .filter_map(|(id, member)| {
+                let body = member.session()?.target()?;
+                Some(Target { id: *id, body })
+            })
+            .collect();
+        let terrain = SolidTerrain {
+            world: &self.world,
+            blocks: &self.catalog.blocks,
+            collision: &self.catalog.collision,
+        };
+        let impacts = self.projectiles.tick(terrain, &targets);
+        self.facts.extend(impacts.into_iter().map(News::Landed));
+        let gone = self.projectiles.take_gone();
+        for (&id, member) in &mut self.members {
+            if member.session().is_none() {
+                continue;
+            }
+            let mut packets = Vec::new();
+            for thing in &gone {
+                hide_thing(member, *thing, &mut packets);
+            }
+            for (thing, flying) in self.projectiles.iter() {
+                if !member.has_chunk(chunk_of(flying.position())) {
+                    hide_thing(member, thing, &mut packets);
+                } else if member.visible_things.insert(thing) {
+                    packets.push(flying.appearance(thing));
+                } else {
+                    packets.push(flying.movement(thing));
+                }
+            }
+            if !packets.is_empty() {
+                views.entry(id).or_default().extend(packets);
+            }
+        }
     }
 
     fn pass_time(&mut self, views: &mut BTreeMap<PlayerId, Vec<GamePacket>>) {
@@ -1772,7 +1819,7 @@ pub fn keep_last_movements(packets: &mut Vec<GamePacket>) {
 
 fn show_items(member: &mut Member, dropped: &DroppedItems, out: &mut Vec<GamePacket>) {
     let hidden: Vec<u64> = member
-        .visible_items
+        .visible_things
         .iter()
         .copied()
         .filter(|id| {
@@ -1782,7 +1829,7 @@ fn show_items(member: &mut Member, dropped: &DroppedItems, out: &mut Vec<GamePac
         })
         .collect();
     for id in hidden {
-        hide_item(member, id, out);
+        hide_thing(member, id, out);
     }
     let shown: Vec<u64> = dropped
         .in_chunks(|chunk| member.has_chunk(chunk))
@@ -1795,14 +1842,14 @@ fn show_items(member: &mut Member, dropped: &DroppedItems, out: &mut Vec<GamePac
 
 fn show_item(member: &mut Member, dropped: &DroppedItems, id: u64, out: &mut Vec<GamePacket>) {
     if let Some(item) = dropped.get(id)
-        && member.visible_items.insert(id)
+        && member.visible_things.insert(id)
     {
         out.push(item.appearance(id, dropped.shield_runtime_id()));
     }
 }
 
-fn hide_item(member: &mut Member, id: u64, out: &mut Vec<GamePacket>) {
-    if member.visible_items.remove(&id) {
+fn hide_thing(member: &mut Member, id: u64, out: &mut Vec<GamePacket>) {
+    if member.visible_things.remove(&id) {
         out.push(GamePacket::RemoveActor(remove_actor(id)));
     }
 }
@@ -1815,24 +1862,24 @@ fn show_item_change(
     out: &mut Vec<GamePacket>,
 ) {
     match change {
-        ItemChange::Removed(id) => hide_item(member, id, out),
+        ItemChange::Removed(id) => hide_thing(member, id, out),
         ItemChange::Taken { id, taker } => {
             let sees_taker = taker == viewer || member.visible.contains(&taker);
-            if sees_taker && member.visible_items.contains(&id) {
+            if sees_taker && member.visible_things.contains(&id) {
                 out.push(GamePacket::TakeItemActor(TakeItemActor {
                     item_runtime_id: id,
                     taker_runtime_id: taker,
                 }));
             }
-            hide_item(member, id, out);
+            hide_thing(member, id, out);
         }
         ItemChange::Added(id) | ItemChange::Moved(id) | ItemChange::Resized(id) => {
             let Some(item) = dropped.get(id) else {
                 return;
             };
             if !member.has_chunk(item.chunk()) {
-                hide_item(member, id, out);
-            } else if !member.visible_items.contains(&id) {
+                hide_thing(member, id, out);
+            } else if !member.visible_things.contains(&id) {
                 show_item(member, dropped, id, out);
             } else {
                 match change {

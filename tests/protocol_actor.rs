@@ -4,7 +4,7 @@ use xo_protocol::{
     ABILITY_DOORS_AND_SWITCHES, ABILITY_INSTANT_BUILD, ABILITY_INVULNERABLE, ABILITY_LAYER_BASE,
     ABILITY_MAY_FLY, ABILITY_MINE, ABILITY_OPEN_CONTAINERS, ACTOR_EVENT_STACK_SIZE,
     ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_COLLISION, ACTOR_FLAG_HAS_GRAVITY,
-    ATTRIBUTE_MOVEMENT, AbilityLayer, ActorEvent, ActorMetadata, AddItemActor, Attribute,
+    ATTRIBUTE_MOVEMENT, AbilityLayer, ActorEvent, ActorMetadata, AddActor, AddItemActor, Attribute,
     BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED, COMMAND_PERMISSION_ANY, GamePacket,
     INPUT_START_FLYING, INPUT_STOP_FLYING, ItemInstance, ItemStack, METADATA_AIR_SUPPLY,
     METADATA_FLAGS, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
@@ -223,5 +223,27 @@ fn encodes_dropped_items_like_gophertunnel() {
     assert_eq!(
         encoded(&moved),
         hex("2885808080100000803e0000003f000000be00")
+    );
+}
+
+#[test]
+fn encodes_actors_like_gophertunnel() {
+    let added = GamePacket::AddActor(Box::new(AddActor {
+        runtime_id: 5,
+        kind: "a:b".to_owned(),
+        position: [0.5, 65.25, -1.5],
+        velocity: [0.25, 0.5, -0.125],
+        rotation: [1.0, 2.0, 3.0],
+        metadata: ActorMetadata::default(),
+    }));
+    assert_eq!(
+        encoded(&added),
+        hex(concat!(
+            "0d0a0503613a62",
+            "0000003f008082420000c0bf",
+            "0000803e0000003f000000be",
+            "0000803f000000400000404000000040",
+            "000000000000"
+        ))
     );
 }

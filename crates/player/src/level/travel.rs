@@ -119,7 +119,7 @@ impl Level {
             forms,
             kept,
             visible,
-            visible_items,
+            visible_things,
             profile,
             latency,
             ..
@@ -140,7 +140,7 @@ impl Level {
         session.clear_effects(&mut packets);
         session.show_sidebar(None, &mut packets);
         session.show_boss_bar(None, &mut packets);
-        let seen = visible.iter().chain(visible_items.iter());
+        let seen = visible.iter().chain(visible_things.iter());
         packets.extend(seen.map(|id| GamePacket::RemoveActor(remove_actor(*id))));
         packets.push(GamePacket::PlayerList(PlayerList::Remove(listed)));
         let stage = Stage::Playing {

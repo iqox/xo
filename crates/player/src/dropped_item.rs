@@ -666,7 +666,7 @@ impl Body {
         }
     }
 
-    fn grown(self, margin: f64) -> Self {
+    pub(crate) fn grown(self, margin: f64) -> Self {
         Self {
             low: self.low.map(|axis| axis - margin),
             high: self.high.map(|axis| axis + margin),
@@ -680,6 +680,11 @@ impl Body {
 
 impl Terrain<'_> {
     pub(crate) fn bodies(&self, area: Body) -> Vec<Body> {
+        let solids = self.solids(area).into_iter();
+        solids.map(|(_, body)| body).collect()
+    }
+
+    pub(crate) fn solids(&self, area: Body) -> Vec<([i32; 3], Body)> {
         let low = block_at([area.low[0], area.low[1] - TALLEST_OVERHANG, area.low[2]]);
         let high = block_at(area.high);
         let mut bodies = Vec::new();
@@ -694,11 +699,11 @@ impl Terrain<'_> {
                         });
                     let origin = [x, y, z].map(f64::from);
                     bodies.extend(boxes.iter().map(|shape| {
-                        Body {
+                        let body = Body {
                             low: shape.min.map(f64::from),
                             high: shape.max.map(f64::from),
-                        }
-                        .moved(origin)
+                        };
+                        ([x, y, z], body.moved(origin))
                     }));
                 }
             }
@@ -837,7 +842,7 @@ pub(crate) fn to_wire(vector: [f64; 3]) -> [f32; 3] {
 }
 
 #[allow(clippy::cast_possible_truncation)]
-fn block_at(position: [f64; 3]) -> [i32; 3] {
+pub(crate) fn block_at(position: [f64; 3]) -> [i32; 3] {
     position.map(|axis| axis.floor() as i32)
 }
 

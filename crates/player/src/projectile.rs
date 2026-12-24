@@ -1,0 +1,344 @@
+use std::collections::BTreeMap;
+
+use xo_protocol::{
+    ACTOR_FLAG_HAS_COLLISION, ACTOR_FLAG_HAS_GRAVITY, ActorMetadata, AddActor, GamePacket,
+    METADATA_HEIGHT, METADATA_WIDTH, MetadataValue, MoveActorAbsolute,
+};
+
+use crate::dropped_item::{Body, Terrain, block_at, to_wire};
+use crate::level::PlayerId;
+
+pub const FIRST_PROJECTILE_ID: u64 = 1 << 41;
+pub const MAX_PROJECTILES: usize = 1_024;
+pub const PROJECTILE_LIFE_TICKS: u32 = 1_200;
+pub const MAX_PROJECTILE_SPEED: f32 = 10.0;
+
+const TICKS_PAST_THROWER: u32 = 5;
+const PLAYER_MARGIN: f64 = 0.3;
+const SIZE: f32 = 0.25;
+const DEFAULT_GRAVITY: f32 = 0.03;
+const ARROW_GRAVITY: f32 = 0.05;
+const DEFAULT_DRAG: f32 = 0.01;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Projectile {
+    kind: String,
+    gravity: f32,
+    drag: f32,
+}
+
+impl Projectile {
+    #[must_use]
+    pub fn new(kind: &str) -> Self {
+        let kind = if kind.contains(':') {
+            kind.to_owned()
+        } else {
+            format!("minecraft:{kind}")
+        };
+        Self {
+            kind,
+            gravity: DEFAULT_GRAVITY,
+            drag: DEFAULT_DRAG,
+        }
+    }
+
+    #[must_use]
+    pub fn snowball() -> Self {
+        Self::new("snowball")
+    }
+
+    #[must_use]
+    pub fn egg() -> Self {
+        Self::new("egg")
+    }
+
+    #[must_use]
+    pub fn ender_pearl() -> Self {
+        Self::new("ender_pearl")
+    }
+
+    #[must_use]
+    pub fn arrow() -> Self {
+        Self::new("arrow").with_gravity(ARROW_GRAVITY)
+    }
+
+    #[must_use]
+    pub fn with_gravity(mut self, gravity: f32) -> Self {
+        if gravity.is_finite() {
+            self.gravity = gravity.clamp(-1.0, 1.0);
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn with_drag(mut self, drag: f32) -> Self {
+        if drag.is_finite() {
+            self.drag = drag.clamp(0.0, 1.0);
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Struck {
+    Player(PlayerId),
+    Block { position: [i32; 3], face: u8 },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Impact {
+    pub id: u64,
+    pub kind: String,
+    pub thrower: Option<PlayerId>,
+    pub struck: Struck,
+    pub position: [f32; 3],
+    pub velocity: [f32; 3],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Target {
+    pub(crate) id: PlayerId,
+    pub(crate) body: Body,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Flying {
+    projectile: Projectile,
+    thrower: Option<PlayerId>,
+    position: [f64; 3],
+    velocity: [f64; 3],
+    age: u32,
+}
+
+#[derive(Debug)]
+pub(crate) struct Projectiles {
+    flying: BTreeMap<u64, Flying>,
+    gone: Vec<u64>,
+    next_id: u64,
+}
+
+enum Flight {
+    Going,
+    Struck(Struck),
+    Lost,
+}
+
+impl Projectiles {
+    pub(crate) fn new() -> Self {
+        Self {
+            flying: BTreeMap::new(),
+            gone: Vec::new(),
+            next_id: FIRST_PROJECTILE_ID,
+        }
+    }
+
+    pub(crate) fn launch(
+        &mut self,
+        projectile: Projectile,
+        thrower: Option<PlayerId>,
+        position: [f32; 3],
+        velocity: [f32; 3],
+    ) -> Option<u64> {
+        let mut numbers = position.iter().chain(&velocity);
+        let speed = velocity.map(|axis| axis * axis).iter().sum::<f32>().sqrt();
+        if self.flying.len() >= MAX_PROJECTILES
+            || !numbers.all(|number| number.is_finite())
+            || !speed.is_finite()
+        {
+            return None;
+        }
+        let slowed = if speed > MAX_PROJECTILE_SPEED {
+            MAX_PROJECTILE_SPEED / speed
+        } else {
+            1.0
+        };
+        let id = self.next_id;
+        self.next_id += 1;
+        self.flying.insert(
+            id,
+            Flying {
+                projectile,
+                thrower,
+                position: position.map(f64::from),
+                velocity: velocity.map(|axis| f64::from(axis * slowed)),
+                age: 0,
+            },
+        );
+        Some(id)
+    }
+
+    pub(crate) fn remove(&mut self, id: u64) -> bool {
+        let is_flying = self.flying.remove(&id).is_some();
+        if is_flying {
+            self.gone.push(id);
+        }
+        is_flying
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.flying.is_empty() && self.gone.is_empty()
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u64, &Flying)> {
+        self.flying.iter().map(|(id, flying)| (*id, flying))
+    }
+
+    pub(crate) fn take_gone(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.gone)
+    }
+
+    pub(crate) fn tick(&mut self, terrain: Terrain<'_>, targets: &[Target]) -> Vec<Impact> {
+        let mut impacts = Vec::new();
+        let gone = &mut self.gone;
+        self.flying.retain(|id, flying| {
+            let flight = flying.pass_tick(terrain, targets);
+            if let Flight::Struck(struck) = flight {
+                impacts.push(Impact {
+                    id: *id,
+                    kind: flying.projectile.kind.clone(),
+                    thrower: flying.thrower,
+                    struck,
+                    position: to_wire(flying.position),
+                    velocity: to_wire(flying.velocity),
+                });
+            }
+            let is_going = matches!(flight, Flight::Going);
+            if !is_going {
+                gone.push(*id);
+            }
+            is_going
+        });
+        impacts
+    }
+}
+
+impl Flying {
+    pub(crate) fn position(&self) -> [f32; 3] {
+        to_wire(self.position)
+    }
+
+    pub(crate) fn appearance(&self, id: u64) -> GamePacket {
+        let mut metadata = ActorMetadata::default();
+        metadata.set_flag(ACTOR_FLAG_HAS_COLLISION);
+        metadata.set_flag(ACTOR_FLAG_HAS_GRAVITY);
+        let sides = [METADATA_WIDTH, METADATA_HEIGHT];
+        metadata
+            .0
+            .extend(sides.map(|side| (side, MetadataValue::Float(SIZE))));
+        GamePacket::AddActor(Box::new(AddActor {
+            runtime_id: id,
+            kind: self.projectile.kind.clone(),
+            position: self.position(),
+            velocity: to_wire(self.velocity),
+            rotation: self.rotation(),
+            metadata,
+        }))
+    }
+
+    pub(crate) fn movement(&self, id: u64) -> GamePacket {
+        GamePacket::MoveActorAbsolute(MoveActorAbsolute {
+            runtime_id: id,
+            flags: 0,
+            position: self.position(),
+            rotation: self.rotation(),
+        })
+    }
+
+    fn rotation(&self) -> [f32; 3] {
+        let [x, y, z] = to_wire(self.velocity);
+        let yaw = x.atan2(z).to_degrees();
+        [y.atan2(x.hypot(z)).to_degrees(), yaw, yaw]
+    }
+
+    fn pass_tick(&mut self, terrain: Terrain<'_>, targets: &[Target]) -> Flight {
+        self.age += 1;
+        if self.age > PROJECTILE_LIFE_TICKS {
+            return Flight::Lost;
+        }
+        let kept = 1.0 - f64::from(self.projectile.drag);
+        self.velocity = self.velocity.map(|axis| axis * kept);
+        self.velocity[1] -= f64::from(self.projectile.gravity);
+        let fastest = f64::from(MAX_PROJECTILE_SPEED);
+        self.velocity = self.velocity.map(|axis| axis.clamp(-fastest, fastest));
+        let longest = self
+            .velocity
+            .iter()
+            .fold(0.0, |most: f64, axis| most.max(axis.abs()));
+        let mut parts = 1.0;
+        while parts < longest {
+            parts += 1.0;
+        }
+        let step = self.velocity.map(|axis| axis / parts);
+        let mut part = 0.0;
+        while part < parts {
+            part += 1.0;
+            match self.advance(step, terrain, targets) {
+                Flight::Going => {}
+                ended => return ended,
+            }
+        }
+        Flight::Going
+    }
+
+    fn advance(&mut self, step: [f64; 3], terrain: Terrain<'_>, targets: &[Target]) -> Flight {
+        let start = self.position;
+        let end: [f64; 3] = std::array::from_fn(|axis| start[axis] + step[axis]);
+        if terrain.world.block(block_at(end)).is_none() {
+            return Flight::Lost;
+        }
+        let path = Body {
+            low: std::array::from_fn(|axis| start[axis].min(end[axis])),
+            high: std::array::from_fn(|axis| start[axis].max(end[axis])),
+        };
+        let is_near_thrower = self.age <= TICKS_PAST_THROWER;
+        let thrower = self.thrower.filter(|_| is_near_thrower);
+        let players = targets
+            .iter()
+            .filter(|target| Some(target.id) != thrower)
+            .filter_map(|target| {
+                let (part, _) = entry(target.body.grown(PLAYER_MARGIN), start, step)?;
+                Some((part, Struck::Player(target.id)))
+            });
+        let blocks = terrain
+            .solids(path)
+            .into_iter()
+            .filter_map(|(position, body)| {
+                let (part, face) = entry(body, start, step)?;
+                Some((part, Struck::Block { position, face }))
+            });
+        let first = players
+            .chain(blocks)
+            .min_by(|(left, _), (right, _)| left.total_cmp(right));
+        let Some((part, struck)) = first else {
+            self.position = end;
+            return Flight::Going;
+        };
+        self.position = std::array::from_fn(|axis| start[axis] + step[axis] * part);
+        Flight::Struck(struck)
+    }
+}
+
+fn entry(body: Body, start: [f64; 3], step: [f64; 3]) -> Option<(f64, u8)> {
+    let (mut enters, mut leaves, mut face) = (0.0_f64, 1.0_f64, 1);
+    for (axis, faces) in [(0, [4, 5]), (1, [0, 1]), (2, [2, 3])] {
+        if step[axis] == 0.0 {
+            if start[axis] < body.low[axis] || start[axis] > body.high[axis] {
+                return None;
+            }
+            continue;
+        }
+        let low = (body.low[axis] - start[axis]) / step[axis];
+        let high = (body.high[axis] - start[axis]) / step[axis];
+        if low.min(high) > enters {
+            enters = low.min(high);
+            face = if low < high { faces[0] } else { faces[1] };
+        }
+        leaves = leaves.min(low.max(high));
+    }
+    (enters <= leaves).then_some((enters, face))
+}

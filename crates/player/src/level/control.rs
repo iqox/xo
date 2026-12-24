@@ -25,6 +25,7 @@ use crate::form::{Answers, Confirm, FormHandler, Menu, Questions};
 use crate::inventory::ItemPlace;
 use crate::module::Module;
 use crate::note::Note;
+use crate::projectile::Projectile;
 use crate::puppet::{Puppet, PuppetError, Steering};
 use crate::reply::Reply;
 use crate::scores::Scores;
@@ -238,6 +239,21 @@ impl<M: Module> Control<'_, M> {
 
     pub fn drop_item(&mut self, position: [i32; 3], stack: ItemStack) -> bool {
         self.level.drop_item(position, stack)
+    }
+
+    pub fn launch(
+        &mut self,
+        projectile: Projectile,
+        thrower: Option<PlayerId>,
+        position: [f32; 3],
+        velocity: [f32; 3],
+    ) -> Option<u64> {
+        let projectiles = &mut self.level.projectiles;
+        projectiles.launch(projectile, thrower, position, velocity)
+    }
+
+    pub fn remove_projectile(&mut self, id: u64) -> bool {
+        self.level.projectiles.remove(id)
     }
 
     pub fn set_combat(&mut self, combat: impl Into<Option<Combat>>) {
@@ -638,6 +654,13 @@ impl PlayerControl<'_> {
         let mut is_taken = false;
         self.change(|session, _| is_taken = session.take_item(item.network_id, count));
         is_taken
+    }
+
+    pub fn throw(&mut self, projectile: Projectile, speed: f32) -> Option<u64> {
+        let (eyes, ahead) = self.session().filter(|session| session.is_alive())?.aim();
+        let velocity = ahead.map(|axis| axis * speed);
+        let projectiles = &mut self.level.projectiles;
+        projectiles.launch(projectile, Some(self.id), eyes, velocity)
     }
 
     pub fn cool_down(&mut self, name: &str, ticks: u32) -> bool {

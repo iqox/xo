@@ -44,7 +44,7 @@ use crate::consumable::{EARLIEST_TICKS, consumable};
 use crate::container::{
     ContainerKind, Containers, join_chest, new_block_data, partner, separate_chest,
 };
-use crate::dropped_item::{DROPPED_ITEM_SIZE, DroppedItems, Terrain};
+use crate::dropped_item::{Body, DROPPED_ITEM_SIZE, DroppedItems, Terrain};
 use crate::effect::{ActiveEffect, Effect, Effects, LONGEST_EFFECT_TICKS, effect_packet};
 use crate::fact::{Click, Fact};
 use crate::fall::{Fall, damage, is_held, softness};
@@ -943,6 +943,30 @@ impl PlaySession {
             distance_squared(point, nearest)
         };
         positions.map(nearest).fold(f32::INFINITY, f32::min).sqrt()
+    }
+
+    pub(crate) fn target(&self) -> Option<Body> {
+        if !self.is_alive() || self.game_mode == GameMode::Spectator {
+            return None;
+        }
+        let [x, y, z] = self.position;
+        let side = PLAYER_HALF_WIDTH;
+        Some(Body {
+            low: [x - side, y, z - side].map(f64::from),
+            high: [x + side, y + self.pose.height(), z + side].map(f64::from),
+        })
+    }
+
+    pub(crate) fn aim(&self) -> ([f32; 3], [f32; 3]) {
+        let [x, y, z] = self.position;
+        let eyes = [x, y + self.pose.height() * EYE_HEIGHT_RATIO, z];
+        let [pitch, yaw, _] = self.rotation.map(f32::to_radians);
+        let ahead = [
+            -yaw.sin() * pitch.cos(),
+            -pitch.sin(),
+            yaw.cos() * pitch.cos(),
+        ];
+        (eyes, ahead)
     }
 
     pub(crate) fn knockback_resistance(&self) -> f32 {

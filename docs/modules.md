@@ -243,4 +243,17 @@ fn died(&mut self, level: &mut Control<'_, Self>, id: PlayerId, death: &Death) {
 
 `PlayerControl` also hurts, heals, pushes, protects, and gives effects: `player.add_effect(Effect::Speed, 2, seconds(30))`. The [`duel`](../examples/duel) example is a fight between two players with a kit and a countdown, played in [its tests](../tests/duel.rs).
 
+Modules can also throw things. `player.throw(Projectile::snowball(), 1.5)` throws from the eyes of a player, and `level.launch` starts anywhere. There are `egg`, `ender_pearl`, and `arrow` too, `Projectile::new` takes any other entity, and `with_gravity` and `with_drag` change how it flies. The projectile only flies: the module decides what a hit does.
+
+```rust
+fn projectile_hit(&mut self, level: &mut Control<'_, Self>, impact: &Impact) {
+    if let (Struck::Player(id), Some(thrower)) = (impact.struck, impact.thrower)
+        && let Some(mut player) = level.player(id)
+    {
+        let [x, _, z] = impact.velocity;
+        player.hurt(1.0, Cause::Attack(thrower)).push([x * 0.3, 0.4, z * 0.3]);
+    }
+}
+```
+
 The [`spleef`](../examples/spleef) example is a complete minigame with a command, a countdown, an arena, and winners. See how [its tests](../tests/spleef.rs) play whole matches with `xo-testing`.

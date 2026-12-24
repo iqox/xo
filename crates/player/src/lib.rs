@@ -28,6 +28,7 @@ mod modules;
 mod note;
 mod pace;
 mod placement;
+mod projectile;
 mod puppet;
 mod record;
 mod reply;
@@ -91,6 +92,10 @@ pub use pace::{ChunkPace, INITIAL_WINDOW_BYTES, MAX_QUEUE_MS, MAX_WINDOW_BYTES, 
 pub use placement::{
     Placing, REPLACEABLE_BLOCKS, completed_slab, hinged_door, is_replaceable, merged_slab,
     oriented_block, stacked_snow, upper_half,
+};
+pub use projectile::{
+    FIRST_PROJECTILE_ID, Impact, MAX_PROJECTILE_SPEED, MAX_PROJECTILES, PROJECTILE_LIFE_TICKS,
+    Projectile, Struck,
 };
 pub use puppet::{FIRST_PUPPET_ID, MAX_PUPPET_DELAY, MAX_PUPPETS, Puppet, PuppetError, Steering};
 pub use record::{AccountKey, PlayerRecord, RECORD_VERSION, RecordError};
