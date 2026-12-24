@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use xo_nbt::NbtTag;
 use xo_protocol::{
     BlockPalette, CollisionBox, InventorySlot, ItemInstance, ItemStack, SOUND_BARREL_CLOSE,
-    SOUND_BARREL_OPEN, SOUND_CHEST_CLOSE, SOUND_CHEST_OPEN, SpawnCatalog, StackOutcome,
-    StackRequest, StackResponse,
+    SOUND_BARREL_OPEN, SOUND_CHEST_CLOSE, SOUND_CHEST_OPEN, SOUND_SHULKER_BOX_CLOSE,
+    SOUND_SHULKER_BOX_OPEN, SpawnCatalog, StackOutcome, StackRequest, StackResponse,
 };
 use xo_world::{World, column_position};
 
@@ -12,11 +13,18 @@ use crate::inventory::{ContainerItems, ContainerSlot, PlayerInventory};
 use crate::placement::is_skull;
 use crate::session::{BlockEffect, neighbour};
 use crate::sign::new_sign_data;
-use crate::stored_item::{StoredStack, read_stored, slot_of, stored_items, with_stored};
+use crate::stored_item::{
+    StoredStack, item_named, read_stored, slot_of, stored_items, with_stored,
+};
 
 pub const CONTAINER_SLOTS: usize = 27;
 
 const FACE_UP: u8 = 1;
+const BOX_FACING: &str = "facing";
+const CUSTOM_NAME: &str = "CustomName";
+const DISPLAY: &str = "display";
+const DISPLAY_NAME: &str = "Name";
+const ITEMS: &str = "Items";
 const OPEN: &str = "open_bit";
 const SKULL_TURN: f32 = 22.5;
 const ID: &str = "id";
@@ -41,6 +49,7 @@ const CLEAR_BLOCKS: [&str; 10] = [
 pub(crate) enum ContainerKind {
     Chest,
     Barrel,
+    ShulkerBox,
 }
 
 impl ContainerKind {
@@ -53,6 +62,7 @@ impl ContainerKind {
             "barrel" => Some(Self::Barrel),
             "chest" | "trapped_chest" => Some(Self::Chest),
             name if name.ends_with("copper_chest") => Some(Self::Chest),
+            name if name.ends_with("shulker_box") => Some(Self::ShulkerBox),
             _ => None,
         }
     }
@@ -65,6 +75,7 @@ impl ContainerKind {
         match self {
             Self::Chest => "Chest",
             Self::Barrel => "Barrel",
+            Self::ShulkerBox => "ShulkerBox",
         }
     }
 
@@ -74,6 +85,8 @@ impl ContainerKind {
             (Self::Chest, false) => SOUND_CHEST_CLOSE,
             (Self::Barrel, true) => SOUND_BARREL_OPEN,
             (Self::Barrel, false) => SOUND_BARREL_CLOSE,
+            (Self::ShulkerBox, true) => SOUND_SHULKER_BOX_OPEN,
+            (Self::ShulkerBox, false) => SOUND_SHULKER_BOX_CLOSE,
         }
     }
 }
@@ -113,8 +126,9 @@ impl Containers {
         viewer: u64,
     ) -> Option<[i32; 3]> {
         let (kind, halves) = self.layout(world, position)?;
-        if kind == ContainerKind::Chest
-            && halves.iter().any(|half| self.is_lid_blocked(world, *half))
+        if halves
+            .iter()
+            .any(|half| self.is_lid_blocked(world, *half, kind))
         {
             return None;
         }
@@ -242,6 +256,11 @@ impl Containers {
                 None => world.block_data(half).map(|data| (**data).clone()),
             };
             let stack = next_items.stack(*slot);
+            if container.kind == ContainerKind::ShulkerBox
+                && stack.is_some_and(|stack| is_box(stack, &self.catalog))
+            {
+                return rejected;
+            }
             let Some(Ok(data)) = current
                 .map(|data| with_stored(&data, slot % CONTAINER_SLOTS, stack, &self.catalog))
             else {
@@ -314,8 +333,17 @@ impl Containers {
         Some((kind, halves))
     }
 
-    fn is_lid_blocked(&self, world: &World, position: [i32; 3]) -> bool {
-        let Some(above) = neighbour(position, FACE_UP).and_then(|above| world.block(above)) else {
+    fn is_lid_blocked(&self, world: &World, position: [i32; 3], kind: ContainerKind) -> bool {
+        let face = match kind {
+            ContainerKind::Chest => FACE_UP,
+            ContainerKind::Barrel => return false,
+            ContainerKind::ShulkerBox => {
+                let data = world.block_data(position);
+                let face = data.and_then(|data| data.get(BOX_FACING)?.as_i8());
+                face.map_or(FACE_UP, i8::cast_unsigned)
+            }
+        };
+        let Some(above) = neighbour(position, face).and_then(|above| world.block(above)) else {
             return false;
         };
         let is_clear = self.catalog.blocks.state(above).is_none_or(|state| {
@@ -378,7 +406,7 @@ impl Containers {
                 continue;
             };
             moved.push(*position);
-            if kind == ContainerKind::Chest {
+            if kind != ContainerKind::Barrel {
                 self.effects.push(BlockEffect::Lid {
                     position: *position,
                     is_open,
@@ -533,6 +561,51 @@ pub(crate) fn skull_data(yaw: f32) -> NbtTag {
         .map(|(name, value)| (name.to_owned(), value))
         .into(),
     )
+}
+
+fn is_box(stack: &ItemStack, catalog: &SpawnCatalog) -> bool {
+    let mut items = catalog.items.iter();
+    items.any(|item| {
+        i32::from(item.runtime_id) == stack.network_id
+            && ContainerKind::named(&item.name) == Some(ContainerKind::ShulkerBox)
+    })
+}
+
+pub(crate) fn holds_items(data: &NbtTag) -> bool {
+    let items = data.get(ITEMS);
+    items.is_some_and(|items| !matches!(items, NbtTag::List(items) if items.is_empty()))
+}
+
+pub(crate) fn box_data(stack: &ItemStack, face: u8) -> NbtTag {
+    let mut data = empty_data(ContainerKind::ShulkerBox.id());
+    if let NbtTag::Compound(fields) = &mut data {
+        fields.insert(BOX_FACING.to_owned(), NbtTag::Byte(face.cast_signed()));
+        let held = stack.nbt.as_ref();
+        let items = held.and_then(|held| held.get(ITEMS));
+        let name = held.and_then(|held| held.get(DISPLAY)?.get(DISPLAY_NAME));
+        for (field, value) in [(ITEMS, items), (CUSTOM_NAME, name)] {
+            fields.extend(value.map(|value| (field.to_owned(), value.clone())));
+        }
+    }
+    data
+}
+
+pub(crate) fn filled_box(name: &str, data: &NbtTag, catalog: &SpawnCatalog) -> Option<ItemStack> {
+    if ContainerKind::named(name)? != ContainerKind::ShulkerBox || !holds_items(data) {
+        return None;
+    }
+    let mut stack = item_named(name, catalog)?;
+    let mut fields = BTreeMap::new();
+    if let Some(items) = data.get(ITEMS) {
+        fields.insert(ITEMS.to_owned(), items.clone());
+    }
+    if let Some(name) = data.get(CUSTOM_NAME) {
+        let display = [(DISPLAY_NAME.to_owned(), name.clone())];
+        fields.insert(DISPLAY.to_owned(), NbtTag::Compound(display.into()));
+    }
+    stack.count = 1;
+    stack.nbt = Some(Arc::new(NbtTag::Compound(fields)));
+    Some(stack)
 }
 
 fn empty_data(id: &str) -> NbtTag {

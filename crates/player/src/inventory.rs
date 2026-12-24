@@ -4,10 +4,10 @@ use std::sync::Arc;
 use xo_protocol::{
     CONTAINER_ARMOUR, CONTAINER_BARREL, CONTAINER_COMBINED_HOTBAR_AND_INVENTORY,
     CONTAINER_CREATED_OUTPUT, CONTAINER_CURSOR, CONTAINER_HOTBAR, CONTAINER_INVENTORY,
-    CONTAINER_LEVEL_ENTITY, CONTAINER_OFFHAND, ContainerSlots, CreativeContent,
-    DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots, GameMode, ItemDrop, ItemInstance,
-    ItemStack, ItemStackSizes, SlotInfo, SlotRef, SpawnCatalog, StackAction, StackOutcome,
-    StackRequest, StackResponse,
+    CONTAINER_LEVEL_ENTITY, CONTAINER_OFFHAND, CONTAINER_SHULKER_BOX, ContainerSlots,
+    CreativeContent, DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots, GameMode, ItemDrop,
+    ItemInstance, ItemStack, ItemStackSizes, SlotInfo, SlotRef, SpawnCatalog, StackAction,
+    StackOutcome, StackRequest, StackResponse,
 };
 
 pub const INVENTORY_SLOTS: usize = 36;
@@ -957,7 +957,9 @@ fn location_of(reference: &SlotRef) -> Option<Location> {
         {
             Some(Location::Slot(index))
         }
-        CONTAINER_LEVEL_ENTITY | CONTAINER_BARREL => Some(Location::Container(index)),
+        CONTAINER_LEVEL_ENTITY | CONTAINER_BARREL | CONTAINER_SHULKER_BOX => {
+            Some(Location::Container(index))
+        }
         CONTAINER_ARMOUR if index < ARMOUR_SLOTS => Some(Location::Armour(index)),
         CONTAINER_OFFHAND if reference.slot <= OFFHAND_PROTOCOL_SLOT => Some(Location::Offhand),
         CONTAINER_CURSOR if index == 0 => Some(Location::Cursor),

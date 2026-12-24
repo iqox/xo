@@ -8,12 +8,12 @@ use xo_player::{
 };
 use xo_protocol::{
     BLOCK_EVENT_LID, BlockEvent, CONTAINER_BARREL, CONTAINER_CREATED_OUTPUT, CONTAINER_CURSOR,
-    CONTAINER_HOTBAR, CONTAINER_LEVEL_ENTITY, CONTAINER_TYPE_CHEST, CollisionBox, ContainerClose,
-    Disconnect, GameMode, GamePacket, HeldItem, INPUT_START_SNEAKING, INPUT_STOP_SNEAKING,
-    InventoryTransaction, ItemInstance, MobEquipment, PackResponse, PlayerAuthInput,
-    RequestChunkRadius, ResourcePackClientResponse, SOUND_BARREL_OPEN, SOUND_CHEST_CLOSE,
-    SOUND_CHEST_OPEN, SetLocalPlayerAsInitialised, Skin, SlotRef, SpawnCatalog, StackAction,
-    StackOutcome, StackRequest, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UseItem,
+    CONTAINER_HOTBAR, CONTAINER_LEVEL_ENTITY, CONTAINER_SHULKER_BOX, CONTAINER_TYPE_CHEST,
+    CollisionBox, ContainerClose, Disconnect, GameMode, GamePacket, HeldItem, INPUT_START_SNEAKING,
+    INPUT_STOP_SNEAKING, InventoryTransaction, ItemInstance, MobEquipment, PackResponse,
+    PlayerAuthInput, RequestChunkRadius, ResourcePackClientResponse, SOUND_BARREL_OPEN,
+    SOUND_CHEST_CLOSE, SOUND_CHEST_OPEN, SetLocalPlayerAsInitialised, Skin, SlotRef, SpawnCatalog,
+    StackAction, StackOutcome, StackRequest, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_BLOCK, UseItem,
 };
 use xo_world::World;
 
@@ -909,5 +909,21 @@ fn placed_chests_join_once_and_close_the_open_half() {
             opened.first().map(|(_, items)| items.len()),
             Some(2 * CONTAINER_SLOTS)
         );
+    }
+}
+
+#[test]
+fn a_shulker_box_never_goes_inside_another() {
+    let mut server = Server::new(&[(CHEST, block("undyed_shulker_box"))], &[], 1);
+    for (name, is_accepted) in [("white_shulker_box", false), ("stone", true)] {
+        server.hold(1, name);
+        server.click(1, CHEST);
+        let held = server.level.player(1).map(|player| player.inventory());
+        let stack_id = held.map_or(0, |inventory| inventory.instances()[0].stack_id);
+        let source = slot(CONTAINER_HOTBAR, 0, stack_id);
+        let inside = slot(CONTAINER_SHULKER_BOX, 0, 0);
+        let outcome = server.request(1, take(1, source, inside));
+        assert_eq!(outcome != StackOutcome::Rejected, is_accepted, "{name}");
+        assert_eq!(server.items(CHEST).len(), usize::from(is_accepted));
     }
 }

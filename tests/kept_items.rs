@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use xo_nbt::NbtTag;
 use xo_player::{Control, Death, Decision, Module, PlayerId, PlayerView};
-use xo_protocol::{GameMode, INPUT_START_SNEAKING};
+use xo_protocol::{
+    BLOCK_ACTION_PREDICT_DESTROY, BlockAction, GameMode, GamePacket, INPUT_START_SNEAKING,
+    INPUT_STOP_SNEAKING, ItemStack,
+};
 use xo_testing::{GROUND, TestServer};
 
 const FLOOR: [i32; 3] = [2, GROUND, 2];
@@ -19,17 +22,22 @@ impl Module for Giver {
         Decision::allow_if(false, "")
     }
 
-    fn sneaked(&mut self, level: &mut Control<'_, Self>, id: PlayerId, _: bool) {
+    fn sneaked(&mut self, level: &mut Control<'_, Self>, id: PlayerId, is_sneaking: bool) {
+        if !is_sneaking {
+            return;
+        }
         if let Some(stone) = level.block("stone") {
             assert_eq!(level.set_block(ABOVE, stone), Ok(()));
         }
         let Some(mut shulker) = level.item("undyed_shulker_box", 1) else {
             return;
         };
-        let diamond = [(
-            "Name".to_owned(),
-            NbtTag::String("minecraft:diamond".to_owned()),
-        )];
+        let diamond = [
+            ("Slot", NbtTag::Byte(4)),
+            ("Name", NbtTag::String("minecraft:diamond".to_owned())),
+            ("Count", NbtTag::Byte(3)),
+        ]
+        .map(|(name, value)| (name.to_owned(), value));
         let items = NbtTag::List(vec![NbtTag::Compound(diamond.into())]);
         shulker.nbt = Some(Arc::new(NbtTag::Compound(
             [("Items".to_owned(), items)].into(),
@@ -51,19 +59,63 @@ fn server() -> (TestServer, PlayerId) {
     (server, ana)
 }
 
+fn held(server: &TestServer, id: PlayerId) -> Option<ItemStack> {
+    server.player(id)?.inventory().held().cloned()
+}
+
+fn contents(server: &TestServer) -> Option<NbtTag> {
+    let data = server.level().world().block_data(ABOVE_BESIDE)?;
+    data.get("Items").cloned()
+}
+
 #[test]
-fn a_shulker_box_with_items_is_not_placed_and_lost() {
+fn a_shulker_box_keeps_its_items_when_it_is_placed_and_broken() {
     let (mut server, ana) = server();
     server.press(ana, INPUT_START_SNEAKING);
     server.ticks(2);
-    let held = |server: &TestServer| {
-        let player = server.player(ana);
-        player.and_then(|player| player.inventory().held().map(|held| held.count))
-    };
-    assert_eq!(held(&server), Some(1));
+    server.press(ana, INPUT_STOP_SNEAKING);
+    server.ticks(2);
+    let shulker = held(&server, ana);
+    let items = shulker
+        .as_ref()
+        .and_then(|shulker| shulker.nbt.as_ref()?.get("Items").cloned());
+    assert!(items.is_some());
     server.click_block(ana, BESIDE);
+    server.ticks(4);
+    let placed = server.block_at(ABOVE_BESIDE);
+    assert_eq!(placed, Some("minecraft:undyed_shulker_box"));
+    assert_eq!((contents(&server), held(&server, ana)), (items, None));
+
+    server.packets(ana);
+    server.click_block(ana, ABOVE_BESIDE);
+    let packets = server.packets(ana);
+    let shown = packets.iter().find_map(|packet| match packet {
+        GamePacket::InventoryContent(content) if content.window == 1 => {
+            Some(content.items.iter().map(|item| item.stack.count).sum())
+        }
+        _ => None,
+    });
+    assert_eq!(shown, Some(3_u16));
+
+    server.close_chest(ana);
+    server.break_block(ana, ABOVE_BESIDE);
+    for _ in 0..80 {
+        server.input(ana, |_| {});
+        server.tick();
+    }
+    server.input(ana, |input| {
+        input.block_actions.push(BlockAction {
+            action: BLOCK_ACTION_PREDICT_DESTROY,
+            position: ABOVE_BESIDE,
+            face: 1,
+        });
+    });
+    server.ticks(40);
     assert_eq!(server.block_at(ABOVE_BESIDE), Some("minecraft:air"));
-    assert_eq!(held(&server), Some(1));
+    let dropped = server.level().dropped_items().iter();
+    let mut found: Vec<ItemStack> = dropped.map(|(_, item)| item.stack().clone()).collect();
+    found.extend(held(&server, ana));
+    assert_eq!(found, shulker.into_iter().collect::<Vec<_>>());
 }
 
 #[test]

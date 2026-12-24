@@ -43,7 +43,8 @@ use crate::combat::{Cause, resisted};
 use crate::connection::connected_block;
 use crate::consumable::{EARLIEST_TICKS, consumable, is_releasable, needs_hunger};
 use crate::container::{
-    ContainerKind, Containers, join_chest, new_block_data, partner, separate_chest, skull_data,
+    ContainerKind, Containers, box_data, holds_items, join_chest, new_block_data, partner,
+    separate_chest, skull_data,
 };
 use crate::dropped_item::{Body, DROPPED_ITEM_SIZE, DroppedItems, Terrain};
 use crate::effect::{ActiveEffect, Effect, Effects, LONGEST_EFFECT_TICKS, effect_packet};
@@ -2420,11 +2421,16 @@ impl PlaySession {
         let block = self
             .inventory
             .held()
-            .filter(|held| held.network_id == use_item.held.network_id && !holds_items(held))
+            .filter(|held| held.network_id == use_item.held.network_id)
             .and_then(|held| match held.block_runtime_id.cast_unsigned() {
                 0 => self.sign_of(held.network_id, use_item),
                 block => Some(block),
             });
+        let held_data = self.inventory.held().and_then(|held| held.nbt.as_ref());
+        let is_filled = held_data.is_some_and(|data| holds_items(data));
+        let is_box =
+            |block| ContainerKind::of(&self.blocks, block) == Some(ContainerKind::ShulkerBox);
+        let block = block.filter(|block| !is_filled || is_box(*block));
         let count = self.inventory.held().map(|held| held.count);
         let mut placed_sign = None;
         let mut is_placed = false;
@@ -2447,6 +2453,12 @@ impl PlaySession {
         {
             self.set_blocks(world, &parts, out);
             is_placed = world.block(position) == Some(block);
+            if is_placed
+                && ContainerKind::of(&self.blocks, block) == Some(ContainerKind::ShulkerBox)
+                && let Some(held) = self.inventory.held()
+            {
+                let _ = world.set_block_data(position, box_data(held, use_item.face));
+            }
             if is_placed {
                 self.facts.push(Fact::Placed(placed));
             }
@@ -3068,7 +3080,11 @@ impl PlaySession {
         let held = self.inventory.held();
         let tool = held.and_then(|held| self.mining.tool(held.network_id));
         let mining = self.mining.block(&state.name);
-        if self.game_mode != GameMode::Survival
+        let data = world.block_data(position);
+        let is_filled = data.is_some_and(|data| holds_items(data))
+            && ContainerKind::at(&self.blocks, world, position) == Some(ContainerKind::ShulkerBox);
+        if is_filled
+            || self.game_mode != GameMode::Survival
             || !mining.is_some_and(|mining| mining.is_harvested_by(tool))
         {
             return Vec::new();
@@ -3324,9 +3340,4 @@ fn no_request() -> StackRequest {
         id: 0,
         actions: Vec::new(),
     }
-}
-
-fn holds_items(stack: &ItemStack) -> bool {
-    let items = stack.nbt.as_ref().and_then(|data| data.get("Items"));
-    items.is_some_and(|items| !matches!(items, NbtTag::List(items) if items.is_empty()))
 }

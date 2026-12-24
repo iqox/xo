@@ -10,6 +10,7 @@ use xo_protocol::{
 };
 use xo_world::{MIN_Y, World, column_position};
 
+use crate::container::filled_box;
 use crate::inventory::same_item;
 use crate::record::RecordError;
 use crate::stored_item::{StoredStack, known_items, read_stored, write_item};
@@ -386,7 +387,12 @@ impl DroppedItems {
         world: &World,
         position: [i32; 3],
     ) -> Option<Vec<ItemStack>> {
+        let block = world.block(position);
+        let state = block.and_then(|block| self.catalog.blocks.state(block));
+        let boxed = state.zip(world.block_data(position));
+        let boxed = boxed.and_then(|(state, data)| filled_box(&state.name, data, &self.catalog));
         let stacks = match world.block_data(position) {
+            _ if boxed.is_some() => boxed.into_iter().collect(),
             Some(data) => known_items(data, &self.catalog)?,
             None => Vec::new(),
         };

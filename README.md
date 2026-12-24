@@ -37,7 +37,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Temporary copies of a world for each match, kept only in memory
 - Placing and breaking blocks in creative mode and in survival mode, where each block takes its time, wears the tool, and drops its items
 - The creative inventory, armour, and the offhand
-- Doors, trapdoors, fence gates, levers, buttons, chests, barrels, and signs
+- Doors, trapdoors, fence gates, levers, buttons, chests, barrels, shulker boxes, and signs
 - Chatting, with limits against spam and forged messages
 - Commands with completion, for players, operators, and the console
 - Bans and an allowlist that follow the Xbox account
