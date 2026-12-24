@@ -286,4 +286,6 @@ for hit in blast.into_iter().flat_map(|blast| blast.reached) {
 }
 ```
 
+The [`arsenal`](../examples/arsenal) example puts all this together: snowballs that push, pearls, fireballs, a bow, and golden apples.
+
 The [`spleef`](../examples/spleef) example is a complete minigame with a command, a countdown, an arena, and winners. See how [its tests](../tests/spleef.rs) play whole matches with `xo-testing`.

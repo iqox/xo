@@ -157,7 +157,7 @@ If a module is missing or does not compile, the server does not start, and says 
 
 ### Making Your Own Server
 
-Games are written in Rust as modules. The [guide](docs/modules.md) starts with a small one, and the folder `examples` has two complete games that are installed like any other module: copy `examples/spleef` into `modules`, write `"spleef"` in `modules.toml`, start the server, and type `/spleef`. `examples/duel` shows combat between two players: type `/duel` in both games.
+Games are written in Rust as modules. The [guide](docs/modules.md) starts with a small one, and the folder `examples` has complete modules that are installed like any other module: copy `examples/spleef` into `modules`, write `"spleef"` in `modules.toml`, start the server, and type `/spleef`. `examples/duel` shows combat between two players: type `/duel` in both games. `examples/arsenal` has snowballs, pearls, fireballs, and a bow: type `/arsenal`.
 
 Modules can be tested in milliseconds with simulated players, without opening the game.
 
