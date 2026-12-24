@@ -1,6 +1,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use xo_binary::Writer;
 
@@ -251,14 +252,25 @@ impl Skin {
                 piece_type: tint.piece_type,
             })
             .collect();
+        let resource_patch = decode(&raw.skin_resource_patch)?;
+        let named: Value = serde_json::from_slice(&resource_patch).unwrap_or_default();
+        if !named["geometry"]["default"].is_string() {
+            return Err(ProtocolError::InvalidSkin("geometry name"));
+        }
+        let geometry = decode(&raw.skin_geometry_data)?;
+        if !geometry.is_empty()
+            && serde_json::from_slice::<Value>(&without_comments(&geometry)).is_err()
+        {
+            return Err(ProtocolError::InvalidSkin("geometry"));
+        }
         Ok(Self {
             full_id: raw.skin_id.clone(),
             skin_id: raw.skin_id,
-            resource_patch: decode(&raw.skin_resource_patch)?,
+            resource_patch,
             image,
             animations,
             cape: image_or_empty(raw.cape_image_width, raw.cape_image_height, &raw.cape_data)?,
-            geometry: decode(&raw.skin_geometry_data)?,
+            geometry,
             geometry_engine_version: decode(&raw.skin_geometry_data_engine_version)?,
             animation_data: decode(&raw.skin_animation_data)?,
             cape_id: raw.cape_id,
@@ -417,4 +429,32 @@ pub(crate) fn write_skin(writer: &mut Writer<'_>, skin: &Skin) -> Result<(), Pro
     writer.write_str("True")?;
     writer.write_str("")?;
     Ok(())
+}
+
+fn without_comments(json: &[u8]) -> Vec<u8> {
+    let mut kept = Vec::with_capacity(json.len());
+    let mut rest = json;
+    let mut is_text = false;
+    while let Some((&byte, after)) = rest.split_first() {
+        let next = after.first();
+        let is_comment = !is_text && byte == b'/' && matches!(next, Some(b'/' | b'*'));
+        if is_comment {
+            let end: &[u8] = if next == Some(&b'/') { b"\n" } else { b"*/" };
+            let body = after.get(1..).unwrap_or_default();
+            let end_at = body.windows(end.len()).position(|window| window == end);
+            rest = end_at
+                .and_then(|at| body.get(at + end.len()..))
+                .unwrap_or_default();
+            continue;
+        }
+        kept.push(byte);
+        rest = after;
+        if is_text && byte == b'\\' {
+            kept.extend(next);
+            rest = after.get(1..).unwrap_or_default();
+        } else if byte == b'"' {
+            is_text = !is_text;
+        }
+    }
+    kept
 }

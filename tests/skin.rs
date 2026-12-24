@@ -7,10 +7,13 @@ fn b64(bytes: &[u8]) -> String {
     STANDARD.encode(bytes)
 }
 
+const MODEL_NAME: &[u8] = br#"{"geometry":{"default":"geometry.x"}}"#;
+const MODEL: &[u8] = br#"{"a": "\" // text", /* note */ "b": 1} // end"#;
+
 fn client_data() -> Value {
     json!({
         "SkinId": "skin-id",
-        "SkinResourcePatch": b64(b"{}"),
+        "SkinResourcePatch": b64(MODEL_NAME),
         "SkinImageWidth": 2,
         "SkinImageHeight": 1,
         "SkinData": b64(&[1, 2, 3, 4, 5, 6, 7, 8]),
@@ -25,7 +28,7 @@ fn client_data() -> Value {
         "CapeImageWidth": 1,
         "CapeImageHeight": 1,
         "CapeData": b64(&[13, 14, 15, 16]),
-        "SkinGeometryData": b64(b"geo"),
+        "SkinGeometryData": b64(MODEL),
         "SkinGeometryDataEngineVersion": b64(b"1.26.70"),
         "SkinAnimationData": b64(b"anim"),
         "CapeId": "cape-id",
@@ -61,14 +64,14 @@ fn reads_the_skin_from_client_data() {
     };
     assert_eq!(skin.skin_id, "skin-id");
     assert_eq!(skin.full_id, "skin-id");
-    assert_eq!(skin.resource_patch, b"{}");
+    assert_eq!(skin.resource_patch, MODEL_NAME);
     assert_eq!((skin.image.width, skin.image.height), (2, 1));
     assert_eq!(skin.image.data, vec![1, 2, 3, 4, 5, 6, 7, 8]);
     assert_eq!(skin.animations.len(), 1);
     assert_eq!(skin.animations[0].image.data, vec![9, 10, 11, 12]);
     assert!((skin.animations[0].frame_count - 2.0).abs() < f32::EPSILON);
     assert_eq!(skin.cape.data, vec![13, 14, 15, 16]);
-    assert_eq!(skin.geometry, b"geo");
+    assert_eq!(skin.geometry, MODEL);
     assert!(skin.slim_arms);
     assert_eq!(skin.colour, [0x10, 0x20, 0x30, 0xff]);
     assert_eq!(skin.persona_pieces[0].piece_type, 14);
@@ -90,6 +93,7 @@ fn accepts_a_skin_without_cape_or_extras() {
         "AnimatedImageData",
         "PersonaPieces",
         "PieceTintColors",
+        "SkinGeometryData",
     ] {
         data.as_object_mut().map(|object| object.remove(field));
     }
@@ -107,6 +111,10 @@ fn rejects_skins_that_lie_about_their_size() {
         ("SkinImageWidth", json!(-1)),
         ("SkinData", json!("not base64!")),
         ("SkinData", json!("")),
+        ("SkinResourcePatch", json!(b64(b"{}"))),
+        ("SkinResourcePatch", json!(b64(b"broken"))),
+        ("SkinGeometryData", json!(b64(b"{\"a\": /* 1}"))),
+        ("SkinGeometryData", json!(b64(&[b'['; 5_000]))),
         ("CapeImageWidth", json!(2)),
         (
             "AnimatedImageData",
