@@ -469,12 +469,20 @@ fn load_identity_key(path: &Path) -> Result<[u8; 48], io::Error> {
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             let scalar = random_server_scalar()?;
-            std::fs::write(path, scalar)?;
+            private_file(path)?.write_all(&scalar)?;
             tracing::info!(path = %path.display(), "generated nethernet identity key");
             Ok(scalar)
         }
         Err(err) => Err(err),
     }
+}
+
+fn private_file(path: &Path) -> Result<File, io::Error> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
 }
 
 fn unix_now() -> i64 {
