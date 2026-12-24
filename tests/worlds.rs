@@ -772,3 +772,46 @@ fn the_console_can_read_every_reply_about_worlds() {
         assert_eq!(clean_message(&line), line);
     }
 }
+
+#[test]
+fn stopping_from_another_world_stops_the_server() {
+    let (mut server, _) = server();
+    let ana = server.join("Ana");
+    operators(&mut server, ana);
+    go(&mut server, ana, "arena");
+    assert!(!server.level_mut().take_stop());
+    server.run(ana, "/stop");
+    assert_eq!(server.whereabouts(ana), Some("arena"));
+    assert!(server.level_mut().take_stop());
+}
+
+#[derive(Default)]
+struct Trouble;
+
+impl Module for Trouble {
+    type Player = ();
+
+    fn said(&mut self, control: &mut Control<'_, Self>, _: PlayerId, line: &xo_player::ChatLine) {
+        match line.message.as_str() {
+            "stop" => control.stop_server(),
+            "break" => std::panic::resume_unwind(Box::new(())),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn a_module_of_another_world_can_stop_the_server_but_its_failure_only_closes_its_world() {
+    let (mut server, _) = server();
+    let added = server.add_world_with("pit", GameMode::Survival, |level| level.install(Trouble));
+    assert!(added.is_ok());
+    let ana = server.join("Ana");
+    go(&mut server, ana, "pit");
+    server.say(ana, "stop");
+    assert!(server.level_mut().take_stop());
+    assert_eq!(server.whereabouts(ana), Some("pit"));
+    server.say(ana, "break");
+    server.ticks(2);
+    assert_eq!(server.whereabouts(ana), Some("main"));
+    assert!(!server.level_mut().take_stop());
+}

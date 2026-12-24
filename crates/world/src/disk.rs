@@ -131,14 +131,13 @@ impl Column {
     ) -> Result<Option<Self>, DiskError> {
         let prefix = column_prefix(position);
         let mut column = Self::empty(air);
-        let mut versioned = false;
+        let mut version = None;
+        let mut old_version = None;
         let mut stored = false;
         for (key, value) in records {
             match key.strip_prefix(prefix.as_slice()) {
-                Some([KEY_VERSION | KEY_OLD_VERSION]) => match value {
-                    [OLDEST_CHUNK_VERSION..=CHUNK_VERSION] => versioned = true,
-                    _ => return Err(DiskError::UnsupportedChunkVersion(value.to_vec())),
-                },
+                Some([KEY_VERSION]) => version = Some(value),
+                Some([KEY_OLD_VERSION]) => old_version = Some(value),
                 Some([KEY_BIOMES]) => column.biomes = Biomes::from_disk(value)?,
                 Some([KEY_BLOCK_DATA]) => {
                     column.block_data = BlockData::from_disk(value, position)?;
@@ -165,13 +164,19 @@ impl Column {
                 _ => {}
             }
         }
-        if stored && !versioned {
+        let version = version.or(old_version);
+        if let Some(version) = version
+            && !matches!(version, [OLDEST_CHUNK_VERSION..=CHUNK_VERSION])
+        {
+            return Err(DiskError::UnsupportedChunkVersion(version.to_vec()));
+        }
+        if stored && version.is_none() {
             return Err(DiskError::MissingVersion);
         }
         let mut block_data = std::mem::take(&mut column.block_data);
         block_data.retain(|position| column.block(position) != air);
         column.block_data = block_data;
-        Ok(versioned.then_some(column))
+        Ok(version.is_some().then_some(column))
     }
 }
 

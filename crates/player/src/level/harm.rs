@@ -255,6 +255,11 @@ impl Level {
             return;
         };
         let mut packets = Vec::new();
+        if death.keeps_items {
+            death.drops.clear();
+        } else {
+            session.clear_items();
+        }
         session.close_menu(&self.world, &mut packets);
         session.close_container(
             &mut self.world,
@@ -264,11 +269,6 @@ impl Level {
         );
         session.stop_digging();
         let position = session.block_position();
-        if death.keeps_items {
-            death.drops.clear();
-        } else {
-            session.clear_items();
-        }
         self.dropped.scatter(position, death.drops.clone());
         session.die(now, death.respawn, &mut packets);
         if !death.respawns_at_once {

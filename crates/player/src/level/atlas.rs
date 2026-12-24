@@ -76,6 +76,7 @@ pub enum Report {
     Kept(PlayerId, Box<PlayerRecord>),
     Asked(PlayerId, Box<CommandRequest>),
     Failed,
+    Stopped,
 }
 
 #[derive(Debug)]

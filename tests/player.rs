@@ -1186,7 +1186,7 @@ fn tracks_pose_from_input_flags() {
             sneaking: true,
             sprinting: true,
             swimming: true,
-            gliding: true,
+            gliding: false,
             crawling: true,
         }
     );

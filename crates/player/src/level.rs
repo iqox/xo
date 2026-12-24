@@ -1133,7 +1133,11 @@ impl Level {
 
     fn note_failures(&mut self) {
         for name in self.modules.take_failures() {
-            self.stop_requested = true;
+            if self.is_main() {
+                self.stop_requested = true;
+            } else {
+                self.atlas.reports.push(Report::Failed);
+            }
             self.journal.push(JournalEntry::ModuleFailed { name });
         }
     }
@@ -1817,6 +1821,25 @@ fn is_operator(access: Option<&AccessList>, profile: &PlayerProfile) -> bool {
     !xuid.is_empty() && access.is_some_and(|access| access.operators.contains_key(xuid))
 }
 
+#[must_use]
+pub fn join_packets(events: Vec<(PlayerId, LevelEvent)>) -> Vec<(PlayerId, LevelEvent)> {
+    let mut joined: Vec<(PlayerId, LevelEvent)> = Vec::with_capacity(events.len());
+    let mut last: BTreeMap<PlayerId, usize> = BTreeMap::new();
+    for (id, event) in events {
+        let previous = last.get(&id).and_then(|index| joined.get_mut(*index));
+        match (previous, event) {
+            (Some((_, LevelEvent::Packets(sent))), LevelEvent::Packets(packets)) => {
+                sent.extend(packets);
+            }
+            (_, event) => {
+                last.insert(id, joined.len());
+                joined.push((id, event));
+            }
+        }
+    }
+    joined
+}
+
 fn push_packets(id: PlayerId, packets: Vec<GamePacket>, out: &mut Vec<(PlayerId, LevelEvent)>) {
     if !packets.is_empty() {
         out.push((id, LevelEvent::Packets(packets)));
@@ -1874,7 +1897,7 @@ fn remove_actor(id: PlayerId) -> RemoveActor {
 }
 
 #[allow(clippy::cast_possible_truncation)]
-fn chunk_of(position: [f32; 3]) -> [i32; 2] {
+pub(crate) fn chunk_of(position: [f32; 3]) -> [i32; 2] {
     let block = |axis: f32| axis.floor().clamp(i32::MIN as f32, i32::MAX as f32) as i32;
     [block(position[0]) >> 4, block(position[2]) >> 4]
 }

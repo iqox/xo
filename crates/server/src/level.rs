@@ -11,7 +11,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep};
 use xo_config::{AccessList, WorldName};
 use xo_player::{
     Dispatch, JournalEntry, Level, LevelEvent, Order, PlayerId, PlayerProfile, Report,
-    TICKS_PER_SECOND, clean_message,
+    TICKS_PER_SECOND, clean_message, join_packets,
 };
 use xo_protocol::GamePacket;
 
@@ -120,7 +120,6 @@ struct MainRole {
 
 struct OtherRole {
     main: mpsc::Sender<LevelCommand>,
-    has_failed: bool,
 }
 
 enum Role {
@@ -222,10 +221,7 @@ fn start_other(world: OpenWorld, hub: &Hub) -> Result<OtherWorld, io::Error> {
     let (orders, received_orders) = mpsc::channel(WORLD_ORDERS);
     let (commands, received) = mpsc::channel(LEVEL_COMMANDS);
     let main = hub.commands.clone();
-    let role = OtherRole {
-        main: main.clone(),
-        has_failed: false,
-    };
+    let role = OtherRole { main: main.clone() };
     let task = LevelTask::new(level, Role::Other(role), link.requests);
     let ended = run_apart(task, received, received_orders, link.replies, link.thread)?;
     tokio::spawn(async move {
@@ -491,7 +487,7 @@ impl LevelTask {
 
     fn send_events(&mut self) {
         let mut dropped = Vec::new();
-        for (id, event) in std::mem::take(&mut self.out) {
+        for (id, event) in join_packets(std::mem::take(&mut self.out)) {
             let kicked = matches!(event, LevelEvent::Kick(_));
             if let Some(events) = self.players.get_mut(&id) {
                 if !events.send(event) || kicked {
@@ -618,24 +614,13 @@ impl LevelTask {
         }
         let has_stopped = self.level.take_stop();
         let players = u32::try_from(self.level.len()).unwrap_or(u32::MAX);
-        match &mut self.role {
-            Role::Main(main) => {
-                if has_stopped {
-                    let _ = main.hub.stop.try_send(());
-                }
-                main.hub
-                    .online
-                    .send_if_modified(|shown| std::mem::replace(shown, players) != players);
+        if let Role::Main(main) = &self.role {
+            if has_stopped {
+                let _ = main.hub.stop.try_send(());
             }
-            Role::Other(other) if has_stopped && !other.has_failed => {
-                let hear = LevelCommand::Hear {
-                    world,
-                    report: Report::Failed,
-                    events: None,
-                };
-                other.has_failed = other.main.try_send(hear).is_ok();
-            }
-            Role::Other(_) => {}
+            main.hub
+                .online
+                .send_if_modified(|shown| std::mem::replace(shown, players) != players);
         }
     }
 

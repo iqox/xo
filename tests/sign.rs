@@ -340,6 +340,8 @@ fn only_the_opened_side_takes_text_and_only_once() {
     player.walk([3.5, 64.0, 0.5], 0.0, 0);
     player.click(SIGN, 2);
     assert_eq!(player.opened().map(|sign| sign.is_front), Some(true));
+    let beyond = player.world.generate([0, 1]);
+    player.world.load([0, 1], beyond);
     player.walk([3.5, 64.0, 14.5], 0.0, 0);
     player.walk([3.5, 64.0, 27.5], 0.0, 0);
     player.write(SIGN, "too far", "");

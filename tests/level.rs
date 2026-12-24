@@ -857,7 +857,7 @@ fn a_burst_of_input_costs_each_viewer_one_event() {
     }
     let mut out = Vec::new();
     for step in 0_u16..2_000 {
-        let x = 0.5 + f32::from(step % 7) * 0.1;
+        let x = 0.5 + f32::from(step % 7) * 0.01;
         level.handle(1, walk([x, 65.62, 0.5]), &mut out);
     }
     assert!(out.is_empty());

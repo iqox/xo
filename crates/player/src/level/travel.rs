@@ -42,6 +42,7 @@ impl Level {
                 level.answer_command(id, *request, replies, out);
             }
             Report::Failed => level.close_world(world),
+            Report::Stopped => level.stop_requested = true,
         });
     }
 

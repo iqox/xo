@@ -637,8 +637,7 @@ impl Transaction<'_> {
                 self.dropped.push(item);
                 Some(())
             }
-            StackAction::Consume { count, source } => self.remove(count, source).map(drop),
-            StackAction::Destroy { count, source } => {
+            StackAction::Consume { count, source } | StackAction::Destroy { count, source } => {
                 self.creative_mode.then_some(())?;
                 self.remove(count, source).map(drop)
             }

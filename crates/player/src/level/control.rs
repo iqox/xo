@@ -285,7 +285,7 @@ impl<M: Module> Control<'_, M> {
     }
 
     pub fn stop_server(&mut self) {
-        self.level.stop_requested = true;
+        self.level.ask_to_stop();
     }
 }
 

@@ -16,7 +16,7 @@ use crate::chat::{MAX_CHAT_CHARACTERS, clean_message};
 use crate::module::Decision;
 use crate::reply::{Phrase, Reply};
 
-const SERVER_COMMANDS: [&str; 9] = [
+const SERVER_COMMANDS: [&str; 10] = [
     "list",
     "say",
     "op",
@@ -26,6 +26,7 @@ const SERVER_COMMANDS: [&str; 9] = [
     "banlist",
     "allowlist",
     "world",
+    "stop",
 ];
 const PLAYER_COMMANDS: [&str; 2] = ["kick", "tell"];
 const CONSOLE: &str = "Server";
@@ -133,6 +134,14 @@ impl Level {
         names.sort_unstable();
         self.item_names = names.into();
         self.commands = commands;
+    }
+
+    pub(super) fn ask_to_stop(&mut self) {
+        if self.is_main() {
+            self.stop_requested = true;
+        } else {
+            self.atlas.reports.push(Report::Stopped);
+        }
     }
 
     pub fn take_stop(&mut self) -> bool {
@@ -361,7 +370,7 @@ impl Level {
             }
             ("allowlist", Some(Argument::Choice(action)), ..) => self.turn_allowlist(action),
             ("stop", ..) => {
-                self.stop_requested = true;
+                self.ask_to_stop();
                 Ok(vec![Reply::success(STOPPING, [])])
             }
             _ => Err(Reply::failure(Phrase::UNKNOWN, [name.to_owned()])),

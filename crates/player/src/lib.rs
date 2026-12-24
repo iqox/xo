@@ -77,7 +77,7 @@ pub use level::{
     MAX_LOADING_PLAYERS, MAX_OTHER_WORLDS, MAX_RECENT_PLAYERS, Order, PlayerControl, PlayerId,
     PlayerProfile, Report, SAVE_INTERVAL_TICKS, SavedPlayer, Stage, TICKS_PER_SECOND,
     TIME_INTERVAL_TICKS, Traveller, UNLOAD_INTERVAL_TICKS, UnsavedLevel, UnsavedPlayer, VOID_DEPTH,
-    keep_last_movements,
+    join_packets, keep_last_movements,
 };
 pub use mining::{
     MAX_BLOCKS_PER_INPUT, MAX_LATE_INPUTS, MiningConditions, TICKS_BETWEEN_HITS, progress_per_tick,
@@ -95,9 +95,9 @@ pub use reply::{Phrase, Reply};
 pub use screen::{BarColour, BarStyle, BossBar, MAX_SIDEBAR_LINES, Sidebar, Sound, Title};
 pub use session::{
     BlockEffect, INTERFACE_SLOTS, LOW_POSE_HEIGHT, MAX_AIR_SUPPLY, MAX_CLICK_DRIFT,
-    MAX_MOVE_DISTANCE, PlayOutcome, PlaySession, PlaySettings, Pose, REMEMBERED_POSITIONS,
-    RESYNC_DISTANCE, SNEAKING_HEIGHT, TICKS_BETWEEN_USES, WINDOW_ARMOUR, WINDOW_INTERFACE,
-    WINDOW_INVENTORY, WINDOW_OFFHAND, block_updates,
+    MAX_MOVE_DISTANCE, MAX_SAVED_MOVE_BLOCKS, MOVE_BLOCKS_PER_TICK, PlayOutcome, PlaySession,
+    PlaySettings, Pose, REMEMBERED_POSITIONS, RESYNC_DISTANCE, SNEAKING_HEIGHT, TICKS_BETWEEN_USES,
+    WINDOW_ARMOUR, WINDOW_INTERFACE, WINDOW_INVENTORY, WINDOW_OFFHAND, block_updates,
 };
 pub use sign::{MAX_SIGN_CHARACTERS, sign_block};
 pub use support::{attached_block, is_supported};

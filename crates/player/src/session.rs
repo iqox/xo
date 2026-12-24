@@ -50,6 +50,7 @@ use crate::health::{DEFAULT_MAX_HEALTH, Health};
 use crate::hit::Strike;
 use crate::interaction::{is_other_half, opened_like, used_block};
 use crate::inventory::{ARMOUR_SLOTS, InventoryItems, ItemPlace, PlayerInventory};
+use crate::level::chunk_of;
 use crate::menu_window::{MenuWindow, clicked_slot};
 use crate::mining::{
     Dig, Digging, MiningConditions, Prediction, Target, blows_of_fighting, blows_of_mining,
@@ -63,6 +64,7 @@ use crate::placement::{
 use crate::record::PlayerRecord;
 use crate::screen::{BossBar, Screen, Sidebar};
 use crate::sign::{faces_front, is_sign, is_waxed, sign_block, with_text, written_text};
+use crate::stored_item::item_named;
 use crate::support::{attached_block, is_supported};
 
 pub const WINDOW_INVENTORY: u32 = 0;
@@ -78,6 +80,9 @@ pub const PLAYER_HEIGHT: f32 = 1.8;
 pub const SNEAKING_HEIGHT: f32 = 1.49;
 pub const LOW_POSE_HEIGHT: f32 = 0.6;
 pub const MAX_MOVE_DISTANCE: f32 = 15.0;
+const ELYTRA: &str = "minecraft:elytra";
+pub const MOVE_BLOCKS_PER_TICK: f32 = 6.0;
+pub const MAX_SAVED_MOVE_BLOCKS: f32 = 200.0;
 pub const RESYNC_DISTANCE: f32 = 1.0;
 pub const MAX_AIR_SUPPLY: i16 = 300;
 pub const TICKS_BETWEEN_USES: u8 = 2;
@@ -288,6 +293,8 @@ pub struct PlaySession {
     max_chunk_radius: i32,
     asked_radius: Option<RequestChunkRadius>,
     ticks_to_radius: u32,
+    move_blocks: f32,
+    elytra: Option<i32>,
     blocks: Arc<BlockPalette>,
     collision: Arc<CollisionShapes>,
     inventory: PlayerInventory,
@@ -345,6 +352,8 @@ impl PlaySession {
             max_chunk_radius: settings.max_chunk_radius,
             asked_radius: None,
             ticks_to_radius: 0,
+            move_blocks: MAX_SAVED_MOVE_BLOCKS,
+            elytra: item_named(ELYTRA, catalog).map(|item| item.network_id),
             blocks: Arc::clone(&catalog.blocks),
             collision: Arc::clone(&catalog.collision),
             inventory: PlayerInventory::new(catalog, settings.game_mode),
@@ -1097,6 +1106,7 @@ impl PlaySession {
 
     pub(crate) fn pass_tick(&mut self, world: &World, out: &mut Vec<GamePacket>) -> Vec<[i32; 2]> {
         self.ticks_to_radius = self.ticks_to_radius.saturating_sub(1);
+        self.move_blocks = (self.move_blocks + MOVE_BLOCKS_PER_TICK).min(MAX_SAVED_MOVE_BLOCKS);
         self.answer_radius(out);
         self.trail.push_back(self.position);
         if self.trail.len() > REMEMBERED_POSITIONS {
@@ -1719,6 +1729,7 @@ impl PlaySession {
                 *state = false;
             }
         }
+        self.pose.gliding &= self.wears_elytra();
         if input.has_flag(INPUT_MISSED_SWING) {
             self.swung = true;
         }
@@ -1750,7 +1761,7 @@ impl PlaySession {
         }
         if input.position.iter().all(|axis| axis.is_finite()) {
             let [x, y, z] = input.position;
-            self.move_to([x, y - PLAYER_EYE_HEIGHT, z], input.tick, out);
+            self.move_to(world, [x, y - PLAYER_EYE_HEIGHT, z], input.tick, out);
             self.pass_fall(world);
         }
         if self.chunks.move_to(self.chunk_position()) {
@@ -1773,7 +1784,12 @@ impl PlaySession {
         self.confirm_wear(out);
     }
 
-    fn move_to(&mut self, position: [f32; 3], tick: u64, out: &mut Vec<GamePacket>) {
+    fn wears_elytra(&self) -> bool {
+        let [_, chest, ..] = self.inventory.armour();
+        self.elytra == Some(chest.stack.network_id)
+    }
+
+    fn move_to(&mut self, world: &World, position: [f32; 3], tick: u64, out: &mut Vec<GamePacket>) {
         if self.awaits_terrain {
             return;
         }
@@ -1784,10 +1800,14 @@ impl PlaySession {
             }
             return;
         }
-        if distance_squared(position, self.position) > MAX_MOVE_DISTANCE * MAX_MOVE_DISTANCE {
+        let distance = distance_squared(position, self.position).sqrt();
+        let is_allowed = distance <= MAX_MOVE_DISTANCE.min(self.move_blocks)
+            && world.is_loaded(chunk_of(position));
+        if !is_allowed {
             self.reset_position(tick, out);
             return;
         }
+        self.move_blocks -= distance;
         self.position = position;
     }
 
@@ -1860,8 +1880,7 @@ impl PlaySession {
     }
 
     fn chunk_position(&self) -> [i32; 2] {
-        let [x, _, z] = self.block_position();
-        [x >> 4, z >> 4]
+        chunk_of(self.position)
     }
 
     fn can_edit_blocks(&self) -> bool {

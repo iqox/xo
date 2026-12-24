@@ -663,3 +663,26 @@ fn damaged_entities_are_errors_and_protected_columns_keep_theirs() {
     );
     assert_eq!(world.entities(HERE), []);
 }
+
+#[test]
+fn an_upgraded_column_keeps_the_marker_of_its_old_version() {
+    const KEY_OLD_VERSION: u8 = 0x76;
+    const LEGACY_VERSION: u8 = 19;
+    let mut key = column_prefix(HERE).to_vec();
+    key.push(KEY_OLD_VERSION);
+    let marker = DiskRecord {
+        key,
+        value: Some(vec![LEGACY_VERSION].into()),
+    };
+    let mut last = one_stone();
+    last.push(marker.clone());
+    let mut first = one_stone();
+    first.insert(0, marker.clone());
+    for records in [last, first] {
+        assert!(matches!(load(&records), Ok(Some(_))));
+    }
+    assert!(matches!(
+        load(&[marker]),
+        Err(DiskError::UnsupportedChunkVersion(_))
+    ));
+}
