@@ -38,6 +38,7 @@ impl Default for ServerOptions {
 pub(crate) struct WorldOptions {
     pub(crate) file: String,
     pub(crate) game_mode: String,
+    pub(crate) modules: Vec<String>,
 }
 
 impl Default for WorldOptions {
@@ -45,6 +46,7 @@ impl Default for WorldOptions {
         Self {
             file: "world.redb".to_owned(),
             game_mode: "creative".to_owned(),
+            modules: Vec::new(),
         }
     }
 }
@@ -55,6 +57,8 @@ pub(crate) struct OtherWorldOptions {
     pub(crate) name: String,
     pub(crate) file: Option<String>,
     pub(crate) game_mode: Option<String>,
+    #[serde(default)]
+    pub(crate) modules: Vec<String>,
 }
 
 #[derive(Deserialize)]

@@ -1,0 +1,38 @@
+use std::io;
+use std::path::PathBuf;
+
+#[derive(Debug, thiserror::Error)]
+pub enum LaunchError {
+    #[error("{path}: {source}")]
+    File { path: PathBuf, source: io::Error },
+    #[error(
+        "`{0}` has no Cargo.toml, so it is not a module. If the module is in a folder inside it, move that folder to `modules`"
+    )]
+    NoManifest(PathBuf),
+    #[error("{path}: {reason}")]
+    InvalidManifest { path: PathBuf, reason: String },
+    #[error("the name of the folder `{0}` has characters that cannot be used in a module")]
+    InvalidFolder(PathBuf),
+    #[error("`{first}` and `{second}` are the same module, \"{name}\". Remove one of them")]
+    RepeatedModule {
+        name: String,
+        first: String,
+        second: String,
+    },
+    #[error(
+        "xo.toml gives the module \"{module}\" to the world \"{world}\", but it is not in the folder `modules`. Modules found there: {installed}"
+    )]
+    UnknownModule {
+        module: String,
+        world: String,
+        installed: String,
+    },
+    #[error("modules are built with the source code of xo: run it in the folder of xo")]
+    NoSource,
+    #[error("Rust is needed to build modules, but `{cargo}` did not start: {source}")]
+    NoCargo { cargo: String, source: io::Error },
+    #[error(
+        "the server could not be built with its modules: the reason is above. Update the module it names, or remove its folder from `modules`"
+    )]
+    NotBuilt,
+}

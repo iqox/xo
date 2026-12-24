@@ -191,13 +191,21 @@ impl Wire {
     }
 }
 
-pub async fn run(worlds: impl Into<Worlds>) -> ExitCode {
+pub fn start_logs() {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .try_init();
+}
+
+pub fn load_config() -> Result<ServerConfig, io::Error> {
+    read_config(Path::new(CONFIG_PATH))
+}
+
+pub async fn run(worlds: impl Into<Worlds>) -> ExitCode {
+    start_logs();
     match serve(worlds.into()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
@@ -209,7 +217,7 @@ pub async fn run(worlds: impl Into<Worlds>) -> ExitCode {
 
 async fn serve(worlds: Worlds) -> Result<(), io::Error> {
     let world_to_import = WorldToImport::from_arguments()?;
-    let config = read_config(Path::new(CONFIG_PATH))?;
+    let config = load_config()?;
     if let Some(world) = world_to_import {
         return world.import(&config.world_file);
     }

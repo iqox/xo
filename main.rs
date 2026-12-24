@@ -3,9 +3,7 @@
 
 use std::process::ExitCode;
 
-use xo_server::api::Modules;
-
 #[tokio::main]
 async fn main() -> ExitCode {
-    xo_server::run(Modules::default()).await
+    xo_launcher::launch().await
 }

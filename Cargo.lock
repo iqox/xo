@@ -2610,6 +2610,7 @@ dependencies = [
  "xo-binary",
  "xo-command",
  "xo-config",
+ "xo-launcher",
  "xo-leveldb",
  "xo-nbt",
  "xo-nethernet",
@@ -2663,6 +2664,20 @@ dependencies = [
  "thiserror",
  "toml",
  "xo-protocol",
+]
+
+[[package]]
+name = "xo-launcher"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "toml",
+ "tracing",
+ "xo-config",
+ "xo-server",
 ]
 
 [[package]]

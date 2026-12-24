@@ -37,6 +37,28 @@ async fn main() -> ExitCode {
 - `Control::player` returns `None` once the player has left, so keep the `PlayerId` and ask again instead of keeping the player.
 - Call `PlayerControl::keep_state` before changing the items of a player for a match, and `restore_state` when it ends.
 
+## Sharing a module
+
+A module that others can install is a library with a function called `module`. Its folder goes in `modules`, so the path to `xo` is always the same:
+
+```toml
+[package]
+name = "reward"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+xo-server = { path = "../../crates/server" }
+```
+
+```rust
+pub fn module() -> impl Module {
+    Reward::default()
+}
+```
+
+`cargo run --release` in the folder of `xo` finds it, builds it, and starts the server with it. Whoever installs it chooses its worlds in `xo.toml`; the function is called once for each of them. A program of your own, like the one above, does not read those lists: it installs its modules in its code.
+
 ## Several worlds
 
 Each world has its own modules, and `send_to` moves a player to another one:

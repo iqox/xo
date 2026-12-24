@@ -20,6 +20,7 @@ pub struct WorldConfig {
     pub name: WorldName,
     pub file: Option<PathBuf>,
     pub game_mode: GameMode,
+    pub modules: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -32,6 +33,7 @@ pub struct ServerConfig {
     pub max_connections_per_address: u16,
     pub world_file: PathBuf,
     pub game_mode: GameMode,
+    pub modules: Vec<String>,
     pub worlds: Vec<WorldConfig>,
     pub max_chunk_radius: u16,
 }
@@ -65,6 +67,7 @@ impl ServerConfig {
             )?,
             world_file: world.file.into(),
             game_mode: main_mode,
+            modules: module_names(world.modules)?,
             worlds: other_worlds(worlds, main_mode)?,
             max_chunk_radius: number(
                 "view.max_chunk_radius",
@@ -95,9 +98,19 @@ fn other_worlds(
             name,
             file: world.file.map(PathBuf::from),
             game_mode: world.game_mode.map_or(Ok(main_mode), game_mode)?,
+            modules: module_names(world.modules)?,
         });
     }
     Ok(worlds)
+}
+
+fn module_names(names: Vec<String>) -> Result<Vec<String>, ConfigError> {
+    for (index, name) in names.iter().enumerate() {
+        if names[..index].contains(name) {
+            return Err(ConfigError::RepeatedModule(name.clone()));
+        }
+    }
+    Ok(names)
 }
 
 fn number(

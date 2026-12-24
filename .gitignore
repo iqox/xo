@@ -1,5 +1,7 @@
 /.idea/
 /target/
+/modules/*
+!/modules/.gitkeep
 /nethernet_identity.key
 /world.redb
 /xo.toml

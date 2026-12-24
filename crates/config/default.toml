@@ -22,6 +22,9 @@ file = "world.redb"
 # "creative", "survival", "adventure", or "spectator".
 # A player whose mode was changed with /gamemode keeps it.
 game_mode = "creative"
+# Names of the modules of this world, from the folder `modules`.
+# A module that is not written in any world is installed in this one.
+modules = []
 
 # Other worlds are opened with the server. Repeat this block for each one.
 # Files in the folder `worlds` are opened too, without writing them here.
@@ -29,6 +32,7 @@ game_mode = "creative"
 # name = "arena"
 # file = "worlds/arena.redb"
 # game_mode = "survival"
+# modules = ["xo-bots"]
 
 [view]
 # Greatest distance, in chunks, that a player can see, from 4 to 12.

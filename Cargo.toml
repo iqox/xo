@@ -12,7 +12,8 @@ name = "xo"
 path = "main.rs"
 
 [workspace]
-members = ["crates/auth", "crates/binary", "crates/command", "crates/config", "crates/leveldb", "crates/nbt", "crates/nethernet", "crates/player", "crates/protocol", "crates/raknet", "crates/server", "crates/storage", "crates/testing", "crates/vanilla", "crates/world"]
+members = ["crates/auth", "crates/binary", "crates/command", "crates/config", "crates/launcher", "crates/leveldb", "crates/nbt", "crates/nethernet", "crates/player", "crates/protocol", "crates/raknet", "crates/server", "crates/storage", "crates/testing", "crates/vanilla", "crates/world"]
+exclude = ["modules", "target"]
 
 [workspace.package]
 edition = "2024"
@@ -20,7 +21,7 @@ rust-version = "1.100"
 
 [dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-xo-server = { path = "crates/server" }
+xo-launcher = { path = "crates/launcher" }
 
 [dev-dependencies]
 base64 = "0.22"
@@ -42,6 +43,7 @@ xo-nethernet = { path = "crates/nethernet" }
 xo-player = { path = "crates/player" }
 xo-protocol = { path = "crates/protocol" }
 xo-raknet = { path = "crates/raknet" }
+xo-server = { path = "crates/server" }
 xo-storage = { path = "crates/storage" }
 xo-testing = { path = "crates/testing" }
 xo-vanilla = { path = "crates/vanilla" }

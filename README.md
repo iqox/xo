@@ -127,9 +127,36 @@ The original is only read. The copy becomes the world file named in `xo.toml`, s
 
 Edit `xo.toml` and restart the server. The file explains each option: the name and description in the server list, the port, the player limit, Xbox accounts, connections per address, the worlds and their game modes, and the view distance. The server does not start if an option is misspelled or has a value that is not allowed, and says which one. Set the `RUST_LOG` environment variable to `debug` to see more detail in the log.
 
+### Installing Modules
+
+A module adds a game or a feature to the server. To install one, copy its folder into `modules` and start the server as always:
+
+```text
+xo/
+  modules/
+    xo-bots/
+      Cargo.toml
+```
+
+```sh
+cargo run --release
+```
+
+`xo` finds the module, builds a server that has it, and starts it. This takes a while the first time and a few seconds later. To update a module, replace its folder; to remove it, delete its folder; then restart the server.
+
+A module works in the main world unless `xo.toml` says otherwise. To choose its worlds, write its name, the one in its `Cargo.toml`, in the list `modules` of each one:
+
+```toml
+[[worlds]]
+name = "arena"
+modules = ["xo-bots"]
+```
+
+If a module is missing or does not compile, the server does not start, and says which one. A module is a program with full access to your computer, so install only those you trust.
+
 ### Making Your Own Server
 
-Games are written in Rust as modules, in a program of your own that runs `xo` as a library. The [guide](docs/modules.md) starts with a small one, and `examples/spleef` is a complete minigame:
+Games are written in Rust as modules. The [guide](docs/modules.md) starts with a small one, and `examples/spleef` is a complete minigame:
 
 ```sh
 cargo run --release --example spleef
@@ -158,6 +185,7 @@ The program starts in [`main.rs`](main.rs), next to the workspace file. Everythi
 | [`testing`](crates/testing) | A server with simulated players, to test modules |
 | [`config`](crates/config) | The format of the settings and access files |
 | [`server`](crates/server) | The server as a library: startup, connections, saving, and shutdown |
+| [`launcher`](crates/launcher) | Finding the modules in `modules` and building the server that has them |
 
 ## Community
 
