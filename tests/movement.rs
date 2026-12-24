@@ -2,7 +2,10 @@ use xo_player::{
     Combat, Control, LevelEvent, MAX_MOVE_DISTANCE, MAX_SAVED_MOVE_BLOCKS, MOVE_BLOCKS_PER_TICK,
     Module, PlaySession, PlayerId, join_packets,
 };
-use xo_protocol::{Disconnect, GameMode, GamePacket, INPUT_START_GLIDING, MOVE_MODE_RESET};
+use xo_protocol::{
+    Disconnect, GameMode, GamePacket, INPUT_START_GLIDING, MOVE_MODE_RESET, PLAYER_EYE_HEIGHT,
+    PlayerAuthInput,
+};
 use xo_testing::{SPAWN, TestServer};
 
 struct Fight;
@@ -120,4 +123,57 @@ fn packets_of_one_player_travel_together_and_in_order() {
         (1, kick()),
     ];
     assert_eq!(joined, expected);
+}
+
+fn claim(server: &mut TestServer, id: PlayerId, [x, y, z]: [f32; 3]) {
+    let input = PlayerAuthInput {
+        flags: 0,
+        pitch: 0.0,
+        yaw: 0.0,
+        head_yaw: 0.0,
+        position: [x, y + PLAYER_EYE_HEIGHT, z],
+        tick: 0,
+        use_item: None,
+        stack_request: None,
+        block_actions: Vec::new(),
+    };
+    server.send(id, GamePacket::PlayerAuthInput(Box::new(input)));
+}
+
+#[test]
+fn ignoring_a_correction_does_not_save_from_the_void() {
+    let mut server = server();
+    let id = server.join("Ana");
+    server.ticks(100);
+    let [x, y, z] = SPAWN;
+    for step in 0..12_u16 {
+        server.walk_to(id, [x, y - 14.0 * f32::from(step), z]);
+    }
+    for _ in 0..40 {
+        claim(&mut server, id, [x, 500.0, z]);
+        server.tick();
+    }
+    assert!(server.player(id).is_some_and(PlaySession::is_resyncing));
+    assert_eq!(health(&server, id), 0.0);
+}
+
+#[test]
+fn a_correction_in_the_air_does_not_soften_the_fall() {
+    let [x, y, z] = SPAWN;
+    let fall = |cheats: bool| {
+        let mut server = server();
+        let id = server.join("Ana");
+        server.ticks(100);
+        for height in [10.0, 18.0, 10.0, 2.0] {
+            server.walk_to(id, [x, y + height, z]);
+        }
+        if cheats {
+            claim(&mut server, id, [x, 500.0, z]);
+        }
+        server.walk_to(id, [x, y, z]);
+        server.tick();
+        health(&server, id)
+    };
+    assert!(fall(false) < 20.0);
+    assert_eq!(fall(true), fall(false));
 }

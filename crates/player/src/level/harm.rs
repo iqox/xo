@@ -396,7 +396,7 @@ impl Level {
         let bottom = MIN_Y as f32 - VOID_DEPTH;
         let below = |(id, member): (&PlayerId, &Member)| {
             let session = member.session()?;
-            (session.position()[1] < bottom && !session.is_resyncing()).then_some(*id)
+            (session.position()[1] < bottom).then_some(*id)
         };
         let fallen: Vec<PlayerId> = self.members.iter().filter_map(below).collect();
         for id in fallen {

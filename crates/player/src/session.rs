@@ -1868,7 +1868,10 @@ impl PlaySession {
             || self.flying
             || self.pose.gliding
             || self.is_invulnerable();
-        if is_weightless || self.is_resyncing() || is_held(&terrain, self.position) {
+        if self.is_resyncing() && !is_weightless {
+            return;
+        }
+        if is_weightless || is_held(&terrain, self.position) {
             self.fall = Fall::from(height);
             return;
         }
