@@ -127,8 +127,9 @@ impl WorldOpener {
             .map_err(|err| io::Error::other(format!("cannot open {file}: {err}")))?;
         let level_data = storage.level().map_err(io::Error::other)?;
         let time = storage.time().map_err(io::Error::other)?;
+        let spawn = storage.spawn().map_err(io::Error::other)?;
         let load = |position| storage.load(position);
-        let level = self.level_from(name, level_data, time, load)?;
+        let level = self.level_from(name, level_data, (time, spawn), load)?;
         tracing::info!(world = %level.name(), path = %file, "world opened");
         let storage = WorldStorage::File(storage);
         Ok(OpenWorld { level, storage })
@@ -137,11 +138,15 @@ impl WorldOpener {
     pub(crate) fn open_copy(
         &self,
         name: WorldName,
-        Loan { snapshot, time }: Loan,
+        Loan {
+            snapshot,
+            time,
+            spawn,
+        }: Loan,
     ) -> Result<OpenWorld, io::Error> {
         let level_data = snapshot.level().cloned();
         let load = |position| snapshot.load(position);
-        let level = self.level_from(name, level_data, Some(time), load)?;
+        let level = self.level_from(name, level_data, (Some(time), spawn), load)?;
         tracing::info!(world = %level.name(), "copy opened");
         let storage = WorldStorage::Copy(snapshot);
         Ok(OpenWorld { level, storage })
@@ -151,7 +156,7 @@ impl WorldOpener {
         &self,
         name: WorldName,
         level_data: Option<LevelData>,
-        time: Option<i64>,
+        (time, spawn): (Option<i64>, Option<[i32; 3]>),
         load: impl FnOnce([i32; 2]) -> Result<Option<Column>, StorageError>,
     ) -> Result<Level, io::Error> {
         let level_data = level_data.unwrap_or_else(|| LevelData {
@@ -168,7 +173,7 @@ impl WorldOpener {
             .map(|name| block_named(&self.catalog, &self.upgrades, name))
             .collect::<Result<Vec<u32>, io::Error>>()?;
         let world = World::flat(self.air, &layers);
-        let spawn = spawn_position(load, &world, level_data.spawn);
+        let spawn = spawn_position(load, &world, spawn.unwrap_or(level_data.spawn));
         let template = name.template().unwrap_or_else(|| name.clone());
         let configured = self.configured(&template);
         let settings = LevelSettings {

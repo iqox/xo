@@ -5,8 +5,8 @@ use xo_binary::{Reader, Writer};
 use xo_config::WorldName;
 use xo_nbt::{NbtEncoding, NbtTag};
 use xo_player::{
-    ARMOUR_SLOTS, AccountKey, ActiveEffect, Effect, INVENTORY_SLOTS, InventoryItems, PlaySession,
-    PlaySettings, PlayerInventory, PlayerProfile, PlayerRecord, RecordError,
+    ARMOUR_SLOTS, AccountKey, ActiveEffect, Effect, Home, INVENTORY_SLOTS, InventoryItems,
+    PlaySession, PlaySettings, PlayerInventory, PlayerProfile, PlayerRecord, RecordError,
 };
 use xo_protocol::{GameMode, ItemStack, Skin, SpawnCatalog};
 
@@ -43,6 +43,10 @@ fn record() -> PlayerRecord {
         max_health: None,
         absorption: None,
         effects: Vec::new(),
+        home: WorldName::parse("arena").ok().map(|world| Home {
+            world,
+            position: [8.5, 70.0, -3.5],
+        }),
     };
     record.items.slots[0] = Some(stack("oak_planks", 13));
     record.items.slots[35] = Some(stack("ender_pearl", 16));

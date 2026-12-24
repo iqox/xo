@@ -6,14 +6,14 @@ use xo_command::CommandSet;
 use xo_config::AccessList;
 use xo_player::{
     CHAT_BURST, COMMAND_BURST, JournalEntry, Level, LevelEvent, LevelSettings, LoadedPlayer,
-    MAX_CHAT_CHARACTERS, PlayerId, PlayerProfile, PlayerRecord, vanilla_commands,
+    MAX_CHAT_CHARACTERS, PlayerId, PlayerProfile, PlayerRecord, Zone, vanilla_commands,
 };
 use xo_protocol::{
     ABILITY_BUILD, ABILITY_FLYING, ABILITY_INSTANT_BUILD, ABILITY_MAY_FLY, ABILITY_NO_CLIP,
     ABILITY_OPERATOR_COMMANDS, AuthoredText, CommandOrigin, CommandParameterType, CommandRequest,
     DISCONNECT_KICKED, Disconnect, GameMode, GamePacket, INPUT_STOP_FLYING, PLAYER_EYE_HEIGHT,
     PackResponse, PlayerAuthInput, RequestChunkRadius, ResourcePackClientResponse,
-    SetLocalPlayerAsInitialised, Skin, SpawnCatalog, Text,
+    SetLocalPlayerAsInitialised, SetTitle, Skin, SpawnCatalog, Text,
 };
 use xo_world::World;
 
@@ -275,7 +275,7 @@ fn only_operators_may_use_and_see_their_commands() {
     server.spawn(LUIS, "Luis Dos", LoadedPlayer::New);
     let (ana, luis) = (server.take(ANA), server.take(LUIS));
     assert_eq!(listed(&luis), ["list", "ping", "tell"]);
-    assert_eq!(listed(&ana).len(), 21);
+    assert_eq!(listed(&ana).len(), 27);
     let operator = |packets| {
         abilities(packets).map(|(values, level)| (values & ABILITY_OPERATOR_COMMANDS != 0, level))
     };
@@ -585,7 +585,7 @@ fn operators_are_named_by_their_account() {
     assert_eq!(changed_operators(&mut server), Some(both));
     assert_eq!(changed_operators(&mut server), None);
     let packets = server.take(LUIS);
-    assert_eq!(listed(&packets).len(), 21);
+    assert_eq!(listed(&packets).len(), 27);
     assert_eq!(abilities(&packets).map(|(_, level)| level), Some(2));
     assert_eq!(
         server.console("op \"Luis Dos\""),
@@ -661,7 +661,7 @@ fn help_shows_only_what_the_caller_may_use() {
     let mut server = Server::playing(GameMode::Survival);
     let lines = server.run(LUIS, "/help");
     assert_eq!(lines.len(), 4);
-    assert_eq!(server.run(ANA, "/?").len(), 22);
+    assert_eq!(server.run(ANA, "/?").len(), 28);
     let lines = server.run(LUIS, "/help tell");
     assert_eq!(lines[1].1, "/tell <player: target> <message: text>");
     assert_eq!(
@@ -791,4 +791,241 @@ fn an_operator_gives_and_takes_effects() {
         failed("%commands.effect.failure.notActive.all|Ana")
     );
     assert_eq!(server.run(ANA, "/effect @s flying").len(), 1);
+}
+
+#[test]
+fn an_operator_moves_the_spawn_of_the_world() {
+    let mut server = Server::playing(GameMode::Survival);
+    assert_eq!(
+        server.run(ANA, "/setworldspawn 9 70 -3"),
+        done("%commands.setworldspawn.success|9|70|-3")
+    );
+    let compass = GamePacket::SetSpawnPosition([9, 70, -3]);
+    assert!(server.take(LUIS).contains(&compass));
+    assert_eq!(server.level.spawn(), [9.5, 70.0, -2.5]);
+    let unsaved = server.level.take_unsaved();
+    assert_eq!(unsaved.and_then(|level| level.spawn), Some([9, 70, -3]));
+    server.console("kill Ana");
+    let place = server
+        .level
+        .player(ANA)
+        .map(|session| session.record().position);
+    assert_eq!(place, Some([9.5, 70.0, -2.5]));
+    assert_eq!(
+        server.run(ANA, "/setworldspawn 0 500 0"),
+        failed("%commands.setblock.outOfWorld")
+    );
+    assert_eq!(
+        server.run(ANA, "/setworldspawn 0 -900 0"),
+        failed("%commands.setblock.outOfWorld")
+    );
+    assert_eq!(server.run(LUIS, "/setworldspawn 0 64 0").len(), 1);
+    assert_eq!(server.level.spawn(), [9.5, 70.0, -2.5]);
+}
+
+#[test]
+fn a_spawn_point_is_kept_for_its_own_world() {
+    for (id, place) in [(LUIS, [5.5, 64.0, 6.5]), (ANA, HOME)] {
+        let mut server = Server::playing(GameMode::Survival);
+        assert_eq!(
+            server.run(ANA, "/spawnpoint \"Luis Dos\" 5 64 6"),
+            done("%commands.spawnpoint.success.single|Luis Dos|5|64|6")
+        );
+        assert_eq!(
+            server.run(ANA, "/spawnpoint"),
+            done("%commands.spawnpoint.success.single|Ana|0|64|0")
+        );
+        assert_eq!(
+            server.console("spawnpoint"),
+            ["No targets matched selector"]
+        );
+        server.console("setworldspawn 40 64 40");
+        let mut out = Vec::new();
+        server.level.leave(id, &mut out);
+        let unsaved = server.level.take_unsaved();
+        let players = unsaved.map(|level| level.players).unwrap_or_default();
+        let Some(player) = players.first() else {
+            unreachable!("the player was not saved");
+        };
+        let mut record = player.record.clone();
+        server.level.finish_save(&[], &[player.saved()]);
+        server.level.request_save();
+        server.spawn(id, "Back", LoadedPlayer::Saved(Box::new(record.clone())));
+        server.console("kill Back");
+        let died = |server: &Server| {
+            let session = server.level.player(id);
+            session.map(|session| session.record().position)
+        };
+        assert_eq!(died(&server), Some(place));
+        server.level.leave(id, &mut out);
+        if let Some(home) = &mut record.home {
+            home.world = home.world.copy(1);
+        }
+        server.spawn(id + 10, "Other", LoadedPlayer::Saved(Box::new(record)));
+        server.console("kill Other");
+        let session = server.level.player(id + 10);
+        let place = session.map(|session| session.record().position);
+        assert_eq!(place, Some([40.5, 64.0, 40.5]));
+    }
+}
+
+#[test]
+fn an_operator_enchants_what_a_player_holds() {
+    let mut server = Server::playing(GameMode::Survival);
+    let held = |server: &Server| {
+        let session = server.level.player(ANA)?;
+        let item = session.inventory().held()?.clone();
+        Some(item.nbt?.get("ench")?.as_list()?.to_vec())
+    };
+    assert_eq!(
+        server.run(ANA, "/enchant @s sharpness"),
+        failed("%commands.enchant.noItem|Ana")
+    );
+    server.run(ANA, "/give @s diamond_sword");
+    for (line, answer) in [
+        (
+            "sharpness 6",
+            failed("%commands.enchant.invalidLevel|sharpness|6"),
+        ),
+        (
+            "sharpness 300",
+            failed("%commands.enchant.invalidLevel|sharpness|300"),
+        ),
+        (
+            "power 1",
+            failed("%commands.enchant.cantEnchant|diamond_sword"),
+        ),
+        ("sharpness 5", done("%commands.enchant.success|Ana")),
+        ("sharpness 2", done("%commands.enchant.success|Ana")),
+        (
+            "smite 1",
+            failed("%commands.enchant.cantCombine|smite|sharpness"),
+        ),
+        ("unbreaking 3", done("%commands.enchant.success|Ana")),
+    ] {
+        assert_eq!(server.run(ANA, &format!("/enchant @s {line}")), answer);
+    }
+    let enchantments = held(&server).unwrap_or_default();
+    let read = |name: &str| -> Vec<Option<i16>> {
+        let numbers = enchantments.iter().map(|one| one.get(name)?.as_i16());
+        numbers.collect()
+    };
+    assert_eq!(read("id"), [Some(9), Some(17)]);
+    assert_eq!(read("lvl"), [Some(2), Some(3)]);
+    assert_eq!(server.run(ANA, "/enchant @s sharpness 0").len(), 1);
+    assert_eq!(server.run(ANA, "/enchant @s speed").len(), 1);
+}
+
+#[test]
+fn an_operator_shows_titles() {
+    let mut server = Server::playing(GameMode::Survival);
+    for (line, title) in [
+        ("title Hello all", SetTitle::Title("Hello all".to_owned())),
+        ("subtitle §cGo", SetTitle::Subtitle("§cGo".to_owned())),
+        ("actionbar 3", SetTitle::ActionBar("3".to_owned())),
+        ("clear", SetTitle::Clear),
+        ("reset", SetTitle::Reset),
+        (
+            "times 1 20 3",
+            SetTitle::Times {
+                fade_in: 1,
+                stay: 20,
+                fade_out: 3,
+            },
+        ),
+    ] {
+        assert_eq!(
+            server.run(ANA, &format!("/title @a {line}")),
+            done("%commands.title.success")
+        );
+        let title = GamePacket::SetTitle(title);
+        assert_eq!(server.take(LUIS), std::slice::from_ref(&title));
+        assert_eq!(server.take(ANA), [title]);
+    }
+    assert_eq!(server.run(ANA, "/title @a title").len(), 1);
+    assert_eq!(server.run(ANA, "/title @a times 1 2").len(), 1);
+}
+
+#[test]
+fn an_operator_plays_sounds_that_can_be_heard() {
+    let mut server = Server::playing(GameMode::Survival);
+    assert_eq!(
+        server.run(ANA, "/playsound random.orb \"Luis Dos\" ~ ~2 ~ 2 0.5"),
+        done("%commands.playsound.success|random.orb|Luis Dos")
+    );
+    let played = |server: &mut Server| {
+        let sent = server.take(LUIS);
+        sent.into_iter().find_map(|packet| match packet {
+            GamePacket::PlaySound(sound) => Some(sound),
+            _ => None,
+        })
+    };
+    let sound = played(&mut server);
+    assert!(sound.is_some_and(|sound| {
+        (sound.name.as_str(), sound.volume, sound.pitch) == ("random.orb", 2.0, 0.5)
+            && sound.position == [0.5, 66.0, 0.5]
+    }));
+    assert_eq!(
+        server.run(ANA, "/playsound random.orb \"Luis Dos\" 100 64 0"),
+        failed("%commands.playsound.playerTooFar|Luis Dos")
+    );
+    assert!(played(&mut server).is_none());
+    assert_eq!(server.run(ANA, "/playsound random.orb").len(), 1);
+    assert_eq!(server.run(ANA, "/playsound a @s ~ ~ ~ loud").len(), 1);
+}
+
+#[test]
+fn an_operator_fills_a_bounded_zone() {
+    let mut server = Server::playing(GameMode::Survival);
+    let count = |server: &Server, name: &str| {
+        let block = CATALOG.blocks.default_state(&format!("minecraft:{name}"));
+        let zone = Zone::between([0, 80, 0], [4, 84, 4]);
+        let blocks = zone
+            .blocks()
+            .map(|position| server.level.world().block(position));
+        blocks.filter(|found| *found == block).count()
+    };
+    let mut fill = |rest: &str, answer: Vec<(bool, String)>, wool: usize, glass: usize| {
+        assert_eq!(
+            server.run(ANA, &format!("/fill 0 80 0 4 84 4 {rest}")),
+            answer
+        );
+        let found = [count(&server, "white_wool"), count(&server, "glass")];
+        assert_eq!(found, [wool, glass], "{rest}");
+    };
+    let filled = |blocks: usize| done(&format!("%commands.fill.success|{blocks}"));
+    fill("white_wool outline", filled(98), 98, 0);
+    fill("glass keep", filled(27), 98, 27);
+    fill("glass keep", failed("%commands.fill.failed"), 98, 27);
+    fill("glass replace white_wool", filled(98), 0, 125);
+    fill("white_wool hollow", filled(125), 98, 0);
+    fill("minecraft:glass", filled(125), 0, 125);
+    fill(
+        "cheese",
+        failed("%commands.setblock.notFound|cheese"),
+        0,
+        125,
+    );
+    fill(
+        "stone replace cheese",
+        failed("%commands.setblock.notFound|cheese"),
+        0,
+        125,
+    );
+    fill("air replace", filled(125), 0, 0);
+    for _ in 0..100 {
+        server.tick();
+    }
+    assert_eq!(
+        server.run(ANA, "/fill 0 80 0 31 111 32 stone"),
+        failed("%commands.fill.tooManyBlocks|33792|32768")
+    );
+    for line in [
+        "/fill 0 320 0 0 319 0 stone",
+        "/fill 9000 80 0 9000 80 0 stone",
+    ] {
+        assert_eq!(server.run(ANA, line), failed("%commands.fill.outOfWorld"));
+    }
+    let far = "/fill -30000000 -64 -30000000 30000000 319 30000000 stone";
+    assert_eq!(server.run(ANA, far).len(), 1);
 }

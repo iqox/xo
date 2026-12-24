@@ -15,6 +15,7 @@ mod consumable;
 mod container;
 mod dropped_item;
 mod effect;
+mod enchanting;
 mod fact;
 mod fall;
 mod floating_text;
@@ -61,7 +62,7 @@ pub use chat::{
 pub use chest_menu::{ChestMenu, Rows};
 pub use chunks::{CHUNKS_PER_TICK, ChunkView, MAX_CHUNKS_PER_TICK};
 pub use combat::{ATTACK_DELAY_TICKS, Cause, Combat, Damage, Death};
-pub use commands::{MAX_GIVEN_ITEMS, vanilla_commands};
+pub use commands::{MAX_FILLED_BY_COMMAND, MAX_GIVEN_ITEMS, vanilla_commands};
 pub use connection::connected_block;
 pub use container::{CONTAINER_SLOTS, Containers};
 pub use dropped_item::{
@@ -108,7 +109,7 @@ pub use projectile::{
     PROJECTILE_LIFE_TICKS, Projectile, Struck,
 };
 pub use puppet::{FIRST_PUPPET_ID, MAX_PUPPET_DELAY, MAX_PUPPETS, Puppet, PuppetError, Steering};
-pub use record::{AccountKey, PlayerRecord, RECORD_VERSION, RecordError};
+pub use record::{AccountKey, Home, PlayerRecord, RECORD_VERSION, RecordError};
 pub use reply::{Phrase, Reply};
 pub use screen::{BarColour, BarStyle, BossBar, MAX_SIDEBAR_LINES, Sidebar, Sound, Title};
 pub use session::{

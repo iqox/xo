@@ -1,8 +1,10 @@
 use xo_command::{Access, Command, CommandSet, CommandSetError, Parameter, ParameterKind as Kind};
 
 use crate::effect::Effect;
+use crate::enchanting::NAMES;
 
 pub const MAX_GIVEN_ITEMS: i32 = 2_304;
+pub const MAX_FILLED_BY_COMMAND: u64 = 32_768;
 const LONGEST_EFFECT_SECONDS: i32 = 1_000_000;
 const HIGHEST_AMPLIFIER: i32 = 254;
 
@@ -36,6 +38,30 @@ const EFFECTS: Kind = Kind::Choice {
 const NO_EFFECTS: Kind = Kind::Choice {
     name: "EffectClear",
     values: &["clear"],
+};
+const ENCHANTMENTS: Kind = Kind::Choice {
+    name: "EnchantmentName",
+    values: &NAMES,
+};
+const TITLE_ENDS: Kind = Kind::Choice {
+    name: "TitleEnd",
+    values: &["clear", "reset"],
+};
+const TITLE_PLACES: Kind = Kind::Choice {
+    name: "TitlePlace",
+    values: &["title", "subtitle", "actionbar"],
+};
+const TITLE_TIMES: Kind = Kind::Choice {
+    name: "TitleTimes",
+    values: &["times"],
+};
+const FILL_MODES: Kind = Kind::Choice {
+    name: "FillMode",
+    values: &["replace", "keep", "hollow", "outline"],
+};
+const FILL_REPLACE: Kind = Kind::Choice {
+    name: "FillReplace",
+    values: &["replace"],
 };
 const TIMES: Kind = Kind::Choice {
     name: "TimeQuery",
@@ -90,6 +116,15 @@ pub fn vanilla_commands() -> Result<CommandSet, CommandSetError> {
     let player = || Parameter::required("player", Kind::Player);
     let value = |range| Parameter::required("value", Kind::Integer(range));
     let world = || Parameter::required("world", Kind::Word);
+    let fill = |rest: &[Parameter]| {
+        let area = [
+            Parameter::required("from", Kind::Position),
+            Parameter::required("to", Kind::Position),
+            Parameter::required("block", Kind::Item),
+        ];
+        area.into_iter().chain(rest.iter().cloned()).collect()
+    };
+    let ticks = |name| Parameter::required(name, Kind::Integer(0..=i32::MAX));
     CommandSet::new(vec![
         Command {
             aliases: &["?"],
@@ -186,6 +221,69 @@ pub fn vanilla_commands() -> Result<CommandSet, CommandSetError> {
             "kill",
             "Kills a player",
             vec![vec![Parameter::optional("player", Kind::Player)]],
+        ),
+        operator(
+            "setworldspawn",
+            "Chooses where new players appear in the world",
+            vec![vec![Parameter::optional("position", Kind::Position)]],
+        ),
+        operator(
+            "spawnpoint",
+            "Chooses where a player appears after dying",
+            vec![vec![
+                Parameter::optional("player", Kind::Player),
+                Parameter::optional("position", Kind::Position),
+            ]],
+        ),
+        operator(
+            "enchant",
+            "Enchants the item in the hand of a player",
+            vec![vec![
+                player(),
+                Parameter::required("enchantment", ENCHANTMENTS),
+                Parameter::optional("level", Kind::Integer(1..=i32::MAX)),
+            ]],
+        ),
+        operator(
+            "title",
+            "Shows a title on the screen of a player",
+            vec![
+                vec![player(), Parameter::required("end", TITLE_ENDS)],
+                vec![
+                    player(),
+                    Parameter::required("place", TITLE_PLACES),
+                    Parameter::required("text", Kind::Text),
+                ],
+                vec![
+                    player(),
+                    Parameter::required("times", TITLE_TIMES),
+                    ticks("fadeIn"),
+                    ticks("stay"),
+                    ticks("fadeOut"),
+                ],
+            ],
+        ),
+        operator(
+            "playsound",
+            "Plays a sound to a player",
+            vec![vec![
+                Parameter::required("sound", Kind::Word),
+                Parameter::optional("player", Kind::Player),
+                Parameter::optional("position", Kind::Position),
+                Parameter::optional("volume", Kind::Decimal),
+                Parameter::optional("pitch", Kind::Decimal),
+            ]],
+        ),
+        operator(
+            "fill",
+            "Fills a zone with a block",
+            vec![
+                fill(&[Parameter::optional("mode", FILL_MODES)]),
+                fill(&[
+                    Parameter::required("replace", FILL_REPLACE),
+                    Parameter::required("replaced", Kind::Item),
+                ]),
+            ],
         ),
         operator(
             "kick",

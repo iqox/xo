@@ -25,6 +25,7 @@ const OFFHAND: &str = "Offhand";
 const CURSOR: &str = "Cursor";
 const GAME_MODE: &str = "PlayerGameMode";
 const WORLD: &str = "World";
+const HOME: &str = "SpawnPoint";
 const SET_ASIDE: &str = "SetAside";
 const HEALTH: &str = "Health";
 const MAX_HEALTH: &str = "MaxHealth";
@@ -76,6 +77,12 @@ impl AccountKey {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Home {
+    pub world: WorldName,
+    pub position: [f32; 3],
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlayerRecord {
     pub world: Option<WorldName>,
@@ -88,6 +95,7 @@ pub struct PlayerRecord {
     pub max_health: Option<f32>,
     pub absorption: Option<f32>,
     pub effects: Vec<ActiveEffect>,
+    pub home: Option<Home>,
 }
 
 impl PlayerRecord {
@@ -120,8 +128,15 @@ impl PlayerRecord {
             let effects = (!self.effects.is_empty()).then_some(NbtTag::List(effects));
             let world = self.world.as_ref().filter(|world| !world.is_main());
             let world = world.map(|world| NbtTag::String(world.to_string()));
+            let home = self.home.as_ref().map(|home| {
+                compound([
+                    (WORLD, NbtTag::String(home.world.to_string())),
+                    (POSITION, floats(home.position)),
+                ])
+            });
             for (name, value) in [
                 (WORLD, world),
+                (HOME, home),
                 (GAME_MODE, mode),
                 (EFFECTS, effects),
                 (HEALTH, self.health.map(NbtTag::Float)),
@@ -211,8 +226,18 @@ impl PlayerRecord {
             max_health,
             absorption,
             effects: read_effects(&root)?,
+            home: root.get(HOME).map(read_home).transpose()?,
         })
     }
+}
+
+fn read_home(home: &NbtTag) -> Result<Home, RecordError> {
+    let world = home.get(WORLD).and_then(NbtTag::as_str);
+    let world = world.and_then(|name| WorldName::parse(name).ok());
+    Ok(Home {
+        world: world.ok_or(RecordError::InvalidField(HOME))?,
+        position: read_floats(home, POSITION)?,
+    })
 }
 
 fn compound<const N: usize>(fields: [(&str, NbtTag); N]) -> NbtTag {

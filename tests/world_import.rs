@@ -266,7 +266,7 @@ fn old_and_damaged_columns_are_counted_and_kept() {
         revision: 1,
         column,
     };
-    assert!(storage.save(&[edited], &[], 0).is_ok());
+    assert!(storage.save(&[edited], &[], 0, None).is_ok());
     let Ok(copy) = storage.snapshot(1024 * 1024) else {
         unreachable!("the world is small");
     };

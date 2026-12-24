@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
+use xo_config::WorldName;
 use xo_nbt::NbtTag;
 use xo_protocol::{
     ABILITY_ALL, ABILITY_ATTACK_MOBS, ABILITY_ATTACK_PLAYERS, ABILITY_BUILD,
@@ -65,7 +66,7 @@ use crate::placement::{
     Placing, are_halves, completed_slab, hinged_door, is_door, is_replaceable, is_skull, is_water,
     merged_slab, oriented_block, other_half_of_bed, stacked_snow, upper_half,
 };
-use crate::record::PlayerRecord;
+use crate::record::{Home, PlayerRecord};
 use crate::screen::{BossBar, Screen, Sidebar};
 use crate::sign::{faces_front, is_sign, is_waxed, sign_block, with_text, written_text};
 use crate::stored_item::item_named;
@@ -352,6 +353,7 @@ pub struct PlaySession {
     trail: VecDeque<[f32; 3]>,
     last_strike: Option<u64>,
     respawn_point: Option<[f32; 3]>,
+    home: Option<Home>,
     respawn_place: [f32; 3],
     sees_death_screen: bool,
 }
@@ -421,6 +423,7 @@ impl PlaySession {
             trail: VecDeque::new(),
             last_strike: None,
             respawn_point: None,
+            home: None,
             respawn_place: settings.position,
             sees_death_screen: false,
         };
@@ -453,6 +456,7 @@ impl PlaySession {
             .health
             .absorb_up_to(record.absorption.unwrap_or(0.0));
         session.set_aside = record.set_aside;
+        session.home = record.home;
         session.inventory_outdated = record.items.cursor.is_some();
         session.game_mode = record.game_mode.unwrap_or(settings.game_mode);
         session.flying = session.game_mode == GameMode::Spectator;
@@ -477,6 +481,7 @@ impl PlaySession {
             rotation: self.rotation,
             items: self.inventory.items(),
             set_aside: self.set_aside.clone(),
+            home: self.home.clone(),
             game_mode: (self.game_mode != self.default_mode).then_some(self.game_mode),
         }
     }
@@ -651,6 +656,15 @@ impl PlaySession {
 
     pub(crate) fn respawn_point(&self) -> Option<[f32; 3]> {
         self.respawn_point
+    }
+
+    pub(crate) fn home_in(&self, world: &WorldName) -> Option<[f32; 3]> {
+        let home = self.home.as_ref().filter(|home| home.world == *world);
+        home.map(|home| home.position)
+    }
+
+    pub(crate) fn settle_at(&mut self, home: Home) {
+        self.home = Some(home);
     }
 
     pub(crate) fn set_respawn_point(&mut self, position: Option<[f32; 3]>) {

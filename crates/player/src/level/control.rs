@@ -5,6 +5,7 @@ use std::ops::Deref;
 
 use thiserror::Error;
 use xo_command::Target;
+use xo_nbt::NbtTag;
 use xo_protocol::{
     FormRequest, GameMode, GamePacket, HudElement, ItemStack, MOVE_MODE_RESET, MOVE_MODE_TELEPORT,
     SetTitle, SpawnParticle, StopSound, Text, ToastRequest, Transfer,
@@ -946,9 +947,36 @@ impl Level {
     }
 
     fn fill(&mut self, zone: Zone, block: u32) -> Result<(), EditError> {
-        let state = self.catalog.blocks.state(block);
-        let name = &state.ok_or(EditError::UnknownBlock(block))?.name;
-        let data = new_block_data(name);
+        self.fill_where(zone, |_, _| Some(block)).map(|_| ())
+    }
+
+    pub(super) fn fill_where(
+        &mut self,
+        zone: Zone,
+        choose: impl Fn([i32; 3], u32) -> Option<u32>,
+    ) -> Result<u64, EditError> {
+        self.check_editable(zone)?;
+        let mut changed = 0;
+        for position in zone.blocks() {
+            let Some(current) = self.world.block(position) else {
+                continue;
+            };
+            if let Some(block) = choose(position, current).filter(|block| *block != current) {
+                let state = self.catalog.blocks.state(block);
+                let name = &state.ok_or(EditError::UnknownBlock(block))?.name;
+                let data = new_block_data(name);
+                self.put_block(position, block, data)?;
+                changed += 1;
+            }
+        }
+        if changed > 0 || !self.answers_an_edit {
+            self.show_containers();
+            self.facts.push_back(News::Edited(zone));
+        }
+        Ok(changed)
+    }
+
+    pub(super) fn check_editable(&self, zone: Zone) -> Result<(), EditError> {
         for corner in [zone.min(), zone.max()] {
             if !(MIN_Y..=MAX_Y).contains(&corner[1]) {
                 return Err(WorldError::OutOfBounds(corner).into());
@@ -966,29 +994,27 @@ impl Level {
                 return Err(WorldError::Protected(column).into());
             }
         }
-        let mut has_changed = false;
-        for position in zone.blocks() {
-            if self.world.block(position) == Some(block) {
-                continue;
-            }
-            has_changed = true;
-            let chest = partner(&self.catalog.blocks, &self.world, position);
-            self.world.drain(position)?;
-            self.world.set(position, block)?;
-            if let Some(data) = &data {
-                self.world.set_block_data(position, data.clone())?;
-            }
-            self.record_change(position, None);
-            self.containers.forget(&mut self.world, position);
-            if let Some(chest) = chest
-                && separate_chest(&mut self.world, chest)
-            {
-                self.record_change(chest, None);
-            }
+        Ok(())
+    }
+
+    pub(super) fn put_block(
+        &mut self,
+        position: [i32; 3],
+        block: u32,
+        data: Option<NbtTag>,
+    ) -> Result<(), EditError> {
+        let chest = partner(&self.catalog.blocks, &self.world, position);
+        self.world.drain(position)?;
+        self.world.set(position, block)?;
+        if let Some(data) = data {
+            self.world.set_block_data(position, data)?;
         }
-        if has_changed || !self.answers_an_edit {
-            self.show_containers();
-            self.facts.push_back(News::Edited(zone));
+        self.record_change(position, None);
+        self.containers.forget(&mut self.world, position);
+        if let Some(chest) = chest
+            && separate_chest(&mut self.world, chest)
+        {
+            self.record_change(chest, None);
         }
         Ok(())
     }

@@ -170,7 +170,10 @@ impl Level {
             keeps_items: rules.keeps_items,
             respawns_at_once: rules.respawns_at_once,
             drops: session.items_to_lose(),
-            respawn: session.respawn_point().unwrap_or(self.settings.position),
+            respawn: session
+                .respawn_point()
+                .or_else(|| session.home_in(&self.atlas.name))
+                .unwrap_or(self.settings.position),
         };
         if let Decision::Refuse(reason) = self.ask(id, Attempt::Die(&mut death)) {
             if let Some(session) = self.session_mut(id) {

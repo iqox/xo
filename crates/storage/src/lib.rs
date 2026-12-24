@@ -23,6 +23,7 @@ const PLAYERS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("players");
 const OTHER_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("other_records");
 const LEVEL_DATA: &[u8] = b"level.dat";
 const TIME: &[u8] = b"xo:time";
+const SPAWN: &[u8] = b"xo:spawn";
 const OWN_RECORDS: &[u8] = b"xo:";
 pub const CACHE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -42,6 +43,8 @@ pub enum StorageError {
     TooLarge(usize),
     #[error("the latest blocks of the world could not be saved")]
     NotSaved,
+    #[error("the stored spawn is damaged")]
+    Spawn,
     #[error("the stored time is damaged")]
     Time,
 }
@@ -156,6 +159,16 @@ impl Storage {
         Ok(Some(i64::from_le_bytes(bytes)))
     }
 
+    pub fn spawn(&mut self) -> Result<Option<[i32; 3]>, StorageError> {
+        let Some(bytes) = self.read(OTHER_RECORDS, SPAWN)? else {
+            return Ok(None);
+        };
+        match bytes.as_chunks() {
+            ([x, y, z], []) => Ok(Some([*x, *y, *z].map(i32::from_le_bytes))),
+            _ => Err(StorageError::Spawn),
+        }
+    }
+
     pub fn load_player(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, StorageError> {
         Ok(self.read(PLAYERS, key)?)
     }
@@ -165,6 +178,7 @@ impl Storage {
         columns: &[UnsavedColumn],
         players: &[StoredPlayer],
         time: i64,
+        spawn: Option<[i32; 3]>,
     ) -> Result<SaveReport, StorageError> {
         let mut report = SaveReport::default();
         let mut records = Vec::new();
@@ -197,6 +211,10 @@ impl Storage {
                 }
                 let mut table = transaction.open_table(OTHER_RECORDS)?;
                 table.insert(TIME, time.to_le_bytes().as_slice())?;
+                if let Some(spawn) = spawn {
+                    let bytes = spawn.map(i32::to_le_bytes);
+                    table.insert(SPAWN, bytes.as_flattened())?;
+                }
             }
             Ok(transaction.commit()?)
         })?;

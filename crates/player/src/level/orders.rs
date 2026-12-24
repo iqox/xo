@@ -320,6 +320,9 @@ impl Level {
         call: Call,
         out: &mut Events,
     ) -> Result<Vec<Reply>, Reply> {
+        if let Some(done) = self.operate(caller, &call, out) {
+            return done;
+        }
         let name = call.command;
         let mut arguments = call.arguments.into_iter();
         let first = arguments.next();
@@ -679,7 +682,7 @@ impl Level {
         Ok(replies)
     }
 
-    fn change_session(
+    pub(super) fn change_session(
         &mut self,
         id: PlayerId,
         change: impl FnOnce(&mut PlaySession, &mut Vec<GamePacket>),
@@ -938,7 +941,7 @@ impl Level {
     }
 }
 
-fn short_name(name: &str) -> &str {
+pub(super) fn short_name(name: &str) -> &str {
     name.strip_prefix(NAMESPACE).unwrap_or(name)
 }
 
@@ -962,7 +965,7 @@ fn moment_ticks(name: &str) -> i64 {
     }
 }
 
-fn absolute(coordinates: &[Coordinate; 3], origin: [f32; 3]) -> Option<[f32; 3]> {
+pub(super) fn absolute(coordinates: &[Coordinate; 3], origin: [f32; 3]) -> Option<[f32; 3]> {
     let mut position = origin;
     for (axis, coordinate) in position.iter_mut().zip(coordinates) {
         *axis = if coordinate.is_relative {

@@ -58,6 +58,7 @@ mod control;
 mod copies;
 mod gate;
 mod harm;
+mod operator;
 mod orders;
 mod post;
 mod puppets;
@@ -176,6 +177,7 @@ pub struct UnsavedLevel {
     pub columns: Vec<UnsavedColumn>,
     pub players: Vec<UnsavedPlayer>,
     pub time: i64,
+    pub spawn: Option<[i32; 3]>,
 }
 
 #[derive(Debug)]
@@ -350,6 +352,7 @@ pub struct Level {
     ticks: u64,
     save_due: bool,
     time_changed: bool,
+    moved_spawn: Option<[i32; 3]>,
     saving: bool,
     closed: bool,
     journal: Vec<JournalEntry>,
@@ -446,6 +449,7 @@ impl Level {
             ticks: 0,
             save_due: false,
             time_changed: false,
+            moved_spawn: None,
             saving: false,
             closed: false,
             journal: Vec::new(),
@@ -518,6 +522,11 @@ impl Level {
     #[must_use]
     pub fn weather(&self) -> Weather {
         self.weather
+    }
+
+    #[must_use]
+    pub fn spawn(&self) -> [f32; 3] {
+        self.settings.position
     }
 
     #[must_use]
@@ -668,6 +677,7 @@ impl Level {
             columns,
             players,
             time: self.settings.time,
+            spawn: self.moved_spawn,
         })
     }
 

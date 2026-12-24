@@ -65,7 +65,7 @@ pub struct TestServer {
 
 impl TestServer {
     pub fn new(game_mode: GameMode) -> Result<Self, TestError> {
-        let level = flat_level(game_mode, NOON)?;
+        let level = flat_level(game_mode, NOON, SPAWN)?;
         Ok(Self {
             level,
             game_mode,
@@ -95,7 +95,7 @@ impl TestServer {
         prepare: impl FnOnce(&mut Level) -> Result<(), CommandSetError>,
     ) -> Result<(), TestError> {
         let name = WorldName::parse(name)?;
-        let mut level = flat_level(game_mode, NOON)?.named(name.clone());
+        let mut level = flat_level(game_mode, NOON, SPAWN)?.named(name.clone());
         prepare(&mut level)?;
         self.level.introduce(&mut level);
         self.worlds.insert(name.clone(), level);
@@ -138,12 +138,13 @@ impl TestServer {
         let world = (!template.is_main()).then_some(&template);
         self.save_world(world);
         let original = world.map_or(Some(&self.level), |name| self.worlds.get(name));
-        let time = original.ok_or("the world it copies is not open")?.time();
+        let original = original.ok_or("the world it copies is not open")?;
+        let (time, spawn) = (original.time(), original.spawn());
         let (game_mode, modules) = self
             .templates
             .get(&template)
             .ok_or("use `add_template` for the worlds that are copied")?;
-        let level = flat_level(*game_mode, time).map_err(|error| error.to_string())?;
+        let level = flat_level(*game_mode, time, spawn).map_err(|error| error.to_string())?;
         let mut level = level.named(copy.clone());
         let installed = modules.install_in(&mut level);
         installed.map_err(|error| error.to_string())?;
@@ -445,7 +446,7 @@ impl TestServer {
     }
 }
 
-fn flat_level(game_mode: GameMode, time: i64) -> Result<Level, TestError> {
+fn flat_level(game_mode: GameMode, time: i64, spawn: [f32; 3]) -> Result<Level, TestError> {
     let catalog = catalog()?;
     let block = |name| catalog.blocks.default_state(name).unwrap_or_default();
     let ground = (MIN_Y..=GROUND).map(|y| if y == GROUND { STONE } else { AIR });
@@ -453,7 +454,7 @@ fn flat_level(game_mode: GameMode, time: i64) -> Result<Level, TestError> {
     let world = World::flat(block(AIR), &layers);
     let settings = LevelSettings {
         game_mode,
-        position: SPAWN,
+        position: spawn,
         world_name: String::new(),
         time,
         daylight_cycle: false,

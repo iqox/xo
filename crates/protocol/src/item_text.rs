@@ -55,6 +55,10 @@ pub enum Enchantment {
     QuickCharge = 35,
     SoulSpeed = 36,
     SwiftSneak = 37,
+    WindBurst = 38,
+    Density = 39,
+    Breach = 40,
+    Lunge = 41,
 }
 
 impl Enchantment {

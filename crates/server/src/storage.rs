@@ -18,6 +18,7 @@ pub(crate) const STORAGE_REQUESTS: usize =
 pub(crate) struct Loan {
     pub(crate) snapshot: Arc<Snapshot>,
     pub(crate) time: i64,
+    pub(crate) spawn: Option<[i32; 3]>,
 }
 
 pub(crate) type Borrower = oneshot::Sender<Result<Loan, StorageError>>;
@@ -46,8 +47,7 @@ pub(crate) fn run_storage(
     while let Some(request) = requests.blocking_recv() {
         let reply = match request {
             StorageRequest::Lend(borrower, time) => {
-                let snapshot = storage.snapshot(MAX_SNAPSHOT_BYTES);
-                let _ = borrower.send(snapshot.map(|snapshot| Loan { snapshot, time }));
+                let _ = borrower.send(lend(storage, time));
                 continue;
             }
             StorageRequest::Load(position) => match storage.load(position) {
@@ -68,9 +68,10 @@ pub(crate) fn run_storage(
                 columns,
                 players,
                 time,
+                spawn,
             }) => {
                 let (saved_players, players) = encode_players(&players, catalog);
-                match storage.save(&columns, &players, time) {
+                match storage.save(&columns, &players, time, spawn) {
                     Ok(report) => {
                         for (position, err) in &report.refused {
                             tracing::error!(?position, %err, "column not saved");
@@ -98,6 +99,14 @@ pub(crate) fn run_storage(
             return;
         }
     }
+}
+
+fn lend(storage: &mut Storage, time: i64) -> Result<Loan, StorageError> {
+    Ok(Loan {
+        snapshot: storage.snapshot(MAX_SNAPSHOT_BYTES)?,
+        time,
+        spawn: storage.spawn()?,
+    })
 }
 
 pub(crate) fn run_copy(

@@ -125,7 +125,7 @@ fn save(storage: &mut Storage, moment: Moment) {
             value: vec![moment.item; 700],
         })
         .collect();
-    let report = storage.save(&columns, &players, moment.time).unwrap();
+    let report = storage.save(&columns, &players, moment.time, None).unwrap();
     assert!(report.refused.is_empty());
 }
 
