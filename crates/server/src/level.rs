@@ -114,6 +114,7 @@ pub(crate) struct Hub {
     pub(crate) online: watch::Sender<u32>,
     pub(crate) stop: mpsc::Sender<()>,
     pub(crate) access: watch::Sender<AccessList>,
+    pub(crate) open_worlds: mpsc::Sender<()>,
 }
 
 struct MainRole {
@@ -232,12 +233,14 @@ fn start_other(world: OpenWorld, hub: &Hub) -> Result<OtherWorld, io::Error> {
     let role = OtherRole { main: main.clone() };
     let task = LevelTask::new(level, Role::Other(role), link.requests);
     let ended = run_apart(task, received, received_orders, link.replies, link.thread)?;
+    let still_open = hub.open_worlds.clone();
     tokio::spawn(async move {
         if ended.await.is_ok() {
             tracing::info!(world = %name, "world closed");
         } else {
             tracing::error!(world = %name, "the world stopped before it was saved");
         }
+        drop(still_open);
         let _ = main.send(LevelCommand::Ended(name)).await;
     });
     Ok(OtherWorld { orders, commands })

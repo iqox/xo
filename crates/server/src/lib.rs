@@ -46,6 +46,7 @@ use crate::worlds::WorldOpener;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(15);
 const SPAWN_TIMEOUT: Duration = Duration::from_secs(30);
 const DISCONNECT_FLUSH_DELAY: Duration = Duration::from_millis(250);
+const LAST_WORLDS_GRACE: Duration = Duration::from_secs(10);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 const MESSAGE_SHUTDOWN: &str = "Server closed";
 const PACKETS_PER_BATCH: usize = 256;
@@ -265,6 +266,7 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     let (level, level_commands) = mpsc::channel(LEVEL_COMMANDS);
     let (online_tx, mut online) = watch::channel(0_u32);
     let (stop_tx, mut stop) = mpsc::channel(1);
+    let (open_worlds, mut worlds_closed) = mpsc::channel(1);
     let (access_tx, access) = watch::channel(access_list);
     let access_task = tokio::spawn(access::keep_access(access));
     let hub = Hub {
@@ -273,6 +275,7 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         online: online_tx,
         stop: stop_tx,
         access: access_tx,
+        open_worlds,
     };
     let mut level_task = start_main(main_world, other_worlds, hub, level_commands)?;
     console::read_console(level.downgrade())?;
@@ -403,6 +406,12 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         if (&mut level_task).await.is_err() {
             tracing::error!("the level stopped before the world was saved");
         }
+    }
+    if timeout(LAST_WORLDS_GRACE, worlds_closed.recv())
+        .await
+        .is_err()
+    {
+        tracing::error!("closing before every world was saved");
     }
     if access_task.await.is_err() {
         tracing::error!("the access list may not be saved");
