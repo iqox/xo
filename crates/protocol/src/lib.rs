@@ -146,9 +146,9 @@ pub use inventory::{
     CONTAINER_LEVEL_ENTITY, CONTAINER_OFFHAND, CONTAINER_SHULKER_BOX, CONTAINER_TYPE_CHEST,
     CONTAINER_TYPE_INVENTORY, ContainerClose, ContainerOpen, ContainerSlots, HeldItem,
     INTERACT_OPEN_INVENTORY, Interact, InventoryContent, InventorySlot, ItemInstance,
-    MAX_FILTER_STRING_BYTES, MAX_FILTER_STRINGS, MAX_ITEM_IDENTIFIER_BYTES,
-    MAX_ITEM_USER_DATA_BYTES, MAX_STACK_ACTIONS, MAX_STACK_ACTIONS_PER_PACKET, MAX_STACK_REQUESTS,
-    MobEquipment, SlotInfo, SlotRef, StackAction, StackOutcome, StackRequest, StackResponse,
+    MAX_FILTER_STRING_BYTES, MAX_FILTER_STRINGS, MAX_ITEM_IDENTIFIER_BYTES, MAX_STACK_ACTIONS,
+    MAX_STACK_ACTIONS_PER_PACKET, MAX_STACK_REQUESTS, MobEquipment, SlotInfo, SlotRef, StackAction,
+    StackOutcome, StackRequest, StackResponse,
 };
 pub use item::{
     Armour, ArmourTable, BlockPalette, BlockState, CollisionBox, CollisionShapes, CreativeContent,

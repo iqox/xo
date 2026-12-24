@@ -1,4 +1,4 @@
-use xo_binary::{Reader, Writer};
+use xo_binary::{DecodeError, Reader, Writer};
 
 use crate::error::ProtocolError;
 use crate::item::{ItemStack, write_item_stack_body, write_len};
@@ -8,7 +8,6 @@ pub const MAX_STACK_ACTIONS: usize = 64;
 pub const MAX_STACK_ACTIONS_PER_PACKET: usize = 256;
 pub const MAX_FILTER_STRINGS: usize = 64;
 pub const MAX_FILTER_STRING_BYTES: usize = 256;
-pub const MAX_ITEM_USER_DATA_BYTES: usize = 64 * 1024;
 pub const MAX_ITEM_IDENTIFIER_BYTES: usize = 256;
 
 pub const INTERACT_OPEN_INVENTORY: u8 = 6;
@@ -262,6 +261,12 @@ pub(crate) fn read_mob_equipment(reader: &mut Reader<'_>) -> Result<MobEquipment
     })
 }
 
+fn skip_user_data(reader: &mut Reader<'_>) -> Result<(), ProtocolError> {
+    let len = reader.read_var_u32()?;
+    let len = usize::try_from(len).map_err(|_| DecodeError::UnexpectedEof)?;
+    Ok(reader.skip(len)?)
+}
+
 pub(crate) fn read_held_item(reader: &mut Reader<'_>) -> Result<HeldItem, ProtocolError> {
     let network_id = i32::from(reader.read_i16_le()?);
     let count = reader.read_u16_le()?;
@@ -272,7 +277,7 @@ pub(crate) fn read_held_item(reader: &mut Reader<'_>) -> Result<HeldItem, Protoc
         0
     };
     let block_runtime_id = i32::from_ne_bytes(reader.read_var_u32()?.to_ne_bytes());
-    reader.read_byte_array(MAX_ITEM_USER_DATA_BYTES)?;
+    skip_user_data(reader)?;
     Ok(HeldItem {
         network_id,
         count,
@@ -508,7 +513,7 @@ fn skip_stack_request_item(reader: &mut Reader<'_>) -> Result<(), ProtocolError>
     }
     reader.read_i16_le()?;
     reader.read_var_u32()?;
-    reader.read_byte_array(MAX_ITEM_USER_DATA_BYTES)?;
+    skip_user_data(reader)?;
     Ok(())
 }
 

@@ -1,4 +1,5 @@
 use bytes::BytesMut;
+use xo_binary::Writer;
 use xo_protocol::{
     ContainerClose, ContainerOpen, ContainerSlots, GamePacket, HeldItem, Interact,
     InventoryContent, ItemInstance, ItemStack, MAX_STACK_ACTIONS_PER_PACKET, MAX_STACK_REQUESTS,
@@ -334,4 +335,27 @@ fn decodes_every_remaining_stack_action_as_unsupported_or_mine_block() {
         GamePacket::decode(&hex("9301010101131300")),
         Err(ProtocolError::UnsupportedStackAction(19))
     );
+}
+
+#[test]
+fn an_item_with_a_lot_of_data_can_be_held() {
+    let mut bytes = BytesMut::new();
+    let mut writer = Writer::new(&mut bytes);
+    writer.write_var_u32(31);
+    writer.write_var_u64(1);
+    writer.write_i16_le(5);
+    writer.write_u16_le(1);
+    writer.write_var_u32(0);
+    writer.write_bool(false);
+    writer.write_var_u32(7);
+    writer.write_var_u32(200_000);
+    let header = writer.len();
+    writer.write_slice(&vec![1; 200_000]);
+    writer.write_slice(&[2, 2, 0]);
+    let decoded = GamePacket::decode(&bytes);
+    let Ok(GamePacket::MobEquipment(equipment)) = decoded else {
+        unreachable!("{decoded:?}");
+    };
+    assert_eq!((equipment.item.network_id, equipment.hotbar_slot), (5, 2));
+    assert!(GamePacket::decode(&bytes[..header + 10]).is_err());
 }
