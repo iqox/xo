@@ -43,14 +43,21 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Seeing other players, their skins, movement, and equipment
 - Dropping items, picking them up, and saving them with the world
 - Day and night, with the same time for everyone
-- Modules in Rust that change the rules, react to what players do, and add commands, timers, and protected zones
+- Health, armour, fall damage, and combat between players, for the modules that turn it on
+- Modules in Rust that change the rules, react to what players do, and add commands, timers, protected zones, menus, forms, scoreboards, and players controlled by code
 - Saving the world and the players every 30 seconds and on shutdown
 
 **What does not exist yet**
 
-- The rest of survival: crafting, health, hunger, experience, and combat
-- Mobs, redstone, terrain generation, the Nether, and the End
-- The rest of the module API: menus, scoreboards, combat, teams, and temporary copies of a world for each match
+- Crafting, hunger, and experience
+- Terrain generation, the Nether, and the End
+- Projectiles, floating text, and other entities besides players and dropped items
+- Temporary copies of a world for each match
+
+**What `xo` will not have**
+
+- Mobs with artificial intelligence
+- Redstone
 
 `xo` has been tested mainly on Windows, with few players, and by clients on the same computer. Do not run it as a public server yet.
 
@@ -122,7 +129,7 @@ Edit `xo.toml` and restart the server. The file explains each option: the name a
 
 ### Making Your Own Server
 
-Games are written in Rust as modules, in a program of your own that runs `xo` as a library. The [guide](crates/server/README.md#writing-a-module) starts with a small one, and `examples/spleef` is a complete minigame:
+Games are written in Rust as modules, in a program of your own that runs `xo` as a library. The [guide](docs/modules.md) starts with a small one, and `examples/spleef` is a complete minigame:
 
 ```sh
 cargo run --release --example spleef
@@ -132,7 +139,7 @@ Join and type `/spleef`. `examples/duel` shows combat between two players: type 
 
 ## Project Structure
 
-The program starts in [`main.rs`](main.rs), next to the workspace file. Everything else is in `crates/`, where each crate has its own README that explains what it does.
+The program starts in [`main.rs`](main.rs), next to the workspace file. Everything else is in `crates/`.
 
 | Crate | Purpose |
 | --- | --- |

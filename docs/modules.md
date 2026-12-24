@@ -1,23 +1,4 @@
-# xo-server
-
-The complete `xo` server as a library, so a program of your own can run it. The `xo` program only calls it.
-
-## What this crate does
-
-- **Running the server (`run`)**:
-  - Takes the `Modules` that give the server its game. Without any, players can build and chat, and nothing else happens. The server does not start if two modules use the same command name.
-  - Reads `xo.toml` and `access.toml`, opens the world, and accepts players over RakNet and NetherNet until it is told to stop. It returns the exit code of the program.
-  - `import <world folder>` as the arguments of the program copies a Bedrock world and returns.
-  - It must be called inside a Tokio runtime with several threads. It writes its log to the terminal unless the program has already set up `tracing`.
-- **Tasks**:
-  - One task owns the level and is the only one that changes it. Every connection, the storage thread, and the console talk to it through bounded channels, so there are no locks.
-  - A connection that does not read its packets in time is closed instead of holding back the others.
-- **Stopping**:
-  - `Ctrl+C`, the `stop` command, closing the window, and the signals of the system all disconnect the players, save the world, and close it before returning.
-- **Everything a module needs (`api`)**:
-  - `use xo_server::api::*` brings the types of the other crates that modules use.
-
-## Writing a module
+# Writing a Module
 
 A module is a type with the state of your game. This one gives a gold block to whoever breaks a block, at most once every ten seconds:
 
@@ -52,11 +33,32 @@ async fn main() -> ExitCode {
 
 - Methods that start with `may_` are questions, asked before something happens. The others tell what already happened and can act through `Control`.
 - `Module::Player` is the data of each player: it is created when it is first needed and dropped when the player leaves. Use `()` if there is none.
-- `Control::after` and `Control::every` run code later. Never sleep or wait inside a module: the whole level waits with it.
+- `Control::after` and `Control::every` run code later. Never sleep or wait inside a module: its whole world waits with it.
 - `Control::player` returns `None` once the player has left, so keep the `PlayerId` and ask again instead of keeping the player.
 - Call `PlayerControl::keep_state` before changing the items of a player for a match, and `restore_state` when it ends.
 
-### Asking and showing
+## Several worlds
+
+Each world has its own modules, and `send_to` moves a player to another one:
+
+```rust
+#[tokio::main]
+async fn main() -> ExitCode {
+    let worlds = Worlds::new(Modules::default().with(Lobby::default))
+        .with("arena", Modules::default().with(Arena::default));
+    xo_server::run(worlds).await
+}
+
+fn play(level: &mut Control<'_, Lobby>, id: PlayerId) {
+    if let Some(mut player) = level.player(id) {
+        player.send_to("arena");
+    }
+}
+```
+
+`send_to` returns `false` if the world is not open. The world itself is made with `/world create arena` or written in `xo.toml`; the name given to `with` only says which modules it has.
+
+## Asking and showing
 
 Each button carries the code it runs, and each answer has the type of its question:
 
@@ -87,7 +89,7 @@ fn show_score(player: &mut PlayerControl<'_>, alive: usize) {
 
 `Confirm` asks a question with two buttons, and `ChestMenu` shows items that run code when clicked. Show the sidebar and the boss bar again whenever something changes: only the difference is sent.
 
-### Fighting
+## Fighting
 
 Nobody can be hurt until a module says so:
 
@@ -118,6 +120,6 @@ fn died(&mut self, level: &mut Control<'_, Self>, id: PlayerId, death: &Death) {
 }
 ```
 
-`PlayerControl` also hurts, heals, pushes, protects, and gives effects: `player.add_effect(Effect::Speed, 2, seconds(30))`. The [`duel`](../../examples/duel) example is a fight between two players with a kit and a countdown, played in [its tests](../../tests/duel.rs).
+`PlayerControl` also hurts, heals, pushes, protects, and gives effects: `player.add_effect(Effect::Speed, 2, seconds(30))`. The [`duel`](../examples/duel) example is a fight between two players with a kit and a countdown, played in [its tests](../tests/duel.rs).
 
-The [`spleef`](../../examples/spleef) example is a complete minigame with a command, a countdown, an arena, and winners. Run it with `cargo run --release --example spleef`, and see how [its tests](../../tests/spleef.rs) play whole matches with `xo-testing`.
+The [`spleef`](../examples/spleef) example is a complete minigame with a command, a countdown, an arena, and winners. Run it with `cargo run --release --example spleef`, and see how [its tests](../tests/spleef.rs) play whole matches with `xo-testing`.
