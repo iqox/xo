@@ -231,7 +231,7 @@ async fn refresher_falls_back_when_discovery_and_configuration_fail() {
     );
 
     let (keys, refresher) = spawn_key_refresher(config(port)).unwrap();
-    trusted(&keys, &url(port, "")).await;
+    trusted(&keys, &url(port, "/")).await;
     assert!(keys.verify_rs256("a", MESSAGE, &decode(KEY_A_SIGNATURE)));
     refresher.abort();
     server.abort();
@@ -255,7 +255,7 @@ async fn unknown_key_id_triggers_a_refresh() {
     );
 
     let (keys, refresher) = spawn_key_refresher(config(port)).unwrap();
-    trusted(&keys, &url(port, "")).await;
+    trusted(&keys, &url(port, "/")).await;
     assert!(!keys.verify_rs256("b", MESSAGE, &decode(KEY_B_SIGNATURE)));
     timeout(Duration::from_secs(5), async {
         while !keys.verify_rs256("b", MESSAGE, &decode(KEY_B_SIGNATURE)) {
@@ -343,7 +343,7 @@ async fn a_failed_refresh_keeps_the_last_keys() {
     let mut config = config(port);
     config.refresh_interval = Duration::from_millis(50);
     let (keys, refresher) = spawn_key_refresher(config).unwrap();
-    trusted(&keys, &url(port, "")).await;
+    trusted(&keys, &url(port, "/")).await;
     timeout(Duration::from_secs(5), async {
         while !keys.verify_rs256("b", MESSAGE, &decode(KEY_B_SIGNATURE)) {
             assert!(keys.verify_rs256("a", MESSAGE, &decode(KEY_A_SIGNATURE)));
@@ -371,7 +371,7 @@ async fn an_early_refresh_request_is_served_once_the_gap_passes() {
     let mut config = config(port);
     config.min_refresh_gap = gap;
     let (keys, refresher) = spawn_key_refresher(config).unwrap();
-    trusted(&keys, &url(port, "")).await;
+    trusted(&keys, &url(port, "/")).await;
     assert!(!keys.verify_rs256("b", MESSAGE, &decode(KEY_B_SIGNATURE)));
     sleep(gap * 3).await;
     assert!(keys.verify_rs256("b", MESSAGE, &decode(KEY_B_SIGNATURE)));

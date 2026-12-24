@@ -164,15 +164,23 @@ impl KeySource {
     async fn download(&mut self) -> Result<IssuerKeys, KeyError> {
         let configuration = match self.configuration.take() {
             Some(configuration) => configuration,
-            None => self.discover().await,
+            None => match self.discover().await {
+                Ok(configuration) => configuration,
+                Err(guessed) => return self.keys_of(guessed).await,
+            },
         };
-        let keys = OidcKeySet::from_jwks(&self.fetch(&configuration.jwks_uri).await?)?;
-        let issuer = configuration.issuer.clone();
+        let downloaded = self.keys_of(configuration.clone()).await?;
         self.configuration = Some(configuration);
+        Ok(downloaded)
+    }
+
+    async fn keys_of(&self, configuration: OpenIdConfiguration) -> Result<IssuerKeys, KeyError> {
+        let keys = OidcKeySet::from_jwks(&self.fetch(&configuration.jwks_uri).await?)?;
+        let issuer = configuration.issuer;
         Ok(IssuerKeys { issuer, keys })
     }
 
-    async fn discover(&self) -> OpenIdConfiguration {
+    async fn discover(&self) -> Result<OpenIdConfiguration, OpenIdConfiguration> {
         let discovered = self.fetch(&self.config.discovery_url).await;
         let service_uri = discovered
             .and_then(|body| parse_discovery(&body))
@@ -183,8 +191,8 @@ impl KeySource {
             .await;
         configuration
             .and_then(|body| parse_openid_configuration(&body))
-            .unwrap_or_else(|_| OpenIdConfiguration {
-                issuer: service_uri.to_owned(),
+            .map_err(|_| OpenIdConfiguration {
+                issuer: format!("{service_uri}/"),
                 jwks_uri: format!("{service_uri}{FALLBACK_KEYS_PATH}"),
             })
     }
