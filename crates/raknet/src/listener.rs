@@ -86,17 +86,20 @@ impl ListenerConfig {
 enum DriverCommand {
     Send {
         peer: SocketAddr,
+        session: u64,
         payload: Bytes,
         reliability: Reliability,
         order_channel: u8,
     },
     Disconnect {
         peer: SocketAddr,
+        session: u64,
     },
 }
 
 pub struct Connection {
     peer: SocketAddr,
+    session: u64,
     mtu: u16,
     client_guid: i64,
     recv_rx: mpsc::Receiver<Bytes>,
@@ -157,6 +160,7 @@ impl Connection {
         self.cmd_tx
             .send(DriverCommand::Send {
                 peer: self.peer,
+                session: self.session,
                 payload,
                 reliability,
                 order_channel,
@@ -169,21 +173,23 @@ impl Connection {
         self.send(payload, Reliability::ReliableOrdered, 0).await
     }
 
+    const fn farewell(&self) -> DriverCommand {
+        DriverCommand::Disconnect {
+            peer: self.peer,
+            session: self.session,
+        }
+    }
+
     pub async fn close(mut self) {
         self.closed = true;
-        let _ = self
-            .cmd_tx
-            .send(DriverCommand::Disconnect { peer: self.peer })
-            .await;
+        let _ = self.cmd_tx.send(self.farewell()).await;
     }
 }
 
 impl Drop for Connection {
     fn drop(&mut self) {
         if !self.closed {
-            let _ = self
-                .cmd_tx
-                .try_send(DriverCommand::Disconnect { peer: self.peer });
+            let _ = self.cmd_tx.try_send(self.farewell());
         }
     }
 }
@@ -303,6 +309,7 @@ impl BlockList {
 }
 
 struct SessionEntry {
+    id: u64,
     session: Session,
     client_guid: i64,
     created_at_ms: u64,
@@ -328,6 +335,7 @@ struct Driver {
     cmd_rx: mpsc::Receiver<DriverCommand>,
     ad_rx: watch::Receiver<String>,
     sessions: HashMap<SocketAddr, SessionEntry>,
+    last_session: u64,
     cookies: CookieJar,
     block_list: BlockList,
     stranger_limiter: RateLimiter,
@@ -359,6 +367,7 @@ impl Driver {
             cmd_rx,
             ad_rx,
             sessions: HashMap::new(),
+            last_session: 0,
             cookies: CookieJar::new(0),
             block_list: BlockList::new(),
             stranger_limiter,
@@ -649,9 +658,11 @@ impl Driver {
                 }
                 let final_mtu = self.negotiated_mtu(mtu);
                 let session = Session::new(peer, final_mtu, now_ms);
+                self.last_session += 1;
                 self.sessions.insert(
                     peer,
                     SessionEntry {
+                        id: self.last_session,
                         session,
                         client_guid,
                         created_at_ms: now_ms,
@@ -696,6 +707,7 @@ impl Driver {
                     let (payload_tx, payload_rx) = mpsc::channel(queue_cap);
                     let conn = Connection {
                         peer,
+                        session: entry.id,
                         mtu: entry.session.mtu(),
                         client_guid: entry.client_guid,
                         recv_rx: payload_rx,
@@ -742,11 +754,13 @@ impl Driver {
         match cmd {
             DriverCommand::Send {
                 peer,
+                session,
                 payload,
                 reliability,
                 order_channel,
             } => {
-                let Some(entry) = self.sessions.get_mut(&peer) else {
+                let entry = self.sessions.get_mut(&peer);
+                let Some(entry) = entry.filter(|entry| entry.id == session) else {
                     return;
                 };
                 if entry
@@ -767,8 +781,11 @@ impl Driver {
                     self.disconnect_and_remove(peer, now_ms).await;
                 }
             }
-            DriverCommand::Disconnect { peer } => {
-                self.disconnect_and_remove(peer, now_ms).await;
+            DriverCommand::Disconnect { peer, session } => {
+                let entry = self.sessions.get(&peer);
+                if entry.is_some_and(|entry| entry.id == session) {
+                    self.disconnect_and_remove(peer, now_ms).await;
+                }
             }
         }
     }

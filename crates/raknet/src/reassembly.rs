@@ -14,7 +14,7 @@ struct SplitEntry {
     parts: Vec<Option<Bytes>>,
     received: u32,
     total_bytes: usize,
-    created_at_ms: u64,
+    updated_at_ms: u64,
 }
 
 #[derive(Default)]
@@ -70,7 +70,7 @@ impl Reassembler {
                     parts: vec![None; split.count as usize],
                     received: 0,
                     total_bytes: 0,
-                    created_at_ms: now_ms,
+                    updated_at_ms: now_ms,
                 },
             );
         }
@@ -104,6 +104,7 @@ impl Reassembler {
         entry.total_bytes += payload.len();
         entry.parts[slot_idx] = Some(Bytes::copy_from_slice(&payload));
         entry.received += 1;
+        entry.updated_at_ms = now_ms;
 
         if entry.received < entry.count {
             return Ok(None);
@@ -121,15 +122,17 @@ impl Reassembler {
         Ok(Some(merged.freeze()))
     }
 
-    pub fn prune_expired(&mut self, now_ms: u64) {
+    pub fn prune_expired(&mut self, now_ms: u64) -> usize {
+        let before = self.entries.len();
         let mut expired_bytes = 0_usize;
         self.entries.retain(|_, entry| {
-            let expired = now_ms.saturating_sub(entry.created_at_ms) >= SPLIT_TIMEOUT_MS;
+            let expired = now_ms.saturating_sub(entry.updated_at_ms) >= SPLIT_TIMEOUT_MS;
             if expired {
                 expired_bytes = expired_bytes.saturating_add(entry.total_bytes);
             }
             !expired
         });
         self.inflight_bytes = self.inflight_bytes.saturating_sub(expired_bytes);
+        before - self.entries.len()
     }
 }

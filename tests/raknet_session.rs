@@ -1105,3 +1105,112 @@ fn payloads_waiting_for_their_turn_share_one_byte_budget() {
     );
     assert_eq!(sender.session.state(), SessionState::Disconnected);
 }
+
+#[test]
+fn a_late_part_keeps_a_slow_message_alive() {
+    let mut reassembler = Reassembler::new();
+    let whole = Bytes::from(vec![0x44; 2_500]);
+    let parts = split_payload(whole.clone(), 1_000).unwrap();
+    let push = |reassembler: &mut Reassembler, index: u32, now_ms| {
+        let split = SplitHeader {
+            count: 3,
+            id: 1,
+            index,
+        };
+        let part = parts[index as usize].clone();
+        reassembler.push(split, part, now_ms).unwrap()
+    };
+    assert_eq!(push(&mut reassembler, 0, 0), None);
+    assert_eq!(push(&mut reassembler, 1, SPLIT_TIMEOUT_MS - 1), None);
+    assert_eq!(reassembler.prune_expired(SPLIT_TIMEOUT_MS), 0);
+    assert_eq!(push(&mut reassembler, 2, SPLIT_TIMEOUT_MS + 1), Some(whole));
+}
+
+#[test]
+fn a_message_that_never_completes_ends_the_session() {
+    let mut session = connected_at(0);
+    let datagram = Datagram {
+        sequence: Seq24::new(1),
+        frames: vec![Frame {
+            reliability: Reliability::ReliableOrdered,
+            reliable_index: Some(Seq24::new(1)),
+            sequence_index: None,
+            order_index: Some(Seq24::new(1)),
+            order_channel: 0,
+            split: Some(SplitHeader {
+                count: 2,
+                id: 0,
+                index: 0,
+            }),
+            payload: Bytes::from_static(b"half"),
+        }],
+    };
+    let mut wire = BytesMut::new();
+    encode_datagram(&datagram, &mut Writer::new(&mut wire)).unwrap();
+    session.receive_datagram(wire.freeze(), 0).unwrap();
+    let late = SPLIT_TIMEOUT_MS - 1;
+    let ping = encode_connected_bytes(&ConnectedPacket::ConnectedPing { ping_time: 1 });
+    let ping = wrap_single_frame(2, 0, 0, 0, Reliability::Unreliable, ping);
+    session.receive_datagram(ping, late).unwrap();
+    assert!(session.tick(late).1.is_empty());
+    let (_, events) = session.tick(SPLIT_TIMEOUT_MS);
+    assert_eq!(events, [SessionEvent::Disconnected]);
+}
+
+#[test]
+fn a_peer_that_is_behind_still_hears_the_goodbye() {
+    let mut session = connected_at(0);
+    let payload = Bytes::from(vec![0xfe; 1_200]);
+    while session
+        .send(payload.clone(), Reliability::ReliableOrdered, 0)
+        .is_ok()
+    {}
+    session.tick(0);
+    session.disconnect();
+    let (outgoing, _) = session.tick(10);
+    let frames = outgoing
+        .into_iter()
+        .filter_map(|raw| decode_datagram(raw).ok())
+        .flat_map(|datagram| datagram.frames);
+    let goodbyes = frames
+        .filter(|frame| {
+            decode_connected(&frame.payload) == Ok(ConnectedPacket::DisconnectNotification)
+        })
+        .count();
+    assert_eq!(goodbyes, 1);
+}
+
+#[test]
+fn a_question_about_the_connection_is_answered_with_a_ping() {
+    let mut session = connected_at(0);
+    let question = Bytes::from_static(&[0x04]);
+    let datagram = wrap_single_frame(1, 1, 1, 0, Reliability::ReliableOrdered, question);
+    assert_eq!(session.receive_datagram(datagram, 5), Ok(Vec::new()));
+    assert_eq!(pings_sent(&mut session, 5), [5]);
+}
+
+#[test]
+fn a_sequenced_message_does_not_hold_back_the_ordered_ones() {
+    let (mut sender, mut receiver) = (connected_at(0), connected_at(0));
+    let messages = [b"\xfeone", b"\xfetwo"].map(|text| Bytes::from_static(text));
+    let kinds = [Reliability::ReliableSequenced, Reliability::ReliableOrdered];
+    let [first, second] = messages.clone();
+    sender.send(first, kinds[0], 1).unwrap();
+    sender.send(second, kinds[1], 1).unwrap();
+    let mut received = Vec::new();
+    for raw in sender.tick(0).0 {
+        let Ok(mut datagram) = decode_datagram(raw) else {
+            continue;
+        };
+        datagram.sequence = Seq24::new(datagram.sequence.raw() + 1);
+        for frame in &mut datagram.frames {
+            frame.reliable_index = frame
+                .reliable_index
+                .map(|index| Seq24::new(index.raw() + 1));
+        }
+        let mut wire = BytesMut::new();
+        encode_datagram(&datagram, &mut Writer::new(&mut wire)).unwrap();
+        received.extend(receiver.receive_datagram(wire.freeze(), 0).unwrap());
+    }
+    assert_eq!(received, messages.map(SessionEvent::Payload));
+}

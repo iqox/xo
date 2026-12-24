@@ -61,6 +61,15 @@ struct TestClient {
 impl TestClient {
     async fn connect(server: SocketAddr, client_guid: i64, enable_cookies: bool) -> Self {
         let socket = UdpSocket::bind(loopback()).await.unwrap();
+        Self::connect_from(socket, server, client_guid, enable_cookies).await
+    }
+
+    async fn connect_from(
+        socket: UdpSocket,
+        server: SocketAddr,
+        client_guid: i64,
+        enable_cookies: bool,
+    ) -> Self {
         send_offline_packet(
             &socket,
             server,
@@ -694,5 +703,43 @@ async fn a_connected_peer_that_floods_is_still_blocked() {
             .await
             .is_err()
     );
+    listener.close().await;
+}
+
+#[tokio::test]
+async fn an_old_connection_cannot_close_the_next_one_of_the_same_address() {
+    let config = ListenerConfig::new(sample_advertisement(0));
+    let mut listener = RakNetListener::bind(loopback(), config).await.unwrap();
+    let addr = listener.local_addr();
+    let wait = Duration::from_secs(2);
+    let mut client = TestClient::connect(addr, 1, true).await;
+    let mut first = timeout(wait, listener.accept()).await.unwrap().unwrap();
+    let mut goodbye = BytesMut::new();
+    encode_connected(
+        &ConnectedPacket::DisconnectNotification,
+        &mut Writer::new(&mut goodbye),
+    );
+    client.send_payload(goodbye.freeze()).await;
+    assert_eq!(timeout(wait, first.recv()).await.unwrap(), None);
+    let mut leftovers = [0_u8; 2048];
+    while timeout(
+        Duration::from_millis(50),
+        client.socket.recv_from(&mut leftovers),
+    )
+    .await
+    .is_ok()
+    {}
+
+    let mut client = TestClient::connect_from(client.socket, addr, 2, true).await;
+    let mut second = timeout(wait, listener.accept()).await.unwrap().unwrap();
+    first
+        .send_reliable(Bytes::from_static(b"\xfeold"))
+        .await
+        .unwrap();
+    first.close().await;
+    sleep(Duration::from_millis(50)).await;
+    let message = Bytes::from_static(b"\xfenew");
+    client.send_payload(message.clone()).await;
+    assert_eq!(timeout(wait, second.recv()).await.unwrap(), Some(message));
     listener.close().await;
 }

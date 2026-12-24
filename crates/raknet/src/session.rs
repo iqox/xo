@@ -37,6 +37,7 @@ pub const PING_INTERVAL_MS: u64 = 2_000;
 pub const PING_TIMEOUT_MS: u64 = 10_000;
 
 const SLOW_START_THRESHOLD: usize = 128;
+const ID_DETECT_LOST_CONNECTIONS: u8 = 0x04;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum SessionState {
@@ -477,13 +478,24 @@ impl Session {
         if self.state == SessionState::Disconnected {
             return;
         }
+        self.queue_farewell();
+        self.state = SessionState::Disconnected;
+    }
+
+    fn queue_farewell(&mut self) {
         let mut buf = BytesMut::with_capacity(1);
         encode_connected(
             &ConnectedPacket::DisconnectNotification,
             &mut Writer::new(&mut buf),
         );
         let _ = self.queue_payload(buf.freeze(), Reliability::Unreliable, 0);
-        self.state = SessionState::Disconnected;
+    }
+
+    fn drop_unsent(&mut self) {
+        self.outbound_frames.clear();
+        self.pending_resends.clear();
+        self.resend_queue.clear();
+        self.splits_in_flight.clear();
     }
 
     pub fn abort(&mut self) {
@@ -491,10 +503,7 @@ impl Session {
             channel.pending.clear();
         }
         self.order_pending_bytes = 0;
-        self.outbound_frames.clear();
-        self.pending_resends.clear();
-        self.resend_queue.clear();
-        self.splits_in_flight.clear();
+        self.drop_unsent();
         self.disconnect();
     }
 
@@ -581,12 +590,13 @@ impl Session {
     }
 
     pub fn tick(&mut self, now_ms: u64) -> (Vec<Bytes>, Vec<SessionEvent>) {
-        self.reassembler.prune_expired(now_ms);
+        let has_lost_message = self.reassembler.prune_expired(now_ms) > 0;
         let mut outgoing = Vec::new();
         let mut events = Vec::new();
 
         if self.state != SessionState::Disconnected
             && (now_ms.saturating_sub(self.last_recv_ms) >= IDLE_TIMEOUT_MS
+                || has_lost_message
                 || self.has_unanswered(now_ms))
         {
             self.state = SessionState::Disconnected;
@@ -598,6 +608,11 @@ impl Session {
         self.flush_nack_queue(now_ms, &mut outgoing);
         self.flush_resends(now_ms, &mut outgoing);
         self.flush_outbound_frames(now_ms, &mut outgoing);
+        if self.state == SessionState::Disconnected && !self.outbound_frames.is_empty() {
+            self.drop_unsent();
+            self.queue_farewell();
+            self.flush_outbound_frames(now_ms, &mut outgoing);
+        }
 
         (outgoing, events)
     }
@@ -609,18 +624,19 @@ impl Session {
         {
             return;
         }
+        if self.send_ping(now_ms).is_ok() {
+            self.pending_ping_ms = Some(now_ms);
+            self.next_ping_ms = now_ms.saturating_add(PING_TIMEOUT_MS);
+        }
+    }
+
+    fn send_ping(&mut self, now_ms: u64) -> Result<(), RakNetError> {
         let ping = ConnectedPacket::ConnectedPing {
             ping_time: now_ms as i64,
         };
         let mut buf = BytesMut::with_capacity(9);
         encode_connected(&ping, &mut Writer::new(&mut buf));
-        if self
-            .queue_payload(buf.freeze(), Reliability::Unreliable, 0)
-            .is_ok()
-        {
-            self.pending_ping_ms = Some(now_ms);
-            self.next_ping_ms = now_ms.saturating_add(PING_TIMEOUT_MS);
-        }
+        self.queue_payload(buf.freeze(), Reliability::Unreliable, 0)
     }
 
     fn queue_payload(
@@ -659,7 +675,9 @@ impl Session {
         };
         let order_index = if effective_rel.has_order() {
             let ord = self.send_order_indices[ch];
-            self.send_order_indices[ch] = ord.next();
+            if !effective_rel.is_sequenced() {
+                self.send_order_indices[ch] = ord.next();
+            }
             Some(ord)
         } else {
             None
@@ -734,6 +752,9 @@ impl Session {
         let Some(&packet_id) = payload.first() else {
             return Ok(());
         };
+        if packet_id == ID_DETECT_LOST_CONNECTIONS {
+            return self.send_ping(now_ms);
+        }
         if matches!(packet_id, 0x00 | 0x03 | 0x09 | 0x10 | 0x13 | 0x15) {
             match decode_connected(&payload)? {
                 ConnectedPacket::ConnectedPing { ping_time } => {
