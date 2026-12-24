@@ -42,7 +42,7 @@ use crate::combat::{Cause, resisted};
 use crate::connection::connected_block;
 use crate::consumable::{EARLIEST_TICKS, consumable};
 use crate::container::{
-    ContainerKind, Containers, join_chest, new_block_data, partner, separate_chest,
+    ContainerKind, Containers, join_chest, new_block_data, partner, separate_chest, skull_data,
 };
 use crate::dropped_item::{Body, DROPPED_ITEM_SIZE, DroppedItems, Terrain};
 use crate::effect::{ActiveEffect, Effect, Effects, LONGEST_EFFECT_TICKS, effect_packet};
@@ -60,8 +60,8 @@ use crate::mining::{
     wear_of_tool,
 };
 use crate::placement::{
-    Placing, are_halves, completed_slab, hinged_door, is_door, is_replaceable, merged_slab,
-    oriented_block, other_half_of_bed, stacked_snow, upper_half,
+    Placing, are_halves, completed_slab, hinged_door, is_door, is_replaceable, is_skull, is_water,
+    merged_slab, oriented_block, other_half_of_bed, stacked_snow, upper_half,
 };
 use crate::record::PlayerRecord;
 use crate::screen::{BossBar, Screen, Sidebar};
@@ -1520,6 +1520,11 @@ impl PlaySession {
         if let Some(state) = self.blocks.state(block)
             && let Some(data) = new_block_data(&state.name)
         {
+            let data = if is_skull(&state.name) {
+                skull_data(self.rotation[1])
+            } else {
+                data
+            };
             let _ = world.set_block_data(position, data);
         }
     }
@@ -2340,6 +2345,11 @@ impl PlaySession {
         }
     }
 
+    fn has_name(&self, block: u32, name: &str) -> bool {
+        let state = self.blocks.state(block);
+        state.is_some_and(|state| state.name == name)
+    }
+
     fn placement(
         &self,
         world: &World,
@@ -2352,7 +2362,11 @@ impl PlaySession {
         if clicked_block == world.air() {
             return None;
         }
-        let target = if is_replaceable(&self.blocks, clicked_block) {
+        let floats = self.has_name(block, "minecraft:waterlily");
+        let gives_way = |existing| {
+            is_replaceable(&self.blocks, existing) && !(floats && is_water(&self.blocks, existing))
+        };
+        let target = if gives_way(clicked_block) {
             clicked
         } else {
             next
@@ -2381,7 +2395,7 @@ impl PlaySession {
         {
             return Some(vec![(target, double)]);
         }
-        if !is_replaceable(&self.blocks, existing) {
+        if !gives_way(existing) {
             return None;
         }
         let block_at = |position| Some(world.block(position).unwrap_or(world.air()));

@@ -351,6 +351,7 @@ fn floor_need(name: &str) -> Option<Need> {
         | "unpowered_comparator"
         | "powered_comparator" => Need::Rim,
         "leaf_litter" => Need::Whole,
+        "waterlily" => Need::Soil(|base| matches!(base, "water" | "flowing_water")),
         "cake" => Need::Anything,
         "snow_layer" => Need::Snow,
         _ if name.ends_with("candle_cake") => Need::Anything,

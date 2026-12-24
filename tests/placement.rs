@@ -538,3 +538,35 @@ fn looks_up_and_down_only_at_blocks_beside_the_player() {
         assert_eq!(int_of(placed, "facing_direction"), Some(facing), "{feet:?}");
     }
 }
+
+#[test]
+fn a_waterlily_floats_on_water_and_nowhere_else() {
+    let lily = block("minecraft:waterlily");
+    let water = block("minecraft:water");
+    let pond = [[2, 63, 2], [2, 62, 2]].map(|place| (place, water));
+    let mut session = session(lily, &pond);
+    session.handle(click([3, 63, 3], 1, 1.0, lily), &mut Vec::new());
+    assert_eq!(session.block([3, 64, 3]), block("minecraft:air"));
+    session.handle(click([2, 63, 2], 1, 1.0, lily), &mut Vec::new());
+    assert_eq!(session.block([2, 63, 2]), water);
+    assert_eq!(session.block([2, 64, 2]), lily);
+}
+
+#[test]
+fn a_skull_stands_turned_or_hangs_on_the_wall() {
+    let skull = block("minecraft:skeleton_skull");
+    let mut session = session(skull, &[([2, 64, 2], block("minecraft:stone"))]);
+    session.handle(click([2, 64, 0], 1, 0.0, skull), &mut Vec::new());
+    session.handle(click([2, 63, 0], 1, 1.0, skull), &mut Vec::new());
+    let standing = with_int("minecraft:skeleton_skull", "facing_direction", 1);
+    assert_eq!(session.block([2, 64, 0]), standing);
+    session.handle(click([2, 64, 2], 2, 0.5, skull), &mut Vec::new());
+    let hanging = with_int("minecraft:skeleton_skull", "facing_direction", 2);
+    assert_eq!(session.block([2, 64, 1]), hanging);
+    let Some(NbtTag::Compound(data)) = session.world.block_data([2, 64, 0]).map(AsRef::as_ref)
+    else {
+        unreachable!("a skull has data");
+    };
+    assert_eq!(data.get("id"), Some(&NbtTag::String("Skull".to_owned())));
+    assert_eq!(data.get("Rotation"), Some(&NbtTag::Float(0.0)));
+}

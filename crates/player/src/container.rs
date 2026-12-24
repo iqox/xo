@@ -9,6 +9,7 @@ use xo_protocol::{
 use xo_world::{World, column_position};
 
 use crate::inventory::{ContainerItems, ContainerSlot, PlayerInventory};
+use crate::placement::is_skull;
 use crate::session::{BlockEffect, neighbour};
 use crate::sign::new_sign_data;
 use crate::stored_item::{StoredStack, read_stored, slot_of, stored_items, with_stored};
@@ -17,6 +18,7 @@ pub const CONTAINER_SLOTS: usize = 27;
 
 const FACE_UP: u8 = 1;
 const OPEN: &str = "open_bit";
+const SKULL_TURN: f32 = 22.5;
 const ID: &str = "id";
 const PAIR: [&str; 3] = ["pairx", "pairz", "pairlead"];
 const FACING: &str = "minecraft:cardinal_direction";
@@ -517,6 +519,20 @@ pub(crate) fn new_block_data(name: &str) -> Option<NbtTag> {
     kind.or((name == "minecraft:ender_chest").then_some("EnderChest"))
         .map(empty_data)
         .or_else(|| new_sign_data(name))
+        .or_else(|| is_skull(name).then(|| skull_data(0.0)))
+}
+
+pub(crate) fn skull_data(yaw: f32) -> NbtTag {
+    let turn = (yaw / SKULL_TURN).round() * SKULL_TURN;
+    NbtTag::Compound(
+        [
+            (ID, NbtTag::String("Skull".to_owned())),
+            ("SkullType", NbtTag::Byte(-1)),
+            ("Rotation", NbtTag::Float(turn.rem_euclid(360.0))),
+        ]
+        .map(|(name, value)| (name.to_owned(), value))
+        .into(),
+    )
 }
 
 fn empty_data(id: &str) -> NbtTag {

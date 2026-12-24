@@ -302,6 +302,25 @@ pub fn hinged_door(
     palette.hash(&state.name, &states)
 }
 
+pub(crate) fn is_water(palette: &BlockPalette, block: u32) -> bool {
+    let name = palette.state(block).map(|state| state.name.as_str());
+    matches!(name, Some("minecraft:water" | "minecraft:flowing_water"))
+}
+
+pub(crate) fn is_skull(name: &str) -> bool {
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    matches!(
+        name,
+        "skeleton_skull"
+            | "wither_skeleton_skull"
+            | "zombie_head"
+            | "player_head"
+            | "creeper_head"
+            | "dragon_head"
+            | "piglin_head"
+    )
+}
+
 pub(crate) fn is_door(name: &str) -> bool {
     name.ends_with("_door")
 }
@@ -410,6 +429,9 @@ fn facing(name: &str, placing: &Placing) -> Option<u8> {
     }
     if name.ends_with("_button") || name.ends_with("lightning_rod") {
         return (face <= 5).then_some(face);
+    }
+    if is_skull(name) {
+        return (FACE_UP..=5).contains(&face).then_some(face);
     }
     match name {
         "ladder" => placing.wall_side().map(Direction::face),
