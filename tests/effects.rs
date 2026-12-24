@@ -298,3 +298,62 @@ fn golden_hearts_are_lost_first_and_end_with_their_effect() {
     server.ticks(3);
     assert_eq!(hearts(&server), Some(0.0));
 }
+
+#[test]
+fn flames_are_seen_by_everyone_and_go_out_with_death() {
+    let (mut server, ana, luis) = arena();
+    with(&mut server, ana, |player| {
+        player.set_burning(true);
+    });
+    server.ticks(2);
+    let burns = |server: &TestServer| server.player(ana).map(|session| session.pose().burning);
+    let seen = |packets: Vec<GamePacket>| {
+        packets.into_iter().rev().find_map(|packet| match packet {
+            GamePacket::SetActorData(data) if data.runtime_id == ana => {
+                let flags = data
+                    .metadata
+                    .0
+                    .into_iter()
+                    .find_map(|(key, value)| match value {
+                        MetadataValue::Long(flags) if key == METADATA_FLAGS => Some(flags),
+                        _ => None,
+                    });
+                flags.map(|flags| flags & 1 == 1)
+            }
+            _ => None,
+        })
+    };
+    assert_eq!(burns(&server), Some(true));
+    assert_eq!(seen(server.packets(ana)), Some(true));
+    assert_eq!(seen(server.packets(luis)), Some(true));
+
+    with(&mut server, ana, |player| {
+        player.kill();
+    });
+    assert_eq!(burns(&server), Some(false));
+}
+
+#[test]
+fn the_experience_bar_shows_what_a_module_asks() {
+    let (mut server, ana, _) = arena();
+    for (progress, expected) in [(0.5, 0.5), (7.0, 1.0), (f32::NAN, 0.0)] {
+        with(&mut server, ana, move |player| {
+            player.show_experience(30, progress);
+        });
+        let packets = server.packets(ana);
+        let bars: Vec<(String, f32)> = packets
+            .into_iter()
+            .filter_map(|packet| match packet {
+                GamePacket::UpdateAttributes(update) => Some(update.attributes),
+                _ => None,
+            })
+            .flatten()
+            .map(|attribute| (attribute.name, attribute.value))
+            .collect();
+        let expected = [
+            ("minecraft:player.level".to_owned(), 30.0),
+            ("minecraft:player.experience".to_owned(), expected),
+        ];
+        assert_eq!(bars, expected);
+    }
+}

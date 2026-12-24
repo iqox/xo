@@ -8,26 +8,27 @@ use xo_protocol::{
     ABILITY_LAYER_BASE, ABILITY_MAY_FLY, ABILITY_MINE, ABILITY_NO_CLIP, ABILITY_OPEN_CONTAINERS,
     ABILITY_OPERATOR_COMMANDS, ABILITY_TELEPORT, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB,
     ACTOR_FLAG_CRAWLING, ACTOR_FLAG_GLIDING, ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_IMMOBILE,
-    ACTOR_FLAG_INVISIBLE, ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SPRINTING, ACTOR_FLAG_SWIMMING,
-    ACTOR_FLAG_USING_ITEM, ATTRIBUTE_FOOD, ATTRIBUTE_MOVEMENT, AbilityLayer, ActorMetadata,
-    ArmourTable, Attribute, BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED,
-    BLOCK_ACTION_ABORT_BREAK, BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY,
-    BLOCK_ACTION_START_BREAK, BLOCK_ACTION_STOP_BREAK, BLOCK_EVENT_LID, BlockAction,
-    BlockActorData, BlockEvent, BlockPalette, COMMAND_PERMISSION_ANY,
-    COMMAND_PERMISSION_GAME_DIRECTORS, CONTAINER_TYPE_CHEST, CONTAINER_TYPE_INVENTORY,
-    ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose, ContainerOpen, EffectChange,
-    GameMode, GamePacket, HeldItemUpdate, INPUT_MISSED_SWING, INPUT_START_CRAWLING,
-    INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_JUMPING, INPUT_START_SNEAKING,
-    INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING, INPUT_STOP_FLYING,
-    INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING,
-    INTERACT_OPEN_INVENTORY, InventoryContent, InventorySlot, InventoryTransaction, ItemCooldown,
-    ItemDrop, ItemEntry, ItemInstance, ItemStack, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO,
-    METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH,
-    MOVE_MODE_RESET, MetadataValue, MiningTable, MovePlayer, NetworkChunkPublisherUpdate, OpenSign,
-    PERMISSION_MEMBER, PERMISSION_OPERATOR, PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius,
-    SOUND_HIT, SOUND_PLACE, SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SetActorMotion,
-    SpawnCatalog, StackAction, StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK,
-    ToolKind, UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK,
+    ACTOR_FLAG_INVISIBLE, ACTOR_FLAG_ON_FIRE, ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SPRINTING,
+    ACTOR_FLAG_SWIMMING, ACTOR_FLAG_USING_ITEM, ATTRIBUTE_EXPERIENCE, ATTRIBUTE_EXPERIENCE_LEVEL,
+    ATTRIBUTE_FOOD, ATTRIBUTE_MOVEMENT, AbilityLayer, ActorMetadata, ArmourTable, Attribute,
+    BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED, BLOCK_ACTION_ABORT_BREAK,
+    BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY, BLOCK_ACTION_START_BREAK,
+    BLOCK_ACTION_STOP_BREAK, BLOCK_EVENT_LID, BlockAction, BlockActorData, BlockEvent,
+    BlockPalette, COMMAND_PERMISSION_ANY, COMMAND_PERMISSION_GAME_DIRECTORS, CONTAINER_TYPE_CHEST,
+    CONTAINER_TYPE_INVENTORY, ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose,
+    ContainerOpen, EffectChange, GameMode, GamePacket, HeldItemUpdate, INPUT_MISSED_SWING,
+    INPUT_START_CRAWLING, INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_JUMPING,
+    INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING,
+    INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING,
+    INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent, InventorySlot,
+    InventoryTransaction, ItemCooldown, ItemDrop, ItemEntry, ItemInstance, ItemStack,
+    METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
+    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MiningTable, MovePlayer,
+    NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER, PERMISSION_OPERATOR,
+    PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius, SOUND_HIT, SOUND_PLACE,
+    SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SetActorMotion, SpawnCatalog, StackAction,
+    StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, ToolKind,
+    UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK,
     UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK,
     WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS, WORLD_EVENT_STOP_CRACKS,
     WORLD_EVENT_UPDATE_CRACKS, WorldEvent, WorldSound, clamp_chunk_radius,
@@ -103,6 +104,7 @@ const BODY_MARGIN: f32 = 1e-4;
 const FACE_UP: u8 = 1;
 const PREDICTED_SUCCESS: u8 = 1;
 const EYE_HEIGHT_RATIO: f32 = PLAYER_EYE_HEIGHT / PLAYER_HEIGHT;
+const MOST_LEVELS: f32 = 24_791.0;
 const WHOLE_BLOCK_CRACKED: f64 = 65_535.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -122,6 +124,7 @@ pub struct Pose {
     pub gliding: bool,
     pub crawling: bool,
     pub using_item: bool,
+    pub burning: bool,
 }
 
 impl Pose {
@@ -327,6 +330,8 @@ pub struct PlaySession {
     using: Option<(i32, u8)>,
     cooldowns: BTreeMap<i32, (String, u32)>,
     food: u8,
+    burning: bool,
+    experience: (u16, f32),
     is_flight_allowed: bool,
     walk_speed: f32,
     fly_speed: f32,
@@ -391,6 +396,8 @@ impl PlaySession {
             using: None,
             cooldowns: BTreeMap::new(),
             food: FULL_FOOD,
+            burning: false,
+            experience: (0, 0.0),
             is_flight_allowed: false,
             walk_speed: BASE_WALK_SPEED,
             fly_speed: BASE_FLY_SPEED,
@@ -658,6 +665,7 @@ impl PlaySession {
         self.clear_effects(out);
         self.health.die(now);
         self.using = None;
+        self.burning = false;
         self.respawn_place = respawn;
         self.inventory_open = false;
         self.pose = Pose::default();
@@ -674,6 +682,9 @@ impl PlaySession {
         out.push(self.health_attribute());
         if self.food < FULL_FOOD {
             out.push(self.food_attribute());
+        }
+        if self.has_experience() {
+            out.push(self.experience_attributes());
         }
         out.push(GamePacket::SetActorData(self.actor_data()));
         out.push(GamePacket::UpdateAbilities(self.abilities()));
@@ -736,6 +747,7 @@ impl PlaySession {
     pub fn pose(&self) -> Pose {
         Pose {
             using_item: self.using.is_some(),
+            burning: self.burning,
             ..self.pose
         }
     }
@@ -1061,6 +1073,40 @@ impl PlaySession {
     pub(crate) fn set_food(&mut self, food: u8, out: &mut Vec<GamePacket>) {
         self.food = food.min(FULL_FOOD);
         out.push(self.food_attribute());
+    }
+
+    pub(crate) fn set_burning(&mut self, is_burning: bool, out: &mut Vec<GamePacket>) {
+        if is_burning != self.burning && self.is_alive() {
+            self.burning = is_burning;
+            out.push(GamePacket::SetActorData(self.actor_data()));
+        }
+    }
+
+    pub(crate) fn has_experience(&self) -> bool {
+        self.experience != (0, 0.0)
+    }
+
+    pub(crate) fn show_experience(&mut self, level: u16, progress: f32, out: &mut Vec<GamePacket>) {
+        let progress = if progress.is_finite() { progress } else { 0.0 };
+        self.experience = (level, progress.clamp(0.0, 1.0));
+        out.push(self.experience_attributes());
+    }
+
+    fn experience_attributes(&self) -> GamePacket {
+        let (level, progress) = self.experience;
+        let bar = |name: &str, value, max| Attribute {
+            name: name.to_owned(),
+            min: 0.0,
+            max,
+            value,
+            default_min: 0.0,
+            default_max: max,
+            default: 0.0,
+        };
+        self.attributes(vec![
+            bar(ATTRIBUTE_EXPERIENCE_LEVEL, f32::from(level), MOST_LEVELS),
+            bar(ATTRIBUTE_EXPERIENCE, progress, 1.0),
+        ])
     }
 
     fn food_attribute(&self) -> GamePacket {
@@ -3225,6 +3271,7 @@ pub(crate) fn actor_flags(pose: Pose, is_invisible: bool) -> impl Iterator<Item 
         (pose.gliding, ACTOR_FLAG_GLIDING),
         (pose.crawling, ACTOR_FLAG_CRAWLING),
         (pose.using_item, ACTOR_FLAG_USING_ITEM),
+        (pose.burning, ACTOR_FLAG_ON_FIRE),
         (is_invisible, ACTOR_FLAG_INVISIBLE),
     ];
     let active = flags.into_iter().filter(|(is_active, _)| *is_active);

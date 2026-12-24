@@ -186,7 +186,7 @@ fn clicked_player(&mut self, level: &mut Control<'_, Self>, id: PlayerId, other:
 
 `cool_down("ender_pearl", 300)` stops an item from being eaten or drunk for some ticks, and `is_cooling_down` lets the module check the rest of its uses. The game only draws the shade over items that have a cooldown of their own, such as the ender pearl.
 
-A golden apple, a potion, or milk can always be taken, but bread and the like only below 20 of food, as in the game. `set_food(19)` makes a player hungry enough. The food and the cooldowns start again in another world.
+A golden apple, a potion, or milk can always be taken, but bread and the like only below 20 of food, as in the game. `set_food(19)` makes a player hungry enough. `set_burning(true)` covers a player in flames that hurt only if your module hurts, and `show_experience(3, 0.5)` writes a 3 over a bar that is half full, handy for a countdown. The food and the cooldowns start again in another world.
 
 Food and drinks do nothing by themselves. The module that hears `consumed` decides what they give:
 

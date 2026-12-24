@@ -21,6 +21,7 @@ pub const METADATA_HEIGHT: u32 = 54;
 pub const METADATA_FLAGS_TWO: u32 = 92;
 pub const METADATA_VISIBLE_EFFECTS: u32 = 131;
 
+pub const ACTOR_FLAG_ON_FIRE: u32 = 0;
 pub const ACTOR_FLAG_SNEAKING: u32 = 1;
 pub const ACTOR_FLAG_SPRINTING: u32 = 3;
 pub const ACTOR_FLAG_USING_ITEM: u32 = 4;
@@ -64,6 +65,8 @@ pub const ACTOR_EVENT_DEATH: u8 = 3;
 pub const ACTOR_EVENT_STACK_SIZE: u8 = 69;
 
 pub const ATTRIBUTE_ABSORPTION: &str = "minecraft:absorption";
+pub const ATTRIBUTE_EXPERIENCE: &str = "minecraft:player.experience";
+pub const ATTRIBUTE_EXPERIENCE_LEVEL: &str = "minecraft:player.level";
 pub const ATTRIBUTE_FOOD: &str = "minecraft:player.hunger";
 pub const ATTRIBUTE_HEALTH: &str = "minecraft:health";
 pub const ATTRIBUTE_MOVEMENT: &str = "minecraft:movement";

@@ -1189,6 +1189,7 @@ fn tracks_pose_from_input_flags() {
             gliding: false,
             crawling: true,
             using_item: false,
+            burning: false,
         }
     );
     session.handle(flight(0), &mut out);

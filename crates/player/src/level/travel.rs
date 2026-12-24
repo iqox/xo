@@ -142,6 +142,10 @@ impl Level {
         if session.food() < FULL_FOOD {
             session.set_food(FULL_FOOD, &mut packets);
         }
+        if session.has_experience() {
+            session.show_experience(0, 0.0, &mut packets);
+        }
+        session.set_burning(false, &mut packets);
         session.show_sidebar(None, &mut packets);
         session.show_boss_bar(None, &mut packets);
         let seen = visible.iter().chain(visible_things.iter());

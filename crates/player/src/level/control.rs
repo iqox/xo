@@ -607,6 +607,14 @@ impl PlayerControl<'_> {
         self.show(|session, out| session.heal(amount, out))
     }
 
+    pub fn set_burning(&mut self, is_burning: bool) -> &mut Self {
+        self.change(|session, out| session.set_burning(is_burning, out))
+    }
+
+    pub fn show_experience(&mut self, level: u16, progress: f32) -> &mut Self {
+        self.show(|session, out| session.show_experience(level, progress, out))
+    }
+
     pub fn set_food(&mut self, food: u8) -> &mut Self {
         self.show(|session, out| session.set_food(food, out))
     }
