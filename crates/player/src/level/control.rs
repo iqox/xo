@@ -274,6 +274,18 @@ impl<M: Module> Control<'_, M> {
         self.level.projectiles.remove(id)
     }
 
+    pub fn show_text(&mut self, position: [f32; 3], text: impl Into<String>) -> Option<u64> {
+        self.level.texts.add(position, text.into())
+    }
+
+    pub fn change_text(&mut self, id: u64, text: impl Into<String>) -> bool {
+        self.level.texts.rewrite(id, text.into())
+    }
+
+    pub fn remove_text(&mut self, id: u64) -> bool {
+        self.level.texts.remove(id)
+    }
+
     pub fn set_combat(&mut self, combat: impl Into<Option<Combat>>) {
         self.level.combat = combat.into();
     }

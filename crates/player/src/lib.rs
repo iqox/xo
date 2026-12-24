@@ -16,6 +16,7 @@ mod dropped_item;
 mod effect;
 mod fact;
 mod fall;
+mod floating_text;
 mod form;
 mod health;
 mod hit;
@@ -63,6 +64,7 @@ pub use dropped_item::{
 };
 pub use effect::{ActiveEffect, Effect, LONGEST_EFFECT_TICKS};
 pub use fact::Click;
+pub use floating_text::{FIRST_FLOATING_TEXT_ID, MAX_FLOATING_TEXT_BYTES, MAX_FLOATING_TEXTS};
 pub use form::{
     Answers, BUSY_CLIENT_PATIENCE_TICKS, Confirm, MAX_PENDING_FORMS, Menu, Question, Questions,
 };

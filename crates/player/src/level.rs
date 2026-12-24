@@ -26,6 +26,7 @@ use crate::connection::connected_block;
 use crate::container::Containers;
 use crate::dropped_item::{DroppedItems, ItemChange, Terrain as SolidTerrain};
 use crate::fact::{Fact, News};
+use crate::floating_text::{FloatingTexts, TextChange};
 use crate::form::FormQueue;
 use crate::interaction::{pressed_ticks, released_button};
 use crate::inventory::ARMOUR_SLOTS;
@@ -324,6 +325,7 @@ pub struct Level {
     containers: Containers,
     dropped: DroppedItems,
     projectiles: Projectiles,
+    texts: FloatingTexts,
     catalog: SpawnCatalog,
     settings: LevelSettings,
     members: BTreeMap<PlayerId, Member>,
@@ -416,6 +418,7 @@ impl Level {
             containers: Containers::new(catalog.clone()),
             dropped,
             projectiles: Projectiles::new(),
+            texts: FloatingTexts::new(),
             catalog,
             settings,
             members: BTreeMap::new(),
@@ -1262,6 +1265,7 @@ impl Level {
         self.show_players(&mut relocated, &mut views);
         let refused = self.tick_items(&relocated, &mut views);
         self.tick_projectiles(&mut views);
+        self.show_texts(&relocated, &mut views);
         for id in relocated {
             self.refresh_visibility(id, &mut views);
         }
@@ -1360,6 +1364,45 @@ impl Level {
             }
         }
         refused
+    }
+
+    fn show_texts(
+        &mut self,
+        relocated: &BTreeSet<PlayerId>,
+        views: &mut BTreeMap<PlayerId, Vec<GamePacket>>,
+    ) {
+        let changes = self.texts.take_changes();
+        if changes.is_empty() && relocated.is_empty() {
+            return;
+        }
+        let air = self.world.air();
+        for (&id, member) in &mut self.members {
+            if member.session().is_none() {
+                continue;
+            }
+            let mut packets = Vec::new();
+            for change in &changes {
+                match *change {
+                    TextChange::Added(text) => {
+                        show_text(member, &self.texts, text, air, &mut packets);
+                    }
+                    TextChange::Rewritten(text) => {
+                        let shown = self.texts.get(text);
+                        let shown = shown.filter(|_| member.visible_things.contains(&text));
+                        packets.extend(shown.map(|shown| shown.update(text)));
+                    }
+                    TextChange::Removed(text) => hide_thing(member, text, &mut packets),
+                }
+            }
+            if relocated.contains(&id) {
+                for (text, _) in self.texts.iter() {
+                    show_text(member, &self.texts, text, air, &mut packets);
+                }
+            }
+            if !packets.is_empty() {
+                views.entry(id).or_default().extend(packets);
+            }
+        }
     }
 
     fn bodies(&self) -> Vec<Target> {
@@ -1817,6 +1860,23 @@ pub fn keep_last_movements(packets: &mut Vec<GamePacket>) {
         })
         .collect();
     packets.retain(|_| kept.pop().unwrap_or(true));
+}
+
+fn show_text(
+    member: &mut Member,
+    texts: &FloatingTexts,
+    id: u64,
+    air: u32,
+    out: &mut Vec<GamePacket>,
+) {
+    let Some(text) = texts.get(id) else {
+        return;
+    };
+    if !member.has_chunk(chunk_of(text.position())) {
+        hide_thing(member, id, out);
+    } else if member.visible_things.insert(id) {
+        out.push(text.appearance(id, air));
+    }
 }
 
 fn show_items(member: &mut Member, dropped: &DroppedItems, out: &mut Vec<GamePacket>) {
