@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use xo_nbt::NbtTag;
@@ -2918,7 +2918,37 @@ impl PlaySession {
             .into_iter()
             .filter_map(|face| neighbour(position, face))
             .filter(is_half);
-        [position].into_iter().chain(across).chain(halves).collect()
+        let mut broken = [position].into_iter().chain(across).chain(halves).collect();
+        self.add_fallen(world, &mut broken);
+        broken
+    }
+
+    fn add_fallen(&self, world: &World, broken: &mut Vec<[i32; 3]>) {
+        let air = world.air();
+        let mut gone: BTreeSet<[i32; 3]> = broken.iter().copied().collect();
+        let mut next = 0;
+        while let Some(&origin) = broken.get(next) {
+            next += 1;
+            for position in (0..6).filter_map(|face| neighbour(origin, face)) {
+                let around = |side| {
+                    let beside = neighbour(position, side)?;
+                    let is_gone = gone.contains(&beside);
+                    if is_gone {
+                        Some(air)
+                    } else {
+                        world.block(beside)
+                    }
+                };
+                let falls = !gone.contains(&position)
+                    && world.block(position).is_some_and(|block| {
+                        !is_supported(&self.blocks, &self.collision, block, &around)
+                    });
+                if falls {
+                    gone.insert(position);
+                    broken.push(position);
+                }
+            }
+        }
     }
 
     fn wear_tool(&mut self, broken: u32, dropped: &mut DroppedItems) {

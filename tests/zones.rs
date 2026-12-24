@@ -151,3 +151,22 @@ fn a_large_fill_sends_whole_chunks() {
     server.tick();
     assert_eq!(count(&server.packets(ana)), (0, 1));
 }
+
+#[test]
+fn what_stands_on_a_block_outside_the_zone_protects_it() {
+    let mut server = match TestServer::new(GameMode::Creative) {
+        Ok(server) => server,
+        Err(err) => unreachable!("{err}"),
+    };
+    let zones = Zones::default().with(Zone::between(ABOVE, ABOVE), ZoneRules::protected());
+    assert_eq!(server.level_mut().install(zones), Ok(()));
+    assert_eq!(server.level_mut().install(Refill), Ok(()));
+    let ana = server.join("Ana");
+    server.say(ana, "torch");
+    server.break_block(ana, FLOOR);
+    assert_eq!(server.block_at(ABOVE), Some("minecraft:torch"));
+    assert_eq!(server.block_at(FLOOR), Some("minecraft:stone"));
+    server.say(ana, "stone");
+    server.break_block(ana, FLOOR);
+    assert_eq!(server.block_at(FLOOR), Some("minecraft:air"));
+}
