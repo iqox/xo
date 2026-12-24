@@ -1,0 +1,98 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUSTUP_TOOLCHAIN: "1.100"
+
+jobs:
+  checks:
+    name: Checks
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: checks
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            rustflags: -C target-feature=+crt-static
+          - name: linux-x64
+            os: ubuntu-22.04
+            rustflags: ""
+          - name: linux-arm64
+            os: ubuntu-22.04-arm
+            rustflags: ""
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - run: cargo build --release --locked -p xo
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+      - name: Package
+        env:
+          TARGET: ${{ matrix.name }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; else version="${GITHUB_SHA::7}"; fi
+          folder="xo-$version-$TARGET"
+          mkdir -p "dist/$folder"
+          cp LICENSE .github/release/README.txt "dist/$folder/"
+          cd dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp ../target/release/xo.exe "$folder/"
+            7z a "$folder.zip" "$folder"
+          else
+            cp ../target/release/xo "$folder/"
+            tar -czf "$folder.tar.gz" "$folder"
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -- *.zip *.tar.gz > SHA256SUMS
+          extra=()
+          case "$GITHUB_REF_NAME" in *-*) extra=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" *.zip *.tar.gz SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "xo $GITHUB_REF_NAME" \
+            --notes "The plain server for Minecraft: Bedrock Edition 1.26.70 (protocol 2259). It runs without Rust. Adding modules needs the source code. Check your download with SHA256SUMS. License: MIT." \
+            "${extra[@]}"
