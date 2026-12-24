@@ -266,6 +266,7 @@ impl Level {
             self.command_list(is_operator),
         ));
         packets.push(self.shown_time());
+        packets.extend(self.weather.packets());
         push_packets(id, packets, out);
         member.state = MemberState::Playing(Box::new(session));
         member.touched = true;

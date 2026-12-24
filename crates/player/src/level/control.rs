@@ -37,6 +37,7 @@ use crate::screen::{BossBar, Sidebar, Sound, Title};
 use crate::session::{PlaySession, neighbour};
 use crate::support::is_supported;
 use crate::timer::{TimerId, Timers, Work};
+use crate::weather::Weather;
 use crate::zone::Zone;
 
 pub const MAX_FILLED_BLOCKS: u64 = 262_144;
@@ -334,6 +335,17 @@ impl<M: Module> Control<'_, M> {
 
     pub fn set_time(&mut self, time: i64) {
         self.level.set_time(time, self.out);
+    }
+
+    pub fn set_weather(&mut self, weather: Weather) {
+        if self.level.weather == weather {
+            return;
+        }
+        self.level.weather = weather;
+        let ids: Vec<PlayerId> = self.level.playing().collect();
+        for id in ids {
+            push_packets(id, weather.packets().into(), self.out);
+        }
     }
 
     pub fn open_copy(&mut self, template: &str) -> Result<String, CopyError> {

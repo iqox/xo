@@ -40,6 +40,7 @@ use crate::session::{
     BlockEffect, MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PlaySession, PlaySettings, Pose,
     WINDOW_OFFHAND, actor_flags, block_updates, neighbour,
 };
+use crate::weather::Weather;
 
 use crate::stored_item::item_named;
 use crate::terrain::Terrain;
@@ -355,6 +356,7 @@ pub struct Level {
     post: Post,
     kept: BTreeMap<[i32; 2], usize>,
     last_form: u32,
+    weather: Weather,
     combat: Option<Combat>,
     scores: Scores,
     harms: Vec<(PlayerId, Harm)>,
@@ -448,6 +450,7 @@ impl Level {
             post: Post::new(),
             kept: BTreeMap::new(),
             last_form: 0,
+            weather: Weather::default(),
             combat: None,
             scores: Scores::default(),
             harms: Vec::new(),
@@ -498,6 +501,11 @@ impl Level {
             world: &self.world,
             palette: &self.catalog.blocks,
         }
+    }
+
+    #[must_use]
+    pub fn weather(&self) -> Weather {
+        self.weather
     }
 
     #[must_use]
@@ -1748,6 +1756,7 @@ impl Level {
                         packets.push(GamePacket::AvailableCommands(commands));
                     }
                     packets.push(self.shown_time());
+                    packets.extend(self.weather.packets());
                     member.state = MemberState::Playing(Box::new(session));
                     spawned = true;
                 }

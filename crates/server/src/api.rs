@@ -9,7 +9,7 @@ pub use xo_player::{
     MAX_PROJECTILE_SPEED, MAX_PROJECTILES, MAX_SIDEBAR_LINES, Menu, Module, Modules, Note,
     PlaySession, PlayerControl, PlayerId, PlayerProfile, PlayerView, Projectile, Puppet,
     PuppetError, Question, Questions, Reached, Reply, Rows, Sidebar, Sound, Steering, Struck,
-    Terrain, TimerId, Title, Zone, ZoneRules, Zones, seconds,
+    Terrain, TimerId, Title, Weather, Zone, ZoneRules, Zones, seconds,
 };
 pub use xo_protocol::{
     Enchantment, GameMode, GamePacket, ItemStack, RawPacket, Skin, StackRequest, Text,

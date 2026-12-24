@@ -3,6 +3,10 @@ use xo_binary::Writer;
 use crate::error::ProtocolError;
 
 pub const WORLD_EVENT_DESTROY_BLOCK: i32 = 2001;
+pub const WORLD_EVENT_START_RAIN: i32 = 3001;
+pub const WORLD_EVENT_START_THUNDER: i32 = 3002;
+pub const WORLD_EVENT_STOP_RAIN: i32 = 3003;
+pub const WORLD_EVENT_STOP_THUNDER: i32 = 3004;
 pub const WORLD_EVENT_START_CRACKS: i32 = 3600;
 pub const WORLD_EVENT_STOP_CRACKS: i32 = 3601;
 pub const WORLD_EVENT_UPDATE_CRACKS: i32 = 3602;
