@@ -1,6 +1,7 @@
 use xo_protocol::{
-    BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, PACKET_BUDGET_CAPACITY,
-    PACKET_BUDGET_PER_SECOND, PacketBudget,
+    BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, DEFAULT_MAX_DECOMPRESSED_BYTES,
+    PACKET_BUDGET_CAPACITY, PACKET_BUDGET_PER_SECOND, PacketBudget, UNPACKED_KIB_BUDGET_CAPACITY,
+    UNPACKED_KIB_BUDGET_PER_SECOND,
 };
 
 #[test]
@@ -44,4 +45,18 @@ fn rejects_a_single_burst_larger_than_capacity_without_spending() {
     }
     assert!(!batches.admit(0, 1));
     assert!(batches.admit(25, 1));
+}
+
+#[test]
+fn small_batches_that_unpack_to_a_lot_run_out() {
+    let largest = u32::try_from(DEFAULT_MAX_DECOMPRESSED_BYTES / 1_024).unwrap();
+    let mut unpacked = PacketBudget::new(
+        UNPACKED_KIB_BUDGET_CAPACITY,
+        UNPACKED_KIB_BUDGET_PER_SECOND,
+        0,
+    );
+    assert!(unpacked.admit(0, largest));
+    assert!(unpacked.admit(0, largest));
+    assert!(!unpacked.admit(0, largest));
+    assert!(unpacked.admit(8_000, largest));
 }

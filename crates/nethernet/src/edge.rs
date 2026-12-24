@@ -187,7 +187,7 @@ where
         .sign_answer(&answer, now)
         .map_err(|err| refuse(peer, 500, "answer signing failed", err))?;
     tracing::info!(%peer, %local, "nethernet offer answered");
-    tracing::debug!(offer = %offer.sanitized_sdp, answer = %signed, "nethernet negotiation");
+    tracing::debug!(offer = ?offer.sanitized_sdp, answer = ?signed, "nethernet negotiation");
     tokio::spawn(drive(PeerLink {
         socket,
         local,

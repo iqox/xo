@@ -35,7 +35,8 @@ use xo_protocol::{
     DISCONNECT_SHUTDOWN, DISCONNECT_SKIN_ISSUE, DISCONNECT_TIMEOUT, Disconnect, GAME_VERSION,
     GamePacket, HandshakePacket, ID_DISCONNECT, LoginAction, LoginSequence, LoginSettings,
     LoginVerifier, NetworkSettings, PACKET_BUDGET_CAPACITY, PACKET_BUDGET_PER_SECOND,
-    PROTOCOL_VERSION, PacketBudget, SctpRecoveryProfile, Skin, StackOutcome, VerifiedLogin,
+    PROTOCOL_VERSION, PacketBudget, SctpRecoveryProfile, Skin, StackOutcome,
+    UNPACKED_KIB_BUDGET_CAPACITY, UNPACKED_KIB_BUDGET_PER_SECOND, VerifiedLogin,
     public_key_spki_from_scalar,
 };
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
@@ -666,6 +667,11 @@ async fn play(
     let now_millis = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let mut batches = PacketBudget::new(BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, 0);
     let mut packets = PacketBudget::new(PACKET_BUDGET_CAPACITY, PACKET_BUDGET_PER_SECOND, 0);
+    let mut unpacked = PacketBudget::new(
+        UNPACKED_KIB_BUDGET_CAPACITY,
+        UNPACKED_KIB_BUDGET_PER_SECOND,
+        0,
+    );
     let mut spawn_deadline = pin!(sleep(SPAWN_TIMEOUT));
     let mut spawned = false;
     let mut outbound = Vec::new();
@@ -728,12 +734,18 @@ async fn play(
                     kick(wire, Disconnect::new(DISCONNECT_BAD_PACKET, "too many packets")).await;
                     return;
                 }
+                let bytes: usize = payloads.iter().map(Bytes::len).sum();
+                let kib = u32::try_from(bytes.div_ceil(1_024)).unwrap_or(u32::MAX);
+                if !unpacked.admit(now_millis(), kib) {
+                    kick(wire, Disconnect::new(DISCONNECT_BAD_PACKET, "too much data")).await;
+                    return;
+                }
                 for payload in &payloads {
                     match GamePacket::decode(payload) {
                         Ok(GamePacket::Raw(raw)) if raw.id == ID_DISCONNECT => {
                             match HandshakePacket::decode(payload) {
                                 Ok((_, HandshakePacket::Disconnect(disconnect))) => {
-                                    tracing::info!(%peer, reason = disconnect.reason, message = %disconnect.message, "client disconnected");
+                                    tracing::info!(%peer, reason = %disconnect, "client disconnected");
                                 }
                                 Ok(_) | Err(_) => tracing::info!(%peer, "client disconnected"),
                             }
@@ -812,7 +824,7 @@ fn server_closed() -> Disconnect {
 }
 
 async fn kick(wire: &mut Wire, reason: Disconnect) {
-    tracing::warn!(peer = %wire.link.peer(), reason = reason.reason, message = %reason.message, "kicking player");
+    tracing::warn!(peer = %wire.link.peer(), %reason, "kicking player");
     if wire
         .send(&HandshakePacket::Disconnect(reason))
         .await

@@ -3,6 +3,9 @@ pub const BATCH_BUDGET_PER_SECOND: u32 = 40;
 pub const PACKET_BUDGET_CAPACITY: u32 = 2_000;
 pub const PACKET_BUDGET_PER_SECOND: u32 = 400;
 
+pub const UNPACKED_KIB_BUDGET_CAPACITY: u32 = 16 * 1_024;
+pub const UNPACKED_KIB_BUDGET_PER_SECOND: u32 = 1_024;
+
 const MILLIS_PER_SECOND: u64 = 1_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

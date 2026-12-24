@@ -1,3 +1,5 @@
+use std::fmt::{Display, Formatter, Result as FormatResult};
+
 use bytes::{Bytes, BytesMut};
 use xo_binary::{EncodeError, Reader, Writer};
 
@@ -153,6 +155,12 @@ impl Disconnect {
             message: message.to_owned(),
             filtered_message: message.to_owned(),
         }
+    }
+}
+
+impl Display for Disconnect {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FormatResult {
+        write!(formatter, "{} {:?}", self.reason, self.message)
     }
 }
 

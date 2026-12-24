@@ -63,7 +63,8 @@ pub use batch::{
 pub use biome::BiomeDefinition;
 pub use budget::{
     BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, PACKET_BUDGET_CAPACITY,
-    PACKET_BUDGET_PER_SECOND, PacketBudget,
+    PACKET_BUDGET_PER_SECOND, PacketBudget, UNPACKED_KIB_BUDGET_CAPACITY,
+    UNPACKED_KIB_BUDGET_PER_SECOND,
 };
 pub use camera::{
     CameraFade, CameraFieldOfView, CameraInstruction, CameraPreset, CameraSet, CameraShake,

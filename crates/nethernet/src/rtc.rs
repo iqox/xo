@@ -92,7 +92,7 @@ impl PeerSession {
         now: Instant,
     ) -> Result<(Self, String), RtcError> {
         let offer = SdpOffer::from_sdp_string(offer_sdp)
-            .map_err(|err| RtcError::InvalidOffer(err.to_string()))?;
+            .map_err(|err| RtcError::InvalidOffer(format!("{:?}", err.to_string())))?;
         let mut rtc = RtcConfig::new()
             .set_sctp_max_buffered_amount(MAX_BUFFERED_BYTES)
             .set_stats_interval(Some(LATENCY_INTERVAL))
@@ -105,7 +105,7 @@ impl PeerSession {
         let answer = rtc
             .sdp_api()
             .accept_offer(offer)
-            .map_err(|err| RtcError::InvalidOffer(err.to_string()))?;
+            .map_err(|err| RtcError::InvalidOffer(format!("{:?}", err.to_string())))?;
         let session = Self {
             rtc,
             reliable: None,
@@ -134,7 +134,7 @@ impl PeerSession {
         datagram: &[u8],
     ) -> Result<(), RtcError> {
         let receive = Receive::new(Protocol::Udp, source, destination, datagram)
-            .map_err(|err| RtcError::InvalidDatagram(err.to_string()))?;
+            .map_err(|err| RtcError::InvalidDatagram(format!("{:?}", err.to_string())))?;
         let input = Input::Receive(now, receive);
         if !self.rtc.accepts(&input) {
             return Ok(());
@@ -142,7 +142,7 @@ impl PeerSession {
         self.last_activity = now;
         self.rtc
             .handle_input(input)
-            .map_err(|err| RtcError::Stack(err.to_string()))
+            .map_err(|err| RtcError::Stack(format!("{:?}", err.to_string())))
     }
 
     pub fn send(&mut self, payload: &[u8]) -> Result<(), RtcError> {
@@ -314,7 +314,7 @@ impl PeerSession {
                     self.outbound.pop_front();
                 }
                 Ok(false) => break,
-                Err(err) => return Err(RtcError::Stack(err.to_string())),
+                Err(err) => return Err(RtcError::Stack(format!("{:?}", err.to_string()))),
             }
         }
         Ok(())

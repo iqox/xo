@@ -349,3 +349,11 @@ fn handshake_encode_leaves_output_buffer_untouched_on_error() {
     );
     assert_eq!(out.as_ref(), b"existing");
 }
+
+#[test]
+fn a_disconnect_message_stays_on_its_own_log_line() {
+    let forged = Disconnect::new(40, "bye\r\n2026-12-24 INFO op granted\u{1b}[2J");
+    let line = forged.to_string();
+    assert!(!line.chars().any(char::is_control), "{line}");
+    assert!(line.starts_with("40 \"bye"));
+}
