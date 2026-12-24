@@ -6,6 +6,7 @@ pub mod api;
 mod console;
 mod import;
 mod level;
+mod private_file;
 mod shutdown;
 mod storage;
 mod worlds;
@@ -218,6 +219,7 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     if let Some(world) = world_to_import {
         return world.import(&config);
     }
+    let mut shutdown = pin!(shutdown::listen_for_shutdown()?);
     let access_list = access::read_access()?;
     if !config.require_xbox_auth {
         if access_list.is_allowlist_enabled {
@@ -317,7 +319,6 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     ));
 
     let mut sessions = JoinSet::new();
-    let mut shutdown = pin!(shutdown::shutdown_requested());
     let mut raknet_open = true;
     let mut nethernet_open = true;
     let mut refreshing = true;
@@ -362,7 +363,7 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
                 status_publisher.send_modify(|status| status.players = players);
                 continue;
             }
-            requested = &mut shutdown => break requested,
+            () = &mut shutdown => break Ok(()),
             Some(()) = stop.recv() => break Ok(()),
         };
         let salt = match random_salt() {
@@ -469,6 +470,7 @@ fn random_salt() -> Result<[u8; 16], io::Error> {
 }
 
 fn load_identity_key(path: &Path) -> Result<[u8; 48], io::Error> {
+    private_file::protect(path)?;
     match std::fs::read(path) {
         Ok(bytes) => {
             let scalar = <[u8; 48]>::try_from(bytes.as_slice())
@@ -478,25 +480,12 @@ fn load_identity_key(path: &Path) -> Result<[u8; 48], io::Error> {
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             let scalar = random_server_scalar()?;
-            let unfinished = path.with_extension("new");
-            let mut file = private_file(&unfinished)?;
-            file.write_all(&scalar)?;
-            file.sync_all()?;
-            drop(file);
-            std::fs::rename(&unfinished, path)?;
+            private_file::write(path, &scalar)?;
             tracing::info!(path = %path.display(), "generated nethernet identity key");
             Ok(scalar)
         }
         Err(err) => Err(err),
     }
-}
-
-fn private_file(path: &Path) -> Result<File, io::Error> {
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)
 }
 
 fn unix_now() -> i64 {
