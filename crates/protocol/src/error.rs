@@ -65,6 +65,10 @@ pub enum ProtocolError {
     TrailingBytes { remaining: usize },
     #[error("unexpected packet {0} during login")]
     UnexpectedLoginPacket(u16),
+    #[error("the client answered the encryption handshake without encryption")]
+    UnencryptedLogin,
+    #[error("login batch carries packets after one that changes the connection")]
+    TrailingLoginPackets,
     #[error(transparent)]
     Auth(#[from] crate::auth::AuthError),
     #[error(transparent)]

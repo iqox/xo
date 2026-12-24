@@ -22,7 +22,7 @@ const FALLBACK_SERVICE_URI: &str =
 const OPENID_CONFIGURATION_PATH: &str = "/.well-known/openid-configuration";
 const FALLBACK_KEYS_PATH: &str = "/.well-known/keys";
 const DEFAULT_REFRESH_INTERVAL: Duration = Duration::from_secs(60 * 60);
-const DEFAULT_MIN_REFRESH_GAP: Duration = Duration::from_secs(30 * 60);
+const DEFAULT_MIN_REFRESH_GAP: Duration = Duration::from_secs(30);
 const DEFAULT_RETRY_DELAY: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug)]
@@ -121,7 +121,7 @@ async fn refresh_loop(
 ) {
     loop {
         let started = Instant::now();
-        let (next_refresh, next_request) = match source.download().await {
+        let (refresh_delay, request_delay) = match source.download().await {
             Ok(downloaded) => {
                 if publisher.send_replace(Some(downloaded)).is_none() {
                     tracing::info!("Xbox login keys downloaded");
@@ -139,16 +139,15 @@ async fn refresh_loop(
                 (retry, retry)
             }
         };
+        let mut next_refresh = started + refresh_delay;
         loop {
             tokio::select! {
-                () = sleep_until(started + next_refresh) => break,
+                () = sleep_until(next_refresh) => break,
                 request = requests.recv() => {
                     if request.is_none() {
                         return;
                     }
-                    if started.elapsed() >= next_request {
-                        break;
-                    }
+                    next_refresh = next_refresh.min(started + request_delay);
                 }
             }
         }

@@ -613,30 +613,22 @@ async fn run_login(
             }
         }
     };
-    let mut payloads: Vec<Bytes> = Vec::new();
     let mut actions = Vec::new();
 
     loop {
         let Some(frame) = wire.link.recv().await else {
             return Err("connection closed during login".into());
         };
-        payloads.clear();
-        wire.codec.decode(&frame, &mut payloads)?;
-
-        for payload in &payloads {
-            let (_, packet) = HandshakePacket::decode(payload)?;
-            actions.clear();
-            sequence.handle(&verifier, packet, unix_now(), &mut actions)?;
-            for action in actions.drain(..) {
-                match action {
-                    LoginAction::Send(packet) => wire.send(&packet).await?,
-                    LoginAction::EnableCompression(stage) => wire.codec.set_stage(stage),
-                    LoginAction::EnableEncryption(key) => wire.codec.enable_encryption(key)?,
-                    LoginAction::Authenticated(login) => return Ok(Some(login)),
-                    LoginAction::Reject(rejection) => {
-                        tracing::warn!(peer = %wire.link.peer(), ?rejection, "login rejected");
-                        return Ok(None);
-                    }
+        sequence.receive(&mut wire.codec, &frame, &verifier, unix_now(), &mut actions)?;
+        for action in actions.drain(..) {
+            match action {
+                LoginAction::Send(packet) => wire.send(&packet).await?,
+                LoginAction::EnableCompression(stage) => wire.codec.set_stage(stage),
+                LoginAction::EnableEncryption(key) => wire.codec.enable_encryption(key)?,
+                LoginAction::Authenticated(login) => return Ok(Some(login)),
+                LoginAction::Reject(rejection) => {
+                    tracing::warn!(peer = %wire.link.peer(), ?rejection, "login rejected");
+                    return Ok(None);
                 }
             }
         }

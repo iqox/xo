@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::{Duration, Instant};
 
@@ -6,8 +7,8 @@ use str0m::channel::{ChannelConfig, Reliability};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, Input, Output, RtcConfig};
 use xo_nethernet::{
-    Channel, CloseReason, HANDSHAKE_TIMEOUT, PeerEvent, PeerSession, Reassembler, RtcError,
-    encode_segments,
+    Channel, CloseReason, HANDSHAKE_TIMEOUT, MAX_PENDING_BYTES, PeerEvent, PeerSession,
+    Reassembler, RtcError, encode_segments,
 };
 
 fn address(port: u16) -> SocketAddr {
@@ -162,4 +163,91 @@ fn rejects_bad_input_and_times_out_unopened_sessions() {
     let mut later = Vec::new();
     session.advance(now + HANDSHAKE_TIMEOUT * 2, &mut later);
     assert!(later.is_empty());
+}
+
+#[test]
+fn a_peer_with_half_its_channels_cannot_hoard_messages() {
+    let client_address = address(41006);
+    let server_address = address(41007);
+    let mut now = Instant::now();
+    let mut client = RtcConfig::new().build(now);
+    client.add_local_candidate(Candidate::host(client_address, Protocol::Udp).unwrap());
+    let mut api = client.sdp_api();
+    let reliable = api.add_channel_with_config(ChannelConfig {
+        label: "ReliableDataChannel".into(),
+        ordered: true,
+        ..Default::default()
+    });
+    let (offer, pending) = api.apply().unwrap();
+    let (mut server, answer) =
+        PeerSession::accept_offer(&offer.to_sdp_string(), &[server_address], now).unwrap();
+    let answer = str0m::change::SdpAnswer::from_sdp_string(&answer).unwrap();
+    client.sdp_api().accept_answer(pending, answer).unwrap();
+
+    let half = vec![0x42_u8; MAX_PENDING_BYTES / 2];
+    let mut frames = Vec::new();
+    for message in [&half[..], &half[..]] {
+        encode_segments(message, Channel::Reliable, &mut frames).unwrap();
+    }
+    let mut frames = VecDeque::from(frames);
+    let mut client_open = false;
+    let mut settled = 0;
+    let mut closed = None;
+    let mut to_client = VecDeque::new();
+    for _ in 0..14_000 {
+        client.handle_input(Input::Timeout(now)).unwrap();
+        let mut events = Vec::new();
+        server.advance(now, &mut events);
+        loop {
+            loop {
+                match client.poll_output().unwrap() {
+                    Output::Timeout(_) => break,
+                    Output::Transmit(sent) => {
+                        server
+                            .receive(now, sent.source, sent.destination, &sent.contents)
+                            .unwrap();
+                        server.advance(now, &mut events);
+                    }
+                    Output::Event(Event::ChannelOpen(id, _)) => client_open = id == reliable,
+                    Output::Event(_) => {}
+                }
+            }
+            for event in events.drain(..) {
+                match event {
+                    PeerEvent::Transmit {
+                        source,
+                        destination,
+                        data,
+                    } => to_client.push_back((source, destination, data)),
+                    PeerEvent::Closed(reason) => closed = Some(reason),
+                    PeerEvent::Wake(_) => {}
+                    other => panic!("unexpected event: {other:?}"),
+                }
+            }
+            let Some((source, destination, data)) = to_client.pop_front() else {
+                break;
+            };
+            let receive = Receive::new(Protocol::Udp, source, destination, &data).unwrap();
+            client.handle_input(Input::Receive(now, receive)).unwrap();
+        }
+        if closed.is_some() {
+            break;
+        }
+        if client_open && let Some(mut channel) = client.channel(reliable) {
+            while let Some(frame) = frames.front()
+                && channel.write(true, frame).unwrap()
+            {
+                frames.pop_front();
+            }
+            if frames.is_empty() && channel.buffered_amount() == 0 {
+                settled += 1;
+            }
+            if settled == 200 {
+                assert!(channel.write(true, &[0, 1]).unwrap());
+            }
+        }
+        now += Duration::from_millis(1);
+    }
+    assert!(settled >= 200, "closed too early: {closed:?}");
+    assert_eq!(closed, Some(CloseReason::PendingOverflow));
 }

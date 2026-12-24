@@ -330,7 +330,8 @@ struct Driver {
     sessions: HashMap<SocketAddr, SessionEntry>,
     cookies: CookieJar,
     block_list: BlockList,
-    rate_limiter: RateLimiter,
+    stranger_limiter: RateLimiter,
+    session_limiter: RateLimiter,
     start: Instant,
     send_buf: BytesMut,
     tick_peers: Vec<SocketAddr>,
@@ -348,7 +349,8 @@ impl Driver {
         ad_rx: watch::Receiver<String>,
     ) -> Self {
         let start = Instant::now();
-        let rate_limiter = RateLimiter::new(config.packet_limit, config.global_packet_limit);
+        let limiter = || RateLimiter::new(config.packet_limit, config.global_packet_limit);
+        let (stranger_limiter, session_limiter) = (limiter(), limiter());
         Self {
             socket,
             config,
@@ -359,7 +361,8 @@ impl Driver {
             sessions: HashMap::new(),
             cookies: CookieJar::new(0),
             block_list: BlockList::new(),
-            rate_limiter,
+            stranger_limiter,
+            session_limiter,
             start,
             send_buf: BytesMut::with_capacity(MAX_UDP_PACKET_BYTES),
             tick_peers: Vec::new(),
@@ -432,7 +435,13 @@ impl Driver {
         if self.block_list.is_blocked(peer.ip(), now_ms) {
             return;
         }
-        match self.rate_limiter.admit(peer.ip(), now_ms) {
+        let has_session = self.sessions.contains_key(&peer);
+        let limiter = if has_session {
+            &mut self.session_limiter
+        } else {
+            &mut self.stranger_limiter
+        };
+        match limiter.admit(peer.ip(), now_ms) {
             Admission::Accept => {}
             Admission::Drop => return,
             Admission::Exceeded => {
@@ -464,7 +473,7 @@ impl Driver {
             return;
         }
 
-        if self.sessions.contains_key(&peer) {
+        if has_session {
             self.handle_existing_peer(raw, packet_id, peer, now_ms)
                 .await;
             return;
@@ -498,6 +507,8 @@ impl Driver {
                 entry.strikes = entry.strikes.saturating_add(1);
                 if entry.strikes >= MALFORMED_STRIKE_LIMIT {
                     entry.session.abort();
+                }
+                if entry.session.state() == SessionState::Disconnected {
                     self.disconnect_and_remove(peer, now_ms).await;
                 }
                 return;

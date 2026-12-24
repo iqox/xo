@@ -4,12 +4,12 @@ use bytes::{Bytes, BytesMut};
 use xo_binary::Writer;
 use xo_raknet::{
     AckKind, ConnectedPacket, Datagram, Frame, IDLE_TIMEOUT_MS, INITIAL_CWND,
-    MAX_CONCURRENT_SPLITS, MAX_OUTBOUND_FRAMES, MAX_REASSEMBLED_BYTES, MAX_RTO_MS,
-    MAX_SENT_SPLIT_PARTS, MAX_SPLITS_IN_FLIGHT, MIN_CWND, MIN_MTU, MIN_RTO_MS, NACK_DELAY_MS,
-    PING_INTERVAL_MS, PING_TIMEOUT_MS, RakNetError, Reassembler, Reliability, SPLIT_TIMEOUT_MS,
-    Seq24, Session, SessionEvent, SessionState, SplitHeader, UNANSWERED_TIMEOUT_MS, decode_ack,
-    decode_connected, decode_datagram, default_system_addresses, encode_ack, encode_connected,
-    encode_datagram, split_payload,
+    MAX_CONCURRENT_SPLITS, MAX_ORDER_PENDING_BYTES, MAX_OUTBOUND_FRAMES, MAX_REASSEMBLED_BYTES,
+    MAX_RTO_MS, MAX_SENT_SPLIT_PARTS, MAX_SPLITS_IN_FLIGHT, MIN_CWND, MIN_MTU, MIN_RTO_MS,
+    NACK_DELAY_MS, PING_INTERVAL_MS, PING_TIMEOUT_MS, RakNetError, Reassembler, Reliability,
+    SPLIT_TIMEOUT_MS, Seq24, Session, SessionEvent, SessionState, SplitHeader,
+    UNANSWERED_TIMEOUT_MS, decode_ack, decode_connected, decode_datagram, default_system_addresses,
+    encode_ack, encode_connected, encode_datagram, split_payload,
 };
 
 fn test_peer() -> SocketAddr {
@@ -1030,4 +1030,78 @@ fn a_peer_that_never_acknowledges_is_disconnected() {
         events.contains(&SessionEvent::Disconnected)
     });
     assert_eq!(ends_at, Some(UNANSWERED_TIMEOUT_MS));
+}
+
+struct OrderedSender {
+    session: Session,
+    sent: u32,
+}
+
+impl OrderedSender {
+    fn send(
+        &mut self,
+        channel: u8,
+        order: u32,
+        payload: Bytes,
+    ) -> Result<Vec<SessionEvent>, RakNetError> {
+        let count = u32::try_from(payload.len().div_ceil(1_024)).unwrap();
+        let mut events = Vec::new();
+        for index in 0..count {
+            self.sent += 1;
+            let start = index as usize * 1_024;
+            let datagram = Datagram {
+                sequence: Seq24::new(self.sent),
+                frames: vec![Frame {
+                    reliability: Reliability::ReliableOrdered,
+                    reliable_index: Some(Seq24::new(self.sent)),
+                    sequence_index: None,
+                    order_index: Some(Seq24::new(order)),
+                    order_channel: channel,
+                    split: (count > 1).then_some(SplitHeader {
+                        count,
+                        id: 1,
+                        index,
+                    }),
+                    payload: payload.slice(start..payload.len().min(start + 1_024)),
+                }],
+            };
+            let mut wire = BytesMut::new();
+            encode_datagram(&datagram, &mut Writer::new(&mut wire)).unwrap();
+            events.extend(self.session.receive_datagram(wire.freeze(), 1)?);
+        }
+        Ok(events)
+    }
+}
+
+#[test]
+fn payloads_waiting_for_their_turn_share_one_byte_budget() {
+    let part = MAX_ORDER_PENDING_BYTES / 8;
+    let filled = |byte: u8| Bytes::from(vec![byte; part]);
+    let mut sender = OrderedSender {
+        session: connected_at(0),
+        sent: 0,
+    };
+
+    for order in 2..10 {
+        let events = sender.send(0, order, filled(0xa0 + order as u8)).unwrap();
+        assert_eq!(events, []);
+    }
+    assert_eq!(sender.send(0, 2, filled(0xff)).unwrap(), []);
+    let events = sender.send(0, 1, filled(0xa1)).unwrap();
+    let expected: Vec<_> = (1..10)
+        .map(|order| SessionEvent::Payload(filled(0xa0 + order)))
+        .collect();
+    assert!(events == expected);
+
+    for channel in 1..9 {
+        assert_eq!(sender.send(channel, 1, filled(0xb0)).unwrap(), []);
+    }
+    assert_eq!(sender.session.state(), SessionState::Connected);
+    assert_eq!(
+        sender.send(9, 1, Bytes::from_static(&[0xb0])),
+        Err(RakNetError::OrderBytesExceeded {
+            max: MAX_ORDER_PENDING_BYTES
+        })
+    );
+    assert_eq!(sender.session.state(), SessionState::Disconnected);
 }

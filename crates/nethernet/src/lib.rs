@@ -22,8 +22,8 @@ pub use identity::{ClientIdentity, IdentityError, ServerIdentity, verify_client_
 pub use peer::{MAX_PEERS, NetherNetConnection, PEER_QUEUE, PeerClosed};
 pub use rtc::{
     CloseReason, HANDSHAKE_TIMEOUT, IDLE_TIMEOUT, LATENCY_INTERVAL, MAX_BUFFERED_BYTES,
-    MAX_OUTBOUND_FRAMES, MAX_PENDING_MESSAGES, PeerEvent, PeerSession, RELIABLE_LABEL, RtcError,
-    UNRELIABLE_LABEL,
+    MAX_OUTBOUND_FRAMES, MAX_PENDING_BYTES, MAX_PENDING_MESSAGES, PeerEvent, PeerSession,
+    RELIABLE_LABEL, RtcError, UNRELIABLE_LABEL,
 };
 pub use sdp::{
     Fingerprint, MAX_FINGERPRINTS, MAX_HOST_ADDRESSES, MAX_IDENTITY_BYTES, MAX_SDP_LINE_BYTES,

@@ -45,6 +45,8 @@ pub enum RakNetError {
     SplitCountMismatch { expected: u32, got: u32 },
     #[error("reliability window limit exceeded (max {max})")]
     WindowLimitExceeded { max: usize },
+    #[error("out-of-order payloads exceed {max} bytes")]
+    OrderBytesExceeded { max: usize },
     #[error("raknet session is disconnected")]
     SessionDisconnected,
 }

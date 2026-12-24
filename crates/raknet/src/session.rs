@@ -15,12 +15,13 @@ use crate::frame::{
     encode_datagram, split_payload,
 };
 use crate::offline::{UDP_HEADER_OVERHEAD, clamp_mtu};
-use crate::reassembly::Reassembler;
+use crate::reassembly::{MAX_REASSEMBLED_BYTES, Reassembler};
 use crate::seq::Seq24;
 
 pub const MAX_DATAGRAM_WINDOW: usize = 2_048;
 pub const MAX_RELIABLE_WINDOW: usize = 2_048;
 pub const MAX_ORDER_WINDOW: usize = 512;
+pub const MAX_ORDER_PENDING_BYTES: usize = 2 * MAX_REASSEMBLED_BYTES;
 pub const MAX_RESEND_QUEUE: usize = 2_048;
 pub const MAX_OUTBOUND_FRAMES: usize = 4_096;
 pub const MAX_SPLITS_IN_FLIGHT: usize = 256;
@@ -275,6 +276,7 @@ impl OrderChannel {
         &mut self,
         order_index: Seq24,
         payload: Bytes,
+        pending_bytes: &mut usize,
         out: &mut Vec<Bytes>,
     ) -> Result<(), RakNetError> {
         let diff = order_index.wrapping_sub(self.next_order);
@@ -290,12 +292,23 @@ impl OrderChannel {
             out.push(payload);
             self.next_order = self.next_order.next();
             while let Some(queued) = self.pending.remove(&self.next_order.raw()) {
+                *pending_bytes -= queued.len();
                 out.push(queued);
                 self.next_order = self.next_order.next();
             }
             return Ok(());
         }
-        self.pending.insert(order_index.raw(), payload);
+        if self.pending.contains_key(&order_index.raw()) {
+            return Ok(());
+        }
+        if payload.len() > MAX_ORDER_PENDING_BYTES - *pending_bytes {
+            return Err(RakNetError::OrderBytesExceeded {
+                max: MAX_ORDER_PENDING_BYTES,
+            });
+        }
+        *pending_bytes += payload.len();
+        self.pending
+            .insert(order_index.raw(), Bytes::copy_from_slice(&payload));
         Ok(())
     }
 
@@ -330,6 +343,7 @@ pub struct Session {
     datagram_window: DatagramWindow,
     reliable_window: ReliableWindow,
     order_channels: [OrderChannel; MAX_ORDER_CHANNELS as usize],
+    order_pending_bytes: usize,
     reassembler: Reassembler,
     rtt: RttEstimator,
     cwnd: CongestionWindow,
@@ -363,6 +377,7 @@ impl Session {
             datagram_window: DatagramWindow::new(),
             reliable_window: ReliableWindow::new(),
             order_channels: std::array::from_fn(|_| OrderChannel::new()),
+            order_pending_bytes: 0,
             reassembler: Reassembler::new(),
             rtt: RttEstimator::new(),
             cwnd: CongestionWindow::new(),
@@ -472,6 +487,10 @@ impl Session {
     }
 
     pub fn abort(&mut self) {
+        for channel in &mut self.order_channels {
+            channel.pending.clear();
+        }
+        self.order_pending_bytes = 0;
         self.outbound_frames.clear();
         self.pending_resends.clear();
         self.resend_queue.clear();
@@ -537,11 +556,18 @@ impl Session {
                 let Some(order_idx) = frame.order_index else {
                     continue;
                 };
-                self.order_channels[frame.order_channel as usize].push_ordered(
+                let pushed = self.order_channels[frame.order_channel as usize].push_ordered(
                     order_idx,
                     assembled,
+                    &mut self.order_pending_bytes,
                     &mut delivered,
-                )?;
+                );
+                if let Err(err) = pushed {
+                    if matches!(err, RakNetError::OrderBytesExceeded { .. }) {
+                        self.abort();
+                    }
+                    return Err(err);
+                }
             } else {
                 delivered.push(assembled);
             }

@@ -9,7 +9,7 @@ use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcConfig};
 use thiserror::Error;
 
-use crate::frame::{Channel, Reassembler, encode_segments};
+use crate::frame::{Channel, MAX_MESSAGE_BYTES, Reassembler, encode_segments};
 
 pub const RELIABLE_LABEL: &str = "ReliableDataChannel";
 pub const UNRELIABLE_LABEL: &str = "UnreliableDataChannel";
@@ -17,6 +17,7 @@ pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 pub const LATENCY_INTERVAL: Duration = Duration::from_secs(2);
 pub const MAX_PENDING_MESSAGES: usize = 64;
+pub const MAX_PENDING_BYTES: usize = MAX_MESSAGE_BYTES;
 pub const MAX_OUTBOUND_FRAMES: usize = 1024;
 pub const MAX_BUFFERED_BYTES: usize = 4 * 1024 * 1024;
 
@@ -243,7 +244,7 @@ impl PeerSession {
                     if let Some(message) = message {
                         if self.opened {
                             out.push(PeerEvent::Message(message));
-                        } else if self.pending.len() < MAX_PENDING_MESSAGES {
+                        } else if self.has_room_for(&message) {
                             self.pending.push_back(message);
                         } else {
                             return Err(CloseReason::PendingOverflow);
@@ -271,6 +272,11 @@ impl PeerSession {
             _ => {}
         }
         Ok(())
+    }
+
+    fn has_room_for(&self, message: &Bytes) -> bool {
+        let held: usize = self.pending.iter().map(Bytes::len).sum();
+        self.pending.len() < MAX_PENDING_MESSAGES && held + message.len() <= MAX_PENDING_BYTES
     }
 
     fn count_delivered(&mut self, out: &mut Vec<PeerEvent>) {

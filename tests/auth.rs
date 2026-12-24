@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -352,6 +352,58 @@ async fn a_failed_refresh_keeps_the_last_keys() {
     })
     .await
     .unwrap();
+    refresher.abort();
+    server.abort();
+}
+
+#[tokio::test]
+async fn an_early_refresh_request_is_served_once_the_gap_passes() {
+    assert!(RefresherConfig::mojang("1.26.70").min_refresh_gap <= Duration::from_secs(30));
+
+    let gap = Duration::from_millis(400);
+    let (listener, port) = bind().await;
+    let old = jwks(&[jwk("a", KEY_A_N)]).into_bytes();
+    let rotated = jwks(&[jwk("a", KEY_A_N), jwk("b", KEY_B_N)]).into_bytes();
+    let server = serve(
+        listener,
+        vec![("/.well-known/keys", vec![(200, old), (200, rotated)])],
+    );
+    let mut config = config(port);
+    config.min_refresh_gap = gap;
+    let (keys, refresher) = spawn_key_refresher(config).unwrap();
+    trusted(&keys, &url(port, "")).await;
+    assert!(!keys.verify_rs256("b", MESSAGE, &decode(KEY_B_SIGNATURE)));
+    sleep(gap * 3).await;
+    assert!(keys.verify_rs256("b", MESSAGE, &decode(KEY_B_SIGNATURE)));
+    refresher.abort();
+    server.abort();
+}
+
+#[tokio::test]
+async fn unknown_key_ids_cause_at_most_one_download_per_gap() {
+    let gap = Duration::from_millis(300);
+    let (listener, port) = bind().await;
+    let old = jwks(&[jwk("a", KEY_A_N)]).into_bytes();
+    let rotated = jwks(&[jwk("a", KEY_A_N), jwk("b", KEY_B_N)]).into_bytes();
+    let responses = vec![
+        (200, old.clone()),
+        (200, old.clone()),
+        (200, old),
+        (200, rotated),
+    ];
+    let server = serve(listener, vec![("/.well-known/keys", responses)]);
+    let mut config = config(port);
+    config.min_refresh_gap = gap;
+    let (keys, refresher) = spawn_key_refresher(config).unwrap();
+    let started = Instant::now();
+    timeout(Duration::from_secs(5), async {
+        while !keys.verify_rs256("b", MESSAGE, &decode(KEY_B_SIGNATURE)) {
+            sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(started.elapsed() >= gap * 3 - Duration::from_millis(50));
     refresher.abort();
     server.abort();
 }

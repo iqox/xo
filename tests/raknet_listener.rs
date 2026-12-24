@@ -7,10 +7,10 @@ use tokio::time::timeout;
 use xo_binary::Writer;
 use xo_raknet::{
     AckKind, COOKIE_ROTATION_MS, ConnectedPacket, CookieJar, DATAGRAM_VALID_FLAG, Datagram, Frame,
-    ListenerConfig, OfflinePacket, RAKNET_MAGIC, RAKNET_PROTOCOL_VERSION, RakNetListener,
-    Reassembler, Reliability, Seq24, ServerAdvertisement, SplitHeader, decode_connected,
-    decode_datagram, decode_offline, default_system_addresses, encode_ack, encode_connected,
-    encode_datagram, encode_offline, split_payload,
+    ListenerConfig, MAX_ORDER_PENDING_BYTES, OfflinePacket, RAKNET_MAGIC, RAKNET_PROTOCOL_VERSION,
+    RakNetListener, Reassembler, Reliability, Seq24, ServerAdvertisement, SplitHeader,
+    decode_connected, decode_datagram, decode_offline, default_system_addresses, encode_ack,
+    encode_connected, encode_datagram, encode_offline, split_payload,
 };
 
 fn sample_advertisement(online: u32) -> ServerAdvertisement {
@@ -592,5 +592,106 @@ async fn listener_limits_sessions_per_address() {
         recv_offline_packet(&third, false).await,
         OfflinePacket::OpenConnectionReply2 { .. }
     ));
+    listener.close().await;
+}
+
+#[tokio::test]
+async fn hoarding_out_of_order_bytes_closes_the_session_at_once() {
+    let mut config = ListenerConfig::new(sample_advertisement(0));
+    config.packet_limit = u32::MAX;
+    let mut listener = RakNetListener::bind(loopback(), config).await.unwrap();
+    let mut client = TestClient::connect(listener.local_addr(), 1, true).await;
+    let mut conn = timeout(Duration::from_secs(2), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+
+    client.order_idx = client.order_idx.next();
+    let part = Bytes::from(vec![0xfe; MAX_ORDER_PENDING_BYTES / 8]);
+    for _ in 0..8 {
+        client.send_payload(part.clone()).await;
+        assert!(
+            timeout(Duration::from_millis(50), conn.recv())
+                .await
+                .is_err()
+        );
+    }
+    client.send_payload(Bytes::from_static(&[0xfe])).await;
+    assert_eq!(
+        timeout(Duration::from_secs(2), conn.recv()).await.unwrap(),
+        None
+    );
+    listener.close().await;
+}
+
+#[tokio::test]
+async fn strangers_cannot_use_up_the_packets_of_a_connected_peer() {
+    let mut config = ListenerConfig::new(sample_advertisement(0));
+    config.packet_limit = u32::MAX;
+    config.global_packet_limit = 8;
+    let mut listener = RakNetListener::bind(loopback(), config).await.unwrap();
+    let addr = listener.local_addr();
+    let mut client = TestClient::connect(addr, 1, true).await;
+    let mut conn = timeout(Duration::from_secs(2), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let stranger = UdpSocket::bind(loopback()).await.unwrap();
+    for round in 0..20 {
+        for _ in 0..300 {
+            stranger.send_to(&[0x01], addr).await.unwrap();
+        }
+        let payload = Bytes::from(vec![0xfe, round]);
+        client.send_payload(payload.clone()).await;
+        assert_eq!(
+            timeout(Duration::from_secs(2), conn.recv()).await.unwrap(),
+            Some(payload)
+        );
+    }
+    listener.close().await;
+}
+
+#[tokio::test]
+async fn a_connected_peer_that_floods_is_still_blocked() {
+    let mut config = ListenerConfig::new(sample_advertisement(0));
+    config.packet_limit = 40;
+    let mut listener = RakNetListener::bind(loopback(), config).await.unwrap();
+    let addr = listener.local_addr();
+    let client = TestClient::connect(addr, 1, true).await;
+    let _conn = timeout(Duration::from_secs(2), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut repeated = BytesMut::new();
+    let datagram = Datagram {
+        sequence: Seq24::new(0),
+        frames: vec![Frame {
+            reliability: Reliability::Unreliable,
+            reliable_index: None,
+            sequence_index: None,
+            order_index: None,
+            order_channel: 0,
+            split: None,
+            payload: Bytes::from_static(&[0xfe]),
+        }],
+    };
+    encode_datagram(&datagram, &mut Writer::new(&mut repeated)).unwrap();
+    for _ in 0..2_000 {
+        client.socket.send_to(&repeated, addr).await.unwrap();
+    }
+
+    let neighbour = UdpSocket::bind(loopback()).await.unwrap();
+    let ping = OfflinePacket::UnconnectedPing {
+        ping_time: 1,
+        client_guid: 2,
+    };
+    send_offline_packet(&neighbour, addr, &ping).await;
+    let mut answer = [0_u8; 2048];
+    assert!(
+        timeout(Duration::from_millis(300), neighbour.recv_from(&mut answer))
+            .await
+            .is_err()
+    );
     listener.close().await;
 }

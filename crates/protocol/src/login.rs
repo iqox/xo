@@ -1,7 +1,7 @@
 use crate::auth::{
     AuthError, LoginVerifier, OidcTokenVerifier, VerifiedLogin, server_handshake_jwt,
 };
-use crate::batch::{BatchStage, DEFAULT_COMPRESSION_LEVEL};
+use crate::batch::{BatchCodec, BatchStage, DEFAULT_COMPRESSION_LEVEL};
 use crate::crypto::{ENCRYPTION_KEY_LEN, derive_shared_key_from_scalar};
 use crate::error::ProtocolError;
 use crate::handshake::{
@@ -78,7 +78,35 @@ impl LoginSequence {
         matches!(self.stage, Stage::Complete)
     }
 
-    pub fn handle<V: OidcTokenVerifier>(
+    pub fn receive<V: OidcTokenVerifier>(
+        &mut self,
+        codec: &mut BatchCodec,
+        frame: &[u8],
+        verifier: &LoginVerifier<V>,
+        now_unix_secs: i64,
+        out: &mut Vec<LoginAction>,
+    ) -> Result<(), ProtocolError> {
+        let mut payloads = Vec::new();
+        codec.decode(frame, &mut payloads)?;
+        let Some((first, rest)) = payloads.split_first() else {
+            return Ok(());
+        };
+        if matches!(self.stage, Stage::AwaitClientHandshake(_)) && !codec.is_encrypted() {
+            self.stage = Stage::Closed;
+            return Err(ProtocolError::UnencryptedLogin);
+        }
+        let (_, packet) = HandshakePacket::decode(first)?;
+        let handled = out.len();
+        self.handle(verifier, packet, now_unix_secs, out)?;
+        if !rest.is_empty() && !matches!(self.stage, Stage::Complete | Stage::Closed) {
+            self.stage = Stage::Closed;
+            out.truncate(handled);
+            return Err(ProtocolError::TrailingLoginPackets);
+        }
+        Ok(())
+    }
+
+    fn handle<V: OidcTokenVerifier>(
         &mut self,
         verifier: &LoginVerifier<V>,
         packet: HandshakePacket,

@@ -102,7 +102,7 @@ impl Reassembler {
 
         self.inflight_bytes = next_inflight;
         entry.total_bytes += payload.len();
-        entry.parts[slot_idx] = Some(payload);
+        entry.parts[slot_idx] = Some(Bytes::copy_from_slice(&payload));
         entry.received += 1;
 
         if entry.received < entry.count {

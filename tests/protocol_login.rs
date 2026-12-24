@@ -1,13 +1,13 @@
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use p384::ecdsa::signature::Signer;
 use p384::ecdsa::{Signature, SigningKey};
 use xo_protocol::{
-    AuthError, BatchStage, CompressionAlgorithm, DISCONNECT_REASON_NOT_AUTHENTICATED,
-    HandshakePacket, Login, LoginAction, LoginRejection, LoginSequence, LoginSettings,
-    LoginVerifier, NetworkSettings, OIDC_AUDIENCE, OidcTokenVerifier, PROTOCOL_VERSION,
-    PlayStatusKind, ProtocolError, RequestNetworkSettings, SctpRecoveryProfile,
+    AuthError, BatchCodec, BatchLimits, BatchMode, BatchStage, CompressionAlgorithm,
+    DISCONNECT_REASON_NOT_AUTHENTICATED, HandshakePacket, Login, LoginAction, LoginRejection,
+    LoginSequence, LoginSettings, LoginVerifier, NetworkSettings, OIDC_AUDIENCE, OidcTokenVerifier,
+    PROTOCOL_VERSION, PlayStatusKind, ProtocolError, RequestNetworkSettings, SctpRecoveryProfile,
     derive_shared_key_from_scalar, public_key_spki_from_scalar,
 };
 
@@ -52,8 +52,12 @@ fn settings(require_xbox_auth: bool) -> LoginSettings {
     }
 }
 
-fn sequence(require_xbox_auth: bool) -> LoginSequence {
-    LoginSequence::new(settings(require_xbox_auth), scalar(5), SALT)
+fn sequence(require_xbox_auth: bool) -> Exchange {
+    Exchange::new(LoginSequence::new(
+        settings(require_xbox_auth),
+        scalar(5),
+        SALT,
+    ))
 }
 
 fn claims(client: &[u8; 48], extra: &str) -> String {
@@ -128,14 +132,71 @@ fn request_settings(protocol: i32) -> HandshakePacket {
     })
 }
 
+struct Exchange {
+    login: LoginSequence,
+    server: BatchCodec,
+    client: BatchCodec,
+}
+
+impl Exchange {
+    fn new(login: LoginSequence) -> Self {
+        let codec = || BatchCodec::new(BatchMode::RakNet, BatchLimits::default());
+        Self {
+            login,
+            server: codec(),
+            client: codec(),
+        }
+    }
+
+    fn frame(&mut self, packets: &[HandshakePacket]) -> BytesMut {
+        let encoded: Vec<BytesMut> = packets
+            .iter()
+            .map(|packet| {
+                let mut bytes = BytesMut::new();
+                packet.encode(&mut bytes).unwrap();
+                bytes
+            })
+            .collect();
+        let payloads: Vec<&[u8]> = encoded.iter().map(|bytes| &bytes[..]).collect();
+        let mut frame = BytesMut::new();
+        self.client.encode(&payloads, &mut frame).unwrap();
+        frame
+    }
+
+    fn receive(&mut self, frame: &[u8]) -> Result<Vec<LoginAction>, ProtocolError> {
+        let verifier = LoginVerifier::new(FakeOidc).unwrap();
+        let mut out = Vec::new();
+        let result = self
+            .login
+            .receive(&mut self.server, frame, &verifier, NOW, &mut out);
+        if let Err(err) = result {
+            assert_eq!(out, []);
+            return Err(err);
+        }
+        Ok(out)
+    }
+
+    fn apply(&mut self, actions: &[LoginAction]) {
+        for codec in [&mut self.server, &mut self.client] {
+            for action in actions {
+                match action {
+                    LoginAction::EnableCompression(stage) => codec.set_stage(*stage),
+                    LoginAction::EnableEncryption(key) => codec.enable_encryption(*key).unwrap(),
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
 fn step(
-    sequence: &mut LoginSequence,
+    exchange: &mut Exchange,
     packet: HandshakePacket,
 ) -> Result<Vec<LoginAction>, ProtocolError> {
-    let verifier = LoginVerifier::new(FakeOidc).unwrap();
-    let mut out = Vec::new();
-    sequence.handle(&verifier, packet, NOW, &mut out)?;
-    Ok(out)
+    let frame = exchange.frame(&[packet]);
+    let actions = exchange.receive(&frame)?;
+    exchange.apply(&actions);
+    Ok(actions)
 }
 
 #[test]
@@ -173,7 +234,7 @@ fn full_login_orders_compression_encryption_and_success() {
         handshake.jwt.iter().filter(|byte| **byte == b'.').count(),
         2
     );
-    assert!(!login.is_complete());
+    assert!(!login.login.is_complete());
 
     let actions = step(&mut login, HandshakePacket::ClientToServerHandshake).unwrap();
     let [
@@ -186,7 +247,7 @@ fn full_login_orders_compression_encryption_and_success() {
     assert_eq!(status.status, PlayStatusKind::LoginSuccess);
     assert_eq!(verified.identity.display_name, "Steve");
     assert!(verified.xbox_authenticated);
-    assert!(login.is_complete());
+    assert!(login.login.is_complete());
 }
 
 #[test]
@@ -316,13 +377,14 @@ fn assert_success(actions: &[LoginAction]) {
 #[test]
 fn unencrypted_login_succeeds_without_a_server_handshake() {
     let client = scalar(7);
-    let mut sequence = nethernet_sequence();
+    let mut sequence = Exchange::new(nethernet_sequence());
     step(&mut sequence, request_settings(PROTOCOL_VERSION)).unwrap();
     assert_success(&step(&mut sequence, xbox_login(&client)).unwrap());
-    assert!(sequence.is_complete());
+    assert!(sequence.login.is_complete());
 
-    let mut bound =
-        nethernet_sequence().with_transport_key(public_key_spki_from_scalar(&client).unwrap());
+    let mut bound = Exchange::new(
+        nethernet_sequence().with_transport_key(public_key_spki_from_scalar(&client).unwrap()),
+    );
     step(&mut bound, request_settings(PROTOCOL_VERSION)).unwrap();
     assert_success(&step(&mut bound, xbox_login(&client)).unwrap());
 }
@@ -330,8 +392,9 @@ fn unencrypted_login_succeeds_without_a_server_handshake() {
 #[test]
 fn a_login_key_other_than_the_transport_key_is_rejected() {
     let client = scalar(7);
-    let mut sequence =
-        nethernet_sequence().with_transport_key(public_key_spki_from_scalar(&scalar(8)).unwrap());
+    let mut sequence = Exchange::new(
+        nethernet_sequence().with_transport_key(public_key_spki_from_scalar(&scalar(8)).unwrap()),
+    );
     step(&mut sequence, request_settings(PROTOCOL_VERSION)).unwrap();
     let actions = step(&mut sequence, xbox_login(&client)).unwrap();
     assert!(matches!(
@@ -343,5 +406,58 @@ fn a_login_key_other_than_the_transport_key_is_rejected() {
         actions[1],
         LoginAction::Reject(LoginRejection::TransportKeyMismatch)
     );
-    assert!(!sequence.is_complete());
+    assert!(!sequence.login.is_complete());
+}
+
+#[test]
+fn a_replayed_login_cannot_answer_the_handshake_in_its_own_batch() {
+    let client = scalar(3);
+    let mut exchange = sequence(true);
+    step(&mut exchange, request_settings(PROTOCOL_VERSION)).unwrap();
+    let replayed = exchange.frame(&[
+        xbox_login(&client),
+        HandshakePacket::ClientToServerHandshake,
+    ]);
+    assert_eq!(
+        exchange.receive(&replayed),
+        Err(ProtocolError::TrailingLoginPackets)
+    );
+    assert_eq!(
+        step(&mut exchange, HandshakePacket::ClientToServerHandshake),
+        Err(ProtocolError::UnexpectedLoginPacket(4))
+    );
+    assert!(!exchange.login.is_complete());
+}
+
+#[test]
+fn the_handshake_answer_must_arrive_encrypted() {
+    let mut exchange = sequence(true);
+    step(&mut exchange, request_settings(PROTOCOL_VERSION)).unwrap();
+    let plain = exchange.frame(&[HandshakePacket::ClientToServerHandshake]);
+    let login = exchange.frame(&[xbox_login(&scalar(3))]);
+    let actions = exchange.receive(&login).unwrap();
+    assert_eq!(
+        exchange.receive(&plain),
+        Err(ProtocolError::UnencryptedLogin)
+    );
+
+    let mut exchange = sequence(true);
+    step(&mut exchange, request_settings(PROTOCOL_VERSION)).unwrap();
+    exchange.receive(&login).unwrap();
+    exchange.apply(&actions);
+    assert_eq!(
+        exchange.receive(&plain),
+        Err(ProtocolError::EncryptedPayloadTooShort)
+    );
+    assert!(!exchange.login.is_complete());
+}
+
+#[test]
+fn a_login_sent_before_the_settings_answer_is_refused() {
+    let mut exchange = sequence(true);
+    let hasty = exchange.frame(&[request_settings(PROTOCOL_VERSION), xbox_login(&scalar(3))]);
+    assert_eq!(
+        exchange.receive(&hasty),
+        Err(ProtocolError::TrailingLoginPackets)
+    );
 }
