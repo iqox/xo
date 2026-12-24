@@ -2179,3 +2179,23 @@ fn closing_saves_the_time_and_can_be_repeated() {
         level.request_save();
     }
 }
+
+#[test]
+fn a_new_time_is_saved_even_when_nothing_else_changed() {
+    let mut level = level();
+    let commands = xo_player::vanilla_commands();
+    assert!(
+        commands
+            .map(|commands| level.0.set_commands(commands))
+            .is_ok()
+    );
+    level.0.run_console("time set 18000", &mut Vec::new());
+    let time = |level: &mut Server| level.0.take_unsaved().map(|unsaved| unsaved.time);
+    assert_eq!(time(&mut level), Some(18_000));
+    level.0.fail_save();
+    level.0.request_save();
+    assert_eq!(time(&mut level), Some(18_000));
+    level.finish_save(&[]);
+    level.0.request_save();
+    assert_eq!(time(&mut level), None);
+}

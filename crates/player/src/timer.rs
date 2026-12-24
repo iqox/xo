@@ -107,11 +107,14 @@ impl<M: Module> Timers<M> {
         self.waiting.retain(|(waited, _)| *waited != zone);
     }
 
-    pub(crate) fn take_loaded(&mut self, world: &World) -> Vec<Once<M>> {
+    pub(crate) fn waiting(&self) -> usize {
+        self.waiting.len()
+    }
+
+    pub(crate) fn take_loaded(&mut self, world: &World) -> Option<Once<M>> {
         let is_loaded = |zone: Zone| zone.columns().all(|column| world.is_loaded(column));
-        self.waiting
-            .extract_if(.., |(zone, _)| is_loaded(*zone))
-            .map(|(_, work)| work)
-            .collect()
+        let mut waiting = self.waiting.iter();
+        let loaded = waiting.position(|(zone, _)| is_loaded(*zone))?;
+        Some(self.waiting.remove(loaded).1)
     }
 }

@@ -193,3 +193,22 @@ fn a_cooldown_is_ready_again_after_its_ticks() {
     assert!(cooldown.try_use(121, u64::MAX));
     assert!(!cooldown.try_use(u64::MAX - 1, 1));
 }
+
+#[test]
+fn a_zone_released_by_another_answer_is_not_answered() {
+    let (mut server, ana, log) = clock(|_, level, _| {
+        let [first, second] = [0, 32].map(|x| Zone::between([x, GROUND, 0], [x + 1, GROUND, 1]));
+        let kept = [
+            level.keep_loaded(first, move |clock: &mut Clock, level| {
+                clock.note("first");
+                level.release(second);
+            }),
+            level.keep_loaded(second, |clock: &mut Clock, _| clock.note("second")),
+        ];
+        assert_eq!(kept, [Ok(()), Ok(())]);
+    });
+    server.ticks(20);
+    server.say(ana, "go");
+    server.ticks(5);
+    assert_eq!(take(&log), ["first"]);
+}

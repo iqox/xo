@@ -302,7 +302,10 @@ impl<M: Module> Installation<M> {
     }
 
     fn run_timers(&mut self, level: &mut Level, out: &mut Events) {
-        for work in self.timers.take_loaded(level.world()) {
+        for _ in 0..self.timers.waiting() {
+            let Some(work) = self.timers.take_loaded(level.world()) else {
+                break;
+            };
             self.run(level, out, work);
         }
         let now = level.now();

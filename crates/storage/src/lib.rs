@@ -38,6 +38,8 @@ pub enum StorageError {
     LevelData(#[from] LevelDataError),
     #[error("the world has more than {0} bytes of saved blocks and is too large to copy")]
     TooLarge(usize),
+    #[error("the latest blocks of the world could not be saved")]
+    NotSaved,
     #[error("the stored time is damaged")]
     Time,
 }

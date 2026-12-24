@@ -336,6 +336,7 @@ pub struct Level {
     revision: u64,
     ticks: u64,
     save_due: bool,
+    time_changed: bool,
     saving: bool,
     closed: bool,
     journal: Vec<JournalEntry>,
@@ -426,6 +427,7 @@ impl Level {
             revision: 0,
             ticks: 0,
             save_due: false,
+            time_changed: false,
             saving: false,
             closed: false,
             journal: Vec::new(),
@@ -617,7 +619,8 @@ impl Level {
                 record: record.clone(),
             })
             .collect();
-        self.saving = self.closed || !columns.is_empty() || !players.is_empty();
+        let time_changed = std::mem::take(&mut self.time_changed);
+        self.saving = self.closed || time_changed || !columns.is_empty() || !players.is_empty();
         self.saving.then_some(UnsavedLevel {
             columns,
             players,
@@ -633,6 +636,11 @@ impl Level {
                 self.unsaved.remove(account);
             }
         }
+    }
+
+    pub fn fail_save(&mut self) {
+        self.saving = false;
+        self.time_changed = true;
     }
 
     fn keep_record(&mut self, id: PlayerId, member: &mut Member) {

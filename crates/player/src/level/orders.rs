@@ -658,6 +658,7 @@ impl Level {
 
     fn show_time(&mut self, out: &mut Events) {
         self.save_due = true;
+        self.time_changed = true;
         let ids: Vec<PlayerId> = self.playing().collect();
         for id in ids {
             push_packets(id, vec![self.shown_time()], out);

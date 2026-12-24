@@ -322,7 +322,10 @@ impl LevelTask {
             StorageReply::PlayerLoaded(id, loaded) => level.load_player(id, loaded, out),
             StorageReply::Saved(columns, players) => level.finish_save(&columns, &players),
             StorageReply::NotSaved => {
-                level.finish_save(&[], &[]);
+                level.fail_save();
+                for borrower in self.borrowers.drain(..) {
+                    let _ = borrower.send(Err(xo_storage::StorageError::NotSaved));
+                }
                 if !self.is_closing {
                     return;
                 }
