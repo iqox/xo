@@ -394,3 +394,18 @@ fn health_and_effects_come_back_and_impossible_ones_are_refused() {
         assert_eq!(result, Err(RecordError::InvalidField("ActiveEffects")));
     }
 }
+
+#[test]
+fn a_player_with_very_long_books_can_come_back() {
+    let mut record = record();
+    let pages = NbtTag::List(vec![NbtTag::Byte(1); 40_000]);
+    for slot in 0..6 {
+        let stack = record.items.slots.iter().flatten().next().cloned();
+        record.items.slots[slot] = stack.map(|mut stack| {
+            let data = NbtTag::Compound([("pages".to_owned(), pages.clone())].into());
+            stack.nbt = Some(std::sync::Arc::new(data));
+            stack
+        });
+    }
+    assert_eq!(load(&save(&record)), Ok(record));
+}

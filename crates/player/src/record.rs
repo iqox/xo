@@ -143,7 +143,7 @@ impl PlayerRecord {
 
     pub fn from_disk(bytes: &[u8], catalog: &SpawnCatalog) -> Result<Self, RecordError> {
         let mut reader = Reader::new(bytes);
-        let (_, root) = xo_nbt::decode(&mut reader, NbtEncoding::LittleEndian)?;
+        let (_, root) = xo_nbt::decode_stored(&mut reader, NbtEncoding::LittleEndian)?;
         if reader.remaining() != 0 {
             return Err(RecordError::TrailingBytes(reader.remaining()));
         }

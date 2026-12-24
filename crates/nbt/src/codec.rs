@@ -14,10 +14,14 @@ pub const MAX_NBT_LIST_LEN: usize = 65_536;
 pub const MAX_NBT_COMPOUND_FIELDS: usize = 4_096;
 pub const MAX_NBT_TOTAL_TAGS: usize = 65_536;
 pub const MAX_NBT_TOTAL_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_STORED_NBT_TOTAL_TAGS: usize = 1_048_576;
+pub const MAX_STORED_NBT_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 
 struct DecodeBudget {
     start_remaining: usize,
     tags_read: usize,
+    max_tags: usize,
+    max_bytes: usize,
 }
 
 impl DecodeBudget {
@@ -25,6 +29,16 @@ impl DecodeBudget {
         Self {
             start_remaining: reader.remaining(),
             tags_read: 0,
+            max_tags: MAX_NBT_TOTAL_TAGS,
+            max_bytes: MAX_NBT_TOTAL_BYTES,
+        }
+    }
+
+    const fn stored(reader: &Reader<'_>) -> Self {
+        Self {
+            max_tags: MAX_STORED_NBT_TOTAL_TAGS,
+            max_bytes: MAX_STORED_NBT_TOTAL_BYTES,
+            ..Self::new(reader)
         }
     }
 
@@ -33,9 +47,9 @@ impl DecodeBudget {
     }
 
     fn check_bytes(&self, reader: &Reader<'_>) -> Result<(), NbtError> {
-        if self.bytes_consumed(reader) > MAX_NBT_TOTAL_BYTES {
+        if self.bytes_consumed(reader) > self.max_bytes {
             return Err(NbtError::TotalBytesLimitExceeded {
-                max: MAX_NBT_TOTAL_BYTES,
+                max: self.max_bytes,
             });
         }
         Ok(())
@@ -46,9 +60,9 @@ impl DecodeBudget {
         reader: &Reader<'_>,
         additional: usize,
     ) -> Result<(), NbtError> {
-        if self.bytes_consumed(reader).saturating_add(additional) > MAX_NBT_TOTAL_BYTES {
+        if self.bytes_consumed(reader).saturating_add(additional) > self.max_bytes {
             return Err(NbtError::TotalBytesLimitExceeded {
-                max: MAX_NBT_TOTAL_BYTES,
+                max: self.max_bytes,
             });
         }
         Ok(())
@@ -57,10 +71,8 @@ impl DecodeBudget {
     fn record_tag(&mut self, reader: &Reader<'_>) -> Result<(), NbtError> {
         self.check_bytes(reader)?;
         self.tags_read = self.tags_read.saturating_add(1);
-        if self.tags_read > MAX_NBT_TOTAL_TAGS {
-            return Err(NbtError::TotalTagsLimitExceeded {
-                max: MAX_NBT_TOTAL_TAGS,
-            });
+        if self.tags_read > self.max_tags {
+            return Err(NbtError::TotalTagsLimitExceeded { max: self.max_tags });
         }
         Ok(())
     }
@@ -70,7 +82,23 @@ pub fn decode(
     reader: &mut Reader<'_>,
     encoding: NbtEncoding,
 ) -> Result<(String, NbtTag), NbtError> {
-    let mut budget = DecodeBudget::new(reader);
+    let budget = DecodeBudget::new(reader);
+    decode_within(reader, encoding, budget)
+}
+
+pub fn decode_stored(
+    reader: &mut Reader<'_>,
+    encoding: NbtEncoding,
+) -> Result<(String, NbtTag), NbtError> {
+    let budget = DecodeBudget::stored(reader);
+    decode_within(reader, encoding, budget)
+}
+
+fn decode_within(
+    reader: &mut Reader<'_>,
+    encoding: NbtEncoding,
+    mut budget: DecodeBudget,
+) -> Result<(String, NbtTag), NbtError> {
     let root_tag = reader.read_u8()?;
     if root_tag != TAG_COMPOUND {
         return Err(NbtError::RootNotCompound(root_tag));

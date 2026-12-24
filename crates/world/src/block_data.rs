@@ -72,7 +72,7 @@ impl BlockData {
         let mut reader = Reader::new(bytes);
         let mut found = Self::default();
         while reader.remaining() != 0 {
-            let (_, data) = xo_nbt::decode(&mut reader, NbtEncoding::LittleEndian)?;
+            let (_, data) = xo_nbt::decode_stored(&mut reader, NbtEncoding::LittleEndian)?;
             let slot = position_of(&data)
                 .filter(|position| column_position(*position) == column)
                 .map(local)
