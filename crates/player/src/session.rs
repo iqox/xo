@@ -2886,7 +2886,7 @@ impl PlaySession {
             .map(|part| (part, air))
             .collect();
             self.set_blocks(world, &parts, out);
-            if world.block(position) == Some(air) {
+            if world.block(position) != Some(block) {
                 self.facts.push(Fact::Broke(broken));
                 self.wear_tool(block, dropped);
                 dropped.scatter(position, contents);

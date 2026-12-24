@@ -462,3 +462,31 @@ fn a_waterlogged_block_keeps_its_water_until_another_takes_its_place() {
     assert_eq!(player.block(AT), block("stone"));
     assert_eq!(player.told().last(), Some(&(1, block("air"))));
 }
+
+#[test]
+fn a_waterlogged_barrel_gives_back_what_it_held() {
+    let mut player = Player::flooded(block("barrel"));
+    let compound = |fields: Vec<(&str, NbtTag)>| {
+        let fields = fields.into_iter();
+        NbtTag::Compound(fields.map(|(name, tag)| (name.to_owned(), tag)).collect())
+    };
+    let diamonds = compound(vec![
+        ("Slot", NbtTag::Byte(0)),
+        ("Name", NbtTag::String("minecraft:diamond".to_owned())),
+        ("Count", NbtTag::Byte(3)),
+        ("Damage", NbtTag::Short(0)),
+    ]);
+    let data = compound(vec![
+        ("id", NbtTag::String("Barrel".to_owned())),
+        ("Items", NbtTag::List(vec![diamonds])),
+    ]);
+    assert_eq!(player.world.set_block_data(AT, data), Ok(()));
+    player.act(USE_ITEM_BREAK_BLOCK, AT, 1);
+    assert_eq!(player.block(AT), block("water"));
+    let counts: Vec<u16> = player
+        .dropped
+        .iter()
+        .map(|(_, item)| item.stack().count)
+        .collect();
+    assert_eq!(counts, [3]);
+}
