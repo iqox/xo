@@ -47,6 +47,7 @@ pub struct CommandOutput {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CommandParameterType {
     Integer,
+    Decimal,
     Target,
     Word,
     Position,
@@ -110,6 +111,7 @@ impl<'a> CommandEnums<'a> {
     fn symbol(&mut self, kind: &'a CommandParameterType) -> Result<u32, ProtocolError> {
         let symbol = match kind {
             CommandParameterType::Integer => 1,
+            CommandParameterType::Decimal => 3,
             CommandParameterType::Target => 8,
             CommandParameterType::Word => 56,
             CommandParameterType::Position => 65,

@@ -100,6 +100,7 @@ impl CommandSet {
             name: parameter.name.to_owned(),
             kind: match &parameter.kind {
                 ParameterKind::Integer(_) => CommandParameterType::Integer,
+                ParameterKind::Decimal => CommandParameterType::Decimal,
                 ParameterKind::Player => CommandParameterType::Target,
                 ParameterKind::Position => CommandParameterType::Position,
                 ParameterKind::Item => CommandParameterType::Suggested {

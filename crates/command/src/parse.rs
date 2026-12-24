@@ -23,6 +23,7 @@ pub struct Coordinate {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Argument {
     Integer(i32),
+    Decimal(f32),
     Player(Target),
     Position([Coordinate; 3]),
     Item(String),
@@ -143,6 +144,9 @@ fn parse_argument(
                 error,
             });
         }
+        ParameterKind::Decimal => {
+            Argument::Decimal(decimal(text).ok_or_else(|| unexpected(line, word))?)
+        }
         ParameterKind::Player => match text {
             "@s" => Argument::Player(Target::Caller),
             "@a" => Argument::Player(Target::Everyone),
@@ -185,18 +189,20 @@ fn coordinate(line: &str, word: Range<usize>, centre: f32) -> Result<Coordinate,
             is_relative,
         });
     }
-    let is_plain = number
-        .bytes()
-        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'-' | b'+'));
-    let value: Option<f32> = number.parse().ok().filter(|value: &f32| value.is_finite());
-    let value = value
-        .filter(|_| is_plain)
-        .ok_or_else(|| unexpected(line, word))?;
+    let value = decimal(number).ok_or_else(|| unexpected(line, word))?;
     let is_whole = !is_relative && !number.contains('.');
     Ok(Coordinate {
         value: if is_whole { value + centre } else { value },
         is_relative,
     })
+}
+
+fn decimal(text: &str) -> Option<f32> {
+    let is_plain = text
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'-' | b'+'));
+    let value: Option<f32> = text.parse().ok();
+    value.filter(|value| is_plain && value.is_finite())
 }
 
 fn next_word(line: &str, position: usize) -> Range<usize> {
