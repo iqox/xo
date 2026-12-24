@@ -813,7 +813,7 @@ impl Level {
             return;
         };
         member.touched = true;
-        member.shown = None;
+        member.reappears = true;
         let is_new = session.game_mode() != mode;
         let mut packets = Vec::new();
         session.close_container(

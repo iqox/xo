@@ -236,6 +236,7 @@ struct Member {
     visible_items: BTreeSet<u64>,
     shown: Option<Appearance>,
     touched: bool,
+    reappears: bool,
     swung: bool,
     chat: PacketBudget,
     orders: PacketBudget,
@@ -749,6 +750,7 @@ impl Level {
             visible_items: BTreeSet::new(),
             shown: None,
             touched: false,
+            reappears: false,
             swung: false,
             chat: PacketBudget::new(CHAT_BURST, CHAT_PER_SECOND, self.now_millis()),
             orders: PacketBudget::new(COMMAND_BURST, COMMANDS_PER_SECOND, self.now_millis()),
@@ -1485,7 +1487,8 @@ impl Level {
             };
             let swung = std::mem::take(&mut member.swung);
             let current = Appearance::of(session);
-            if member.shown.as_ref().map(|shown| shown.view) != Some(current.view) {
+            let reappears = std::mem::take(&mut member.reappears);
+            if reappears || member.shown.as_ref().map(|shown| shown.view) != Some(current.view) {
                 relocated.insert(id);
             }
             if let Some(shown) = &member.shown {
