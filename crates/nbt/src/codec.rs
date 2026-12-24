@@ -17,6 +17,8 @@ pub const MAX_NBT_TOTAL_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_STORED_NBT_TOTAL_TAGS: usize = 1_048_576;
 pub const MAX_STORED_NBT_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 
+const MAX_RESERVED_ITEMS: usize = 256;
+
 struct DecodeBudget {
     start_remaining: usize,
     tags_read: usize,
@@ -290,7 +292,7 @@ fn read_list(
         return Err(NbtError::InvalidListElementTag);
     }
     budget.check_additional_bytes(reader, len)?;
-    let mut items = Vec::with_capacity(len.min(reader.remaining()));
+    let mut items = Vec::with_capacity(len.min(MAX_RESERVED_ITEMS));
     for _ in 0..len {
         budget.record_tag(reader)?;
         items.push(read_payload(reader, encoding, elem_tag, depth + 1, budget)?);
@@ -327,7 +329,7 @@ fn read_payload(
                 NbtEncoding::NetworkLittleEndian => 1,
             };
             budget.check_additional_bytes(reader, len.saturating_mul(min_elem_bytes))?;
-            let mut items = Vec::with_capacity(len.min(reader.remaining()));
+            let mut items = Vec::with_capacity(len.min(MAX_RESERVED_ITEMS));
             for _ in 0..len {
                 items.push(read_int(reader, encoding)?);
             }
@@ -340,7 +342,7 @@ fn read_payload(
                 NbtEncoding::NetworkLittleEndian => 1,
             };
             budget.check_additional_bytes(reader, len.saturating_mul(min_elem_bytes))?;
-            let mut items = Vec::with_capacity(len.min(reader.remaining()));
+            let mut items = Vec::with_capacity(len.min(MAX_RESERVED_ITEMS));
             for _ in 0..len {
                 items.push(read_long(reader, encoding)?);
             }
