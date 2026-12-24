@@ -258,6 +258,21 @@ fn projectile_hit(&mut self, level: &mut Control<'_, Self>, impact: &Impact) {
 }
 ```
 
+`released` tells for how many ticks a bow, a crossbow, or a trident was drawn, and 20 ticks is a full draw. This is a whole bow:
+
+```rust
+fn released(&mut self, level: &mut Control<'_, Self>, id: PlayerId, _: &ItemStack, ticks: u8) {
+    let drawn = f32::from(ticks) / 20.0;
+    let force = ((drawn * drawn + drawn * 2.0) / 3.0).min(1.0);
+    if let Some(mut player) = level.player(id)
+        && force > 0.1
+        && player.take_item("arrow", 1)
+    {
+        player.throw(Projectile::arrow(), force * 3.0);
+    }
+}
+```
+
 `level.explode` shows an explosion, breaks the blocks the module accepts, and says which players it reached. TNT has a power of 4. Blocks resist as in the game, and what stood on them falls too, but nothing is dropped and nobody is hurt until the module does it.
 
 ```rust

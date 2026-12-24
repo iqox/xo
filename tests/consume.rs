@@ -1,3 +1,5 @@
+use std::sync::mpsc::{Sender, channel};
+
 use xo_player::{Control, Decision, Effect, Module, PlaySession, PlayerId, PlayerView, seconds};
 use xo_protocol::{
     ACTOR_FLAG_USING_ITEM, GameMode, GamePacket, InventoryTransaction, ItemStack, METADATA_FLAGS,
@@ -171,4 +173,47 @@ fn an_item_that_cools_down_cannot_be_eaten_yet() {
     server.ticks(60);
     eat(&mut server, ana, 32);
     assert_eq!(count(&server, ana, 0), 3);
+}
+
+struct Archery(Sender<(u16, u8)>);
+
+impl Module for Archery {
+    type Player = ();
+
+    fn joined(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
+        let bow = level.item("bow", 1);
+        if let Some(mut player) = level.player(id) {
+            player.set_item(0, bow);
+        }
+    }
+
+    fn released(&mut self, _: &mut Control<'_, Self>, _: PlayerId, stack: &ItemStack, ticks: u8) {
+        assert_eq!(self.0.send((stack.count, ticks)), Ok(()));
+    }
+}
+
+#[test]
+fn a_released_bow_tells_how_long_it_was_drawn() {
+    let Ok(mut server) = TestServer::new(GameMode::Survival) else {
+        unreachable!("the game data is valid");
+    };
+    let (sender, released) = channel();
+    assert_eq!(server.level_mut().install(Archery(sender)), Ok(()));
+    let ana = server.join("Ana");
+    server.ticks(20);
+    let release = || GamePacket::InventoryTransaction(InventoryTransaction::ReleaseItem);
+    server.send(ana, release());
+    server.click_air(ana);
+    server.ticks(20);
+    server.send(ana, release());
+    server.send(ana, release());
+    server.ticks(2);
+    assert_eq!(released.try_recv(), Ok((1, 20)));
+    assert!(released.try_recv().is_err());
+    server.click_air(ana);
+    server.ticks(5);
+    server.select(ana, 1);
+    server.send(ana, release());
+    server.ticks(2);
+    assert!(released.try_recv().is_err());
 }

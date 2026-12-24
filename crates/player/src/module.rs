@@ -212,6 +212,15 @@ pub trait Module: Send + Sized + 'static {
 
     fn consumed(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _stack: &ItemStack) {}
 
+    fn released(
+        &mut self,
+        _level: &mut Control<'_, Self>,
+        _id: PlayerId,
+        _stack: &ItemStack,
+        _ticks: u8,
+    ) {
+    }
+
     fn picked_up(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _stack: &ItemStack) {}
 
     fn opened(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _position: [i32; 3]) {}
@@ -401,6 +410,7 @@ impl<M: Module> Installation<M> {
             Fact::Placed(placed) => module.placed(control, id, placed),
             Fact::Dropped(stack) => module.dropped(control, id, stack),
             Fact::Consumed(stack) => module.consumed(control, id, stack),
+            Fact::Released(stack, ticks) => module.released(control, id, stack, *ticks),
             Fact::PickedUp(stack) => module.picked_up(control, id, stack),
             Fact::Opened(position) => module.opened(control, id, *position),
             Fact::Closed(position) => module.closed(control, id, *position),

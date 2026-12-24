@@ -40,7 +40,7 @@ use crate::chest_menu::ChestContent;
 use crate::chunks::ChunkView;
 use crate::combat::{Cause, resisted};
 use crate::connection::connected_block;
-use crate::consumable::{EARLIEST_TICKS, consumable};
+use crate::consumable::{EARLIEST_TICKS, consumable, is_releasable};
 use crate::container::{
     ContainerKind, Containers, join_chest, new_block_data, partner, separate_chest, skull_data,
 };
@@ -1152,7 +1152,7 @@ impl PlaySession {
                 InventoryTransaction::Drop { request_id, item } => {
                     self.drop_from_slot(world, dropped, around, request_id, &item, out);
                 }
-                InventoryTransaction::ReleaseItem => self.using = None,
+                InventoryTransaction::ReleaseItem => self.release_held(),
                 InventoryTransaction::Mismatch => self.inventory_outdated = true,
                 InventoryTransaction::Attack { .. }
                 | InventoryTransaction::ClickActor { .. }
@@ -2115,6 +2115,24 @@ impl PlaySession {
         }
     }
 
+    fn held_name(&self) -> Option<&str> {
+        let held = self.inventory.held()?;
+        let mut items = self.items.iter();
+        let entry = items.find(|item| i32::from(item.runtime_id) == held.network_id)?;
+        Some(&entry.name)
+    }
+
+    fn release_held(&mut self) {
+        let Some((item, ticks)) = self.using.take() else {
+            return;
+        };
+        let held = self.inventory.held();
+        let held = held.filter(|held| held.network_id == item).cloned();
+        if let Some(held) = held.filter(|_| self.held_name().is_some_and(is_releasable)) {
+            self.facts.push(Fact::Released(held, ticks));
+        }
+    }
+
     fn consume_held(
         &mut self,
         world: &World,
@@ -2124,14 +2142,16 @@ impl PlaySession {
         let Some(held) = self.inventory.held().cloned() else {
             return;
         };
-        let mut items = self.items.iter();
-        let entry = items.find(|item| i32::from(item.runtime_id) == held.network_id);
-        let Some(consumable) = entry.and_then(|item| consumable(&item.name)) else {
-            return;
-        };
         if self.game_mode == GameMode::Spectator || self.is_cooling_down(held.network_id) {
             return;
         }
+        let name = self.held_name();
+        let Some(consumable) = name.and_then(consumable) else {
+            if name.is_some_and(is_releasable) {
+                self.using = Some((held.network_id, 0));
+            }
+            return;
+        };
         let using = self.using.filter(|(item, _)| *item == held.network_id);
         let Some((_, ticks)) = using else {
             self.using = Some((held.network_id, 0));

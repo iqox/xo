@@ -9,6 +9,13 @@ pub(crate) struct Consumable {
     pub(crate) leaves: Option<&'static str>,
 }
 
+pub(crate) fn is_releasable(name: &str) -> bool {
+    matches!(
+        name,
+        "minecraft:bow" | "minecraft:crossbow" | "minecraft:trident"
+    )
+}
+
 pub(crate) fn consumable(name: &str) -> Option<Consumable> {
     let (ticks, leaves) = match name.strip_prefix("minecraft:")? {
         "golden_apple"
