@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use xo_nbt::NbtTag;
 use xo_protocol::{
-    BlockDrop, BlockState, DropCondition, DropCount, ItemStack, MiningTable, Tool, ToolKind,
+    BlockDrop, BlockPalette, BlockState, CreativeContent, DropCondition, DropCount, ItemStack,
+    MiningTable, Tool, ToolKind,
 };
 
 use crate::mining::enchantment_level;
@@ -50,6 +51,37 @@ pub fn drops_of(
         .iter()
         .filter_map(|drop| dropped_stack(drop, harvest.fortune, roll))
         .collect()
+}
+
+#[must_use]
+pub fn picked_item(
+    blocks: &BlockPalette,
+    mining: &MiningTable,
+    creative: &CreativeContent,
+    block: u32,
+) -> Option<ItemStack> {
+    let items = || creative.items.iter().map(|created| &created.item);
+    let state = blocks.state(block)?;
+    let placed = |item: &ItemStack| item.block_runtime_id.cast_unsigned();
+    let exact = || items().find(|item| placed(item) == block);
+    let named = || {
+        items().find(|item| {
+            blocks
+                .state(placed(item))
+                .is_some_and(|other| other.name == state.name)
+        })
+    };
+    let dropped = || {
+        let harvest = Harvest {
+            tool: Some(ToolKind::Pickaxe),
+            has_silk_touch: true,
+            fortune: 0,
+        };
+        let drops = drops_of(mining, state, harvest, &mut || 0.0);
+        let network_id = drops.first()?.network_id;
+        items().find(|item| item.network_id == network_id)
+    };
+    exact().or_else(named).or_else(dropped).cloned()
 }
 
 pub(crate) fn with_design(name: &str, data: &NbtTag, mut stack: ItemStack) -> ItemStack {

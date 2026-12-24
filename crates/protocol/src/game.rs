@@ -27,8 +27,9 @@ use crate::handshake::{ID_PLAY_STATUS, PlayStatus};
 use crate::header::PacketHeader;
 use crate::interaction::{
     BlockActorData, InventoryTransaction, MovePlayer, OpenSign, PlayerAuthInput, UpdateBlock,
-    read_block_actor_data, read_inventory_transaction, read_player_auth_input,
-    write_block_actor_data, write_move_player, write_open_sign, write_update_block,
+    read_block_actor_data, read_block_pick_request, read_inventory_transaction,
+    read_player_auth_input, write_block_actor_data, write_move_player, write_open_sign,
+    write_update_block,
 };
 use crate::interface::{
     BossEvent, FormRequest, FormResponse, NetworkStackLatency, PlaySound, ScoreChange,
@@ -85,6 +86,7 @@ pub const ID_BLOCK_EVENT: u16 = 26;
 pub const ID_OPEN_SIGN: u16 = 303;
 pub const ID_INVENTORY_TRANSACTION: u16 = 30;
 pub const ID_MOB_EQUIPMENT: u16 = 31;
+pub const ID_BLOCK_PICK_REQUEST: u16 = 34;
 pub const ID_INTERACT: u16 = 33;
 pub const ID_CONTAINER_OPEN: u16 = 46;
 pub const ID_CONTAINER_CLOSE: u16 = 47;
@@ -310,6 +312,7 @@ pub enum GamePacket {
     SetLocalPlayerAsInitialised(SetLocalPlayerAsInitialised),
     Interact(Interact),
     MobEquipment(MobEquipment),
+    BlockPickRequest([i32; 3]),
     ContainerOpen(ContainerOpen),
     ContainerClose(ContainerClose),
     InventoryContent(Box<InventoryContent>),
@@ -387,6 +390,7 @@ impl GamePacket {
             Self::SetLocalPlayerAsInitialised(_) => ID_SET_LOCAL_PLAYER_AS_INITIALISED,
             Self::Interact(_) => ID_INTERACT,
             Self::MobEquipment(_) => ID_MOB_EQUIPMENT,
+            Self::BlockPickRequest(_) => ID_BLOCK_PICK_REQUEST,
             Self::ContainerOpen(_) => ID_CONTAINER_OPEN,
             Self::ContainerClose(_) => ID_CONTAINER_CLOSE,
             Self::InventoryContent(_) => ID_INVENTORY_CONTENT,
@@ -521,6 +525,7 @@ impl GamePacket {
             | Self::SetLocalPlayerAsInitialised(_)
             | Self::Interact(_)
             | Self::MobEquipment(_)
+            | Self::BlockPickRequest(_)
             | Self::ItemStackRequest(_)
             | Self::PlayerAuthInput(_)
             | Self::PlayerAction(_)
@@ -552,6 +557,7 @@ impl GamePacket {
             }
             ID_INTERACT => Self::Interact(read_interact(&mut reader)?),
             ID_MOB_EQUIPMENT => Self::MobEquipment(read_mob_equipment(&mut reader)?),
+            ID_BLOCK_PICK_REQUEST => Self::BlockPickRequest(read_block_pick_request(&mut reader)?),
             ID_CONTAINER_CLOSE => Self::ContainerClose(read_container_close(&mut reader)?),
             ID_ITEM_STACK_REQUEST => Self::ItemStackRequest(read_item_stack_request(&mut reader)?),
             ID_BLOCK_ACTOR_DATA => Self::BlockActorData(read_block_actor_data(&mut reader)?),

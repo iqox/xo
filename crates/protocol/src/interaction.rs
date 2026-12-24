@@ -417,6 +417,13 @@ fn read_transaction_actions(
     Ok(actions)
 }
 
+pub(crate) fn read_block_pick_request(reader: &mut Reader<'_>) -> Result<[i32; 3], ProtocolError> {
+    let position = read_block_pos(reader)?;
+    let _with_data = reader.read_bool()?;
+    let _hotbar_slot = reader.read_u8()?;
+    Ok(position)
+}
+
 fn read_block_pos(reader: &mut Reader<'_>) -> Result<[i32; 3], ProtocolError> {
     Ok([
         reader.read_var_i32()?,

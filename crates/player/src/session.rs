@@ -34,7 +34,7 @@ use xo_protocol::{
 use xo_world::{World, column_position, visible_block_data};
 
 use crate::attempt::{Attempt, BlockBreak, BlockPlacement, Surroundings};
-use crate::block_drops::{Harvest, drops_of, with_design};
+use crate::block_drops::{Harvest, drops_of, picked_item, with_design};
 use crate::chest_menu::ChestContent;
 use crate::chunks::ChunkView;
 use crate::combat::{Cause, resisted};
@@ -1055,6 +1055,9 @@ impl PlaySession {
             {
                 self.select(equipment.hotbar_slot);
             }
+            GamePacket::BlockPickRequest(position) => {
+                self.pick_block(world, around, position, out);
+            }
             GamePacket::ItemStackRequest(requests) => {
                 let responses = requests
                     .iter()
@@ -1458,6 +1461,49 @@ impl PlaySession {
         let cleared = vec![ItemInstance::empty(); ARMOUR_SLOTS];
         out.push(self.window(WINDOW_ARMOUR, cleared));
         out.push(self.window(WINDOW_ARMOUR, self.inventory.armour().to_vec()));
+    }
+
+    fn pick_block(
+        &mut self,
+        world: &World,
+        around: &mut dyn Surroundings,
+        position: [i32; 3],
+        out: &mut Vec<GamePacket>,
+    ) {
+        if !self.is_alive() || self.game_mode == GameMode::Spectator || !self.within_reach(position)
+        {
+            return;
+        }
+        let item = world.block(position).and_then(|block| {
+            let item = picked_item(&self.blocks, &self.mining, self.inventory.creative(), block)?;
+            let state = self.blocks.state(block)?;
+            Some(match world.block_data(position) {
+                Some(data) => with_design(&state.name, data, item),
+                None => item,
+            })
+        });
+        let moved = StackRequest {
+            id: 0,
+            actions: Vec::new(),
+        };
+        let Some(item) = item else {
+            return;
+        };
+        if !around.allows(self, world, Attempt::MoveItems(&moved)) {
+            return;
+        }
+        let can_create = self.game_mode == GameMode::Creative;
+        let Some(picked) = self.inventory.pick(item, can_create) else {
+            return;
+        };
+        for slot in [picked.source, picked.target] {
+            if let Ok(slot) = u8::try_from(slot) {
+                self.push_slot(slot, out);
+            }
+        }
+        if let Ok(slot) = u8::try_from(picked.target) {
+            self.hold(slot, out);
+        }
     }
 
     fn answer_stack_request(

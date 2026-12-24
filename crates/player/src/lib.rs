@@ -41,7 +41,7 @@ mod zone;
 mod zones;
 
 pub use attempt::{Attempt, BlockBreak, BlockPlacement, ChatLine, Surroundings};
-pub use block_drops::{Harvest, drops_of};
+pub use block_drops::{Harvest, drops_of, picked_item};
 pub use chat::{
     CHAT_BURST, CHAT_PER_SECOND, COMMAND_BURST, COMMANDS_PER_SECOND, MAX_CHAT_CHARACTERS,
     clean_message,

@@ -112,6 +112,11 @@ pub(crate) struct PickedUp {
     pub(crate) is_offhand_changed: bool,
 }
 
+pub(crate) struct Picked {
+    pub(crate) source: usize,
+    pub(crate) target: usize,
+}
+
 impl PickedUp {
     fn changed(&mut self, slot: Option<usize>) {
         match slot {
@@ -423,6 +428,40 @@ impl PlayerInventory {
             *slot = item.map(|item| Slot { item, id });
             self.last_requests.remove(&location);
         }
+    }
+
+    pub(crate) fn pick(&mut self, item: ItemStack, can_create: bool) -> Option<Picked> {
+        let hotbar = usize::from(HOTBAR_SLOTS);
+        let held = usize::from(self.held_slot);
+        let is_same = |slot: &Option<Slot>| {
+            slot.as_ref()
+                .is_some_and(|slot| same_item(&slot.item, &item))
+        };
+        let slots = &self.contents.slots;
+        let known = if slots.get(held).is_some_and(is_same) {
+            Some(held)
+        } else {
+            slots.iter().position(is_same)
+        };
+        if known.is_none() && !can_create {
+            return None;
+        }
+        let source = known.or_else(|| slots.iter().position(Option::is_none));
+        let source = source.unwrap_or(held);
+        let target = if source < hotbar { source } else { held };
+        if source != target {
+            self.contents.slots.swap(source, target);
+            self.last_requests.remove(&Location::Slot(source));
+            self.last_requests.remove(&Location::Slot(target));
+        }
+        if known.is_none() {
+            self.set_item(ItemPlace::Slot(target), Some(item));
+        }
+        Some(Picked { source, target })
+    }
+
+    pub(crate) fn creative(&self) -> &CreativeContent {
+        &self.creative
     }
 
     pub(crate) fn restore(&mut self, items: InventoryItems) {
