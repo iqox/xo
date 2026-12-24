@@ -425,3 +425,14 @@ fn sign_data_of_a_client_is_bounded() {
     assert!(packet.encode(&mut bytes).is_ok());
     assert!(GamePacket::decode(&bytes).is_err());
 }
+
+#[test]
+fn a_sign_without_data_gets_it_only_from_someone_near() {
+    for (sign, has_data) in [([3, 64, 2], true), ([14, 64, 14], false)] {
+        let mut player = Player::new(GameMode::Creative, "", 0.0);
+        assert!(player.world.set(sign, block("standing_sign")).is_ok());
+        player.click(sign, 2);
+        assert_eq!(player.world.block_data(sign).is_some(), has_data);
+        assert_eq!(player.opened().is_some(), has_data);
+    }
+}

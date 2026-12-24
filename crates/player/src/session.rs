@@ -104,6 +104,8 @@ const BODY_MARGIN: f32 = 1e-4;
 const FACE_UP: u8 = 1;
 const PREDICTED_SUCCESS: u8 = 1;
 const EYE_HEIGHT_RATIO: f32 = PLAYER_EYE_HEIGHT / PLAYER_HEIGHT;
+const STACK_REQUESTS_PER_TICK: u16 = 8;
+const MAX_SAVED_STACK_REQUESTS: u16 = 128;
 const MOST_LEVELS: f32 = 24_791.0;
 const WHOLE_BLOCK_CRACKED: f64 = 65_535.0;
 
@@ -330,6 +332,7 @@ pub struct PlaySession {
     using: Option<(i32, u8)>,
     cooldowns: BTreeMap<i32, (String, u32)>,
     food: u8,
+    stack_requests: u16,
     burning: bool,
     experience: (u16, f32),
     is_flight_allowed: bool,
@@ -396,6 +399,7 @@ impl PlaySession {
             using: None,
             cooldowns: BTreeMap::new(),
             food: FULL_FOOD,
+            stack_requests: MAX_SAVED_STACK_REQUESTS,
             burning: false,
             experience: (0, 0.0),
             is_flight_allowed: false,
@@ -1298,6 +1302,8 @@ impl PlaySession {
 
     pub(crate) fn pass_tick(&mut self, world: &World, out: &mut Vec<GamePacket>) -> Vec<[i32; 2]> {
         self.ticks_to_radius = self.ticks_to_radius.saturating_sub(1);
+        self.stack_requests =
+            (self.stack_requests + STACK_REQUESTS_PER_TICK).min(MAX_SAVED_STACK_REQUESTS);
         self.move_blocks = (self.move_blocks + MOVE_BLOCKS_PER_TICK).min(MAX_SAVED_MOVE_BLOCKS);
         self.answer_radius(out);
         self.trail.push_back(self.position);
@@ -1559,10 +1565,6 @@ impl PlaySession {
         else {
             return false;
         };
-        if world.block_data(position).is_none() {
-            self.add_block_data(world, position, block);
-            self.changed.push(position);
-        }
         for position in [Some(position), neighbour(position, use_item.face)]
             .into_iter()
             .flatten()
@@ -1574,6 +1576,11 @@ impl PlaySession {
         {
             self.last_use = Some((position, TICKS_BETWEEN_USES));
             if around.allows(self, world, Attempt::Use(position)) {
+                let is_near = self.can_edit_blocks() && self.within_reach(position);
+                if is_near && world.block_data(position).is_none() {
+                    self.add_block_data(world, position, block);
+                    self.changed.push(position);
+                }
                 self.open_sign(world, position, is_front, out);
             }
         }
@@ -1727,6 +1734,10 @@ impl PlaySession {
             request_id: request.id,
             outcome: StackOutcome::Rejected,
         };
+        let Some(left) = self.stack_requests.checked_sub(1) else {
+            return rejected;
+        };
+        self.stack_requests = left;
         if self.click_menu(request) {
             self.inventory_outdated = true;
             return rejected;

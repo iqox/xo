@@ -1656,3 +1656,27 @@ fn a_returned_cursor_item_follows_the_maximum_stack_size() {
     let stale = take(-5, slot(HOTBAR, 0, -1), slot(HOTBAR, 5, 0));
     assert_eq!(inventory.handle(&stale).outcome, StackOutcome::Rejected);
 }
+
+#[test]
+fn endless_stack_requests_are_refused_until_time_passes() {
+    let mut session = session_at([0.5, 64.0, 0.5], GameMode::Creative);
+    let mut accepted = |count: usize| {
+        let requests = vec![request(-1, Vec::new()); count];
+        let mut out = Vec::new();
+        session.handle(GamePacket::ItemStackRequest(requests), &mut out);
+        let responses = out.into_iter().find_map(|packet| match packet {
+            GamePacket::ItemStackResponse(responses) => Some(responses),
+            _ => None,
+        });
+        let responses = responses.unwrap_or_default();
+        assert_eq!(responses.len(), count);
+        let accepted = responses.into_iter();
+        let accepted = accepted
+            .filter(|response| matches!(response.outcome, StackOutcome::Accepted(_)))
+            .count();
+        session.tick(&mut Vec::new());
+        accepted
+    };
+    assert_eq!(accepted(200), 128);
+    assert_eq!(accepted(200), 8);
+}
