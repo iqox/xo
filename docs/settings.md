@@ -1,0 +1,53 @@
+# Settings
+
+The settings are in `xo.toml`, in the folder where you start the server. The server creates the file the first time and never changes it after that.
+
+Stop the server, edit the file, and start it again. If an option is misspelled or has a wrong value, the server does not start and tells you which one. A missing option uses the default.
+
+## [server]
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `name` | `"A xo server"` | Name in the server list, 1 to 64 characters |
+| `description` | the address of the project | Second line, up to 64 characters |
+| `port` | `19132` | Port, used for TCP and UDP |
+| `max_players` | `20` | Players at the same time, 1 to 256 |
+| `xbox_auth` | `true` | Only players with an Xbox account can join |
+| `max_connections_per_address` | `8` | Connections from one IP address, 1 to 256 |
+| `max_copies` | `128` | Temporary world copies at the same time, 0 to 512 |
+
+Keep `xbox_auth = true`. With `false` anyone can join under any name, and there are no operators, bans, or allowlist in the game.
+
+## [world]
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `file` | `"world.redb"` | File with the main world and the players. Write folders with `/` |
+| `game_mode` | `"creative"` | `"creative"`, `"survival"`, `"adventure"`, or `"spectator"` |
+
+## [[worlds]]
+
+One block for each extra world that needs its own file or game mode. See [worlds and copies](worlds.md).
+
+```toml
+[[worlds]]
+name = "arena"
+file = "worlds/arena.redb"
+game_mode = "survival"
+```
+
+## [view]
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `max_chunk_radius` | `8` | How far players see, in chunks, 4 to 12. More uses more memory and network |
+
+## Other files
+
+| File | Contents |
+| --- | --- |
+| `access.toml` | Operators, bans, and allowlist. Stop the server before you edit it |
+| `modules.toml` | The [modules](first-module.md) in use |
+| `nethernet_identity.key` | The private key of your server. Never share it |
+
+To see more detail in the log, set the environment variable `RUST_LOG` to `debug`.

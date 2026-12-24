@@ -62,6 +62,19 @@ This project is not driven by money. Nothing is being sold here, and there is no
 
 `xo` has been tested mainly on Windows, with few players, and by clients on the same computer. Do not run it as a public server yet.
 
+## Guides
+
+Short pages in simple English:
+
+- [Starting a server](docs/starting.md): download, source, or Docker
+- [Settings](docs/settings.md)
+- [Worlds and copies](docs/worlds.md)
+- [Operators and commands](docs/commands.md)
+- [Your first module](docs/first-module.md)
+- [Publishing a module](docs/publishing.md)
+- [Writing a module](docs/modules.md): everything a module can do
+- [Common problems](docs/problems.md)
+
 ## Getting Started
 
 You need [Git](https://git-scm.com) and [Rust](https://rustup.rs) 1.100 or newer, with a C compiler: the Visual Studio C++ Build Tools on Windows, or `gcc` or `clang` on Linux.
