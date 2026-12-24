@@ -21,6 +21,7 @@ pub const METADATA_VISIBLE_EFFECTS: u32 = 131;
 
 pub const ACTOR_FLAG_SNEAKING: u32 = 1;
 pub const ACTOR_FLAG_SPRINTING: u32 = 3;
+pub const ACTOR_FLAG_USING_ITEM: u32 = 4;
 pub const ACTOR_FLAG_INVISIBLE: u32 = 5;
 pub const ACTOR_FLAG_SHOW_NAME: u32 = 14;
 pub const ACTOR_FLAG_ALWAYS_SHOW_NAME: u32 = 15;

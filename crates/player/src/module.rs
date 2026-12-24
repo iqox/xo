@@ -105,6 +105,14 @@ pub trait Module: Send + Sized + 'static {
         Decision::Allow
     }
 
+    fn may_consume(
+        &mut self,
+        _player: &mut PlayerView<'_, Self::Player>,
+        _stack: &ItemStack,
+    ) -> Decision {
+        Decision::Allow
+    }
+
     fn may_pick_up(
         &mut self,
         _player: &mut PlayerView<'_, Self::Player>,
@@ -200,6 +208,8 @@ pub trait Module: Send + Sized + 'static {
     fn placed(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _placed: &BlockPlacement) {}
 
     fn dropped(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _stack: &ItemStack) {}
+
+    fn consumed(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _stack: &ItemStack) {}
 
     fn picked_up(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _stack: &ItemStack) {}
 
@@ -387,6 +397,7 @@ impl<M: Module> Installation<M> {
             Fact::Broke(broken) => module.broke(control, id, broken),
             Fact::Placed(placed) => module.placed(control, id, placed),
             Fact::Dropped(stack) => module.dropped(control, id, stack),
+            Fact::Consumed(stack) => module.consumed(control, id, stack),
             Fact::PickedUp(stack) => module.picked_up(control, id, stack),
             Fact::Opened(position) => module.opened(control, id, *position),
             Fact::Closed(position) => module.closed(control, id, *position),
@@ -421,6 +432,7 @@ impl<M: Module> Installed for Installation<M> {
             Attempt::Place(placed) => module.may_place(player, terrain, placed),
             Attempt::Use(position) => module.may_use(player, terrain, *position),
             Attempt::Drop(stack) => module.may_drop(player, stack),
+            Attempt::Consume(stack) => module.may_consume(player, stack),
             Attempt::PickUp(stack) => module.may_pick_up(player, stack),
             Attempt::Receive(packet) => module.may_receive(player, packet),
             Attempt::MoveItems(request) => module.may_move_items(player, request),

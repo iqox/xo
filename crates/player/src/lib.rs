@@ -9,6 +9,7 @@ mod chunks;
 mod combat;
 mod commands;
 mod connection;
+mod consumable;
 mod container;
 mod dropped_item;
 mod effect;

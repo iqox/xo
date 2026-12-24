@@ -184,6 +184,17 @@ fn clicked_player(&mut self, level: &mut Control<'_, Self>, id: PlayerId, other:
 
 `take_item` takes the whole price or nothing.
 
+Food and drinks do nothing by themselves. The module that hears `consumed` decides what they give:
+
+```rust
+fn consumed(&mut self, level: &mut Control<'_, Self>, id: PlayerId, stack: &ItemStack) {
+    let is_apple = level.item("golden_apple", 1).is_some_and(|apple| apple.network_id == stack.network_id);
+    if is_apple && let Some(mut player) = level.player(id) {
+        player.add_effect(Effect::Regeneration, 2, seconds(5));
+    }
+}
+```
+
 What the others see of a player can change too:
 
 ```rust

@@ -1,0 +1,155 @@
+use xo_player::{Control, Decision, Effect, Module, PlaySession, PlayerId, PlayerView, seconds};
+use xo_protocol::{
+    ACTOR_FLAG_USING_ITEM, GameMode, GamePacket, InventoryTransaction, ItemStack, METADATA_FLAGS,
+    MetadataValue,
+};
+use xo_testing::TestServer;
+
+const MEALS: [(&str, u16); 3] = [("golden_apple", 5), ("potion", 1), ("stone", 9)];
+
+#[derive(Default)]
+struct Kitchen {
+    refuses: bool,
+}
+
+impl Module for Kitchen {
+    type Player = ();
+
+    fn joined(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
+        let items = MEALS.map(|(name, count)| level.item(name, count));
+        if let Some(mut player) = level.player(id) {
+            for (slot, item) in items.into_iter().enumerate() {
+                player.set_item(slot, item);
+            }
+        }
+    }
+
+    fn may_consume(&mut self, _: &mut PlayerView<'_, ()>, _: &ItemStack) -> Decision {
+        Decision::allow_if(!self.refuses, "not now")
+    }
+
+    fn consumed(&mut self, level: &mut Control<'_, Self>, id: PlayerId, stack: &ItemStack) {
+        assert_eq!(stack.count, 1);
+        if let Some(mut player) = level.player(id) {
+            player.add_effect(Effect::Regeneration, 2, seconds(5));
+        }
+    }
+}
+
+fn kitchen(mode: GameMode, refuses: bool) -> (TestServer, PlayerId) {
+    let Ok(mut server) = TestServer::new(mode) else {
+        unreachable!("the game data is valid");
+    };
+    let installed = server.level_mut().install(Kitchen { refuses });
+    assert_eq!(installed, Ok(()));
+    let ana = server.join("Ana");
+    server.ticks(20);
+    (server, ana)
+}
+
+fn count(server: &TestServer, id: PlayerId, slot: usize) -> u16 {
+    let inventory = server.player(id).map(PlaySession::inventory);
+    let item = inventory.and_then(|inventory| inventory.slot(slot));
+    item.map_or(0, |item| item.count)
+}
+
+fn has_eaten(server: &TestServer, id: PlayerId) -> bool {
+    let level = server
+        .player(id)
+        .map(|player| player.effect_level(Effect::Regeneration));
+    level.is_some_and(|level| level > 0)
+}
+
+fn eat(server: &mut TestServer, id: PlayerId, ticks: u32) {
+    server.click_air(id);
+    server.ticks(ticks);
+    server.click_air(id);
+    server.tick();
+}
+
+#[test]
+fn a_whole_meal_takes_one_item_and_tells_the_modules() {
+    let (mut server, ana) = kitchen(GameMode::Survival, false);
+    eat(&mut server, ana, 10);
+    assert_eq!(count(&server, ana, 0), 5);
+    assert!(!has_eaten(&server, ana));
+    server.ticks(22);
+    server.click_air(ana);
+    server.tick();
+    assert_eq!(count(&server, ana, 0), 4);
+    assert!(has_eaten(&server, ana));
+}
+
+#[test]
+fn letting_go_or_changing_the_item_starts_again() {
+    let (mut server, ana) = kitchen(GameMode::Survival, false);
+    let release = GamePacket::InventoryTransaction(InventoryTransaction::ReleaseItem);
+    server.click_air(ana);
+    server.ticks(30);
+    server.send(ana, release);
+    eat(&mut server, ana, 10);
+    assert_eq!(count(&server, ana, 0), 5);
+    server.ticks(20);
+    server.select(ana, 1);
+    server.select(ana, 0);
+    server.click_air(ana);
+    assert_eq!(count(&server, ana, 0), 5);
+}
+
+#[test]
+fn a_potion_leaves_its_bottle_and_a_stone_cannot_be_eaten() {
+    let (mut server, ana) = kitchen(GameMode::Survival, false);
+    server.select(ana, 1);
+    eat(&mut server, ana, 32);
+    let bottle = server
+        .level()
+        .item("glass_bottle", 1)
+        .map(|item| item.network_id);
+    let left = server
+        .player(ana)
+        .and_then(|player| player.inventory().slot(1));
+    assert_eq!(left.map(|item| item.network_id), bottle);
+    server.select(ana, 2);
+    eat(&mut server, ana, 40);
+    assert_eq!(count(&server, ana, 2), 9);
+}
+
+#[test]
+fn a_refused_meal_keeps_the_item_and_creative_never_spends_it() {
+    let (mut server, ana) = kitchen(GameMode::Survival, true);
+    eat(&mut server, ana, 40);
+    assert_eq!(count(&server, ana, 0), 5);
+    assert!(!has_eaten(&server, ana));
+    let (mut server, ana) = kitchen(GameMode::Creative, false);
+    eat(&mut server, ana, 40);
+    assert_eq!(count(&server, ana, 0), 5);
+    assert!(has_eaten(&server, ana));
+}
+
+#[test]
+fn the_others_see_the_player_eating() {
+    let (mut server, ana) = kitchen(GameMode::Survival, false);
+    let leo = server.join("Leo");
+    server.ticks(20);
+    server.packets(leo);
+    let shown = |server: &mut TestServer| {
+        let packets = server.packets(leo).into_iter();
+        let flags = packets.filter_map(|packet| match packet {
+            GamePacket::SetActorData(data) if data.runtime_id == ana => {
+                data.metadata.0.get(&METADATA_FLAGS).cloned()
+            }
+            _ => None,
+        });
+        flags.last().map(|flags| match flags {
+            MetadataValue::Long(flags) => flags >> ACTOR_FLAG_USING_ITEM & 1 == 1,
+            _ => false,
+        })
+    };
+    server.click_air(ana);
+    server.ticks(2);
+    assert_eq!(shown(&mut server), Some(true));
+    server.ticks(32);
+    server.click_air(ana);
+    server.ticks(2);
+    assert_eq!(shown(&mut server), Some(false));
+}

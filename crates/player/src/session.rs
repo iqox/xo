@@ -9,8 +9,8 @@ use xo_protocol::{
     ABILITY_OPERATOR_COMMANDS, ABILITY_TELEPORT, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB,
     ACTOR_FLAG_CRAWLING, ACTOR_FLAG_GLIDING, ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_IMMOBILE,
     ACTOR_FLAG_INVISIBLE, ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SPRINTING, ACTOR_FLAG_SWIMMING,
-    ATTRIBUTE_MOVEMENT, AbilityLayer, ActorMetadata, ArmourTable, Attribute, BASE_FLY_SPEED,
-    BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED, BLOCK_ACTION_ABORT_BREAK,
+    ACTOR_FLAG_USING_ITEM, ATTRIBUTE_MOVEMENT, AbilityLayer, ActorMetadata, ArmourTable, Attribute,
+    BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED, BLOCK_ACTION_ABORT_BREAK,
     BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY, BLOCK_ACTION_START_BREAK,
     BLOCK_ACTION_STOP_BREAK, BLOCK_EVENT_LID, BlockAction, BlockActorData, BlockEvent,
     BlockPalette, COMMAND_PERMISSION_ANY, COMMAND_PERMISSION_GAME_DIRECTORS, CONTAINER_TYPE_CHEST,
@@ -40,6 +40,7 @@ use crate::chest_menu::ChestContent;
 use crate::chunks::ChunkView;
 use crate::combat::{Cause, resisted};
 use crate::connection::connected_block;
+use crate::consumable::{EARLIEST_TICKS, consumable};
 use crate::container::{
     ContainerKind, Containers, join_chest, new_block_data, partner, separate_chest,
 };
@@ -119,6 +120,7 @@ pub struct Pose {
     pub swimming: bool,
     pub gliding: bool,
     pub crawling: bool,
+    pub using_item: bool,
 }
 
 impl Pose {
@@ -321,6 +323,7 @@ pub struct PlaySession {
     facts: Vec<Fact>,
     last_click: u8,
     last_actor_click: u8,
+    using: Option<(i32, u8)>,
     is_flight_allowed: bool,
     walk_speed: f32,
     fly_speed: f32,
@@ -382,6 +385,7 @@ impl PlaySession {
             facts: Vec::new(),
             last_click: 0,
             last_actor_click: 0,
+            using: None,
             is_flight_allowed: false,
             walk_speed: BASE_WALK_SPEED,
             fly_speed: BASE_FLY_SPEED,
@@ -625,6 +629,7 @@ impl PlaySession {
     pub(crate) fn die(&mut self, now: u64, respawn: [f32; 3], out: &mut Vec<GamePacket>) {
         self.clear_effects(out);
         self.health.die(now);
+        self.using = None;
         self.respawn_place = respawn;
         self.inventory_open = false;
         self.pose = Pose::default();
@@ -698,7 +703,10 @@ impl PlaySession {
 
     #[must_use]
     pub fn pose(&self) -> Pose {
-        self.pose
+        Pose {
+            using_item: self.using.is_some(),
+            ..self.pose
+        }
     }
 
     #[must_use]
@@ -948,6 +956,7 @@ impl PlaySession {
     pub(crate) fn select(&mut self, hotbar_slot: u8) {
         let previous = self.inventory.held_slot();
         if self.inventory.select(hotbar_slot) && previous != hotbar_slot {
+            self.using = None;
             self.facts.push(Fact::Held(hotbar_slot));
         }
     }
@@ -1094,6 +1103,7 @@ impl PlaySession {
                 InventoryTransaction::Drop { request_id, item } => {
                     self.drop_from_slot(world, dropped, around, request_id, &item, out);
                 }
+                InventoryTransaction::ReleaseItem => self.using = None,
                 InventoryTransaction::Mismatch => self.inventory_outdated = true,
                 InventoryTransaction::Attack { .. }
                 | InventoryTransaction::ClickActor { .. }
@@ -1132,6 +1142,9 @@ impl PlaySession {
         self.digging.pass_tick();
         self.last_click = self.last_click.saturating_sub(1);
         self.last_actor_click = self.last_actor_click.saturating_sub(1);
+        self.using = self
+            .using
+            .map(|(item, ticks)| (item, ticks.saturating_add(1)));
         self.last_use = self
             .last_use
             .and_then(|(position, ticks)| Some((position, ticks.checked_sub(1)?)))
@@ -1613,7 +1626,7 @@ impl PlaySession {
         ] {
             metadata.set_flag(flag);
         }
-        for flag in actor_flags(self.pose, self.is_invisible()) {
+        for flag in actor_flags(self.pose(), self.is_invisible()) {
             metadata.set_flag(flag);
         }
         if self.frozen_at.is_some() {
@@ -2016,6 +2029,7 @@ impl PlaySession {
             }
             USE_ITEM_CLICK_AIR => {
                 self.wear_held(world, around, use_item, out);
+                self.consume_held(world, dropped, around);
                 self.click(use_item);
             }
             _ => {}
@@ -2041,6 +2055,56 @@ impl PlaySession {
             self.last_actor_click = TICKS_BETWEEN_USES;
             true
         }
+    }
+
+    fn consume_held(
+        &mut self,
+        world: &World,
+        dropped: &mut DroppedItems,
+        around: &mut dyn Surroundings,
+    ) {
+        let Some(held) = self.inventory.held().cloned() else {
+            return;
+        };
+        let mut items = self.items.iter();
+        let entry = items.find(|item| i32::from(item.runtime_id) == held.network_id);
+        let Some(consumable) = entry.and_then(|item| consumable(&item.name)) else {
+            return;
+        };
+        if self.game_mode == GameMode::Spectator {
+            return;
+        }
+        let using = self.using.filter(|(item, _)| *item == held.network_id);
+        let Some((_, ticks)) = using else {
+            self.using = Some((held.network_id, 0));
+            return;
+        };
+        if ticks < consumable.ticks - EARLIEST_TICKS {
+            return;
+        }
+        self.using = None;
+        self.inventory_outdated = true;
+        let stack = ItemStack { count: 1, ..held };
+        if !around.allows(self, world, Attempt::Consume(&stack)) {
+            return;
+        }
+        if self.game_mode != GameMode::Creative {
+            self.inventory.spend_held();
+            let left = consumable.leaves.and_then(|name| {
+                let item = self.items.iter().find(|item| item.name == name)?;
+                Some(ItemStack {
+                    network_id: item.runtime_id.into(),
+                    count: 1,
+                    metadata: 0,
+                    block_runtime_id: 0,
+                    nbt: None,
+                })
+            });
+            if let Some(left) = left {
+                self.receive(world, dropped, left);
+            }
+        }
+        self.facts.push(Fact::Consumed(stack));
     }
 
     fn wear_held(
@@ -2987,6 +3051,7 @@ pub(crate) fn actor_flags(pose: Pose, is_invisible: bool) -> impl Iterator<Item 
         (pose.swimming, ACTOR_FLAG_SWIMMING),
         (pose.gliding, ACTOR_FLAG_GLIDING),
         (pose.crawling, ACTOR_FLAG_CRAWLING),
+        (pose.using_item, ACTOR_FLAG_USING_ITEM),
         (is_invisible, ACTOR_FLAG_INVISIBLE),
     ];
     let active = flags.into_iter().filter(|(is_active, _)| *is_active);

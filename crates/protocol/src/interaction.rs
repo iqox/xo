@@ -118,6 +118,7 @@ pub enum InventoryTransaction {
     UseItem(UseItem),
     Attack { target: u64, hotbar_slot: i32 },
     ClickActor { target: u64, hotbar_slot: i32 },
+    ReleaseItem,
     Other,
 }
 
@@ -281,7 +282,7 @@ pub(crate) fn read_inventory_transaction(
             read_held_item(reader)?;
             skip_f32s(reader, 3)?;
             reader.read_u8()?;
-            InventoryTransaction::Other
+            InventoryTransaction::ReleaseItem
         }
         other => return Err(ProtocolError::UnknownTransactionType(other)),
     };

@@ -33,6 +33,7 @@ pub enum Attempt<'a> {
     Place(&'a BlockPlacement),
     Use([i32; 3]),
     Drop(&'a ItemStack),
+    Consume(&'a ItemStack),
     PickUp(&'a ItemStack),
     Receive(&'a GamePacket),
     MoveItems(&'a StackRequest),

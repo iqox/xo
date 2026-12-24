@@ -30,6 +30,7 @@ pub(crate) enum Fact {
     Broke(BlockBreak),
     Placed(BlockPlacement),
     Dropped(ItemStack),
+    Consumed(ItemStack),
     PickedUp(ItemStack),
     Opened([i32; 3]),
     Closed([i32; 3]),

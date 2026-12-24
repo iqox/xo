@@ -81,7 +81,7 @@ fn decodes_inventory_transactions_from_gophertunnel_bytes() {
                 "1e00000400000601004000000104a19cc481080a000000000000000000000000803f00",
                 "0000400000404000",
             ),
-            InventoryTransaction::Other,
+            InventoryTransaction::ReleaseItem,
         ),
         (
             concat!(
