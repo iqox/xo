@@ -1180,9 +1180,9 @@ impl PlaySession {
         is_taken
     }
 
-    pub(crate) fn clear_items(&mut self) {
-        self.inventory.clear();
+    pub(crate) fn clear_items(&mut self) -> u32 {
         self.inventory_outdated = true;
+        self.inventory.clear()
     }
 
     pub(crate) fn allow_flight(&mut self, is_allowed: bool, out: &mut Vec<GamePacket>) {

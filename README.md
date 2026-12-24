@@ -98,7 +98,7 @@ Type commands in the terminal of the server, without `/`. To make a connected pl
 op "Player Name"
 ```
 
-Operators are kept by Xbox account in `access.toml`, so changing name does not affect them. Type `help` to see every command, and `stop` to save the world and stop. Use `ban "Player Name" reason` and `unban` to keep a player out, and `allowlist on` with `allowlist add` to admit only the players you choose. If `xbox_auth` is `false`, bans and the allowlist are not available, and only the terminal can run operator commands, because names are not verified.
+Operators are kept by Xbox account in `access.toml`, so changing name does not affect them. Type `help` to see every command, such as `gamemode`, `give`, `clear`, `kill`, `time`, and `weather`, and `stop` to save the world and stop. Use `ban "Player Name" reason` and `unban` to keep a player out, and `allowlist on` with `allowlist add` to admit only the players you choose. If `xbox_auth` is `false`, bans and the allowlist are not available, and only the terminal can run operator commands, because names are not verified.
 
 ### Several Worlds
 

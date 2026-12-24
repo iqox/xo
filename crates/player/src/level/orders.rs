@@ -13,8 +13,10 @@ use super::{
 };
 use crate::attempt::Attempt;
 use crate::chat::{MAX_CHAT_CHARACTERS, clean_message};
+use crate::combat::Harm;
 use crate::module::Decision;
 use crate::reply::{Phrase, Reply};
+use crate::weather::Weather;
 
 const SERVER_COMMANDS: [&str; 10] = [
     "list",
@@ -98,6 +100,18 @@ const TIME_ADDED: Phrase = Phrase::new("%commands.time.added", "Added {} to the 
 const DAYTIME: Phrase = Phrase::new("%commands.time.query.daytime", "Daytime is {}");
 const DAY: Phrase = Phrase::new("%commands.time.query.day", "Day is {}");
 const GAMETIME: Phrase = Phrase::new("%commands.time.query.gametime", "Gametime is {}");
+const SUNNY: Phrase = Phrase::new("%commands.weather.clear", "Changing to clear weather");
+const RAINY: Phrase = Phrase::new("%commands.weather.rain", "Changing to rainy weather");
+const STORMY: Phrase = Phrase::new("%commands.weather.thunder", "Changing to rain and thunder");
+const CLEARED: Phrase = Phrase::new(
+    "%commands.clear.success",
+    "Cleared the inventory of {}, removing {} items",
+);
+const NOTHING_TO_CLEAR: Phrase = Phrase::new(
+    "%commands.clear.failure.no.items",
+    "Could not clear the inventory of {}, no items to remove",
+);
+const KILLED: Phrase = Phrase::new("%commands.kill.successful", "Killed {}");
 const KICKED: Phrase = Phrase::new("%commands.kick.success", "Kicked {} from the game");
 const KICKED_WITH_REASON: Phrase = Phrase::new(
     "%commands.kick.success.reason",
@@ -301,23 +315,13 @@ impl Level {
             }
             ("list", ..) => Ok(self.list_players()),
             ("world", Some(Argument::Choice("tp")), Some(Argument::Word(world)), target) => {
-                let target = match target {
-                    Some(Argument::Player(target)) => target,
-                    _ => Target::Caller,
-                };
-                self.send_players(caller, &world, &target)
+                self.send_players(caller, &world, &named_or_caller(target))
             }
             ("world", Some(Argument::Choice(action)), Some(Argument::Word(world)), _) => {
                 self.change_worlds(caller, action, &world)
             }
             ("world", ..) => Ok(self.list_worlds()),
-            ("ping", target, ..) => {
-                let target = match target {
-                    Some(Argument::Player(target)) => target,
-                    _ => Target::Caller,
-                };
-                self.tell_ping(caller, &target)
-            }
+            ("ping", target, ..) => self.tell_ping(caller, &named_or_caller(target)),
             ("tell", Some(Argument::Player(target)), Some(Argument::Text(message)), _) => {
                 self.whisper(caller, &target, &message, out)
             }
@@ -325,11 +329,7 @@ impl Level {
                 Ok(self.announce_text(caller, &message, out))
             }
             ("gamemode", Some(Argument::Choice(mode)), target, _) => {
-                let target = match target {
-                    Some(Argument::Player(target)) => target,
-                    _ => Target::Caller,
-                };
-                self.change_mode(caller, mode_named(mode), &target, out)
+                self.change_mode(caller, mode_named(mode), &named_or_caller(target), out)
             }
             ("give", Some(Argument::Player(target)), Some(Argument::Item(item)), amount) => {
                 let amount = match amount {
@@ -347,6 +347,11 @@ impl Level {
             ("time", Some(Argument::Choice(action)), Some(value), _) => {
                 Ok(vec![self.change_time(action, &value, out)])
             }
+            ("weather", Some(Argument::Choice(weather)), ..) => {
+                Ok(vec![self.order_weather(weather, out)])
+            }
+            ("clear", target, ..) => self.empty_inventories(caller, &named_or_caller(target)),
+            ("kill", target, ..) => self.kill(caller, &named_or_caller(target), out),
             ("kick", Some(Argument::Player(target)), reason, _) => {
                 let reason = match reason {
                     Some(Argument::Text(reason)) => clean_message(&reason),
@@ -579,6 +584,42 @@ impl Level {
             replies.push(Reply::success(GIVEN, [item, given.to_string(), name]));
         }
         Ok(replies)
+    }
+
+    fn empty_inventories(&mut self, caller: Caller, target: &Target) -> Result<Vec<Reply>, Reply> {
+        let mut replies = Vec::new();
+        for id in self.targets(caller, target)? {
+            let name = self.member_name(id);
+            replies.push(match self.take_items(id) {
+                0 => Reply::failure(NOTHING_TO_CLEAR, [name]),
+                removed => Reply::success(CLEARED, [name, removed.to_string()]),
+            });
+        }
+        Ok(replies)
+    }
+
+    fn kill(
+        &mut self,
+        caller: Caller,
+        target: &Target,
+        out: &mut Events,
+    ) -> Result<Vec<Reply>, Reply> {
+        let mut replies = Vec::new();
+        for id in self.targets(caller, target)? {
+            self.harm(id, Harm::Death, out);
+            replies.push(Reply::success(KILLED, [self.member_name(id)]));
+        }
+        Ok(replies)
+    }
+
+    fn order_weather(&mut self, weather: &str, out: &mut Events) -> Reply {
+        let (weather, phrase) = match weather {
+            "rain" => (Weather::Rain, RAINY),
+            "thunder" => (Weather::Thunder, STORMY),
+            _ => (Weather::Clear, SUNNY),
+        };
+        self.change_weather(weather, out);
+        Reply::success(phrase, [])
     }
 
     fn teleport(
@@ -822,4 +863,11 @@ fn absolute(coordinates: &[Coordinate; 3], origin: [f32; 3]) -> Option<[f32; 3]>
         };
     }
     is_inside(position).then_some(position)
+}
+
+fn named_or_caller(target: Option<Argument>) -> Target {
+    match target {
+        Some(Argument::Player(target)) => target,
+        _ => Target::Caller,
+    }
 }

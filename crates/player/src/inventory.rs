@@ -490,8 +490,13 @@ impl PlayerInventory {
         self.contents.cursor = items.cursor.map(|item| Slot { item, id });
     }
 
-    pub(crate) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) -> u32 {
         let next_stack_id = self.contents.next_id();
+        let contents = &self.contents;
+        let worn = contents.armour.iter().chain([&contents.offhand]);
+        let stacks = contents.slots.iter().chain(worn).chain([&contents.cursor]);
+        let removed = stacks.flatten().map(|slot| u32::from(slot.item.count));
+        let removed = removed.sum();
         self.contents = Contents {
             slots: std::array::from_fn(|_| None),
             armour: std::array::from_fn(|_| None),
@@ -501,6 +506,7 @@ impl PlayerInventory {
             next_stack_id,
         };
         self.last_requests.clear();
+        removed
     }
 
     pub(crate) fn max_stack(&self, network_id: i32) -> u16 {

@@ -21,6 +21,10 @@ const MOMENTS: Kind = Kind::Choice {
     name: "Moment",
     values: &["day", "noon", "sunset", "night", "midnight", "sunrise"],
 };
+const WEATHERS: Kind = Kind::Choice {
+    name: "WeatherType",
+    values: &["clear", "rain", "thunder"],
+};
 const TIMES: Kind = Kind::Choice {
     name: "TimeQuery",
     values: &["daytime", "day", "gametime"],
@@ -142,6 +146,21 @@ pub fn vanilla_commands() -> Result<CommandSet, CommandSetError> {
                     Parameter::required("time", TIMES),
                 ],
             ],
+        ),
+        operator(
+            "weather",
+            "Changes the weather of the world",
+            vec![vec![Parameter::required("weather", WEATHERS)]],
+        ),
+        operator(
+            "clear",
+            "Removes every item of a player",
+            vec![vec![Parameter::optional("player", Kind::Player)]],
+        ),
+        operator(
+            "kill",
+            "Kills a player",
+            vec![vec![Parameter::optional("player", Kind::Player)]],
         ),
         operator(
             "kick",

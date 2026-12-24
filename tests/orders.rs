@@ -275,7 +275,7 @@ fn only_operators_may_use_and_see_their_commands() {
     server.spawn(LUIS, "Luis Dos", LoadedPlayer::New);
     let (ana, luis) = (server.take(ANA), server.take(LUIS));
     assert_eq!(listed(&luis), ["list", "ping", "tell"]);
-    assert_eq!(listed(&ana).len(), 17);
+    assert_eq!(listed(&ana).len(), 20);
     let operator = |packets| {
         abilities(packets).map(|(values, level)| (values & ABILITY_OPERATOR_COMMANDS != 0, level))
     };
@@ -585,7 +585,7 @@ fn operators_are_named_by_their_account() {
     assert_eq!(changed_operators(&mut server), Some(both));
     assert_eq!(changed_operators(&mut server), None);
     let packets = server.take(LUIS);
-    assert_eq!(listed(&packets).len(), 17);
+    assert_eq!(listed(&packets).len(), 20);
     assert_eq!(abilities(&packets).map(|(_, level)| level), Some(2));
     assert_eq!(
         server.console("op \"Luis Dos\""),
@@ -661,7 +661,7 @@ fn help_shows_only_what_the_caller_may_use() {
     let mut server = Server::playing(GameMode::Survival);
     let lines = server.run(LUIS, "/help");
     assert_eq!(lines.len(), 4);
-    assert_eq!(server.run(ANA, "/?").len(), 18);
+    assert_eq!(server.run(ANA, "/?").len(), 21);
     let lines = server.run(LUIS, "/help tell");
     assert_eq!(lines[1].1, "/tell <player: target> <message: text>");
     assert_eq!(
@@ -710,4 +710,49 @@ fn everyone_may_ask_for_a_ping() {
         ]
     );
     assert_eq!(server.console("ping"), ["No targets matched selector"]);
+}
+
+#[test]
+fn an_operator_clears_items_and_says_how_many() {
+    let mut server = Server::playing(GameMode::Survival);
+    server.run(ANA, "/give @s stone 100");
+    server.run(ANA, "/give \"Luis Dos\" stone 3");
+    assert_eq!(
+        server.run(ANA, "/clear"),
+        done("%commands.clear.success|Ana|100")
+    );
+    assert_eq!(server.count(ANA, "stone"), 0);
+    assert_eq!(server.count(LUIS, "stone"), 3);
+    assert_eq!(
+        server.run(ANA, "/clear"),
+        failed("%commands.clear.failure.no.items|Ana")
+    );
+    assert_eq!(server.console("clear"), ["No targets matched selector"]);
+    assert_eq!(server.run(LUIS, "/clear Ana").len(), 1);
+}
+
+#[test]
+fn an_operator_kills_a_player() {
+    let mut server = Server::playing(GameMode::Survival);
+    assert_eq!(server.console("kill Ana"), ["Killed Ana"]);
+    let is_alive = |server: &Server, id| server.level.player(id).is_some_and(|it| it.is_alive());
+    assert!(!is_alive(&server, ANA));
+    assert!(is_alive(&server, LUIS));
+}
+
+#[test]
+fn an_operator_changes_the_weather() {
+    let mut server = Server::playing(GameMode::Survival);
+    let is_weather = |packet: &GamePacket| matches!(packet, GamePacket::WorldEvent(_));
+    assert_eq!(
+        server.console("weather thunder"),
+        ["Changing to rain and thunder"]
+    );
+    assert_eq!(
+        server.take(LUIS).iter().filter(|it| is_weather(it)).count(),
+        2
+    );
+    server.console("weather thunder");
+    assert!(!server.take(LUIS).iter().any(is_weather));
+    assert_eq!(server.run(ANA, "/weather snow").len(), 1);
 }

@@ -372,14 +372,7 @@ impl<M: Module> Control<'_, M> {
     }
 
     pub fn set_weather(&mut self, weather: Weather) {
-        if self.level.weather == weather {
-            return;
-        }
-        self.level.weather = weather;
-        let ids: Vec<PlayerId> = self.level.playing().collect();
-        for id in ids {
-            push_packets(id, weather.packets().into(), self.out);
-        }
+        self.level.change_weather(weather, self.out);
     }
 
     pub fn show_lightning(&mut self, position: [f32; 3]) {
@@ -829,7 +822,9 @@ impl PlayerControl<'_> {
     }
 
     pub fn clear_items(&mut self) -> &mut Self {
-        self.change(|session, _| session.clear_items())
+        self.change(|session, _| {
+            session.clear_items();
+        })
     }
 
     pub fn hold(&mut self, hotbar_slot: u8) -> &mut Self {
@@ -1182,6 +1177,32 @@ impl Level {
             self.dropped.scatter(position, piles.collect());
         }
         is_dropped
+    }
+
+    pub(super) fn change_weather(
+        &mut self,
+        weather: Weather,
+        out: &mut Vec<(PlayerId, LevelEvent)>,
+    ) {
+        if self.weather == weather {
+            return;
+        }
+        self.weather = weather;
+        let ids: Vec<PlayerId> = self.playing().collect();
+        for id in ids {
+            push_packets(id, weather.packets().into(), out);
+        }
+    }
+
+    pub(super) fn take_items(&mut self, id: PlayerId) -> u32 {
+        let Some(member) = self.members.get_mut(&id) else {
+            return 0;
+        };
+        let MemberState::Playing(session) = &mut member.state else {
+            return 0;
+        };
+        member.touched = true;
+        session.clear_items()
     }
 
     pub(super) fn give_item(&mut self, id: PlayerId, stack: ItemStack) -> u16 {
