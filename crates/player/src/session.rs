@@ -2420,7 +2420,7 @@ impl PlaySession {
         let block = self
             .inventory
             .held()
-            .filter(|held| held.network_id == use_item.held.network_id)
+            .filter(|held| held.network_id == use_item.held.network_id && !holds_items(held))
             .and_then(|held| match held.block_runtime_id.cast_unsigned() {
                 0 => self.sign_of(held.network_id, use_item),
                 block => Some(block),
@@ -3324,4 +3324,9 @@ fn no_request() -> StackRequest {
         id: 0,
         actions: Vec::new(),
     }
+}
+
+fn holds_items(stack: &ItemStack) -> bool {
+    let items = stack.nbt.as_ref().and_then(|data| data.get("Items"));
+    items.is_some_and(|items| !matches!(items, NbtTag::List(items) if items.is_empty()))
 }

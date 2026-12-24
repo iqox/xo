@@ -924,6 +924,7 @@ impl Level {
                 continue;
             }
             has_changed = true;
+            let chest = partner(&self.catalog.blocks, &self.world, position);
             self.world.drain(position)?;
             self.world.set(position, block)?;
             if let Some(data) = &data {
@@ -931,6 +932,11 @@ impl Level {
             }
             self.record_change(position, None);
             self.containers.forget(&mut self.world, position);
+            if let Some(chest) = chest
+                && separate_chest(&mut self.world, chest)
+            {
+                self.record_change(chest, None);
+            }
         }
         if has_changed {
             self.show_containers();

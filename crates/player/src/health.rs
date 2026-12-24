@@ -146,7 +146,9 @@ impl Health {
     }
 
     pub(crate) fn spare(&mut self) {
-        self.value = HALF_A_HEART;
+        if self.value <= 0.0 {
+            self.value = HALF_A_HEART;
+        }
     }
 
     pub(crate) fn die(&mut self, now: u64) {
