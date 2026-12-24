@@ -169,6 +169,17 @@ fn show_score(player: &mut PlayerControl<'_>, alive: usize) {
 
 `Confirm` asks a question with two buttons, and `ChestMenu` shows items that run code when clicked. Show the sidebar and the boss bar again whenever something changes: only the difference is sent.
 
+What the others see of a player can change too:
+
+```rust
+if let Some(mut player) = level.player(id) {
+    player.set_name_tag("§c[Red] Ana").set_text_below_name("3 kills");
+    player.hide_player(other);
+}
+```
+
+`clear_name_tag` and `show_player` undo it. The name in the chat and in the player list stays the same. A hidden player is only hidden from that one player, cannot be hit by them, and is seen again after either of the two leaves the world. Use either `set_text_below_name` or `show_health_below_names`, because both use the same place.
+
 ## Fighting
 
 Nobody can be hurt until a module says so:

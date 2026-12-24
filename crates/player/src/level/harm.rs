@@ -242,8 +242,11 @@ impl Level {
     }
 
     fn shown_name(&self, id: PlayerId) -> String {
-        let member = self.members.get(&id);
-        member.map_or_else(String::new, |member| member.name_tag().to_owned())
+        let name = |member: &Member| match Self::is_puppet(id) {
+            true => member.name_tag().to_owned(),
+            false => member.profile.name.clone(),
+        };
+        self.members.get(&id).map(name).unwrap_or_default()
     }
 
     fn bury(&mut self, id: PlayerId, death: &mut Death, out: &mut Events) {

@@ -12,10 +12,10 @@ use xo_protocol::{
     FormAnswer, FormRequest, FormResponse, GameMode, GamePacket, HeldItemUpdate,
     InventoryTransaction, ItemInstance, ItemStack, METADATA_AIR_SUPPLY, METADATA_ALWAYS_SHOW_NAME,
     METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_NAME,
-    METADATA_PLAYER_FLAGS, METADATA_VISIBLE_EFFECTS, METADATA_WIDTH, MetadataValue,
-    MobArmourEquipment, MoveActorAbsolute, PLAYER_EYE_HEIGHT, PacketBudget, PlayerList,
-    PlayerListEntry, RemoveActor, SetActorData, Skin, SpawnAction, SpawnCatalog, SpawnSequence,
-    SpawnSettings, TakeItemActor, Text, Transfer,
+    METADATA_PLAYER_FLAGS, METADATA_TEXT_BELOW_NAME, METADATA_VISIBLE_EFFECTS, METADATA_WIDTH,
+    MetadataValue, MobArmourEquipment, MoveActorAbsolute, PLAYER_EYE_HEIGHT, PacketBudget,
+    PlayerList, PlayerListEntry, RemoveActor, SetActorData, Skin, SpawnAction, SpawnCatalog,
+    SpawnSequence, SpawnSettings, TakeItemActor, Text, Transfer,
 };
 use xo_world::{Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 
@@ -227,12 +227,20 @@ impl Appearance {
     }
 }
 
+#[derive(Debug, Default)]
+struct NameTag {
+    name: Option<String>,
+    below: String,
+    has_changed: bool,
+}
+
 #[derive(Debug)]
 struct Member {
     profile: PlayerProfile,
     record: Option<PlayerRecord>,
     state: MemberState,
     visible: BTreeSet<PlayerId>,
+    hidden: BTreeSet<PlayerId>,
     visible_items: BTreeSet<u64>,
     shown: Option<Appearance>,
     touched: bool,
@@ -247,12 +255,12 @@ struct Member {
     forms: FormQueue,
     leaves_at: Option<u64>,
     latency: Option<Duration>,
-    name_tag: Option<String>,
+    name_tag: NameTag,
 }
 
 impl Member {
     fn name_tag(&self) -> &str {
-        self.name_tag.as_ref().unwrap_or(&self.profile.name)
+        self.name_tag.name.as_ref().unwrap_or(&self.profile.name)
     }
 
     fn has_chunk(&self, chunk: [i32; 2]) -> bool {
@@ -748,6 +756,7 @@ impl Level {
             profile,
             state: MemberState::Loading,
             visible: BTreeSet::new(),
+            hidden: BTreeSet::new(),
             visible_items: BTreeSet::new(),
             shown: None,
             touched: false,
@@ -762,7 +771,7 @@ impl Level {
             forms: FormQueue::default(),
             leaves_at: None,
             latency: None,
-            name_tag: None,
+            name_tag: NameTag::default(),
         }
     }
 
@@ -840,6 +849,7 @@ impl Level {
         let was_playing = member.session().is_some();
         for (&viewer, other) in &mut self.members {
             let mut packets = Vec::new();
+            other.hidden.remove(&id);
             if other.visible.remove(&id) {
                 packets.push(GamePacket::RemoveActor(remove_actor(id)));
             }
@@ -1494,13 +1504,20 @@ impl Level {
                 relocated.insert(id);
             }
             if let Some(shown) = &member.shown {
-                let changes =
-                    appearance_updates(id, member.name_tag(), session, shown, &current, swung);
+                let mut changes = appearance_updates(id, session, shown, &current, swung);
+                if member.name_tag.has_changed || current.look != shown.look {
+                    changes.push(GamePacket::SetActorData(SetActorData {
+                        runtime_id: id,
+                        metadata: player_metadata(member, current.look),
+                        tick: 0,
+                    }));
+                }
                 if !changes.is_empty() {
                     updates.push((id, changes));
                 }
             }
             member.shown = Some(current);
+            member.name_tag.has_changed = false;
         }
         for (id, changes) in updates {
             for (&viewer, member) in &self.members {
@@ -1690,6 +1707,7 @@ impl Level {
         let should_see = viewer_member.session().is_some()
             && target_session.game_mode() != GameMode::Spectator
             && !self.is_gone(target)
+            && !viewer_member.hidden.contains(&target)
             && viewer_member.has_chunk(chunk_of(target_session.position()));
         let sees = viewer_member.visible.contains(&target);
         if should_see == sees {
@@ -1866,7 +1884,6 @@ fn push_packets(id: PlayerId, packets: Vec<GamePacket>, out: &mut Vec<(PlayerId,
 
 fn appearance_updates(
     id: PlayerId,
-    name: &str,
     session: &PlaySession,
     shown: &Appearance,
     current: &Appearance,
@@ -1881,13 +1898,6 @@ fn appearance_updates(
             action: ANIMATE_SWING_ARM,
             runtime_id: id,
             data: 0,
-        }));
-    }
-    if current.look != shown.look {
-        updates.push(GamePacket::SetActorData(SetActorData {
-            runtime_id: id,
-            metadata: player_metadata(name, current.look),
-            tick: 0,
         }));
     }
     if current.held != shown.held {
@@ -1990,7 +2000,9 @@ fn offhand_update(id: PlayerId, session: &PlaySession) -> GamePacket {
     }))
 }
 
-fn player_metadata(name: &str, look: Look) -> ActorMetadata {
+fn player_metadata(member: &Member, look: Look) -> ActorMetadata {
+    let name = member.name_tag();
+    let below = &member.name_tag.below;
     let mut metadata = ActorMetadata::default();
     metadata
         .0
@@ -2031,6 +2043,10 @@ fn player_metadata(name: &str, look: Look) -> ActorMetadata {
         ),
         (METADATA_HEIGHT, MetadataValue::Float(look.pose.height())),
     ]);
+    if member.name_tag.has_changed || !below.is_empty() {
+        let below = MetadataValue::String(below.clone());
+        metadata.0.insert(METADATA_TEXT_BELOW_NAME, below);
+    }
     metadata
 }
 
@@ -2048,7 +2064,7 @@ fn add_player(id: PlayerId, member: &Member, session: &PlaySession) -> AddPlayer
         held: held.item,
         shield_runtime_id: held.shield_runtime_id,
         game_mode: session.game_mode(),
-        metadata: player_metadata(member.name_tag(), Look::of(session)),
+        metadata: player_metadata(member, Look::of(session)),
         abilities: session.abilities(),
     }
 }

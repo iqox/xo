@@ -79,7 +79,7 @@ impl Level {
         let mut member = self.member(profile, None);
         member.state = MemberState::Playing(Box::new(session));
         member.touched = true;
-        member.name_tag = puppet.name_tag;
+        member.name_tag.name = puppet.name_tag;
         let delay = u32::try_from(strings.delay).unwrap_or_default();
         member.latency = Some(Duration::from_secs(1) / TICKS_PER_SECOND * delay);
         self.members.insert(id, member);

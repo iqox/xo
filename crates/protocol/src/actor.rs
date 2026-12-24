@@ -9,6 +9,7 @@ use crate::player::write_vec3;
 
 pub const METADATA_FLAGS: u32 = 0;
 pub const METADATA_NAME: u32 = 4;
+pub const METADATA_TEXT_BELOW_NAME: u32 = 84;
 pub const METADATA_ALWAYS_SHOW_NAME: u32 = 81;
 pub const METADATA_AIR_SUPPLY: u32 = 7;
 pub const METADATA_PLAYER_FLAGS: u32 = 26;

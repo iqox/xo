@@ -1,6 +1,6 @@
 use std::any::Any;
-use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 
 use thiserror::Error;
@@ -13,7 +13,8 @@ use xo_world::{MAX_Y, MIN_Y, WorldError, column_position};
 
 use super::copies::CopyError;
 use super::{
-    Caller, Level, LevelEvent, Member, MemberState, PlayerId, PlayerProfile, chunk_of, push_packets,
+    Caller, Level, LevelEvent, Member, MemberState, NameTag, PlayerId, PlayerProfile, chunk_of,
+    push_packets,
 };
 use crate::chest_menu::{ChestContent, ChestHandler, ChestMenu};
 use crate::combat::{Cause, Combat, Harm};
@@ -424,6 +425,50 @@ impl PlayerControl<'_> {
             return self;
         }
         self.send(GamePacket::Text(kind(text)))
+    }
+
+    pub fn set_name_tag(&mut self, text: impl Into<String>) -> &mut Self {
+        let text = text.into();
+        self.rename(|tag| tag.name = Some(text))
+    }
+
+    pub fn clear_name_tag(&mut self) -> &mut Self {
+        self.rename(|tag| tag.name = None)
+    }
+
+    pub fn set_text_below_name(&mut self, text: impl Into<String>) -> &mut Self {
+        let text = text.into();
+        self.rename(|tag| tag.below = text)
+    }
+
+    fn rename(&mut self, rename: impl FnOnce(&mut NameTag)) -> &mut Self {
+        if let Some(member) = self.level.members.get_mut(&self.id) {
+            rename(&mut member.name_tag);
+            member.name_tag.has_changed = true;
+            member.touched = true;
+        }
+        self
+    }
+
+    pub fn hide_player(&mut self, other: PlayerId) -> &mut Self {
+        if other != self.id && self.level.members.contains_key(&other) {
+            self.see(other, |hidden| hidden.insert(other));
+        }
+        self
+    }
+
+    pub fn show_player(&mut self, other: PlayerId) -> &mut Self {
+        self.see(other, |hidden| hidden.remove(&other));
+        self
+    }
+
+    fn see(&mut self, other: PlayerId, change: impl FnOnce(&mut BTreeSet<PlayerId>) -> bool) {
+        let member = self.level.members.get_mut(&self.id);
+        let has_changed = member.is_some_and(|member| change(&mut member.hidden));
+        if has_changed && let Some(other) = self.level.members.get_mut(&other) {
+            other.reappears = true;
+            other.touched = true;
+        }
     }
 
     pub fn transfer(&mut self, address: impl Into<String>, port: u16) -> bool {
