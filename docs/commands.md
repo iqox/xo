@@ -42,6 +42,8 @@ In the game, commands start with `/`. In the server window, they do not. `help` 
 | `allowlist add <player>`, `allowlist remove <player>` | Changes the list |
 | `op <player>`, `deop <player>` | Gives or takes the operator permission |
 | `world ...` | See [worlds and copies](worlds.md) |
+| `backup now` | Copies every world into the folder `backups` |
+| `status` | Shows the memory in use, and the players and speed of each world. A healthy world runs at 20 ticks per second |
 | `stop` | Saves and stops the server |
 
 [Modules](first-module.md) can add more commands.

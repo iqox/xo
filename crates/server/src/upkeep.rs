@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -5,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinSet, spawn_blocking};
-use tokio::time::{Instant, MissedTickBehavior, interval_at, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval_at, timeout, timeout_at};
 use xo_config::{ServerConfig, WorldName};
 use xo_player::{Caller, Reply, ServerRequest};
 use xo_storage::{Backup, StorageError};
@@ -13,13 +14,15 @@ use xo_storage::{Backup, StorageError};
 use crate::access::ACCESS_PATH;
 use crate::backup_folder::{BackupFolder, NewBackup, is_inside};
 use crate::level::{Answers, LevelCommand};
-use crate::private_file;
 use crate::worlds::WorldOpener;
+use crate::{private_file, status};
 
 pub(crate) const WAITING_REQUESTS: usize = 8;
 const BACKUPS_FOLDER: &str = "backups";
 const CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const SAVE_PATIENCE: Duration = Duration::from_secs(60);
+const STATUS_PATIENCE: Duration = Duration::from_secs(3);
+const LISTED_WORLDS: usize = 10;
 const NO_ANSWER: &str = "it does not answer";
 
 pub(crate) type Request = (Option<Caller>, ServerRequest);
@@ -50,6 +53,7 @@ impl Upkeep {
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut backups = JoinSet::new();
         let mut last_backup = None;
+        let started = Instant::now();
         loop {
             let request = tokio::select! {
                 _ = self.is_closing.changed() => break,
@@ -88,7 +92,14 @@ impl Upkeep {
                     let replies = vec![Reply::failed("A backup is already being made")];
                     answer(&self.level, caller, replies).await;
                 }
-                (None, ServerRequest::BackUp) => {}
+                (Some(caller), ServerRequest::Status) => {
+                    let level = self.level.clone();
+                    tokio::spawn(async move {
+                        let replies = tell_status(&level, started.elapsed()).await;
+                        answer(&level, caller, replies).await;
+                    });
+                }
+                (None, _) => {}
             }
         }
         while backups.join_next().await.is_some() {}
@@ -225,6 +236,39 @@ fn report(result: Result<BackupReport, io::Error>) -> Vec<Reply> {
         Reply::failed(format!("The world {name} is not in the backup: {reason}"))
     });
     std::iter::once(Reply::done(text)).chain(missing).collect()
+}
+
+async fn tell_status(level: &mpsc::WeakSender<LevelCommand>, running: Duration) -> Vec<Reply> {
+    let memory = spawn_blocking(status::memory_in_use);
+    let memory = match timeout(STATUS_PATIENCE, memory).await {
+        Ok(Ok(Some(bytes))) => format!(", {} MB of memory", bytes / (1_024 * 1_024)),
+        _ => String::new(),
+    };
+    let running = status::uptime(running);
+    let mut replies = vec![Reply::done(format!("Running for {running}{memory}"))];
+    let answers = timeout(STATUS_PATIENCE, ask(level, LevelCommand::Measure)).await;
+    let Ok(Some(answers)) = answers else {
+        replies.push(Reply::failed("The main world does not answer"));
+        return replies;
+    };
+    let deadline = Instant::now() + STATUS_PATIENCE;
+    let mut worlds = Vec::new();
+    for (name, answer) in answers {
+        match timeout_at(deadline, answer).await {
+            Ok(Ok(status)) => worlds.push((name, status)),
+            _ => replies.push(Reply::failed(format!("{name}: {NO_ANSWER}"))),
+        }
+    }
+    worlds.sort_by_key(|(_, world)| Reverse(world.ticks.map(|ticks| ticks.median)));
+    let hidden = worlds.len().saturating_sub(LISTED_WORLDS);
+    let listed = worlds.iter().take(LISTED_WORLDS);
+    replies.extend(listed.map(|(name, world)| Reply::done(world.describe(name.as_str()))));
+    if hidden > 0 {
+        replies.push(Reply::done(format!(
+            "{hidden} more worlds, all of them faster"
+        )));
+    }
+    replies
 }
 
 async fn ask<T>(

@@ -17,6 +17,7 @@ use xo_protocol::GamePacket;
 use xo_storage::{Backup, StorageError};
 
 use crate::server_closed;
+use crate::status::{TickTimes, WorldStatus};
 use crate::storage::{
     BackupTaker, Borrower, STORAGE_REQUESTS, StorageReply, StorageRequest, run_copy, run_storage,
 };
@@ -87,6 +88,7 @@ pub(crate) enum LevelCommand {
     },
     Console(String),
     BackUp(oneshot::Sender<Answers<Result<Backup, StorageError>>>),
+    Measure(oneshot::Sender<Answers<WorldStatus>>),
     Answer {
         caller: Caller,
         replies: Vec<Reply>,
@@ -111,6 +113,7 @@ pub(crate) enum Instruction {
     },
     Lend(Borrower),
     BackUp(BackupTaker),
+    Measure(oneshot::Sender<WorldStatus>),
 }
 
 struct OtherWorld {
@@ -154,6 +157,8 @@ struct LevelTask {
     out: Vec<(PlayerId, LevelEvent)>,
     is_closing: bool,
     failed_saves: u32,
+    started_at: Instant,
+    tick_times: TickTimes,
 }
 
 struct StorageLink {
@@ -270,6 +275,8 @@ impl LevelTask {
             out: Vec::new(),
             is_closing: false,
             failed_saves: 0,
+            started_at: Instant::now(),
+            tick_times: TickTimes::default(),
         }
     }
 
@@ -295,6 +302,7 @@ impl LevelTask {
         let is_main = matches!(self.role, Role::Main(_));
         self.level.start(&mut self.out);
         loop {
+            let mut ticked_at = None;
             tokio::select! {
                 reply = replies.recv() => {
                     let Some(reply) = reply else {
@@ -309,9 +317,16 @@ impl LevelTask {
                 command = commands.recv(), if !self.is_closing => {
                     self.obey(command);
                 }
-                _ = ticker.tick(), if !self.is_closing => self.tick(),
+                _ = ticker.tick(), if !self.is_closing => {
+                    ticked_at = Some(self.started_at.elapsed());
+                    self.tick();
+                }
             }
             self.deliver().await;
+            if let Some(ticked_at) = ticked_at {
+                let lasted = self.started_at.elapsed().saturating_sub(ticked_at);
+                self.tick_times.record(ticked_at, lasted);
+            }
             self.report();
             if !self.ask_storage() {
                 tracing::error!(world = %self.level.name(), "the storage does not answer");
@@ -367,6 +382,10 @@ impl LevelTask {
                 self.level.request_save();
                 return self.backup_takers.push(taker);
             }
+            Some(Instruction::Measure(asker)) => {
+                let _ = asker.send(self.measure());
+                return;
+            }
             None => return self.close(),
         };
         if let (Order::Arrive(traveller), Some(events)) = (&order, events) {
@@ -410,7 +429,10 @@ impl LevelTask {
                 log_replies(&level.run_console(&line, out));
             }
             Some(LevelCommand::BackUp(answers)) => {
-                let _ = answers.send(self.ask_worlds(Instruction::BackUp));
+                let _ = answers.send(self.ask_worlds(Instruction::BackUp, false));
+            }
+            Some(LevelCommand::Measure(answers)) => {
+                let _ = answers.send(self.ask_worlds(Instruction::Measure, true));
             }
             Some(LevelCommand::Answer { caller, replies }) => {
                 if caller == Caller::Console {
@@ -439,13 +461,23 @@ impl LevelTask {
         }
     }
 
+    fn measure(&self) -> WorldStatus {
+        WorldStatus {
+            players: self.players.len(),
+            columns: self.level.world().loaded_columns(),
+            ticks: self.tick_times.summary(self.started_at.elapsed()),
+        }
+    }
+
     fn ask_worlds<T>(
         &mut self,
         question: impl Fn(oneshot::Sender<T>) -> Instruction,
+        with_copies: bool,
     ) -> Answers<T> {
         let mut answers = Answers::new();
         if let Role::Main(main) = &self.role {
-            let worlds = main.worlds.iter().filter(|(name, _)| !name.is_copy());
+            let worlds = main.worlds.iter();
+            let worlds = worlds.filter(|(name, _)| with_copies || !name.is_copy());
             for (name, world) in worlds {
                 let (sender, answer) = oneshot::channel();
                 let _ = world.orders.try_send(question(sender));

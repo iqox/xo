@@ -11,6 +11,7 @@ mod logs;
 mod private_file;
 mod shutdown;
 mod stamp;
+mod status;
 mod storage;
 mod upkeep;
 mod worlds;
@@ -47,6 +48,7 @@ use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement}
 
 pub use backup_folder::{BackupFolder, NewBackup};
 pub use logs::{LogFolder, MAX_LOG_BYTES, one_entry, start_logs};
+pub use status::{TickSummary, TickTimes, WorldStatus, uptime};
 
 use crate::import::WorldToImport;
 use crate::level::{Events, Hub, LEVEL_COMMANDS, LevelCommand, Route, start_main};

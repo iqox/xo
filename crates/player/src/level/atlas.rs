@@ -79,6 +79,7 @@ pub enum Dispatch {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ServerRequest {
     BackUp,
+    Status,
 }
 
 #[derive(Clone, Debug, PartialEq)]

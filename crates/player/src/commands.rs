@@ -342,6 +342,11 @@ pub fn vanilla_commands() -> Result<CommandSet, CommandSetError> {
             "Copies every world into the folder of backups",
             vec![vec![Parameter::required("action", BACKUP_ACTIONS)]],
         ),
+        operator(
+            "status",
+            "Shows the memory in use and how fast each world runs",
+            vec![vec![]],
+        ),
         operator("stop", "Saves the world and stops the server", vec![vec![]]),
     ])
 }
