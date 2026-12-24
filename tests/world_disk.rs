@@ -5,8 +5,9 @@ use xo_binary::{Reader, Writer};
 use xo_nbt::{NbtEncoding, NbtTag};
 use xo_protocol::{BlockPalette, SUB_CHUNKS_PER_COLUMN};
 use xo_world::{
-    BLOCK_STATE_VERSION, BlockUpgrades, CHUNK_VERSION, Column, DiskError, DiskRecord, MAX_Y, MIN_Y,
-    OLDEST_CHUNK_VERSION, World, WorldError, column_prefix, visible_block_data,
+    BLOCK_STATE_VERSION, BlockUpgrades, CHUNK_VERSION, Column, DiskError, DiskRecord,
+    MAX_UNKNOWN_STATE_BYTES, MAX_Y, MIN_Y, OLDEST_CHUNK_VERSION, World, WorldError, column_prefix,
+    visible_block_data,
 };
 
 static PALETTE: LazyLock<BlockPalette> =
@@ -167,7 +168,7 @@ fn emptied_sub_chunks_are_removed_from_the_disk() {
 }
 
 #[test]
-fn unknown_blocks_are_refused_instead_of_replaced() {
+fn blocks_without_a_state_are_not_written() {
     let mut column = Column::empty(air());
     column.set([0, 0, 0], 12_345);
     assert_eq!(
@@ -176,15 +177,119 @@ fn unknown_blocks_are_refused_instead_of_replaced() {
     );
     column.set([0, 0, 0], block("minecraft:stone"));
     assert!(column.to_disk(HERE, &PALETTE).is_ok());
+}
 
-    let renamed = with_sub_chunk(|bytes| {
-        if let Some(at) = bytes.windows(5).position(|name| name == b"stone") {
-            bytes[at] = b'x';
+fn unknown() -> u32 {
+    block("minecraft:unknown")
+}
+
+fn rename(records: &mut [DiskRecord], old: &str, new: &str) {
+    assert_eq!(old.len(), new.len());
+    for value in records
+        .iter_mut()
+        .filter_map(|record| record.value.as_mut())
+    {
+        let mut bytes = value.to_vec();
+        for at in 0..bytes.len().saturating_sub(old.len()) {
+            if bytes[at..].starts_with(old.as_bytes()) {
+                bytes[at..at + new.len()].copy_from_slice(new.as_bytes());
+            }
         }
-    });
+        *value = bytes.into();
+    }
+}
+
+fn expect_column(records: &[DiskRecord]) -> Column {
+    let loaded = load(records);
+    let Ok(Some(column)) = loaded else {
+        unreachable!("{loaded:?}")
+    };
+    column
+}
+
+#[test]
+fn unknown_blocks_are_shown_as_unknown_and_kept_as_they_were() {
+    let mut column = Column::empty(air());
+    column.set([1, 2, 3], block("minecraft:stone"));
+    column.set([1, 3, 3], block("minecraft:oak_log"));
+    column.set([1, 4, 3], block("minecraft:dirt"));
+    let mut records = save(&column);
+    rename(&mut records, "minecraft:stone", "minecraft:xtone");
+    rename(&mut records, "minecraft:oak_log", "somebodys:oak_log");
+
+    let mut column = expect_column(&records);
+    assert_eq!(unknown(), 0xffff_fffe);
+    assert_eq!(column.block([1, 2, 3]), unknown());
+    assert_eq!(column.block([1, 3, 3]), unknown());
+    assert_eq!(column.block([1, 4, 3]), block("minecraft:dirt"));
+    let names: Vec<&str> = column.unknown_blocks().into_iter().collect();
+    assert_eq!(names, ["minecraft:xtone", "somebodys:oak_log"]);
+    assert_eq!(save(&column), records);
+
+    for (index, block) in every_state().into_iter().take(300).enumerate() {
+        let slot = i32::try_from(index).unwrap_or_default();
+        column.set([slot >> 4 & 15, 8 + (slot >> 8), slot & 15], block);
+    }
+    assert!(!column.set([1, 3, 3], unknown()));
+    assert!(column.set([1, 2, 3], air()));
+    let column = expect_column(&save(&column));
+    assert_eq!(column.block([1, 2, 3]), air());
+    let names: Vec<&str> = column.unknown_blocks().into_iter().collect();
+    assert_eq!(names, ["somebodys:oak_log"]);
+
+    let mut records = save(&column);
+    rename(&mut records, "somebodys:oak_log", "minecraft:oak_log");
     assert_eq!(
-        renamed.err(),
-        Some(DiskError::UnknownState("minecraft:xtone".to_owned()))
+        expect_column(&records).block([1, 3, 3]),
+        block("minecraft:oak_log")
+    );
+}
+
+#[test]
+fn an_unknown_block_under_another_is_kept_when_it_comes_out() {
+    let mut records = waterlogged();
+    rename(&mut records, "minecraft:water", "minecraft:mater");
+    let mut column = expect_column(&records);
+    assert_eq!(column.second_layer([1, 2, 3]), Some(unknown()));
+    assert_eq!(save(&column), records);
+    assert!(column.set([1, 2, 3], air()));
+    assert_eq!(column.drain([4, 5, 6]), Some(unknown()));
+    assert_eq!(column.block([1, 2, 3]), unknown());
+    let column = expect_column(&save(&column));
+    assert!(column.unknown_blocks().contains("minecraft:mater"));
+}
+
+#[test]
+fn endless_unknown_states_are_refused() {
+    let state = |length: usize| {
+        let name = format!("minecraft:{}", "x".repeat(length));
+        let root = NbtTag::Compound(
+            [
+                ("name".to_owned(), NbtTag::String(name)),
+                ("states".to_owned(), NbtTag::Compound([].into())),
+            ]
+            .into(),
+        );
+        let mut bytes = BytesMut::new();
+        let mut writer = Writer::new(&mut bytes);
+        assert!(xo_nbt::encode(&mut writer, NbtEncoding::LittleEndian, "", &root).is_ok());
+        bytes
+    };
+    let with_states = |count: usize| {
+        with_sub_chunk(|bytes| {
+            *bytes = vec![9, 1, 0, 8 << 1];
+            bytes.extend([0; 4_096]);
+            bytes.extend(i32::try_from(count).unwrap_or_default().to_le_bytes());
+            for _ in 0..count {
+                bytes.extend(state(10_000));
+            }
+        })
+    };
+    let fitting = MAX_UNKNOWN_STATE_BYTES / state(10_000).len();
+    assert!(matches!(with_states(fitting), Ok(Some(_))));
+    assert_eq!(
+        with_states(fitting + 1).err(),
+        Some(DiskError::TooManyUnknownStates)
     );
 }
 
@@ -430,10 +535,11 @@ fn blocks_stored_by_an_older_game_are_upgraded() {
         unreachable!("{old:?}")
     };
     assert_eq!(old.block([1, 2, 3]), block("minecraft:grass_block"));
-    assert_eq!(
-        rename(BLOCK_STATE_VERSION).err(),
-        Some(DiskError::UnknownState("minecraft:grass".to_owned()))
-    );
+    let Ok(Some(current)) = rename(BLOCK_STATE_VERSION) else {
+        unreachable!("an unknown block does not stop the column");
+    };
+    assert_eq!(current.block([1, 2, 3]), unknown());
+    assert!(current.unknown_blocks().contains("minecraft:grass"));
 }
 
 #[test]

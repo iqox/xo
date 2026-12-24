@@ -9,13 +9,16 @@ use xo_protocol::{BlockPalette, SUB_CHUNKS_PER_COLUMN};
 use crate::biomes::Biomes;
 use crate::block_data::BlockData;
 use crate::column::Column;
-use crate::sub_chunk::{BLOCKS_PER_SUB_CHUNK, SUB_CHUNK_VERSION, SubChunk, word_count};
-use crate::upgrade::{BlockUpgrades, ResolvedBlock};
+use crate::sub_chunk::{
+    BLOCKS_PER_SUB_CHUNK, PlacedBlock, SUB_CHUNK_VERSION, SubChunk, UnknownState, word_count,
+};
+use crate::upgrade::BlockUpgrades;
 use crate::world::MIN_Y;
 
 pub const CHUNK_VERSION: u8 = 42;
 pub const OLDEST_CHUNK_VERSION: u8 = 39;
 pub const BLOCK_STATE_VERSION: i32 = 18_168_865;
+pub const MAX_UNKNOWN_STATE_BYTES: usize = 1024 * 1024;
 
 const KEY_BIOMES: u8 = 0x2b;
 const KEY_VERSION: u8 = 0x2c;
@@ -27,6 +30,7 @@ const KEY_OLD_VERSION: u8 = 0x76;
 const FINALISATION_DONE: i32 = 2;
 const MAX_LAYERS: u8 = 2;
 const RUNTIME_PALETTE_FLAG: u8 = 1;
+const UNKNOWN_BLOCK: &str = "minecraft:unknown";
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum DiskError {
@@ -38,6 +42,10 @@ pub enum DiskError {
     UnknownBlock(u32),
     #[error("the block palette has no state of {0} with the stored properties")]
     UnknownState(String),
+    #[error(
+        "the unknown block states of the column take more than {MAX_UNKNOWN_STATE_BYTES} bytes"
+    )]
+    TooManyUnknownStates,
     #[error("a stored block state has no name or properties")]
     InvalidState,
     #[error("the column has sub-chunks but no version")]
@@ -131,6 +139,12 @@ impl Column {
     ) -> Result<Option<Self>, DiskError> {
         let prefix = column_prefix(position);
         let mut column = Self::empty(air);
+        let mut states = StateReader {
+            blocks,
+            upgrades,
+            unknown_block: blocks.default_state(UNKNOWN_BLOCK),
+            unknown_bytes_left: MAX_UNKNOWN_STATE_BYTES,
+        };
         let mut version = None;
         let mut old_version = None;
         let mut stored = false;
@@ -150,7 +164,7 @@ impl Column {
                         .filter(|slot| *slot < SUB_CHUNKS_PER_COLUMN)
                         .ok_or(DiskError::InvalidSubChunkIndex(index))?;
                     let mut completed = Vec::new();
-                    let layers = read_sub_chunk(value, index, blocks, upgrades, &mut completed)?;
+                    let layers = read_sub_chunk(value, index, &mut states, &mut completed)?;
                     if let Some(first) = &layers[0] {
                         column.add_unconnected(first, i32::from(index) << 4, &completed);
                     }
@@ -230,11 +244,16 @@ fn write_layer(
     for word in sub_chunk.words() {
         writer.write_u32_le(*word);
     }
-    let palette = sub_chunk.palette(air);
+    let palette = sub_chunk.palette();
     if sub_chunk.width() != 0 {
         writer.write_i32_le(i32::try_from(palette.len()).unwrap_or(i32::MAX));
     }
-    for block in palette {
+    for placed in palette {
+        if let Some(unknown) = placed.and_then(|placed| placed.unknown.as_ref()) {
+            writer.write_slice(&unknown.stored);
+            continue;
+        }
+        let block = placed.map_or(air, |placed| placed.block);
         let state = blocks.state(block).ok_or(DiskError::UnknownBlock(block))?;
         let root = NbtTag::Compound(BTreeMap::from([
             ("name".to_owned(), NbtTag::String(state.name.clone())),
@@ -249,8 +268,7 @@ fn write_layer(
 fn read_sub_chunk(
     bytes: &[u8],
     index: i8,
-    blocks: &BlockPalette,
-    upgrades: &BlockUpgrades,
+    states: &mut StateReader<'_>,
     completed: &mut Vec<bool>,
 ) -> Result<[Option<SubChunk>; 2], DiskError> {
     let mut reader = Reader::new(bytes);
@@ -267,7 +285,7 @@ fn read_sub_chunk(
     }
     let mut read = |present: bool, completed: &mut Vec<bool>| {
         present
-            .then(|| read_layer(&mut reader, blocks, upgrades, completed))
+            .then(|| read_layer(&mut reader, states, completed))
             .transpose()
     };
     let layers = [
@@ -282,8 +300,7 @@ fn read_sub_chunk(
 
 fn read_layer(
     reader: &mut Reader<'_>,
-    blocks: &BlockPalette,
-    upgrades: &BlockUpgrades,
+    states: &mut StateReader<'_>,
     completed: &mut Vec<bool>,
 ) -> Result<SubChunk, DiskError> {
     let header = reader.read_u8()?;
@@ -291,16 +308,16 @@ fn read_layer(
         return Err(DiskError::UnsupportedPalette(header));
     }
     read_storage(reader, header, |reader| {
-        let state = read_state(reader, blocks, upgrades)?;
-        completed.push(state.is_completed);
-        Ok(state.block)
+        let (placed, is_completed) = states.read(reader)?;
+        completed.push(is_completed);
+        Ok(placed)
     })
 }
 
-pub(crate) fn read_storage(
+pub(crate) fn read_storage<T: Into<PlacedBlock>>(
     reader: &mut Reader<'_>,
     header: u8,
-    mut read_entry: impl FnMut(&mut Reader<'_>) -> Result<u32, DiskError>,
+    mut read_entry: impl FnMut(&mut Reader<'_>) -> Result<T, DiskError>,
 ) -> Result<SubChunk, DiskError> {
     let width = u32::from(header >> 1);
     let words = word_count(width).ok_or(DiskError::UnsupportedPalette(header))?;
@@ -315,23 +332,48 @@ pub(crate) fn read_storage(
         .ok_or(DiskError::InvalidPaletteLength(length))?;
     let palette = (0..length)
         .map(|_| read_entry(reader))
-        .collect::<Result<Vec<u32>, DiskError>>()?;
+        .collect::<Result<Vec<T>, DiskError>>()?;
     SubChunk::from_indices(width, palette, words).ok_or(DiskError::InvalidPaletteIndex)
 }
 
-fn read_state(
-    reader: &mut Reader<'_>,
-    blocks: &BlockPalette,
-    upgrades: &BlockUpgrades,
-) -> Result<ResolvedBlock, DiskError> {
-    let (_, state) = xo_nbt::decode(reader, NbtEncoding::LittleEndian)?;
-    let name = state.get("name").and_then(NbtTag::as_str);
-    let states = state.get("states").and_then(NbtTag::as_compound);
-    let (Some(name), Some(states)) = (name, states) else {
-        return Err(DiskError::InvalidState);
-    };
-    let version = state.get("version").and_then(NbtTag::as_i32).unwrap_or(0);
-    upgrades
-        .resolve(blocks, name, states, version)
-        .map_err(DiskError::UnknownState)
+struct StateReader<'a> {
+    blocks: &'a BlockPalette,
+    upgrades: &'a BlockUpgrades,
+    unknown_block: Option<u32>,
+    unknown_bytes_left: usize,
+}
+
+impl StateReader<'_> {
+    fn read(&mut self, reader: &mut Reader<'_>) -> Result<(PlacedBlock, bool), DiskError> {
+        let mut start = reader.clone();
+        let (_, state) = xo_nbt::decode(reader, NbtEncoding::LittleEndian)?;
+        let name = state.get("name").and_then(NbtTag::as_str);
+        let states = state.get("states").and_then(NbtTag::as_compound);
+        let (Some(name), Some(states)) = (name, states) else {
+            return Err(DiskError::InvalidState);
+        };
+        let version = state.get("version").and_then(NbtTag::as_i32).unwrap_or(0);
+        let resolved = self.upgrades.resolve(self.blocks, name, states, version);
+        let unknown_name = match resolved {
+            Ok(resolved) => return Ok((resolved.block.into(), resolved.is_completed)),
+            Err(name) => name,
+        };
+        let Some(block) = self.unknown_block else {
+            return Err(DiskError::UnknownState(unknown_name));
+        };
+        let stored = start.read_slice(start.remaining() - reader.remaining())?;
+        self.unknown_bytes_left = self
+            .unknown_bytes_left
+            .checked_sub(stored.len())
+            .ok_or(DiskError::TooManyUnknownStates)?;
+        let unknown = UnknownState {
+            name: name.to_owned(),
+            stored: stored.into(),
+        };
+        let placed = PlacedBlock {
+            block,
+            unknown: Some(Arc::new(unknown)),
+        };
+        Ok((placed, false))
+    }
 }

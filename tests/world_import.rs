@@ -8,7 +8,7 @@ use xo_binary::Writer;
 use xo_nbt::{NbtEncoding, NbtTag};
 use xo_protocol::BlockPalette;
 use xo_storage::{ImportError, ImportReport, LevelData, Storage, import};
-use xo_world::{BlockUpgrades, Column, MIN_Y};
+use xo_world::{BlockUpgrades, Column, MIN_Y, UnsavedColumn};
 
 static PALETTE: LazyLock<Arc<BlockPalette>> = LazyLock::new(|| {
     Arc::new(xo_vanilla::block_palette(xo_vanilla::BLOCK_STATES_NBT).unwrap_or_default())
@@ -219,7 +219,8 @@ fn old_and_damaged_columns_are_counted_and_kept() {
     let mut records = column([0, 0], "stone");
     let mut old = column([1, 0], "stone");
     let mut unknown = column([2, 0], "stone");
-    for (key, value) in old.iter_mut().chain(&mut unknown) {
+    let mut damaged = column([3, 0], "stone");
+    for (key, value) in old.iter_mut().chain(&mut unknown).chain(&mut damaged) {
         match key[8] {
             0x2c if key[0] == 1 => *value = vec![22],
             0x2f if key[0] == 2 => {
@@ -227,29 +228,55 @@ fn old_and_damaged_columns_are_counted_and_kept() {
                     value[at] = b'x';
                 }
             }
+            0x2f if key[0] == 3 => value[0] = 7,
             _ => {}
         }
     }
     records.extend(old);
     records.extend(unknown);
+    records.extend(damaged);
     let folder = Folder::new("damaged", &level(2, FLAT), &records);
     let Ok(report) = folder.import() else {
         unreachable!("the world is valid");
     };
-    assert_eq!((report.columns, report.outdated), (1, 1));
+    assert_eq!((report.columns, report.outdated), (2, 1));
     let reasons: Vec<(&str, usize)> = report
         .unreadable
         .iter()
         .map(|(reason, columns)| (reason.as_str(), *columns))
         .collect();
     assert_eq!(reasons.len(), 1);
-    assert!(reasons[0].0.contains("minecraft:xtone") && reasons[0].1 == 1);
+    assert!(reasons[0].0.contains("sub-chunk version") && reasons[0].1 == 1);
+    let unknown = BTreeMap::from([("minecraft:xtone".to_owned(), 1)]);
+    assert_eq!(report.unknown_blocks, unknown);
     let layers = ["minecraft:bedrock", "minecraft:dirt", "minecraft:dirt"];
     assert_eq!(report.level.layers, layers);
     let mut storage = folder.open();
     assert!(storage.load([0, 0]).is_ok());
     assert!(storage.load([1, 0]).is_err());
-    assert!(storage.load([2, 0]).is_err());
+    assert!(storage.load([3, 0]).is_err());
+
+    let Ok(Some(mut column)) = storage.load([2, 0]) else {
+        unreachable!("an unknown block does not stop the column");
+    };
+    assert_eq!(column.block([1, 70, 2]), block("unknown"));
+    assert!(column.set([1, 71, 2], block("dirt")));
+    let edited = UnsavedColumn {
+        position: [2, 0],
+        revision: 1,
+        column,
+    };
+    assert!(storage.save(&[edited], &[], 0).is_ok());
+    let Ok(copy) = storage.snapshot(1024 * 1024) else {
+        unreachable!("the world is small");
+    };
+    for loaded in [storage.load([2, 0]), copy.load([2, 0])] {
+        let Ok(Some(column)) = loaded else {
+            unreachable!("the column was saved");
+        };
+        assert_eq!(column.block([1, 71, 2]), block("dirt"));
+        assert!(column.unknown_blocks().contains("minecraft:xtone"));
+    }
 }
 
 #[test]

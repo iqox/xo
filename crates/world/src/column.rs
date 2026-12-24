@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 
 use bytes::BytesMut;
@@ -7,7 +8,7 @@ use xo_protocol::{LevelChunk, SUB_CHUNKS_PER_COLUMN};
 
 use crate::biomes::Biomes;
 use crate::block_data::{BlockData, placed_at, visible_block_data};
-use crate::sub_chunk::{SUB_CHUNK_VERSION, SubChunk};
+use crate::sub_chunk::{PlacedBlock, SUB_CHUNK_VERSION, SubChunk};
 use crate::world::{MAX_Y, MIN_Y};
 
 #[derive(Clone, Debug)]
@@ -66,6 +67,14 @@ impl Column {
     }
 
     #[must_use]
+    pub fn unknown_blocks(&self) -> BTreeSet<&str> {
+        let layers = self.sub_chunks.iter().chain(&self.second_layer).flatten();
+        let placed = layers.flat_map(|layer| layer.palette()).flatten();
+        let unknown = placed.filter_map(|placed| placed.unknown.as_ref());
+        unknown.map(|state| state.name.as_str()).collect()
+    }
+
+    #[must_use]
     pub fn highest_block(&self, x: i32, z: i32) -> Option<i32> {
         (MIN_Y..=MAX_Y)
             .rev()
@@ -114,21 +123,26 @@ impl Column {
         if self.block(position) == block {
             return false;
         }
-        let block = if block == self.air {
-            self.drain(position).unwrap_or(block)
+        let covered = if block == self.air {
+            self.uncover(position)
         } else {
-            block
+            None
         };
-        self.put(position, block)
+        self.put(position, covered.unwrap_or_else(|| block.into()))
     }
 
     pub fn drain(&mut self, position: [i32; 3]) -> Option<u32> {
-        let covered = self.second_layer(position)?;
-        if covered == self.air {
+        self.uncover(position).map(|covered| covered.block)
+    }
+
+    fn uncover(&mut self, position: [i32; 3]) -> Option<PlacedBlock> {
+        let (index, slot) = locate(position)?;
+        let layer = self.second_layer[index].as_mut()?;
+        let covered = layer.placed(slot).clone();
+        if covered.block == self.air {
             return None;
         }
-        let (index, slot) = locate(position)?;
-        Arc::make_mut(self.second_layer[index].as_mut()?).set(slot, self.air);
+        Arc::make_mut(layer).set(slot, self.air);
         self.packet = OnceLock::new();
         Some(covered)
     }
@@ -149,15 +163,16 @@ impl Column {
         std::mem::take(&mut self.unconnected)
     }
 
-    fn put(&mut self, position: [i32; 3], block: u32) -> bool {
+    fn put(&mut self, position: [i32; 3], placed: PlacedBlock) -> bool {
         let Some((index, slot)) = locate(position) else {
             return false;
         };
         let sub_chunk = Arc::make_mut(
             self.sub_chunks[index].get_or_insert_with(|| Arc::new(SubChunk::filled(self.air))),
         );
-        sub_chunk.set(slot, block);
-        if block == self.air && sub_chunk.is_filled_with(self.air) {
+        let is_air = placed.block == self.air;
+        sub_chunk.set(slot, placed);
+        if is_air && sub_chunk.is_filled_with(self.air) {
             self.sub_chunks[index] = None;
         }
         self.packet = OnceLock::new();

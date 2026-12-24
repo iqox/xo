@@ -67,6 +67,13 @@ fn import_world(world: &Path, destination: &Path) -> Result<(), io::Error> {
             "columns older than Minecraft 1.18 are kept but shown empty"
         );
     }
+    for (block, columns) in &report.unknown_blocks {
+        tracing::warn!(
+            columns,
+            block,
+            "blocks this version does not know are kept but shown as unknown"
+        );
+    }
     for (reason, columns) in &report.unreadable {
         tracing::warn!(
             columns,

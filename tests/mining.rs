@@ -29,14 +29,19 @@ fn speed(block: &str, held: &str) -> (f32, bool) {
 #[test]
 fn every_breakable_block_has_its_hardness_and_its_drops() {
     let SpawnCatalog { mining, blocks, .. } = catalog();
-    assert_eq!(BLOCK_MINING.lines().count(), 1_472);
+    assert_eq!(BLOCK_MINING.lines().count(), 1_471);
     let unbreakable: Vec<&str> = blocks
         .hashes()
         .filter_map(|hash| blocks.state(hash))
         .map(|state| state.name.as_str())
         .filter(|name| mining.block(name).is_none())
         .collect();
-    for name in ["minecraft:bedrock", "minecraft:barrier", "minecraft:water"] {
+    for name in [
+        "minecraft:bedrock",
+        "minecraft:barrier",
+        "minecraft:water",
+        "minecraft:unknown",
+    ] {
         assert!(unbreakable.contains(&name), "{name}");
     }
     for hash in blocks.hashes() {

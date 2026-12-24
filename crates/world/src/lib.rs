@@ -12,7 +12,8 @@ mod world;
 pub use block_data::{ITEM_TAG_FIELD, visible_block_data};
 pub use column::Column;
 pub use disk::{
-    BLOCK_STATE_VERSION, CHUNK_VERSION, DiskError, DiskRecord, OLDEST_CHUNK_VERSION, column_prefix,
+    BLOCK_STATE_VERSION, CHUNK_VERSION, DiskError, DiskRecord, MAX_UNKNOWN_STATE_BYTES,
+    OLDEST_CHUNK_VERSION, column_prefix,
 };
 pub use upgrade::{BlockUpgrades, ResolvedBlock, UpgradeError};
 pub use world::{MAX_Y, MIN_Y, SavedColumn, UnsavedColumn, World, WorldError, column_position};

@@ -1313,7 +1313,6 @@ minecraft:twisting_vines 0 any - 0
 minecraft:underwater_tnt 0 any - 0
 minecraft:underwater_torch 0 any - 0
 minecraft:undyed_shulker_box 2 any pickaxe 1
-minecraft:unknown 0 any - 0
 minecraft:unlit_redstone_torch 0 any - 0
 minecraft:unpowered_comparator 0 any - 0
 minecraft:unpowered_repeater 0 any - 0

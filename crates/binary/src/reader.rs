@@ -3,6 +3,7 @@ use crate::error::DecodeError;
 const MAX_VAR_U32_BYTES: usize = 5;
 const MAX_VAR_U64_BYTES: usize = 10;
 
+#[derive(Clone, Debug)]
 pub struct Reader<'a> {
     buf: &'a [u8],
     cursor: usize,

@@ -92,6 +92,28 @@ fn an_explosion_opens_a_hole_and_drops_what_stood_on_it() {
 }
 
 #[test]
+fn an_unknown_block_is_only_broken_in_creative() {
+    let (mut server, ana, leo) = arena();
+    let [x, y, z] = ground();
+    let place = [x + 1, y + 1, z];
+    let blast = act(&mut server, move |level| {
+        put(level, "unknown", place);
+        if let Some(mut leo) = level.player(leo) {
+            leo.set_game_mode(GameMode::Creative);
+        }
+        level.explode([SPAWN[0], SPAWN[1] + 0.1, SPAWN[2]], 4.0, |_, _| true)
+    });
+    assert!(blast.is_some_and(|blast| !blast.broken.is_empty()));
+    assert_eq!(server.block_at(place), Some("minecraft:unknown"));
+    server.break_block(ana, place);
+    server.ticks(40);
+    assert_eq!(server.block_at(place), Some("minecraft:unknown"));
+    server.break_block(leo, place);
+    server.ticks(2);
+    assert_eq!(server.block_at(place), Some("minecraft:air"));
+}
+
+#[test]
 fn a_module_chooses_which_blocks_an_explosion_breaks() {
     let (mut server, _, _) = arena();
     let [x, y, z] = ground();

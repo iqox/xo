@@ -135,7 +135,7 @@ A name such as `arena#3` is a temporary copy of `arena`, opened by a module: it 
 cargo run --release -- import "path/to/world"
 ```
 
-The original is only read. The copy becomes the world file named in `xo.toml`, so the command refuses to run if that file already exists. Add a name at the end, as in `import "path/to/world" arena`, to make it one of the other worlds. Player inventories, mobs, and other dimensions are not used yet, and a world cannot be exported back to the game.
+The original is only read. The copy becomes the world file named in `xo.toml`, so the command refuses to run if that file already exists. Add a name at the end, as in `import "path/to/world" arena`, to make it one of the other worlds. Blocks that `xo` does not know, such as those of an add-on or a newer game, look like the game's unknown block, stay in the file as they were, and are only broken in creative mode or by a module. Player inventories, mobs, and other dimensions are not used yet, and a world cannot be exported back to the game.
 
 ### Settings
 

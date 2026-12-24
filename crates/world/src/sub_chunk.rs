@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use xo_binary::Writer;
 
 pub(crate) const BLOCKS_PER_SUB_CHUNK: usize = 4_096;
@@ -6,9 +8,30 @@ pub(crate) const SUB_CHUNK_VERSION: u8 = 9;
 const NETWORK_FLAG: u8 = 1;
 const INDEX_WIDTHS: [u32; 9] = [0, 1, 2, 3, 4, 5, 6, 8, 16];
 
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct UnknownState {
+    pub(crate) name: String,
+    pub(crate) stored: Box<[u8]>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PlacedBlock {
+    pub(crate) block: u32,
+    pub(crate) unknown: Option<Arc<UnknownState>>,
+}
+
+impl From<u32> for PlacedBlock {
+    fn from(block: u32) -> Self {
+        Self {
+            block,
+            unknown: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct PaletteEntry {
-    block: u32,
+    placed: PlacedBlock,
     uses: usize,
 }
 
@@ -24,17 +47,24 @@ impl SubChunk {
         Self {
             width: 0,
             palette: vec![PaletteEntry {
-                block,
+                placed: block.into(),
                 uses: BLOCKS_PER_SUB_CHUNK,
             }],
             words: Vec::new(),
         }
     }
 
-    pub(crate) fn from_indices(width: u32, palette: Vec<u32>, words: Vec<u32>) -> Option<Self> {
+    pub(crate) fn from_indices(
+        width: u32,
+        palette: Vec<impl Into<PlacedBlock>>,
+        words: Vec<u32>,
+    ) -> Option<Self> {
         let palette = palette
             .into_iter()
-            .map(|block| PaletteEntry { block, uses: 0 })
+            .map(|placed| PaletteEntry {
+                placed: placed.into(),
+                uses: 0,
+            })
             .collect();
         let mut sub_chunk = Self {
             width,
@@ -59,25 +89,27 @@ impl SubChunk {
         &self.words
     }
 
-    pub(crate) fn palette(&self, unused: u32) -> impl ExactSizeIterator<Item = u32> {
-        self.palette.iter().map(
-            move |entry| {
-                if entry.uses == 0 { unused } else { entry.block }
-            },
-        )
+    pub(crate) fn palette(&self) -> impl ExactSizeIterator<Item = Option<&PlacedBlock>> {
+        let entries = self.palette.iter();
+        entries.map(|entry| (entry.uses != 0).then_some(&entry.placed))
     }
 
     pub(crate) fn block(&self, slot: usize) -> u32 {
-        self.palette[self.index(slot)].block
+        self.placed(slot).block
     }
 
-    pub(crate) fn set(&mut self, slot: usize, block: u32) {
+    pub(crate) fn placed(&self, slot: usize) -> &PlacedBlock {
+        &self.palette[self.index(slot)].placed
+    }
+
+    pub(crate) fn set(&mut self, slot: usize, placed: impl Into<PlacedBlock>) {
+        let placed = placed.into();
         let previous = self.index(slot);
-        if self.palette[previous].block == block {
+        if self.palette[previous].placed == placed {
             return;
         }
         self.palette[previous].uses -= 1;
-        let index = self.index_of(block);
+        let index = self.index_of(placed);
         self.palette[index].uses += 1;
         self.set_index(slot, index);
     }
@@ -85,7 +117,7 @@ impl SubChunk {
     pub(crate) fn is_filled_with(&self, block: u32) -> bool {
         self.palette
             .iter()
-            .all(|entry| entry.uses == 0 || entry.block == block)
+            .all(|entry| entry.uses == 0 || entry.placed.block == block)
     }
 
     pub(crate) fn write(&self, writer: &mut Writer<'_>) {
@@ -97,15 +129,16 @@ impl SubChunk {
             writer.write_var_i32(i32::try_from(self.palette.len()).unwrap_or(i32::MAX));
         }
         for entry in &self.palette {
-            writer.write_var_i32(entry.block.cast_signed());
+            writer.write_var_i32(entry.placed.block.cast_signed());
         }
     }
 
-    fn index_of(&mut self, block: u32) -> usize {
-        if let Some(index) = self.palette.iter().position(|entry| entry.block == block) {
+    fn index_of(&mut self, placed: PlacedBlock) -> usize {
+        let mut entries = self.palette.iter();
+        if let Some(index) = entries.position(|entry| entry.placed == placed) {
             return index;
         }
-        let entry = PaletteEntry { block, uses: 0 };
+        let entry = PaletteEntry { placed, uses: 0 };
         if let Some(index) = self.palette.iter().position(|entry| entry.uses == 0) {
             self.palette[index] = entry;
             return index;

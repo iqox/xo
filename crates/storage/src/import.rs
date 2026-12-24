@@ -15,6 +15,7 @@ use crate::{
 const POSITION_BYTES: usize = 8;
 const KEY_SUB_CHUNK: u8 = 0x2f;
 const KEY_OLD_VERSION: u8 = 0x76;
+const MAX_REPORTED_BLOCKS: usize = 64;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ImportError {
@@ -36,6 +37,7 @@ pub struct ImportReport {
     pub columns: usize,
     pub outdated: usize,
     pub unreadable: BTreeMap<String, usize>,
+    pub unknown_blocks: BTreeMap<String, usize>,
     pub other_records: usize,
 }
 
@@ -58,6 +60,7 @@ pub fn import(
         columns: 0,
         outdated: 0,
         unreadable: BTreeMap::new(),
+        unknown_blocks: BTreeMap::new(),
         other_records,
     };
     database.compact().map_err(redb::Error::from)?;
@@ -142,7 +145,16 @@ fn check_column(
         .iter()
         .map(|(key, value)| (key.as_slice(), value.as_slice()));
     match Column::from_disk(position, 0, blocks, upgrades, records) {
-        Ok(Some(_)) => report.columns += 1,
+        Ok(Some(column)) => {
+            report.columns += 1;
+            for name in column.unknown_blocks() {
+                if let Some(columns) = report.unknown_blocks.get_mut(name) {
+                    *columns += 1;
+                } else if report.unknown_blocks.len() < MAX_REPORTED_BLOCKS {
+                    report.unknown_blocks.insert(name.to_owned(), 1);
+                }
+            }
+        }
         Ok(None) => {}
         Err(DiskError::UnsupportedChunkVersion(_) | DiskError::MissingVersion) => {
             report.outdated += 1;
