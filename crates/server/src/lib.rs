@@ -239,7 +239,7 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         sub_motd: config.description.clone(),
         gamemode: config.game_mode.name().to_owned(),
         port_v4: config.port,
-        port_v6: 19133,
+        port_v6: config.port,
     };
 
     let (keys, mut refresher) =
