@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use thiserror::Error;
@@ -14,6 +15,8 @@ pub enum CommandSetError {
     InvalidName(&'static str),
     #[error("the command name {0:?} is used twice")]
     RepeatedName(&'static str),
+    #[error("two parameters called {0:?} have different values")]
+    RepeatedChoice(&'static str),
     #[error("the command {0:?} has no way to call it")]
     NoOverloads(&'static str),
     #[error("the parameter {parameter:?} of {command:?} cannot be followed by another one")]
@@ -31,6 +34,7 @@ pub struct CommandSet {
 impl CommandSet {
     pub fn new(commands: Vec<Command>) -> Result<Self, CommandSetError> {
         let mut names = Vec::new();
+        let mut choices = BTreeMap::new();
         for command in &commands {
             for name in command.names() {
                 let is_valid = |byte: u8| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'?');
@@ -46,6 +50,13 @@ impl CommandSet {
                 return Err(CommandSetError::NoOverloads(command.name));
             }
             for overload in &command.overloads {
+                for parameter in overload {
+                    if let ParameterKind::Choice { name, values } = parameter.kind
+                        && *choices.entry(name).or_insert(values) != values
+                    {
+                        return Err(CommandSetError::RepeatedChoice(name));
+                    }
+                }
                 for (parameter, next) in overload.iter().zip(overload.iter().skip(1)) {
                     let takes_the_rest = parameter.kind == ParameterKind::Text;
                     if takes_the_rest || (parameter.is_optional && !next.is_optional) {

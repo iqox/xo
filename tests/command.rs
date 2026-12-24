@@ -220,6 +220,13 @@ fn refuses_definitions_that_cannot_work() {
         is_optional,
     };
     let text = Parameter::required("text", ParameterKind::Text);
+    let choice = |values| {
+        let kind = ParameterKind::Choice {
+            name: "State",
+            values,
+        };
+        Parameter::required("state", kind)
+    };
     let one = |name| command(name, Access::Player, vec![vec![]]);
     let with = |overload| vec![command("a", Access::Player, vec![overload])];
     let misplaced = |parameter| CommandSetError::MisplacedParameter {
@@ -236,6 +243,10 @@ fn refuses_definitions_that_cannot_work() {
         ),
         (with(vec![word(true), word(false)]), misplaced("word")),
         (with(vec![text, word(false)]), misplaced("text")),
+        (
+            with(vec![choice(&["on", "off"]), choice(&["red"])]),
+            CommandSetError::RepeatedChoice("State"),
+        ),
     ] {
         assert_eq!(CommandSet::new(commands), Err(expected));
     }
