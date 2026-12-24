@@ -7,9 +7,9 @@ use xo_raknet::{
     MAX_CONCURRENT_SPLITS, MAX_OUTBOUND_FRAMES, MAX_REASSEMBLED_BYTES, MAX_RTO_MS,
     MAX_SENT_SPLIT_PARTS, MAX_SPLITS_IN_FLIGHT, MIN_CWND, MIN_MTU, MIN_RTO_MS, NACK_DELAY_MS,
     PING_INTERVAL_MS, PING_TIMEOUT_MS, RakNetError, Reassembler, Reliability, SPLIT_TIMEOUT_MS,
-    Seq24, Session, SessionEvent, SessionState, SplitHeader, decode_ack, decode_connected,
-    decode_datagram, default_system_addresses, encode_ack, encode_connected, encode_datagram,
-    split_payload,
+    Seq24, Session, SessionEvent, SessionState, SplitHeader, UNANSWERED_TIMEOUT_MS, decode_ack,
+    decode_connected, decode_datagram, default_system_addresses, encode_ack, encode_connected,
+    encode_datagram, split_payload,
 };
 
 fn test_peer() -> SocketAddr {
@@ -946,4 +946,88 @@ fn sends_another_ping_when_the_answer_never_comes() {
     assert!(pings_sent(&mut session, alive).is_empty());
     assert_eq!(pings_sent(&mut session, alive + 1), [alive as i64 + 1]);
     assert!(pong(&mut session, 2, sent as i64, alive + 2).is_empty());
+}
+
+#[test]
+fn counts_a_payload_as_delivered_once_every_part_is_acknowledged() {
+    let mut session = connected_at(0);
+    let whole = Bytes::from(vec![1; 100]);
+    let split = Bytes::from(vec![2; 4_000]);
+    for payload in [split, whole.clone()] {
+        session
+            .send(payload, Reliability::ReliableOrdered, 0)
+            .unwrap();
+    }
+    let (out, _) = session.tick(10);
+    let sequences: Vec<Seq24> = out
+        .iter()
+        .filter_map(|wire| decode_datagram(wire.clone()).ok())
+        .filter(|datagram| datagram.frames[0].reliability == Reliability::ReliableOrdered)
+        .map(|datagram| datagram.sequence)
+        .collect();
+    assert!(sequences.len() >= 3);
+    assert_eq!(session.delivered(), 0);
+
+    session
+        .receive_datagram(ack_bytes(&sequences[..1]), 20)
+        .unwrap();
+    assert_eq!(session.delivered(), 0);
+    session
+        .receive_datagram(ack_bytes(&sequences[..1]), 20)
+        .unwrap();
+    assert_eq!(session.delivered(), 0);
+    session.receive_datagram(ack_bytes(&sequences), 20).unwrap();
+    assert_eq!(session.delivered(), 2);
+
+    session.send(whole, Reliability::Unreliable, 0).unwrap();
+    assert_eq!(session.delivered(), 3);
+}
+
+#[test]
+fn later_payloads_do_not_count_for_an_earlier_one_that_was_lost() {
+    let mut session = connected_at(0);
+    let mut sequences = Vec::new();
+    for size in [1_300, 1_300, 1_300] {
+        let payload = Bytes::from(vec![1; size]);
+        session
+            .send(payload, Reliability::ReliableOrdered, 0)
+            .unwrap();
+        let (out, _) = session.tick(10);
+        let datagrams = out
+            .iter()
+            .filter_map(|wire| decode_datagram(wire.clone()).ok());
+        let reliable = datagrams
+            .filter(|datagram| datagram.frames[0].reliability == Reliability::ReliableOrdered);
+        sequences.extend(reliable.map(|datagram| datagram.sequence));
+    }
+    assert_eq!(sequences.len(), 3);
+    session
+        .receive_datagram(ack_bytes(&sequences[1..]), 20)
+        .unwrap();
+    assert_eq!(session.delivered(), 0);
+    session
+        .receive_datagram(nack_bytes(&sequences[..1]), 30)
+        .unwrap();
+    assert_eq!(session.delivered(), 0);
+    let (out, _) = session.tick(40);
+    let resent = decode_datagram(out[0].clone()).unwrap().sequence;
+    session.receive_datagram(ack_bytes(&[resent]), 50).unwrap();
+    assert_eq!(session.delivered(), 3);
+}
+
+#[test]
+fn a_peer_that_never_acknowledges_is_disconnected() {
+    let mut session = connected_at(0);
+    let payload = Bytes::from(vec![1; 100]);
+    session
+        .send(payload, Reliability::ReliableOrdered, 0)
+        .unwrap();
+    let ends_at = (0..60_u64).map(|second| second * 1_000).find(|now| {
+        session
+            .receive_datagram(ack_bytes(&[Seq24::new(9_999)]), *now)
+            .unwrap();
+        let (_, events) = session.tick(*now);
+        events.contains(&SessionEvent::Disconnected)
+    });
+    assert_eq!(ends_at, Some(UNANSWERED_TIMEOUT_MS));
 }

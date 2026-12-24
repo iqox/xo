@@ -31,6 +31,7 @@ pub const MIN_RTO_MS: u64 = 100;
 pub const MAX_RTO_MS: u64 = 2_000;
 pub const NACK_DELAY_MS: u64 = 15;
 pub const IDLE_TIMEOUT_MS: u64 = 10_000;
+pub const UNANSWERED_TIMEOUT_MS: u64 = 30_000;
 pub const PING_INTERVAL_MS: u64 = 2_000;
 pub const PING_TIMEOUT_MS: u64 = 10_000;
 
@@ -312,6 +313,7 @@ struct SentDatagram {
     sent_at_ms: u64,
     next_resend_ms: u64,
     retries: u8,
+    first_frame: u64,
     split_ids: Vec<u16>,
 }
 
@@ -336,6 +338,11 @@ pub struct Session {
     resend_queue: BTreeMap<u32, SentDatagram>,
     outbound_frames: VecDeque<Frame>,
     splits_in_flight: BTreeMap<u16, u32>,
+    queued_frames: u64,
+    sent_frames: u64,
+    delivered_frames: u64,
+    undelivered: VecDeque<u64>,
+    delivered: u64,
     pending_ping_ms: Option<u64>,
     next_ping_ms: u64,
 }
@@ -364,6 +371,11 @@ impl Session {
             resend_queue: BTreeMap::new(),
             outbound_frames: VecDeque::new(),
             splits_in_flight: BTreeMap::new(),
+            queued_frames: 0,
+            sent_frames: 0,
+            delivered_frames: 0,
+            undelivered: VecDeque::new(),
+            delivered: 0,
             pending_ping_ms: None,
             next_ping_ms: 0,
         }
@@ -420,7 +432,30 @@ impl Session {
         if self.state == SessionState::Disconnected {
             return Err(RakNetError::SessionDisconnected);
         }
-        self.queue_payload(payload, reliability, order_channel)
+        self.queue_payload(payload, reliability, order_channel)?;
+        self.undelivered.push_back(self.queued_frames);
+        self.count_delivered();
+        Ok(())
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn delivered(&self) -> u64 {
+        self.delivered
+    }
+
+    fn count_frames(&mut self) {
+        let unanswered = self.resend_queue.values().chain(&self.pending_resends);
+        let oldest = unanswered.map(|record| record.first_frame).min();
+        self.delivered_frames = oldest.unwrap_or(self.sent_frames);
+        self.count_delivered();
+    }
+
+    fn count_delivered(&mut self) {
+        let is_whole = |end: &mut u64| *end <= self.delivered_frames;
+        while self.undelivered.pop_front_if(is_whole).is_some() {
+            self.delivered += 1;
+        }
     }
 
     pub fn disconnect(&mut self) {
@@ -525,7 +560,8 @@ impl Session {
         let mut events = Vec::new();
 
         if self.state != SessionState::Disconnected
-            && now_ms.saturating_sub(self.last_recv_ms) >= IDLE_TIMEOUT_MS
+            && (now_ms.saturating_sub(self.last_recv_ms) >= IDLE_TIMEOUT_MS
+                || self.has_unanswered(now_ms))
         {
             self.state = SessionState::Disconnected;
             events.push(SessionEvent::Disconnected);
@@ -615,6 +651,7 @@ impl Session {
             let reliable_index = if effective_rel.is_reliable() {
                 let rel = self.send_reliable_idx;
                 self.send_reliable_idx = rel.next();
+                self.queued_frames += 1;
                 Some(rel)
             } else {
                 None
@@ -649,6 +686,7 @@ impl Session {
                         self.release_split_parts(&record.split_ids);
                     }
                 }
+                self.count_frames();
             }
             AckKind::Nack => {
                 for seq in ack.sequences {
@@ -777,6 +815,11 @@ impl Session {
         }
     }
 
+    fn has_unanswered(&self, now_ms: u64) -> bool {
+        let mut unanswered = self.resend_queue.values().chain(&self.pending_resends);
+        unanswered.any(|record| now_ms.saturating_sub(record.sent_at_ms) >= UNANSWERED_TIMEOUT_MS)
+    }
+
     fn flush_resends(&mut self, now_ms: u64, outgoing: &mut Vec<Bytes>) {
         let mut timed_out = Vec::new();
         for (&seq, record) in &self.resend_queue {
@@ -822,7 +865,7 @@ impl Session {
             let mut frames = Vec::new();
             let mut split_ids = Vec::new();
             let mut current_len = DATAGRAM_HEADER_LEN;
-            let mut has_reliable = false;
+            let first_frame = self.sent_frames;
 
             while let Some(next) = self.outbound_frames.front() {
                 let frame_len = next.wire_len();
@@ -840,7 +883,7 @@ impl Session {
                 }
                 if let Some(frame) = self.outbound_frames.pop_front() {
                     if frame.reliability.is_reliable() {
-                        has_reliable = true;
+                        self.sent_frames += 1;
                     }
                     if let Some(split) = frame.split {
                         if split.index == 0 {
@@ -867,7 +910,7 @@ impl Session {
                 continue;
             }
             let wire = buf.split().freeze();
-            if has_reliable {
+            if self.sent_frames > first_frame {
                 self.resend_queue.insert(
                     seq.raw(),
                     SentDatagram {
@@ -875,6 +918,7 @@ impl Session {
                         sent_at_ms: now_ms,
                         next_resend_ms: now_ms.saturating_add(rto),
                         retries: 0,
+                        first_frame,
                         split_ids,
                     },
                 );

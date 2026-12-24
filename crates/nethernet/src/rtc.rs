@@ -61,6 +61,7 @@ pub enum PeerEvent {
     Opened,
     Message(Bytes),
     Latency(Duration),
+    Delivered(u64),
     Closed(CloseReason),
     Wake(Instant),
 }
@@ -73,6 +74,10 @@ pub struct PeerSession {
     unreliable_reassembler: Reassembler,
     pending: VecDeque<Bytes>,
     outbound: VecDeque<Bytes>,
+    queued_bytes: u64,
+    written_bytes: u64,
+    undelivered: VecDeque<u64>,
+    delivered: u64,
     opened: bool,
     closed: bool,
     started_at: Instant,
@@ -108,6 +113,10 @@ impl PeerSession {
             unreliable_reassembler: Reassembler::new(),
             pending: VecDeque::new(),
             outbound: VecDeque::new(),
+            queued_bytes: 0,
+            written_bytes: 0,
+            undelivered: VecDeque::new(),
+            delivered: 0,
             opened: false,
             closed: false,
             started_at: now,
@@ -145,6 +154,8 @@ impl PeerSession {
         if self.outbound.len() + frames.len() > MAX_OUTBOUND_FRAMES {
             return Err(RtcError::OutboundFull);
         }
+        self.queued_bytes += frames.iter().map(|frame| frame.len() as u64).sum::<u64>();
+        self.undelivered.push_back(self.queued_bytes);
         self.outbound.extend(frames);
         Ok(())
     }
@@ -166,6 +177,7 @@ impl PeerSession {
             return;
         }
         self.drain(out);
+        self.count_delivered(out);
     }
 
     fn expired(&self, now: Instant) -> Option<CloseReason> {
@@ -261,6 +273,27 @@ impl PeerSession {
         Ok(())
     }
 
+    fn count_delivered(&mut self, out: &mut Vec<PeerEvent>) {
+        let channel = self.reliable.and_then(|id| self.rtc.channel(id));
+        let Some(mut channel) = channel else {
+            return;
+        };
+        let received = self
+            .written_bytes
+            .saturating_sub(channel.buffered_amount() as u64);
+        let before = self.delivered;
+        while self
+            .undelivered
+            .pop_front_if(|end| *end <= received)
+            .is_some()
+        {
+            self.delivered += 1;
+        }
+        if self.delivered != before {
+            out.push(PeerEvent::Delivered(self.delivered));
+        }
+    }
+
     fn flush_outbound(&mut self) -> Result<(), RtcError> {
         let Some(id) = self.reliable else {
             return Ok(());
@@ -271,6 +304,7 @@ impl PeerSession {
             };
             match channel.write(true, frame) {
                 Ok(true) => {
+                    self.written_bytes += frame.len() as u64;
                     self.outbound.pop_front();
                 }
                 Ok(false) => break,

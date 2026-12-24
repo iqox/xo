@@ -102,6 +102,7 @@ pub struct Connection {
     recv_rx: mpsc::Receiver<Bytes>,
     cmd_tx: mpsc::Sender<DriverCommand>,
     latency: watch::Receiver<Option<Duration>>,
+    delivered: watch::Receiver<u64>,
     closed: bool,
 }
 
@@ -127,6 +128,11 @@ impl Connection {
     #[must_use]
     pub fn latency(&self) -> watch::Receiver<Option<Duration>> {
         self.latency.clone()
+    }
+
+    #[must_use]
+    pub fn delivered(&self) -> watch::Receiver<u64> {
+        self.delivered.clone()
     }
 
     pub async fn recv(&mut self) -> Option<Bytes> {
@@ -303,6 +309,15 @@ struct SessionEntry {
     strikes: u8,
     payload_tx: Option<mpsc::Sender<Bytes>>,
     latency: watch::Sender<Option<Duration>>,
+    delivered: watch::Sender<u64>,
+}
+
+impl SessionEntry {
+    fn show_delivered(&self) {
+        let delivered = self.session.delivered();
+        self.delivered
+            .send_if_modified(|shown| std::mem::replace(shown, delivered) != delivered);
+    }
 }
 
 struct Driver {
@@ -489,6 +504,7 @@ impl Driver {
             }
         };
 
+        entry.show_delivered();
         let mut remove_session = self.apply_session_events(peer, events);
         if !remove_session && let Some(entry) = self.sessions.get_mut(&peer) {
             let (outgoing, tick_events) = entry.session.tick(now_ms);
@@ -631,6 +647,7 @@ impl Driver {
                         strikes: 0,
                         payload_tx: None,
                         latency: watch::Sender::new(None),
+                        delivered: watch::Sender::new(0),
                     },
                 );
                 let reply = OfflinePacket::OpenConnectionReply2 {
@@ -673,6 +690,7 @@ impl Driver {
                         recv_rx: payload_rx,
                         cmd_tx: self.cmd_tx.clone(),
                         latency: entry.latency.subscribe(),
+                        delivered: entry.delivered.subscribe(),
                         closed: false,
                     };
                     if self.accept_tx.try_send(conn).is_ok() {
@@ -729,6 +747,7 @@ impl Driver {
                     self.disconnect_and_remove(peer, now_ms).await;
                     return;
                 }
+                entry.show_delivered();
                 let (outgoing, events) = entry.session.tick(now_ms);
                 for datagram in outgoing {
                     let _ = self.socket.send_to(&datagram, peer).await;

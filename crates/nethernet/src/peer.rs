@@ -27,6 +27,7 @@ pub struct NetherNetConnection {
     inbound: mpsc::Receiver<Bytes>,
     outbound: mpsc::Sender<Bytes>,
     latency: watch::Receiver<Option<Duration>>,
+    delivered: watch::Receiver<u64>,
 }
 
 impl NetherNetConnection {
@@ -43,6 +44,11 @@ impl NetherNetConnection {
     #[must_use]
     pub fn latency(&self) -> watch::Receiver<Option<Duration>> {
         self.latency.clone()
+    }
+
+    #[must_use]
+    pub fn delivered(&self) -> watch::Receiver<u64> {
+        self.delivered.clone()
     }
 
     pub async fn recv(&mut self) -> Option<Bytes> {
@@ -145,6 +151,7 @@ pub(crate) async fn drive(link: PeerLink) {
     let mut buf = vec![0_u8; MAX_DATAGRAM_BYTES];
     let mut channels: Option<Channels> = None;
     let latency = watch::Sender::new(None);
+    let delivered = watch::Sender::new(0);
     let mut wake = Instant::now();
     let mut datagrams: u64 = 0;
 
@@ -166,6 +173,7 @@ pub(crate) async fn drive(link: PeerLink) {
                         inbound: inbound_rx,
                         outbound: outbound_tx,
                         latency: latency.subscribe(),
+                        delivered: delivered.subscribe(),
                     };
                     tracing::info!(%peer, "nethernet data channels open");
                     if accept.try_send(connection).is_err() {
@@ -186,6 +194,9 @@ pub(crate) async fn drive(link: PeerLink) {
                 }
                 PeerEvent::Latency(measured) => {
                     latency.send_replace(Some(measured));
+                }
+                PeerEvent::Delivered(messages) => {
+                    delivered.send_replace(messages);
                 }
                 PeerEvent::Closed(reason) => {
                     tracing::info!(%peer, ?reason, datagrams, "nethernet peer closed");

@@ -57,6 +57,7 @@ fn negotiates_and_exchanges_fragmented_messages() {
     let mut sent = false;
     let mut now = start;
 
+    let mut delivered = 0;
     for _ in 0..1_000 {
         client.handle_input(Input::Timeout(now)).unwrap();
         while client.is_alive() {
@@ -99,6 +100,7 @@ fn negotiates_and_exchanges_fragmented_messages() {
                 PeerEvent::Message(message) => server_received.push(message),
                 PeerEvent::Latency(measured) => latency = Some(measured),
                 PeerEvent::Closed(reason) => panic!("closed: {reason:?}"),
+                PeerEvent::Delivered(messages) => delivered = messages,
                 PeerEvent::Wake(_) => {}
             }
         }
@@ -113,7 +115,11 @@ fn negotiates_and_exchanges_fragmented_messages() {
             }
             server.send(&to_client).unwrap();
         }
-        if !server_received.is_empty() && !client_received.is_empty() && latency.is_some() {
+        if !server_received.is_empty()
+            && !client_received.is_empty()
+            && latency.is_some()
+            && delivered > 0
+        {
             break;
         }
         now += Duration::from_millis(5);
@@ -122,6 +128,7 @@ fn negotiates_and_exchanges_fragmented_messages() {
     assert!(opened);
     assert_eq!(server_received, vec![Bytes::from(to_server)]);
     assert_eq!(client_received, vec![Bytes::from(to_client)]);
+    assert_eq!(delivered, 1);
     assert!(latency.is_some_and(|measured| measured < Duration::from_millis(100)));
 }
 
