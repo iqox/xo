@@ -101,15 +101,18 @@ impl<M: Module> Control<'_, M> {
     }
 
     pub fn tell(&mut self, id: PlayerId, message: impl Into<String>) {
+        let message = message.into();
         let member = self.level.members.get(&id);
-        if member.is_some_and(Member::is_reachable) {
-            self.level.tell(id, Text::System(message.into()), self.out);
+        if !message.is_empty() && member.is_some_and(Member::is_reachable) {
+            self.level.tell(id, Text::System(message), self.out);
         }
     }
 
     pub fn broadcast(&mut self, message: impl Into<String>) {
-        self.level
-            .broadcast(&Text::System(message.into()), self.out);
+        let message = message.into();
+        if !message.is_empty() {
+            self.level.broadcast(&Text::System(message), self.out);
+        }
     }
 
     pub fn each_player(&mut self, mut act: impl FnMut(&mut PlayerControl<'_>)) {
@@ -403,7 +406,11 @@ impl PlayerControl<'_> {
     }
 
     pub fn tell(&mut self, message: impl Into<String>) -> &mut Self {
-        self.send(GamePacket::Text(Text::System(message.into())))
+        let message = message.into();
+        if message.is_empty() {
+            return self;
+        }
+        self.send(GamePacket::Text(Text::System(message)))
     }
 
     pub fn send(&mut self, packet: GamePacket) -> &mut Self {

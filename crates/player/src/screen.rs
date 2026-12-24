@@ -6,6 +6,7 @@ use xo_protocol::{
 pub const MAX_SIDEBAR_LINES: usize = 15;
 
 const OBJECTIVE: &str = "xo";
+const MAX_BOSS_TITLE: usize = 256;
 const LINE_MARKS: [char; MAX_SIDEBAR_LINES] = [
     '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
 ];
@@ -158,7 +159,7 @@ impl BossBar {
         GamePacket::BossEvent(BossEvent {
             unique_id,
             change,
-            title: self.title.clone(),
+            title: self.title.chars().take(MAX_BOSS_TITLE).collect(),
             progress: self.progress,
             colour: self.colour as u8,
             overlay: self.style as u8,
