@@ -38,6 +38,7 @@ pub const PING_TIMEOUT_MS: u64 = 10_000;
 
 const MIN_RTO_MARGIN_MS: u64 = 100;
 const SLOW_START_THRESHOLD: usize = 128;
+const MAX_EARLIER_SENDS: usize = 8;
 const ID_DETECT_LOST_CONNECTIONS: u8 = 0x04;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -155,77 +156,74 @@ impl CongestionWindow {
 
 struct DatagramWindow {
     lowest: Seq24,
-    highest: Seq24,
-    received: BTreeMap<u32, Option<u64>>,
+    received: BTreeSet<u32>,
+    arrivals: VecDeque<(u64, Seq24)>,
+    asked: BTreeSet<u32>,
+    asked_order: VecDeque<u32>,
 }
 
 impl DatagramWindow {
     const fn new() -> Self {
         Self {
             lowest: Seq24::new(0),
-            highest: Seq24::new(0),
-            received: BTreeMap::new(),
+            received: BTreeSet::new(),
+            arrivals: VecDeque::new(),
+            asked: BTreeSet::new(),
+            asked_order: VecDeque::new(),
         }
     }
 
     fn record(&mut self, seq: Seq24, now_ms: u64) -> Result<bool, RakNetError> {
         let diff = seq.wrapping_sub(self.lowest);
         if diff < 0 {
-            return Ok(false);
+            return Ok(self.asked.remove(&seq.raw()));
         }
         if diff as usize >= MAX_DATAGRAM_WINDOW {
             return Err(RakNetError::WindowLimitExceeded {
                 max: MAX_DATAGRAM_WINDOW,
             });
         }
-        if self.received.contains_key(&seq.raw()) {
+        if !self.received.insert(seq.raw()) {
             return Ok(false);
         }
-        self.received.insert(seq.raw(), Some(now_ms));
-        if !seq.is_before(self.highest) {
-            self.highest = seq.next();
-        }
         self.advance();
+        if self.received.is_empty() {
+            self.arrivals.clear();
+        } else {
+            self.arrivals.push_back((now_ms, seq));
+        }
         Ok(true)
     }
 
     fn advance(&mut self) {
-        while self.lowest != self.highest {
-            let key = self.lowest.raw();
-            if self.received.remove(&key).is_none() {
-                break;
-            }
+        while self.received.remove(&self.lowest.raw()) {
             self.lowest = self.lowest.next();
+        }
+    }
+
+    fn ask(&mut self, seq: Seq24) {
+        self.asked.insert(seq.raw());
+        self.asked_order.push_back(seq.raw());
+        if self.asked_order.len() > MAX_DATAGRAM_WINDOW
+            && let Some(oldest) = self.asked_order.pop_front()
+        {
+            self.asked.remove(&oldest);
         }
     }
 
     fn collect_missing(&mut self, now_ms: u64, out: &mut Vec<Seq24>) {
         out.clear();
-        let span = self.highest.wrapping_sub(self.lowest);
-        if span <= 1 {
-            return;
-        }
-        let mut ready = false;
-        for offset in (0..span as u32).rev() {
-            let seq = self.lowest.wrapping_add(offset);
-            let key = seq.raw();
-            match self.received.get(&key) {
-                Some(Some(recv_ms)) => {
-                    if now_ms.saturating_sub(*recv_ms) >= NACK_DELAY_MS {
-                        ready = true;
-                    }
+        let is_due = |arrival: &mut (u64, Seq24)| now_ms.saturating_sub(arrival.0) >= NACK_DELAY_MS;
+        while let Some((_, arrived)) = self.arrivals.pop_front_if(is_due) {
+            while self.lowest.is_before(arrived) {
+                if !self.received.remove(&self.lowest.raw()) {
+                    out.push(self.lowest);
+                    self.ask(self.lowest);
                 }
-                Some(None) => {}
-                None => {
-                    if ready {
-                        out.push(seq);
-                        self.received.insert(key, None);
-                    }
-                }
+                self.lowest = self.lowest.next();
             }
+            self.advance();
         }
-        out.reverse();
-        self.advance();
     }
 }
 
@@ -336,6 +334,12 @@ struct SentDatagram {
     retries: u8,
     first_frame: u64,
     split_ids: Vec<u16>,
+    earlier: VecDeque<u32>,
+}
+
+struct EarlierSend {
+    first_frame: u64,
+    sent_ms: u64,
 }
 
 pub struct Session {
@@ -358,6 +362,7 @@ pub struct Session {
     pending_acks: Vec<Seq24>,
     pending_resends: VecDeque<SentDatagram>,
     resend_queue: BTreeMap<u32, SentDatagram>,
+    earlier_sends: BTreeMap<u32, EarlierSend>,
     outbound_frames: VecDeque<Frame>,
     splits_in_flight: BTreeMap<u16, u32>,
     queued_frames: u64,
@@ -392,6 +397,7 @@ impl Session {
             pending_acks: Vec::new(),
             pending_resends: VecDeque::new(),
             resend_queue: BTreeMap::new(),
+            earlier_sends: BTreeMap::new(),
             outbound_frames: VecDeque::new(),
             splits_in_flight: BTreeMap::new(),
             queued_frames: 0,
@@ -444,6 +450,12 @@ impl Session {
     #[inline]
     pub fn splits_in_flight(&self) -> usize {
         self.splits_in_flight.len()
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn waiting_bytes(&self) -> usize {
+        self.order_pending_bytes + self.reassembler.inflight_bytes()
     }
 
     pub fn send(
@@ -502,6 +514,7 @@ impl Session {
         self.outbound_frames.clear();
         self.pending_resends.clear();
         self.resend_queue.clear();
+        self.earlier_sends.clear();
         self.splits_in_flight.clear();
     }
 
@@ -542,9 +555,20 @@ impl Session {
             return Ok(Vec::new());
         }
         self.pending_acks.push(datagram.sequence);
+        let accepted = self.accept_frames(datagram.frames, now_ms);
+        if accepted.is_err() {
+            self.abort();
+        }
+        accepted
+    }
 
+    fn accept_frames(
+        &mut self,
+        frames: Vec<Frame>,
+        now_ms: u64,
+    ) -> Result<Vec<SessionEvent>, RakNetError> {
         let mut delivered = Vec::new();
-        for frame in datagram.frames {
+        for frame in frames {
             if let Some(reliable_idx) = frame.reliable_index
                 && !self.reliable_window.accept(reliable_idx)?
             {
@@ -572,18 +596,12 @@ impl Session {
                 let Some(order_idx) = frame.order_index else {
                     continue;
                 };
-                let pushed = self.order_channels[frame.order_channel as usize].push_ordered(
+                self.order_channels[frame.order_channel as usize].push_ordered(
                     order_idx,
                     assembled,
                     &mut self.order_pending_bytes,
                     &mut delivered,
-                );
-                if let Err(err) = pushed {
-                    if matches!(err, RakNetError::OrderBytesExceeded { .. }) {
-                        self.abort();
-                    }
-                    return Err(err);
-                }
+                )?;
             } else {
                 delivered.push(assembled);
             }
@@ -729,22 +747,62 @@ impl Session {
         match ack.kind {
             AckKind::Ack => {
                 for seq in ack.sequences {
-                    if let Some(record) = self.resend_queue.remove(&seq.raw()) {
-                        self.rtt.sample(now_ms.saturating_sub(record.last_sent_ms));
+                    if let Some((record, sent_ms)) = self.take_answered(seq) {
+                        self.rtt.sample(now_ms.saturating_sub(sent_ms));
                         self.cwnd.on_ack(seq);
                         self.release_split_parts(&record.split_ids);
+                        for earlier in &record.earlier {
+                            self.earlier_sends.remove(earlier);
+                        }
                     }
                 }
                 self.count_frames();
             }
             AckKind::Nack => {
                 for seq in ack.sequences {
-                    if let Some(record) = self.resend_queue.remove(&seq.raw()) {
+                    if let Some(mut record) = self.resend_queue.remove(&seq.raw()) {
+                        self.keep_earlier_send(seq, &mut record);
                         self.cwnd.on_loss(seq, self.send_datagram_seq);
                         self.pending_resends.push_back(record);
                     }
                 }
             }
+        }
+    }
+
+    fn take_answered(&mut self, seq: Seq24) -> Option<(SentDatagram, u64)> {
+        if let Some(record) = self.resend_queue.remove(&seq.raw()) {
+            let sent_ms = record.last_sent_ms;
+            return Some((record, sent_ms));
+        }
+        let EarlierSend {
+            first_frame,
+            sent_ms,
+        } = self.earlier_sends.remove(&seq.raw())?;
+        let is_same = |record: &SentDatagram| record.first_frame == first_frame;
+        let record = if let Some(place) = self.pending_resends.iter().position(is_same) {
+            self.pending_resends.remove(place)
+        } else {
+            let mut sent = self.resend_queue.iter();
+            let current = sent
+                .find(|(_, record)| is_same(record))
+                .map(|(&key, _)| key)?;
+            self.resend_queue.remove(&current)
+        };
+        record.map(|record| (record, sent_ms))
+    }
+
+    fn keep_earlier_send(&mut self, seq: Seq24, record: &mut SentDatagram) {
+        record.earlier.push_back(seq.raw());
+        let earlier = EarlierSend {
+            first_frame: record.first_frame,
+            sent_ms: record.last_sent_ms,
+        };
+        self.earlier_sends.insert(seq.raw(), earlier);
+        if record.earlier.len() > MAX_EARLIER_SENDS
+            && let Some(oldest) = record.earlier.pop_front()
+        {
+            self.earlier_sends.remove(&oldest);
         }
     }
 
@@ -881,7 +939,8 @@ impl Session {
             }
         }
         for seq in timed_out {
-            if let Some(record) = self.resend_queue.remove(&seq) {
+            if let Some(mut record) = self.resend_queue.remove(&seq) {
+                self.keep_earlier_send(Seq24::new(seq), &mut record);
                 self.cwnd.on_loss(Seq24::new(seq), self.send_datagram_seq);
                 self.pending_resends.push_back(record);
             }
@@ -975,6 +1034,7 @@ impl Session {
                         retries: 0,
                         first_frame,
                         split_ids,
+                        earlier: VecDeque::new(),
                     },
                 );
             }

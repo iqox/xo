@@ -777,7 +777,7 @@ fn pongs(outgoing: &[Bytes]) -> Vec<i64> {
 }
 
 #[test]
-fn late_datagrams_stay_unacknowledged_until_resent() {
+fn late_datagrams_are_used_once() {
     let mut session = Session::new(test_peer(), 1400, 0);
     session.receive_datagram(ordered_ping(1, 1, 11), 0).unwrap();
     let (gap, _) = session.tick(NACK_DELAY_MS);
@@ -788,15 +788,43 @@ fn late_datagrams_stay_unacknowledged_until_resent() {
         .receive_datagram(ordered_ping(0, 0, 10), 20)
         .unwrap();
     let (late, _) = session.tick(30);
-    assert!(acked(&late).is_empty());
-    assert!(pongs(&late).is_empty());
+    assert_eq!(acked(&late), vec![Seq24::new(0)]);
+    assert_eq!(pongs(&late), vec![10, 11]);
+
+    session
+        .receive_datagram(ordered_ping(0, 0, 10), 35)
+        .unwrap();
+    let (repeated, _) = session.tick(35);
+    assert!(acked(&repeated).is_empty());
 
     session
         .receive_datagram(ordered_ping(2, 0, 10), 40)
         .unwrap();
     let (resent, _) = session.tick(50);
     assert_eq!(acked(&resent), vec![Seq24::new(2)]);
-    assert_eq!(pongs(&resent), vec![10, 11]);
+    assert!(pongs(&resent).is_empty());
+}
+
+#[test]
+fn a_late_answer_to_an_earlier_send_is_enough() {
+    let mut session = connected_at(0);
+    let payload = Bytes::from_static(b"\xfehello");
+    session
+        .send(payload, Reliability::ReliableOrdered, 0)
+        .unwrap();
+    let (first, _) = session.tick(10);
+    let sequence = decode_datagram(first.last().unwrap().clone())
+        .unwrap()
+        .sequence;
+    session
+        .receive_datagram(nack_bytes(&[sequence]), 20)
+        .unwrap();
+    session.tick(20);
+    assert_eq!((session.inflight_datagrams(), session.delivered()), (1, 0));
+    session
+        .receive_datagram(ack_bytes(&[sequence]), 30)
+        .unwrap();
+    assert_eq!((session.inflight_datagrams(), session.delivered()), (0, 1));
 }
 
 #[test]
