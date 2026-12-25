@@ -108,6 +108,8 @@ pub const REMEMBERED_POSITIONS: usize = 10;
 const DAMAGE_PER_ARMOUR_BLOW: f32 = 4.0;
 const HEALED_BY_REGENERATION: f32 = 1.0;
 const CAKE: &str = "minecraft:cake";
+const JUMP_RISE: f32 = 0.5;
+const JUMP_RISE_PER_LEVEL: f32 = 0.1;
 const HURT_BY_SICKNESS: f32 = 1.0;
 const LEFT_BY_POISON: f32 = 1.0;
 const WINDOW_NOT_OPENED: u8 = 0xff;
@@ -2434,8 +2436,10 @@ impl PlaySession {
         }
         if input.position.iter().all(|axis| axis.is_finite()) {
             let [x, y, z] = input.position;
+            let from = self.position;
             self.move_to(world, [x, y - PLAYER_EYE_HEIGHT, z], input.tick, out);
-            self.pass_fall(world);
+            let jumped_from = input.has_flag(INPUT_START_JUMPING).then_some(from);
+            self.pass_fall(world, jumped_from);
         }
         if self.chunks.move_to(self.chunk_position()) {
             self.publish_chunks(out);
@@ -2497,7 +2501,7 @@ impl PlaySession {
         self.position = position;
     }
 
-    fn pass_fall(&mut self, world: &World) {
+    fn pass_fall(&mut self, world: &World, jumped_from: Option<[f32; 3]>) {
         let height = self.position[1];
         let terrain = Terrain {
             world,
@@ -2516,12 +2520,21 @@ impl PlaySession {
             return;
         }
         self.fall.pass(height);
-        if terrain.is_floor(self.position, PLAYER_HALF_WIDTH) {
-            let softness = softness(&terrain, self.position, self.pose.sneaking);
-            let damage = damage(
-                self.fall.distance() * softness,
-                self.active.level(Effect::JumpBoost),
-            );
+        let jump_level = self.active.level(Effect::JumpBoost);
+        let floor = if terrain.is_floor(self.position, PLAYER_HALF_WIDTH) {
+            Some(self.position)
+        } else {
+            jumped_from.and_then(|from| {
+                let reach = JUMP_RISE + JUMP_RISE_PER_LEVEL * jump_level + (from[1] - height).abs();
+                [self.position, [from[0], height, from[2]]]
+                    .into_iter()
+                    .find_map(|feet| terrain.floor_below(feet, PLAYER_HALF_WIDTH, reach))
+            })
+        };
+        if let Some(floor) = floor {
+            self.fall.pass(floor[1]);
+            let softness = softness(&terrain, floor, self.pose.sneaking);
+            let damage = damage(self.fall.distance() * softness, jump_level);
             self.landing = (damage > 0.0).then_some(damage);
             self.fall = Fall::from(height);
         }

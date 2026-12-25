@@ -5,7 +5,8 @@ use xo_player::{
     PlayerProfile, PlayerView, RESPAWN_PROTECTION_TICKS, seconds,
 };
 use xo_protocol::{
-    Enchantment, GameMode, GamePacket, RESPAWN_READY, RESPAWN_SEARCHING, Skin, Text,
+    Enchantment, GameMode, GamePacket, INPUT_START_JUMPING, PLAYER_EYE_HEIGHT, RESPAWN_READY,
+    RESPAWN_SEARCHING, Skin, Text,
 };
 use xo_testing::{GROUND, SPAWN, TestServer};
 
@@ -158,6 +159,50 @@ fn a_fall_hurts_only_when_there_is_combat() {
     let (mut server, ana) = arena(safe);
     server.fall(ana, 12.0);
     assert_eq!(health(&server, ana), 20.0);
+}
+
+fn hop(server: &mut TestServer, id: PlayerId, position: [f32; 3]) {
+    server.input(id, |input| {
+        let [x, y, z] = position;
+        input.position = [x, y + PLAYER_EYE_HEIGHT, z];
+        input.flags |= 1 << INPUT_START_JUMPING;
+    });
+}
+
+#[test]
+fn jumping_as_the_feet_land_does_not_put_off_the_harm() {
+    let [x, y, z] = SPAWN;
+    for (block, left) in [("stone", 13.0), ("hay_block", 20.0)] {
+        let (mut server, ana) = arena(fighting());
+        assert_eq!(
+            server.level_mut().install(Fill([0, GROUND, 1], block)),
+            Ok(())
+        );
+        server.start();
+        for height in [6.0, 10.0, 7.0, 3.5, 0.8] {
+            server.walk_to(ana, [x, y + height, z + 0.5]);
+        }
+        hop(&mut server, ana, [x, y + 0.42, z + 1.0]);
+        assert_eq!(health(&server, ana), left, "{block}");
+        server.walk_to(ana, [x, y + 0.75, z + 1.3]);
+        server.walk_to(ana, [x, y, z + 1.6]);
+        assert_eq!(health(&server, ana), left, "{block}");
+    }
+}
+
+#[test]
+fn a_jump_claimed_in_the_air_does_not_end_the_fall() {
+    let [x, y, z] = SPAWN;
+    let (mut server, ana) = arena(fighting());
+    for height in [6.0, 10.0] {
+        server.walk_to(ana, [x, y + height, z]);
+    }
+    for height in [8.0, 6.0, 4.0, 2.5] {
+        hop(&mut server, ana, [x, y + height, z]);
+        assert_eq!(health(&server, ana), 20.0);
+    }
+    server.walk_to(ana, SPAWN);
+    assert_eq!(health(&server, ana), 13.0);
 }
 
 #[test]

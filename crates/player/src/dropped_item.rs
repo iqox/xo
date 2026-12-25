@@ -819,6 +819,24 @@ impl Terrain<'_> {
         })
     }
 
+    #[allow(clippy::cast_possible_truncation)]
+    pub(crate) fn floor_below(
+        &self,
+        [x, y, z]: [f32; 3],
+        half_width: f32,
+        reach: f32,
+    ) -> Option<[f32; 3]> {
+        let [middle, height, depth] = [x, y, z].map(f64::from);
+        let half = f64::from(half_width) - FLOOR_MARGIN;
+        let feet = Body {
+            low: [middle - half, height, depth - half],
+            high: [middle + half, height + STANDING_GAP, depth + half],
+        };
+        let wanted = -f64::from(reach);
+        let [_, drop, _] = self.clip(feet, [0.0, wanted, 0.0]);
+        (drop > wanted).then_some([x, (height + drop) as f32, z])
+    }
+
     pub(crate) fn name_at(&self, position: [f32; 3]) -> Option<&str> {
         let block = self.world.block(block_at(position.map(f64::from)))?;
         Some(&self.blocks.state(block)?.name)
