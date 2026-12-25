@@ -32,6 +32,7 @@ use crate::falling::FallingBlocks;
 use crate::form::FormQueue;
 use crate::interaction::{pressed_ticks, released_button};
 use crate::inventory::ARMOUR_SLOTS;
+use crate::map_picture::{MapPictures, SeenMaps};
 use crate::mining::without_damage;
 use crate::module::{Author, Decision, InstalledModules, Module};
 use crate::projectile::{Projectiles, Target};
@@ -65,6 +66,7 @@ mod data;
 mod gate;
 mod halls;
 mod harm;
+mod maps;
 mod operator;
 mod orders;
 mod post;
@@ -280,6 +282,7 @@ struct Member {
     latency: Option<Duration>,
     name_tag: NameTag,
     camera: Camera,
+    maps: SeenMaps,
 }
 
 impl Member {
@@ -395,6 +398,7 @@ pub struct Level {
     data: DataDesk,
     departed: Departed,
     halls: Halls,
+    pictures: MapPictures,
 }
 
 #[derive(Debug)]
@@ -505,6 +509,7 @@ impl Level {
             data: DataDesk::default(),
             departed: Departed::default(),
             halls: Halls::default(),
+            pictures: MapPictures::default(),
         }
     }
 
@@ -872,6 +877,7 @@ impl Level {
             latency: None,
             name_tag: NameTag::default(),
             camera: Camera::default(),
+            maps: SeenMaps::default(),
         }
     }
 
@@ -1103,6 +1109,7 @@ impl Level {
             self.record_exit(id, member);
         }
         self.puppets.clear();
+        self.pictures.clear();
         self.dropped.store_chunks(&mut self.world, |_| true);
         self.changes.clear();
         self.effects.clear();
@@ -1152,6 +1159,10 @@ impl Level {
         }
         if let GamePacket::Emote(emote) = packet {
             return self.show_emote(id, emote, out);
+        }
+        if let GamePacket::MapInfoRequest(map) = packet {
+            self.ask_map(id, map);
+            return;
         }
         if let GamePacket::InventoryTransaction(InventoryTransaction::Attack {
             target,
@@ -1395,6 +1406,7 @@ impl Level {
         let playing = |(id, member): (&PlayerId, &Member)| Some((*id, member.session()?.health()));
         let playing: Vec<_> = self.members.iter().filter_map(playing).collect();
         self.scores.show(&playing, &mut views);
+        self.show_maps(&mut views);
         self.pass_time(&mut views);
         for (id, packets) in views {
             push_packets(id, packets, out);

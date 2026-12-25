@@ -621,3 +621,28 @@ for hit in blast.into_iter().flat_map(|blast| blast.reached) {
 The [`arsenal`](../examples/arsenal) example puts all this together: snowballs that push, pearls, fireballs, a bow, and golden apples.
 
 The [`spleef`](../examples/spleef) example is a complete minigame with a command, a countdown, an arena, and winners. See how [its tests](../tests/spleef.rs) play whole matches with `xo-testing`.
+
+## Maps
+
+A module can draw pictures of up to 128 by 128 RGBA pixels and hand out maps that show them:
+
+```rust
+fn started(&mut self, level: &mut Control<'_, Self>) {
+    let mut picture = MapPicture::filled([20, 40, 120, 255]);
+    picture.set_pixel(10, 10, [255, 220, 0, 255]);
+    level.draw_map("logo", picture);
+}
+
+fn joined(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
+    if let Some(map) = level.map_item("logo")
+        && let Some(mut player) = level.player(id)
+    {
+        player.give(map);
+    }
+}
+```
+
+- `MapPicture::from_rgba(width, height, &bytes)` builds a picture from raw RGBA bytes when both sides are between `1` and `128` (`MAP_SIDE`). `pixel` and `set_pixel` read and change individual pixels.
+- Calling `draw_map` again with the same name updates the picture and sends only the changed rectangle to players who hold that map. `erase_map` forgets a picture.
+- Any player holding the map in hand or offhand receives it automatically, and a player carrying the map in their inventory receives it when their game asks for it.
+- A world keeps up to `256` (`MAX_MAP_PICTURES`) pictures and forgets them when the world closes; each player's sent state is forgotten when they leave.
