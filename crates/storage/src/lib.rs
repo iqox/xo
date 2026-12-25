@@ -2,20 +2,22 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod backup;
+mod database_file;
 mod import;
 mod level_data;
 mod snapshot;
 
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Weak};
 
 use redb::{Database, ReadableDatabase, TableDefinition};
 use xo_protocol::BlockPalette;
 use xo_world::{BlockUpgrades, Column, DiskError, SavedColumn, UnsavedColumn};
 
+use database_file::{DatabaseFile, Tables};
+
 pub use backup::Backup;
+pub use database_file::put_in_place;
 pub use import::{ImportError, ImportReport, import};
 pub use level_data::{LevelData, LevelDataError, MAX_LEVEL_DATA_BYTES};
 pub use snapshot::{MAX_SNAPSHOT_BYTES, Snapshot};
@@ -23,6 +25,7 @@ pub use snapshot::{MAX_SNAPSHOT_BYTES, Snapshot};
 const COLUMNS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("columns");
 const PLAYERS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("players");
 const OTHER_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("other_records");
+const TABLES: Tables = &[COLUMNS, PLAYERS, OTHER_RECORDS];
 const LEVEL_DATA: &[u8] = b"level.dat";
 const TIME: &[u8] = b"xo:time";
 const SPAWN: &[u8] = b"xo:spawn";
@@ -65,11 +68,8 @@ pub struct SaveReport {
     pub refused: Vec<([i32; 2], DiskError)>,
 }
 
-type OpenDatabase = Box<dyn Fn() -> Result<Database, redb::Error> + Send>;
-
 pub struct Storage {
-    open: OpenDatabase,
-    database: Option<Database>,
+    file: DatabaseFile,
     air: u32,
     blocks: Arc<BlockPalette>,
     upgrades: Arc<BlockUpgrades>,
@@ -93,16 +93,8 @@ impl Storage {
         blocks: Arc<BlockPalette>,
         upgrades: BlockUpgrades,
     ) -> Result<Self, StorageError> {
-        if !path.try_exists()? {
-            create(path)?;
-        }
-        let path = path.to_owned();
-        let open = move || {
-            Ok(Database::builder()
-                .set_cache_size(cache_bytes)
-                .open(&path)?)
-        };
-        Self::opened_by(open, air, blocks, upgrades)
+        let file = DatabaseFile::open(path, cache_bytes, TABLES)?;
+        Ok(Self::of_file(file, air, blocks, upgrades))
     }
 
     pub fn opened_by(
@@ -111,16 +103,23 @@ impl Storage {
         blocks: Arc<BlockPalette>,
         upgrades: BlockUpgrades,
     ) -> Result<Self, StorageError> {
-        let database = open()?;
-        create_tables(&database)?;
-        Ok(Self {
-            open: Box::new(open),
-            database: Some(database),
+        let file = DatabaseFile::opened_by(open, TABLES)?;
+        Ok(Self::of_file(file, air, blocks, upgrades))
+    }
+
+    fn of_file(
+        file: DatabaseFile,
+        air: u32,
+        blocks: Arc<BlockPalette>,
+        upgrades: BlockUpgrades,
+    ) -> Self {
+        Self {
+            file,
             air,
             blocks,
             upgrades: Arc::new(upgrades),
             shared: Weak::new(),
-        })
+        }
     }
 
     pub fn snapshot(&mut self, max_bytes: usize) -> Result<Arc<Snapshot>, StorageError> {
@@ -143,7 +142,10 @@ impl Storage {
 
     pub fn backup(&mut self) -> Result<Backup, StorageError> {
         let world = self.attempt(|database| Ok(database.begin_read()?))?;
-        Ok(Backup { world })
+        Ok(Backup {
+            world,
+            tables: TABLES,
+        })
     }
 
     pub fn load(&mut self, position: [i32; 2]) -> Result<Option<Column>, StorageError> {
@@ -242,70 +244,6 @@ impl Storage {
         &mut self,
         operation: impl Fn(&Database) -> Result<T, redb::Error>,
     ) -> Result<T, redb::Error> {
-        self.attempt_once(&operation).or_else(|err| {
-            if self.database.is_some() {
-                return Err(err);
-            }
-            self.attempt_once(&operation)
-        })
+        self.file.attempt(operation)
     }
-
-    fn attempt_once<T>(
-        &mut self,
-        operation: impl Fn(&Database) -> Result<T, redb::Error>,
-    ) -> Result<T, redb::Error> {
-        let database = match self.database.take() {
-            Some(database) => database,
-            None => (self.open)()?,
-        };
-        let result = operation(&database);
-        let is_unusable = matches!(result, Err(redb::Error::Io(_) | redb::Error::PreviousIo));
-        if !is_unusable {
-            self.database = Some(database);
-        }
-        result
-    }
-}
-
-fn create(path: &Path) -> Result<(), StorageError> {
-    let (database, unfinished) = create_unfinished(path)?;
-    drop(database);
-    Ok(put_in_place(&unfinished, path)?)
-}
-
-pub fn put_in_place(unfinished: &Path, path: &Path) -> Result<(), io::Error> {
-    fs::rename(unfinished, path)?;
-    sync_folder_of(path)
-}
-
-#[cfg(unix)]
-fn sync_folder_of(path: &Path) -> Result<(), io::Error> {
-    let folder = path.parent().filter(|folder| *folder != Path::new(""));
-    fs::File::open(folder.unwrap_or(Path::new(".")))?.sync_all()
-}
-
-#[cfg(not(unix))]
-fn sync_folder_of(_: &Path) -> Result<(), io::Error> {
-    Ok(())
-}
-
-fn create_unfinished(path: &Path) -> Result<(Database, PathBuf), redb::Error> {
-    let mut unfinished = path.as_os_str().to_owned();
-    unfinished.push(".new");
-    let unfinished = PathBuf::from(unfinished);
-    fs::File::create(&unfinished).map_err(redb::Error::Io)?;
-    let database = Database::builder()
-        .set_cache_size(CACHE_BYTES)
-        .create(&unfinished)?;
-    create_tables(&database)?;
-    Ok((database, unfinished))
-}
-
-fn create_tables(database: &Database) -> Result<(), redb::Error> {
-    let mut transaction = database.begin_write()?;
-    transaction.set_quick_repair(true);
-    for table in [COLUMNS, PLAYERS, OTHER_RECORDS] {
-        transaction.open_table(table)?;
-    }
-    Ok(transaction.commit()?)
 }

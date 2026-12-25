@@ -7,12 +7,14 @@ use redb::{
     WriteTransaction,
 };
 
-use crate::{COLUMNS, OTHER_RECORDS, PLAYERS, StorageError};
+use crate::database_file::Tables;
+use crate::{StorageError, TABLES};
 
 const COPY_CACHE_BYTES: usize = 16 * 1024 * 1024;
 
 pub struct Backup {
     pub(crate) world: ReadTransaction,
+    pub(crate) tables: Tables,
 }
 
 impl Backup {
@@ -23,11 +25,16 @@ impl Backup {
             .open_read_only(path)
             .map_err(redb::Error::from)?;
         let world = database.begin_read().map_err(redb::Error::from)?;
-        Ok(Self { world })
+        Ok(Self {
+            world,
+            tables: TABLES,
+        })
     }
 
     pub fn write(&self, path: &Path, should_stop: impl Fn() -> bool) -> Result<(), StorageError> {
         let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let file = options.read(true).write(true).create_new(true).open(path)?;
         let mut database = Database::builder()
             .set_cache_size(COPY_CACHE_BYTES)
@@ -35,8 +42,8 @@ impl Backup {
             .map_err(redb::Error::from)?;
         let mut transaction = database.begin_write().map_err(redb::Error::from)?;
         transaction.set_quick_repair(true);
-        for table in [COLUMNS, PLAYERS, OTHER_RECORDS] {
-            if !self.copy(table, &transaction, &should_stop)? {
+        for table in self.tables {
+            if !self.copy(*table, &transaction, &should_stop)? {
                 return Err(StorageError::Interrupted);
             }
         }

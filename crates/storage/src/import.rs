@@ -7,9 +7,11 @@ use xo_leveldb::{LevelDbError, Snapshot};
 use xo_protocol::BlockPalette;
 use xo_world::{BlockUpgrades, Column, DiskError};
 
+use crate::database_file::create_unfinished;
 use crate::level_data::{LevelData, LevelDataError, read_level_data};
 use crate::{
-    COLUMNS, LEVEL_DATA, OTHER_RECORDS, OWN_RECORDS, StoredRecord, create_unfinished, put_in_place,
+    CACHE_BYTES, COLUMNS, LEVEL_DATA, OTHER_RECORDS, OWN_RECORDS, StoredRecord, TABLES,
+    put_in_place,
 };
 
 const POSITION_BYTES: usize = 8;
@@ -53,7 +55,7 @@ pub fn import(
     let level_data = read_level_data(world)?;
     let level = LevelData::decode(&level_data)?;
     let source = Snapshot::open(&world.join("db"))?;
-    let (mut database, unfinished) = create_unfinished(destination)?;
+    let (mut database, unfinished) = create_unfinished(destination, CACHE_BYTES, TABLES)?;
     let other_records = copy(&source, &level_data, &database)?;
     let mut report = ImportReport {
         level,
