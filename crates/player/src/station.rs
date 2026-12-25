@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use xo_protocol::ItemStack;
+use xo_protocol::{
+    CONTAINER_TYPE_CHEST, CONTAINER_TYPE_CRAFTING_TABLE, CONTAINER_TYPE_INVENTORY, ItemStack,
+};
 use xo_world::World;
 
 use crate::attempt::{Attempt, Surroundings};
@@ -25,6 +27,14 @@ impl Station {
             Self::Inventory => INVENTORY_GRID_SLOTS,
             Self::CraftingTable => GRID_SLOTS,
             Self::Furnace | Self::BlastFurnace | Self::Smoker => 0,
+        }
+    }
+
+    pub(crate) const fn window_type(self) -> u8 {
+        match self {
+            Self::Inventory => CONTAINER_TYPE_INVENTORY,
+            Self::CraftingTable => CONTAINER_TYPE_CRAFTING_TABLE,
+            Self::Furnace | Self::BlastFurnace | Self::Smoker => CONTAINER_TYPE_CHEST,
         }
     }
 

@@ -952,9 +952,10 @@ impl Transaction<'_> {
         }
         let moved = self.get(from).clone()?;
         let available = moved.item.count;
-        let is_too_many =
-            from == Location::Created && count > self.stack_sizes.max(moved.item.network_id);
-        if available < u16::from(count) || is_too_many || !self.fits(to, &moved.item, count) {
+        if available < u16::from(count)
+            || self.is_too_many(from, &moved.item, count)
+            || !self.fits(to, &moved.item, count)
+        {
             return None;
         }
         let merged = match self.get(to).clone() {
@@ -1021,7 +1022,10 @@ impl Transaction<'_> {
     fn remove(&mut self, count: u8, source: SlotRef) -> Option<ItemStack> {
         let from = self.locate(source)?;
         let slot = self.get(from).clone()?;
-        if count == 0 || slot.item.count < u16::from(count) {
+        if count == 0
+            || slot.item.count < u16::from(count)
+            || self.is_too_many(from, &slot.item, count)
+        {
             return None;
         }
         let removed = ItemStack {
@@ -1031,6 +1035,10 @@ impl Transaction<'_> {
         *self.get_mut(from) = shrink(slot, count);
         self.touch(source, from);
         Some(removed)
+    }
+
+    fn is_too_many(&self, from: Location, item: &ItemStack, count: u8) -> bool {
+        from == Location::Created && count > self.stack_sizes.max(item.network_id)
     }
 
     fn fits(&self, location: Location, item: &ItemStack, count: u8) -> bool {

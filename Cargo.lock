@@ -318,6 +318,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "crafting"
+version = "0.0.1"
+dependencies = [
+ "xo-server",
+]
+
+[[package]]
 name = "crc"
 version = "3.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2642,6 +2649,7 @@ dependencies = [
  "arsenal",
  "base64 0.22.1",
  "bytes",
+ "crafting",
  "duel",
  "flate2",
  "gravity",

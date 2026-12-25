@@ -55,7 +55,8 @@ use crate::health::{DEFAULT_MAX_HEALTH, Health};
 use crate::hit::Strike;
 use crate::interaction::{is_other_half, opened_like, used_block};
 use crate::inventory::{
-    ARMOUR_SLOTS, InventoryItems, ItemPlace, LARGE_GRID_START, PlayerInventory, SMALL_GRID_START,
+    ARMOUR_SLOTS, GRID_SLOTS, InventoryItems, ItemPlace, LARGE_GRID_START, PlayerInventory,
+    SMALL_GRID_START,
 };
 use crate::level::chunk_of;
 use crate::menu_window::{MenuWindow, clicked_slot};
@@ -88,6 +89,7 @@ pub const PLAYER_HEIGHT: f32 = 1.8;
 pub const SNEAKING_HEIGHT: f32 = 1.49;
 pub const LOW_POSE_HEIGHT: f32 = 0.6;
 pub const MAX_MOVE_DISTANCE: f32 = 15.0;
+const CRAFTING_TABLE: &str = "minecraft:crafting_table";
 const ELYTRA: &str = "minecraft:elytra";
 pub const MOVE_BLOCKS_PER_TICK: f32 = 6.0;
 pub const MAX_SAVED_MOVE_BLOCKS: f32 = 200.0;
@@ -291,6 +293,18 @@ pub struct PlayOutcome {
 struct OpenWindow {
     container: [i32; 3],
     window: u8,
+    station: Option<Station>,
+}
+
+impl OpenWindow {
+    fn is_table(&self) -> bool {
+        self.station == Some(Station::CraftingTable)
+    }
+
+    fn kind(&self) -> u8 {
+        self.station
+            .map_or(CONTAINER_TYPE_CHEST, Station::window_type)
+    }
 }
 
 #[derive(Debug)]
@@ -1406,8 +1420,11 @@ impl PlaySession {
         out: &mut Vec<GamePacket>,
     ) {
         let is_lost = self.container.is_some_and(|open| {
-            !containers.is_viewing(open.container, self.runtime_id)
-                || !self.within_reach(open.container)
+            let is_there = match open.is_table() {
+                true => self.is_table(world, open.container),
+                false => containers.is_viewing(open.container, self.runtime_id),
+            };
+            !is_there || !self.within_reach(open.container)
         });
         if is_lost {
             self.close_container(world, containers, dropped, None, out);
@@ -1519,11 +1536,22 @@ impl PlaySession {
         }
     }
 
-    fn station(&self, around: &dyn Surroundings) -> Option<Station> {
-        let is_free = self.menu.is_none() && self.container.is_none() && self.inventory_open;
-        is_free
-            .then_some(Station::Inventory)
-            .filter(|station| around.has_station(*station))
+    fn station(&self, world: &World, around: &dyn Surroundings) -> Option<Station> {
+        let station = match self.container {
+            Some(open) => {
+                let is_there = open.is_table() && self.is_table(world, open.container);
+                let is_near = is_there && self.within_reach(open.container);
+                is_near.then_some(Station::CraftingTable)
+            }
+            None => self.inventory_open.then_some(Station::Inventory),
+        };
+        station.filter(|station| self.menu.is_none() && around.has_station(*station))
+    }
+
+    fn is_table(&self, world: &World, position: [i32; 3]) -> bool {
+        let block = world.block(position);
+        let state = block.and_then(|block| self.blocks.state(block));
+        state.is_some_and(|state| state.name == CRAFTING_TABLE)
     }
 
     pub(crate) fn close_container(
@@ -1545,7 +1573,7 @@ impl PlaySession {
         if let Some(open) = open {
             out.push(GamePacket::ContainerClose(ContainerClose {
                 window: open.window,
-                container_type: CONTAINER_TYPE_CHEST,
+                container_type: open.kind(),
                 server_side: true,
             }));
         }
@@ -1588,7 +1616,12 @@ impl PlaySession {
         let position = use_item.position;
         let places_instead = self.pose.sneaking && self.inventory.held().is_some();
         let is_container = ContainerKind::at(&self.blocks, world, position).is_some();
-        if !is_container || places_instead || self.game_mode == GameMode::Spectator {
+        let station = Some(Station::CraftingTable)
+            .filter(|table| around.has_station(*table) && self.is_table(world, position));
+        if (!is_container && station.is_none())
+            || places_instead
+            || self.game_mode == GameMode::Spectator
+        {
             return false;
         }
         for position in [Some(position), neighbour(position, use_item.face)]
@@ -1605,19 +1638,31 @@ impl PlaySession {
             return true;
         }
         self.close_container(world, containers, dropped, Some(around), out);
-        let opened = containers.enter(world, position, self.runtime_id);
+        let opened = match station {
+            Some(_) => Some(position),
+            None => containers.enter(world, position, self.runtime_id),
+        };
         self.show_containers(world, containers, out);
         if let Some(container) = opened {
             let window = self.next_window();
-            self.container = Some(OpenWindow { container, window });
+            let open = OpenWindow {
+                container,
+                window,
+                station,
+            };
+            self.container = Some(open);
+            self.inventory_open = false;
+            self.inventory_outdated |= self.inventory.has_grid_items();
             self.facts.push(Fact::Opened(container));
             out.push(GamePacket::ContainerOpen(ContainerOpen {
                 window,
-                container_type: CONTAINER_TYPE_CHEST,
+                container_type: open.kind(),
                 position,
                 entity_unique_id: -1,
             }));
-            out.push(self.window(u32::from(window), containers.instances(container)));
+            if !open.is_table() {
+                out.push(self.window(u32::from(window), containers.instances(container)));
+            }
         }
         true
     }
@@ -1739,17 +1784,19 @@ impl PlaySession {
         }
         let mut interface = vec![ItemInstance::empty(); INTERFACE_SLOTS];
         interface[0] = self.inventory.cursor_instance();
-        for (slot, item) in interface[SMALL_GRID_START..LARGE_GRID_START]
-            .iter_mut()
-            .zip(self.inventory.grid())
-        {
+        let is_table = self.container.is_some_and(|open| open.is_table());
+        let grid = match is_table {
+            true => LARGE_GRID_START..LARGE_GRID_START + GRID_SLOTS,
+            false => SMALL_GRID_START..LARGE_GRID_START,
+        };
+        for (slot, item) in interface[grid].iter_mut().zip(self.inventory.grid()) {
             *slot = item;
         }
         out.push(self.window(WINDOW_INVENTORY, self.inventory.instances()));
         self.push_armour(out);
         out.push(self.window(WINDOW_INTERFACE, interface));
         out.push(self.window(WINDOW_OFFHAND, vec![self.inventory.offhand()]));
-        if let Some(open) = self.container {
+        if let Some(open) = self.container.filter(|open| !open.is_table()) {
             let items = containers.instances(open.container);
             out.push(self.window(u32::from(open.window), items));
         }
@@ -1832,13 +1879,16 @@ impl PlaySession {
         } else {
             let mut next = self.inventory.clone();
             next.limit_drops(self.drop_room(world, dropped));
-            let station = self.station(around);
+            let station = self.station(world, around);
+            let has_lost_station =
+                station.is_none() && self.container.is_some_and(|open| open.station.is_some());
             let mut bench = PlayerBench {
                 session: self,
                 around,
                 station,
             };
             let response = match self.container {
+                Some(_) if has_lost_station => rejected,
                 Some(open) => containers.answer(
                     world,
                     open.container,

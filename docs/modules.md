@@ -297,7 +297,10 @@ fn may_craft(
 - `consumed` says how many items of each input are spent. xo compares it with what the client says and with what is really there, and takes the items at that moment. If anything is different, or the client does not take every result, nothing changes.
 - The first module that answers `Some` decides. With `None` from all of them, the craft is refused.
 - A recipe with an unknown item, no result, or a shape that does not fit stops the start of the server with an error.
+- `Station::CraftingTable` opens the crafting table with its grid of 3 by 3. `opened` and `closed` tell of it as of a chest, and `may_use` can refuse it.
 - What is left in the grid goes back to the inventory when the player closes it, changes mode, or leaves. If it does not fit it falls to the ground, and it is saved with the player if it cannot fall.
+
+The example `crafting` is a complete module made with this: the 2,654 shaped and shapeless recipes of the game, by hand and at the table, in any place of the grid, mirrored, and from the recipe book. It leaves out fireworks and what keeps the data of an item, such as dyed shulker boxes, banner patterns, copies of maps and books, and repairs.
 
 ## Asking and showing
 
