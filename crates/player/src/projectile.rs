@@ -179,6 +179,7 @@ struct Stuck {
 pub(crate) struct Flying {
     projectile: Projectile,
     thrower: Option<PlayerId>,
+    origin: [f64; 3],
     position: [f64; 3],
     velocity: [f64; 3],
     age: u32,
@@ -238,6 +239,7 @@ impl Projectiles {
             Flying {
                 projectile,
                 thrower,
+                origin: position.map(f64::from),
                 position: position.map(f64::from),
                 velocity: velocity.map(|axis| f64::from(axis * slowed)),
                 age: 0,
@@ -392,11 +394,19 @@ impl Moving for Flying {
         GamePacket::AddActor(Box::new(AddActor {
             runtime_id: id,
             kind: self.projectile.kind.clone(),
-            position: self.position(),
+            position: if self.is_new() {
+                to_wire(self.origin)
+            } else {
+                self.position()
+            },
             velocity,
             rotation: self.rotation(),
             metadata,
         }))
+    }
+
+    fn is_new(&self) -> bool {
+        self.age <= 1 && self.stuck.is_none_or(|stuck| stuck.just_landed)
     }
 
     fn movement(&self, id: u64) -> Option<GamePacket> {

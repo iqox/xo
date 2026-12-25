@@ -191,7 +191,7 @@ fn wrong_numbers_and_too_many_projectiles_are_refused() {
     });
     let mut server = field.server;
     server.ticks(3);
-    assert_eq!(seen(&server.packets(field.leo)), [1, 2, 0]);
+    assert_eq!(seen(&server.packets(field.leo)), [1, 3, 0]);
     server.ticks(PROJECTILE_LIFE_TICKS);
     assert_eq!(seen(&server.packets(field.leo))[2], 1);
     assert!(field.impacts.try_recv().is_err());

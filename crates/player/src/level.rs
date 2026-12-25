@@ -427,6 +427,10 @@ pub(crate) trait Moving {
     fn position(&self) -> [f32; 3];
     fn appearance(&self, id: u64) -> GamePacket;
     fn movement(&self, id: u64) -> Option<GamePacket>;
+
+    fn is_new(&self) -> bool {
+        false
+    }
 }
 
 struct Scene<'a> {
@@ -2349,6 +2353,7 @@ fn show_moving<T: Moving>(
                 hide_thing(member, thing, &mut packets);
             } else if member.visible_things.insert(thing) {
                 packets.push(moving.appearance(thing));
+                packets.extend(moving.movement(thing).filter(|_| moving.is_new()));
             } else if let Some(packet) = moving.movement(thing) {
                 packets.push(packet);
             }
