@@ -1,9 +1,8 @@
-#![forbid(unsafe_code)]
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::collections::VecDeque;
 
-use xo_server::api::{BlockSet, Click, Control, GameMode, Level, Module, PlayerId, Zone};
+use xo_player::{Click, Control, Level, Module, PlayerId, Zone};
+use xo_protocol::GameMode;
+use xo_world::BlockSet;
 
 const WATER_NAMES: [&str; 2] = ["minecraft:water", "minecraft:flowing_water"];
 const LAVA_NAMES: [&str; 2] = ["minecraft:lava", "minecraft:flowing_lava"];

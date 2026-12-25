@@ -1,11 +1,9 @@
-#![forbid(unsafe_code)]
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 mod land;
 mod noise;
 
 use land::{Cover, Ground, SEA_LEVEL, Tree};
-use xo_server::api::{Column, Generator, GeneratorBlocks, MAX_Y, MIN_Y, Module, Setup, SetupError};
+use xo_player::{GeneratorBlocks, Module, Setup, SetupError};
+use xo_world::{Column, Generator, MAX_Y, MIN_Y};
 
 const NAME: &str = "terrain";
 const VERSION: u32 = 1;
@@ -177,7 +175,7 @@ fn squares() -> impl Iterator<Item = [i32; 2]> {
     (0..16).flat_map(|x| (0..16).map(move |z| [x, z]))
 }
 
-struct Installed;
+pub struct Installed;
 
 impl Module for Installed {
     type Player = ();
@@ -188,6 +186,6 @@ impl Module for Installed {
 }
 
 #[must_use]
-pub fn module() -> impl Module {
+pub fn module() -> Installed {
     Installed
 }

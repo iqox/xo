@@ -48,6 +48,28 @@ game_mode = "creative"
 # generator = "terrain"
 # seed = 1234
 
+[gameplay]
+# Parts of the game that come with the server. false turns one off in every
+# world. A module can also change them or bring its own.
+# Falls, the void, and other players hurt.
+combat = true
+# Bows, crossbows, tridents, pearls, and splash potions.
+projectiles = true
+# Running and jumping tire, food feeds, and a full bar heals.
+hunger = true
+# Ores, furnaces, and beaten players give experience.
+experience = true
+# Recipes of the game, by hand and at the crafting table.
+crafting = true
+# Furnaces, blast furnaces, and smokers cook.
+furnaces = true
+# Water and lava flow, and buckets work.
+liquids = true
+# Sand, gravel, and concrete powder fall.
+gravity = true
+# Crops, nether wart, sugar cane, and cactus grow.
+plants = true
+
 [view]
 # Greatest distance, in chunks, that a player can see, from 4 to 12.
 # A higher value needs more memory and more bandwidth.

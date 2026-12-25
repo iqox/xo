@@ -1,12 +1,10 @@
-#![forbid(unsafe_code)]
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::collections::BTreeMap;
 
-use xo_server::api::{
-    BlockBreak, Cause, Control, Damage, Death, Decision, GameMode, Hunger, ItemStack, Level,
-    Module, PlaySession, PlayerId, PlayerView,
+use xo_player::{
+    BlockBreak, Cause, Control, Damage, Death, Decision, Hunger, Level, Module, PlaySession,
+    PlayerId, PlayerView,
 };
+use xo_protocol::{GameMode, ItemStack};
 
 const TIRING: f32 = 4.0;
 const HEALING: f32 = 6.0;
@@ -236,7 +234,7 @@ fn hunger_of(session: &PlaySession) -> Option<Hunger> {
         session.game_mode(),
         GameMode::Survival | GameMode::Adventure
     );
-    (is_mortal && session.is_alive()).then(|| session.hunger())
+    (is_mortal && session.is_alive() && !session.is_hunger_paused()).then(|| session.hunger())
 }
 
 fn tired(mut hunger: Hunger, points: f32) -> Hunger {

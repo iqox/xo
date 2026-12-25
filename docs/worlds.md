@@ -22,7 +22,7 @@ Players keep their items when they change world. When they join again, they retu
 
 ## The land of a world
 
-A module can bring a generator, which makes the land. This gives the world `arena` the mountains of the example `terrain`:
+The land is flat unless a world names another generator. xo brings `terrain`, with mountains, seas, forests, deserts, and snow, and a module can bring more. This gives the world `arena` mountains:
 
 ```toml
 [[worlds]]

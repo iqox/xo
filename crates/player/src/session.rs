@@ -354,6 +354,7 @@ pub struct PlaySession {
     cooldowns: BTreeMap<i32, (String, u32)>,
     hunger: Hunger,
     keeps_hunger: bool,
+    is_hunger_paused: bool,
     stack_requests: u16,
     burning: bool,
     experience: Experience,
@@ -426,6 +427,7 @@ impl PlaySession {
             cooldowns: BTreeMap::new(),
             hunger: Hunger::default(),
             keeps_hunger: false,
+            is_hunger_paused: false,
             stack_requests: MAX_SAVED_STACK_REQUESTS,
             burning: false,
             experience: Experience::default(),
@@ -1140,6 +1142,15 @@ impl PlaySession {
     #[must_use]
     pub fn hunger(&self) -> Hunger {
         self.hunger
+    }
+
+    #[must_use]
+    pub fn is_hunger_paused(&self) -> bool {
+        self.is_hunger_paused
+    }
+
+    pub(crate) fn pause_hunger(&mut self, is_paused: bool) {
+        self.is_hunger_paused = is_paused;
     }
 
     #[must_use]

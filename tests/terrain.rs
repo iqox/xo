@@ -2,6 +2,7 @@ use std::process::Command;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
+use xo_gameplay::terrain;
 use xo_player::Modules;
 use xo_protocol::{BlockPalette, GameMode};
 use xo_server::GeneratorPool;

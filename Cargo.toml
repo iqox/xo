@@ -12,7 +12,7 @@ name = "xo"
 path = "main.rs"
 
 [workspace]
-members = ["examples/arsenal", "examples/crafting", "examples/duel", "examples/experience", "examples/furnaces", "examples/gravity", "examples/hunger", "examples/liquids", "examples/plants", "examples/projectiles", "examples/ruby", "examples/spleef", "examples/terrain", "crates/auth", "crates/binary", "crates/command", "crates/config", "crates/launcher", "crates/leveldb", "crates/nbt", "crates/nethernet", "crates/pack", "crates/player", "crates/protocol", "crates/raknet", "crates/server", "crates/storage", "crates/testing", "crates/vanilla", "crates/world"]
+members = ["examples/arsenal", "examples/duel", "examples/ruby", "examples/spleef", "crates/auth", "crates/binary", "crates/command", "crates/config", "crates/gameplay", "crates/launcher", "crates/leveldb", "crates/nbt", "crates/nethernet", "crates/pack", "crates/player", "crates/protocol", "crates/raknet", "crates/server", "crates/storage", "crates/testing", "crates/vanilla", "crates/world"]
 exclude = ["modules", "target"]
 
 [workspace.package]
@@ -31,25 +31,17 @@ redb = "4.6"
 serde_json = "1"
 sha2 = "0.11"
 spleef = { path = "examples/spleef" }
-terrain = { path = "examples/terrain" }
 str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }
 bytes = "1"
 arsenal = { path = "examples/arsenal" }
-crafting = { path = "examples/crafting" }
 duel = { path = "examples/duel" }
-experience = { path = "examples/experience" }
-furnaces = { path = "examples/furnaces" }
-gravity = { path = "examples/gravity" }
-hunger = { path = "examples/hunger" }
 ruby = { path = "examples/ruby" }
-liquids = { path = "examples/liquids" }
-projectiles = { path = "examples/projectiles" }
-plants = { path = "examples/plants" }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time", "io-util"] }
 xo-auth = { path = "crates/auth" }
 xo-binary = { path = "crates/binary" }
 xo-command = { path = "crates/command" }
 xo-config = { path = "crates/config" }
+xo-gameplay = { path = "crates/gameplay" }
 xo-leveldb = { path = "crates/leveldb" }
 xo-nbt = { path = "crates/nbt" }
 xo-nethernet = { path = "crates/nethernet" }

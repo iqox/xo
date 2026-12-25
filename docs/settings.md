@@ -47,6 +47,22 @@ generator = "terrain"
 seed = 1234
 ```
 
+## [gameplay]
+
+Parts of the game that come with the server. All of them are on. `false` turns one off in every world.
+
+| Option | What it does |
+| --- | --- |
+| `combat` | Falls, the void, and other players hurt |
+| `projectiles` | Bows, crossbows, tridents, pearls, and splash potions |
+| `hunger` | Running and jumping tire, food feeds, and a full bar heals |
+| `experience` | Ores, furnaces, and beaten players give experience |
+| `crafting` | Recipes of the game, by hand and at the crafting table |
+| `furnaces` | Furnaces, blast furnaces, and smokers cook |
+| `liquids` | Water and lava flow, and buckets work |
+| `gravity` | Sand, gravel, and concrete powder fall |
+| `plants` | Crops, nether wart, sugar cane, and cactus grow |
+
 ## [view]
 
 | Option | Default | Meaning |

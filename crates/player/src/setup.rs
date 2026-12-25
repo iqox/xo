@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::error::Error;
 
 use bytes::Bytes;
@@ -14,8 +15,36 @@ use crate::recipe::Recipe;
 
 pub type SetupError = Box<dyn Error + Send + Sync>;
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Feature {
+    Combat,
+    Projectiles,
+    Hunger,
+    Experience,
+    Crafting,
+    Furnaces,
+    Liquids,
+    Gravity,
+    Plants,
+}
+
+impl Feature {
+    pub const ALL: [Self; 9] = [
+        Self::Combat,
+        Self::Projectiles,
+        Self::Hunger,
+        Self::Experience,
+        Self::Crafting,
+        Self::Furnaces,
+        Self::Liquids,
+        Self::Gravity,
+        Self::Plants,
+    ];
+}
+
 #[derive(Default)]
 pub struct Setup {
+    turned_off: BTreeSet<Feature>,
     ledger: Option<Box<dyn Ledger>>,
     halls: Vec<HallPlan>,
     packs: Vec<Pack>,
@@ -26,6 +55,15 @@ pub struct Setup {
 }
 
 impl Setup {
+    pub fn turn_off(&mut self, feature: Feature) {
+        self.turned_off.insert(feature);
+    }
+
+    #[must_use]
+    pub fn is_off(&self, feature: Feature) -> bool {
+        self.turned_off.contains(&feature)
+    }
+
     pub fn keep_data_in(
         &mut self,
         connect: impl FnOnce() -> Result<Box<dyn Ledger>, LedgerError>,

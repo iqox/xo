@@ -35,13 +35,16 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 use xo_auth::{OidcKeys, RefresherConfig, spawn_key_refresher};
-use xo_config::{DEFAULT_FILE, ServerConfig};
+use xo_config::{DEFAULT_FILE, GameplayConfig, ServerConfig};
+use xo_gameplay::with_features;
 use xo_nethernet::{
     DISCOVERY_PORT, LanConfig, MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus,
     Signaling, bind_lan, serve_lan,
 };
 use xo_pack::PackSet;
-use xo_player::{ChunkPace, LevelEvent, Modules, PlayerId, PlayerProfile, keep_last_movements};
+use xo_player::{
+    ChunkPace, Feature, LevelEvent, Modules, PlayerId, PlayerProfile, keep_last_movements,
+};
 use xo_protocol::{
     BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, BatchCodec, BatchLimits, BatchMode,
     CompressionAlgorithm, DEFAULT_COMPRESSION_THRESHOLD, DISCONNECT_BAD_PACKET,
@@ -260,6 +263,8 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         );
     }
     let mut setup = modules.prepare().map_err(io::Error::other)?;
+    let is_wanted = |feature| is_wanted(&config.gameplay, feature);
+    let modules = with_features(modules, &mut setup, is_wanted).map_err(io::Error::other)?;
     let packs = read_packs(Path::new(PACKS_FOLDER), &config.packs, &mut setup)?;
     let packs = Arc::new(packs);
     let ledger = LedgerThread::start(Path::new(DATA_PATH), setup.take_ledger())?;
@@ -1003,6 +1008,20 @@ fn log_rejected_stacks(peer: SocketAddr, packet: &GamePacket) {
                 tracing::debug!(%peer, request = response.request_id, "stack request rejected");
             }
         }
+    }
+}
+
+fn is_wanted(gameplay: &GameplayConfig, feature: Feature) -> bool {
+    match feature {
+        Feature::Combat => gameplay.combat,
+        Feature::Projectiles => gameplay.projectiles,
+        Feature::Hunger => gameplay.hunger,
+        Feature::Experience => gameplay.experience,
+        Feature::Crafting => gameplay.crafting,
+        Feature::Furnaces => gameplay.furnaces,
+        Feature::Liquids => gameplay.liquids,
+        Feature::Gravity => gameplay.gravity,
+        Feature::Plants => gameplay.plants,
     }
 }
 

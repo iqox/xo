@@ -1,7 +1,0 @@
-# Sources of the Recipes
-
-`recipes.txt` (SHA-256 `d6469a797426325ed9fb0ed84f246059d4fc6803c68b6ab8df32f01cc3ff44c3`) is a conversion of `server/src/main/resources/data/recipes.json` in Cloudburst (`https://github.com/CloudburstMC/Cloudburst`, commit `07927599a7c4edf97ecd98be9a238233d244b012`), changed to one recipe on each line. The directory of that file is distributed under the Apache License 2.0, included as `LICENSE-cloudburst`; the rest of Cloudburst uses another license and nothing was taken from it. Only the shaped and shapeless recipes of the crafting table are here. These were left out: the recipes that keep the data of an item (dyed shulker boxes, bundles, and harnesses), the 41 firework stars and rockets, the recipes the game computes (maps, books, banner patterns, and repairs), and those of other blocks.
-
-`tags.txt` (SHA-256 `f45764da72d7af359dfa9981c9a3fcb96dabcc8272c989f071b717a1870d43fd`) holds the item tags those recipes use, taken from `server/item/recipe/item_tags.json` in Dragonfly (`https://github.com/df-mc/dragonfly`, commit `c57ad881c65cfb68e23b572e58c9f72b4a8db106`), distributed under the MIT License, included as `LICENSE-dragonfly`.
-
-A line of `recipes.txt` is the name, the priority, the size (`any` when the order does not matter), the ingredients, `>`, and the results with their count. `-` is an empty place, `#` starts a tag, and `=` gives the number of an item that has several. The hashes are of the files with Unix line endings.

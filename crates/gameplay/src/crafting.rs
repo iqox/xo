@@ -1,13 +1,11 @@
-#![forbid(unsafe_code)]
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use xo_server::api::{
-    Control, Craft, Crafted, Ingredient, ItemStack, KnownIngredient, KnownRecipe, Module,
-    PlayerView, Product, Recipe, RecipeBook, Setup, SetupError, Station,
+use xo_player::{
+    Control, Craft, Crafted, Ingredient, KnownIngredient, KnownRecipe, Module, PlayerView, Product,
+    Recipe, RecipeBook, Setup, SetupError, Station,
 };
+use xo_protocol::ItemStack;
 
 const RECIPES: &str = include_str!("../data/recipes.txt");
 const TAGS: &str = include_str!("../data/tags.txt");

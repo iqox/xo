@@ -872,6 +872,10 @@ impl PlayerControl<'_> {
         self.change(|session, out| session.set_hunger(hunger, out))
     }
 
+    pub fn pause_hunger(&mut self, is_paused: bool) -> &mut Self {
+        self.change(|session, _| session.pause_hunger(is_paused))
+    }
+
     pub fn set_experience(&mut self, experience: Experience) -> &mut Self {
         self.show(|session, out| session.set_experience(experience, out))
     }

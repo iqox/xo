@@ -318,13 +318,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "crafting"
-version = "0.0.1"
-dependencies = [
- "xo-server",
-]
-
-[[package]]
 name = "crc"
 version = "3.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -607,13 +600,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "experience"
-version = "0.0.1"
-dependencies = [
- "xo-server",
-]
-
-[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -664,13 +650,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
-]
-
-[[package]]
-name = "furnaces"
-version = "0.0.1"
-dependencies = [
- "xo-server",
 ]
 
 [[package]]
@@ -755,13 +734,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gravity"
-version = "0.0.1"
-dependencies = [
- "xo-server",
-]
-
-[[package]]
 name = "group"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -834,13 +806,6 @@ name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
-
-[[package]]
-name = "hunger"
-version = "0.0.1"
-dependencies = [
- "xo-server",
-]
 
 [[package]]
 name = "hybrid-array"
@@ -1095,13 +1060,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
-name = "liquids"
-version = "0.0.1"
-dependencies = [
- "xo-server",
-]
-
-[[package]]
 name = "litemap"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1323,13 +1281,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
-name = "plants"
-version = "0.0.1"
-dependencies = [
- "xo-server",
-]
-
-[[package]]
 name = "poly1305"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1408,13 +1359,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "projectiles"
-version = "0.0.1"
-dependencies = [
- "xo-server",
 ]
 
 [[package]]
@@ -2084,13 +2028,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "terrain"
-version = "0.0.1"
-dependencies = [
- "xo-server",
-]
-
-[[package]]
 name = "thiserror"
 version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2691,29 +2628,21 @@ dependencies = [
  "arsenal",
  "base64 0.22.1",
  "bytes",
- "crafting",
  "duel",
- "experience",
  "flate2",
- "furnaces",
- "gravity",
- "hunger",
- "liquids",
  "p384",
- "plants",
- "projectiles",
  "redb",
  "ruby",
  "serde_json",
  "sha2",
  "spleef",
  "str0m",
- "terrain",
  "tokio",
  "xo-auth",
  "xo-binary",
  "xo-command",
  "xo-config",
+ "xo-gameplay",
  "xo-launcher",
  "xo-leveldb",
  "xo-nbt",
@@ -2769,6 +2698,15 @@ dependencies = [
  "thiserror",
  "toml",
  "xo-protocol",
+]
+
+[[package]]
+name = "xo-gameplay"
+version = "0.0.1"
+dependencies = [
+ "xo-player",
+ "xo-protocol",
+ "xo-world",
 ]
 
 [[package]]
@@ -2896,6 +2834,7 @@ dependencies = [
  "xo-auth",
  "xo-command",
  "xo-config",
+ "xo-gameplay",
  "xo-nethernet",
  "xo-pack",
  "xo-player",

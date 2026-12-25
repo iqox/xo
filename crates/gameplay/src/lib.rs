@@ -1,0 +1,53 @@
+#![forbid(unsafe_code)]
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+pub mod combat;
+pub mod crafting;
+pub mod experience;
+pub mod furnaces;
+pub mod gravity;
+pub mod hunger;
+pub mod liquids;
+pub mod plants;
+pub mod projectiles;
+pub mod terrain;
+
+use xo_player::{Feature, Module, Modules, Setup, SetupError};
+
+pub fn with_features(
+    modules: Modules,
+    setup: &mut Setup,
+    is_wanted: impl Fn(Feature) -> bool,
+) -> Result<Modules, SetupError> {
+    let mut before = Modules::default();
+    let mut after = Modules::default().with(terrain::module);
+    for feature in Feature::ALL {
+        if !is_wanted(feature) || setup.is_off(feature) {
+            continue;
+        }
+        after = match feature {
+            Feature::Combat => {
+                before = unless_brought(before, &modules, combat::module);
+                after
+            }
+            Feature::Projectiles => unless_brought(after, &modules, projectiles::module),
+            Feature::Hunger => unless_brought(after, &modules, hunger::module),
+            Feature::Experience => unless_brought(after, &modules, experience::module),
+            Feature::Crafting => unless_brought(after, &modules, crafting::module),
+            Feature::Furnaces => unless_brought(after, &modules, furnaces::module),
+            Feature::Liquids => unless_brought(after, &modules, liquids::module),
+            Feature::Gravity => unless_brought(after, &modules, gravity::module),
+            Feature::Plants => unless_brought(after, &modules, plants::module),
+        };
+    }
+    after.prepare_in(setup)?;
+    Ok(before.followed_by(modules).followed_by(after))
+}
+
+fn unless_brought<M: Module>(chosen: Modules, brought: &Modules, create: fn() -> M) -> Modules {
+    if brought.contains::<M>() {
+        chosen
+    } else {
+        chosen.with(create)
+    }
+}

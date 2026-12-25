@@ -2,8 +2,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use xo_server::api::{
-    Access, Call, Caller, Cause, Click, Command, Control, Effect, Impact, ItemStack, Level, Module,
-    PlayerId, Projectile, Reply, Sound, Struck, seconds,
+    Access, Call, Caller, Cause, Click, Command, Control, Effect, Feature, Impact, ItemStack,
+    Level, Module, PlayerId, Projectile, Reply, Setup, SetupError, Sound, Struck, seconds,
 };
 
 const KIT: [(&str, u16); 9] = [
@@ -38,6 +38,11 @@ pub fn module() -> Arsenal {
 
 impl Module for Arsenal {
     type Player = ();
+
+    fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+        setup.turn_off(Feature::Projectiles);
+        Ok(())
+    }
 
     fn commands(&self) -> Vec<Command> {
         vec![Command {

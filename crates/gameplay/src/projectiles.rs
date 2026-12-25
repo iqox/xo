@@ -1,13 +1,11 @@
-#![forbid(unsafe_code)]
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::collections::BTreeMap;
 
-use xo_server::api::{
-    Cause, Click, Control, Death, Effect, Enchantment, GameMode, INVENTORY_SLOTS, Impact,
-    ItemStack, Level, MAX_PROJECTILES, Module, PROJECTILE_LIFE_TICKS, Particle, PlaySession,
-    PlayerControl, PlayerId, Projectile, Sound, Struck, seconds,
+use xo_player::{
+    Cause, Click, Control, Death, Effect, INVENTORY_SLOTS, Impact, Level, MAX_PROJECTILES, Module,
+    PROJECTILE_LIFE_TICKS, Particle, PlaySession, PlayerControl, PlayerId, Projectile, Sound,
+    Struck, seconds,
 };
+use xo_protocol::{Enchantment, GameMode, ItemStack};
 
 const VANILLA_PEARL_DAMAGE: f32 = 5.0;
 const VANILLA_PEARL_COOLDOWN: u32 = 20;

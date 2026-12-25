@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use hunger::Appetite;
+use xo_gameplay::hunger::Appetite;
+use xo_gameplay::{experience, hunger};
 use xo_player::{
     Cause, Combat, Control, Experience, FIRST_PUPPET_ID, Hunger, Module, PlaySession,
     PlayerControl, PlayerId, Puppet,

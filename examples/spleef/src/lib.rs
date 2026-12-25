@@ -4,9 +4,9 @@
 use std::collections::BTreeSet;
 
 use xo_server::api::{
-    Access, BlockBreak, Call, Caller, Command, Control, Decision, GameMode, ItemStack, Menu,
-    Module, PlayerId, PlayerProfile, PlayerView, Reply, Sidebar, Sound, Terrain, TimerId, Title,
-    Zone, seconds,
+    Access, BlockBreak, Call, Caller, Command, Control, Damage, Decision, GameMode, ItemStack,
+    Menu, Module, PlayerId, PlayerProfile, PlayerView, Reply, Sidebar, Sound, Terrain, TimerId,
+    Title, Zone, seconds,
 };
 
 const FLOOR: ([i32; 3], [i32; 3]) = ([32, 120, 32], [47, 120, 47]);
@@ -89,6 +89,15 @@ impl Module for Spleef {
         }
         let is_right = is_floor == is_in_match && (self.is_playing || !is_floor);
         Decision::allow_if(is_right || !self.is_open, "You cannot break that now")
+    }
+
+    fn may_hurt(
+        &mut self,
+        victim: &mut PlayerView<'_, u32>,
+        _: Option<&mut PlayerView<'_, u32>>,
+        _: &mut Damage,
+    ) -> Decision {
+        Decision::allow_if(!self.players.contains(&victim.id), "")
     }
 
     fn may_drop(&mut self, player: &mut PlayerView<'_, u32>, _: &ItemStack) -> Decision {

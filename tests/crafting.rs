@@ -1,6 +1,7 @@
 use std::error::Error;
 use std::sync::Arc;
 
+use xo_gameplay::crafting;
 use xo_player::{
     AccountKey, InventoryItems, KnownIngredient, Modules, PlayerId, PlayerProfile, PlayerRecord,
     RecipeBook, Station,
@@ -13,7 +14,7 @@ use xo_testing::{GROUND, SPAWN, TestServer, catalog};
 type TestResult = Result<(), Box<dyn Error>>;
 
 const TABLE: [i32; 3] = [2, GROUND + 1, 0];
-const TAGS: &str = include_str!("../examples/crafting/data/tags.txt");
+const TAGS: &str = include_str!("../crates/gameplay/data/tags.txt");
 const SAMPLED: usize = 17;
 
 fn server() -> Result<TestServer, Box<dyn Error>> {

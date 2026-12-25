@@ -27,10 +27,28 @@ impl Modules {
 
     pub fn prepare(&self) -> Result<Setup, SetupError> {
         let mut setup = Setup::default();
-        for (name, prepare) in &self.preparations {
-            prepare(&mut setup).map_err(|err| format!("the module {name} did not start: {err}"))?;
-        }
+        self.prepare_in(&mut setup)?;
         Ok(setup)
+    }
+
+    pub fn prepare_in(&self, setup: &mut Setup) -> Result<(), SetupError> {
+        for (name, prepare) in &self.preparations {
+            prepare(setup).map_err(|err| format!("the module {name} did not start: {err}"))?;
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn contains<M: Module>(&self) -> bool {
+        let mut names = self.preparations.iter();
+        names.any(|(name, _)| *name == type_name::<M>())
+    }
+
+    #[must_use]
+    pub fn followed_by(mut self, others: Self) -> Self {
+        self.installs.extend(others.installs);
+        self.preparations.extend(others.preparations);
+        self
     }
 
     pub fn install_in(&self, level: &mut Level) -> Result<(), CommandSetError> {

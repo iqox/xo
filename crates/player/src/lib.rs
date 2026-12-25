@@ -171,7 +171,7 @@ pub use session::{
     RESYNC_DISTANCE, SNEAKING_HEIGHT, TICKS_BETWEEN_USES, WINDOW_ARMOUR, WINDOW_INTERFACE,
     WINDOW_INVENTORY, WINDOW_OFFHAND, block_updates,
 };
-pub use setup::{Setup, SetupError};
+pub use setup::{Feature, Setup, SetupError};
 pub use sign::{MAX_SIGN_CHARACTERS, sign_block};
 pub use station::{Craft, Crafted, Station};
 pub use structure::{

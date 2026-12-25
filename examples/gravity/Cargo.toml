@@ -1,9 +1,0 @@
-[package]
-name = "gravity"
-version = "0.0.1"
-license = "MIT"
-edition = "2024"
-rust-version = "1.100"
-
-[dependencies]
-xo-server = { path = "../../crates/server" }

@@ -2,7 +2,8 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 use xo_config::{
-    ConfigError, DEFAULT_FILE, LandConfig, MAX_PEER_PORTS, PacksConfig, ServerConfig, WorldName,
+    ConfigError, DEFAULT_FILE, GameplayConfig, LandConfig, MAX_PEER_PORTS, PacksConfig,
+    ServerConfig, WorldName,
 };
 use xo_protocol::GameMode;
 
@@ -48,7 +49,7 @@ fn the_default_file_names_every_option() {
     let options = DEFAULT_FILE
         .lines()
         .filter(|line| !line.starts_with('#') && line.contains(" = "));
-    assert_eq!(options.count(), 18);
+    assert_eq!(options.count(), 27);
 }
 
 #[test]
@@ -71,6 +72,9 @@ fn every_option_can_be_changed() {
         game_mode = "spectator"
         generator = "sky"
         seed = 3
+        [gameplay]
+        combat = false
+        plants = false
         [view]
         max_chunk_radius = 12
         [backups]
@@ -102,6 +106,11 @@ fn every_option_can_be_changed() {
         land: LandConfig {
             generator: Some("sky".to_owned()),
             seed: Some(3),
+        },
+        gameplay: GameplayConfig {
+            combat: false,
+            plants: false,
+            ..GameplayConfig::default()
         },
         max_chunk_radius: 12,
         backup_minutes: 0,

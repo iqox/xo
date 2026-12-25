@@ -1,7 +1,5 @@
-#![forbid(unsafe_code)]
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
-use xo_server::api::{BlockSet, Control, Level, Module};
+use xo_player::{Control, Level, Module};
+use xo_world::BlockSet;
 
 const PICKS_PER_SUB_CHUNK: u8 = 3;
 const CROPS: [&str; 4] = [

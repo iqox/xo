@@ -1,6 +1,7 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use projectiles::Projectiles;
+use xo_gameplay::projectiles;
+use xo_gameplay::projectiles::Projectiles;
 use xo_player::{
     Control, Effect, FIRST_PROJECTILE_ID, Impact, InventoryItems, MAX_PROJECTILE_STAY_TICKS,
     MAX_PROJECTILES, Module, PlaySession, PlayerId, Projectile,

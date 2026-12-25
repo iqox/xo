@@ -1,0 +1,11 @@
+[package]
+name = "xo-gameplay"
+version = "0.0.1"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+xo-player = { path = "../player" }
+xo-protocol = { path = "../protocol" }
+xo-world = { path = "../world" }

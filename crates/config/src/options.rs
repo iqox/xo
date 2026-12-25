@@ -2,12 +2,15 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use crate::server::GameplayConfig;
+
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Options {
     pub(crate) server: ServerOptions,
     pub(crate) world: WorldOptions,
     pub(crate) worlds: Vec<OtherWorldOptions>,
+    pub(crate) gameplay: GameplayConfig,
     pub(crate) view: ViewOptions,
     pub(crate) backups: BackupOptions,
     pub(crate) logs: LogOptions,

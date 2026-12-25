@@ -225,7 +225,7 @@ fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
 
 ### Falling blocks and plants
 
-Nothing falls or grows until a module says so. `drop_block` takes a block out of the world and lets it fall, seen by everyone. It lands as a block where there is room and as an item where there is not:
+Sand falls and crops grow by themselves. For other blocks, `drop_block` takes a block out of the world and lets it fall, seen by everyone. It lands as a block where there is room and as an item where there is not:
 
 ```rust
 fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
@@ -244,11 +244,11 @@ fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
 
 `random_blocks` picks a few random places in each loaded part of the world and returns those that hold a wanted block, 4,096 at most. Make the set once, in `started`, with `blocks_named`. `block_property` and `with_block_property` read and change a number of a block, such as the `growth` of wheat, and `roll` gives a random number from 0 to 1.
 
-The examples `gravity` (sand, gravel, and concrete powder) and `plants` (crops, nether wart, sugar cane, and cactus) are complete modules made with this.
+The parts `gravity` (sand, gravel, and concrete powder) and `plants` (crops, nether wart, sugar cane, and cactus) of the server are made with this.
 
 ## Stations and recipes
 
-The players craft nothing until a module opens a station and answers `may_craft`. The recipes are given once, in `prepare`, and every client learns them when it joins:
+The recipes of the game are already in the server. The recipes of a module are given once, in `prepare`, and every client learns them when it joins. With the part `crafting` on, that is all: it checks and spends what they ask for. `may_craft` is for rules of your own, and it is asked first:
 
 ```rust
 fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
@@ -300,7 +300,7 @@ fn may_craft(
 - `Station::CraftingTable` opens the crafting table with its grid of 3 by 3. `opened` and `closed` tell of it as of a chest, and `may_use` can refuse it.
 - What is left in the grid goes back to the inventory when the player closes it, changes mode, or leaves. If it does not fit it falls to the ground, and it is saved with the player if it cannot fall.
 
-The example `crafting` is a complete module made with this: the 2,654 shaped and shapeless recipes of the game, by hand and at the table, in any place of the grid, mirrored, and from the recipe book. It leaves out fireworks and what keeps the data of an item, such as dyed shulker boxes, banner patterns, copies of maps and books, and repairs.
+The part `crafting` of the server is made with this: the 2,654 shaped and shapeless recipes of the game, by hand and at the table, in any place of the grid, mirrored, and from the recipe book. It leaves out fireworks and what keeps the data of an item, such as dyed shulker boxes, banner patterns, copies of maps and books, and repairs.
 
 ### Furnaces
 
@@ -326,9 +326,9 @@ fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
 
 - `collected` tells who took how many items from the result, whether they went to the inventory or to the floor. It is the moment to give experience: nothing can be put back in the result, so each item counts once.
 
-The example `furnaces` is the complete module: the 234 recipes, the fuels, and the experience of the game. The experience of a furnace that is broken with something in its result is lost.
+The part `furnaces` of the server is made with this: the 234 recipes, the fuels, and the experience of the game. The experience of a furnace that is broken with something in its result is lost.
 
-The example `liquids` adds flowing water and lava, infinite water sources, waterlogging in the second layer with `set_second_layer`, obsidian, cobblestone, and stone, washing away fragile blocks with `block_drops`, protected-zone checks with `may_edit`, and buckets.
+The part `liquids` of the server has flowing water and lava, infinite water sources, waterlogging in the second layer with `set_second_layer`, obsidian, cobblestone, and stone, washing away fragile blocks with `block_drops`, protected-zone checks with `may_edit`, and buckets.
 
 ## Asking and showing
 
@@ -407,14 +407,14 @@ fn joined(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
 ```
 
 - What they set is saved with the player, goes along to other worlds, and comes back with `restore_state`. `session().hunger()` and `session().experience()` read it. A new player has 20 of food and 5 of saturation.
-- xo keeps the numbers and nothing else: they never change by themselves. The food goes up to 20, the saturation up to the food, the exhaustion up to 40, and the levels up to 24,791. What is outside is brought to the nearest limit.
+- With the parts `hunger` and `experience` turned off, the numbers never change by themselves. `pause_hunger(true)` stops hunger, healing, and starving for one player, for example during a match. The food goes up to 20, the saturation up to the food, the exhaustion up to 40, and the levels up to 24,791. What is outside is brought to the nearest limit.
 - `Experience::plus` adds points with the levels of the game: 7 points for the first one, and each one costs more.
 - With 6 of food or less nobody can sprint, except in creative and spectator mode. The game does this by itself, and xo does not believe a client that says otherwise.
 - xo counts the ticks of every meal, so nobody eats faster than the game allows. `consumed` comes after the item is spent.
 
-Two examples are made with this. `hunger` is the hunger of the game: what each food gives, getting tired by sprinting, swimming, jumping, digging, and fighting, healing with a full bar, and starving. xo tells the clients that the difficulty is easy, so starving stops at 10 of health; `hunger::module().starving_down_to(1.0)` is the normal difficulty and `0.0` the hard one. `experience` gives points for ores and for defeating a player, and takes the levels away from who dies. The points arrive at once, without orbs on the floor. Neither gives the effects of some foods, such as the poison of a spider eye.
+Two parts of the server are made with this. `hunger` is the hunger of the game: what each food gives, getting tired by sprinting, swimming, jumping, digging, and fighting, healing with a full bar, and starving. xo tells the clients that the difficulty is easy, so starving stops at 10 of health; `hunger::module().starving_down_to(1.0)` is the normal difficulty and `0.0` the hard one. `experience` gives points for ores and for defeating a player, and takes the levels away from who dies. The points arrive at once, without orbs on the floor. Neither gives the effects of some foods, such as the poison of a spider eye.
 
-Food and drinks do nothing by themselves. The module that hears `consumed` decides what they give:
+Food feeds, but golden apples and drinks have no other effect yet. The module that hears `consumed` decides what they give:
 
 ```rust
 fn consumed(&mut self, level: &mut Control<'_, Self>, id: PlayerId, stack: &ItemStack) {
@@ -694,11 +694,34 @@ A world uses it when [`xo.toml`](settings.md) says `generator = "islands"`. The 
 - Names have up to 32 lowercase letters, digits, `-`, and `_`. A repeated name, `flat`, or a block that does not exist stops the start.
 - If `column` panics, that column is missing for the players, but the world goes on. The error is in the log.
 
-The [`terrain`](../examples/terrain) example has mountains, seas, forests, deserts, and snow, with trees that cross columns.
+The generator `terrain` of the server has mountains, seas, forests, deserts, and snow, with trees that cross columns.
+
+## Parts of the server
+
+Combat, projectiles, hunger, experience, crafting, furnaces, liquids, gravity, and plants come with xo, made with the same API as your module. The owner turns them off in [`xo.toml`](settings.md). A module that has its own turns one off in `prepare`:
+
+```rust
+fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+    setup.turn_off(Feature::Projectiles);
+    Ok(())
+}
+```
+
+Some have numbers to choose. A module whose `module` function gives one of them takes the place of the one of the server:
+
+```rust
+use xo_server::api::gameplay::projectiles::Projectiles;
+
+pub fn module() -> Projectiles {
+    Projectiles::new().pearl_cooldown(300)
+}
+```
+
+Combat starts before the modules, so what your `started` changes is what stays. The other parts hear each thing after the modules.
 
 ## Fighting
 
-Nobody can be hurt until a module says so:
+Falls, the void, and other players hurt from the start. A module changes the numbers of a world, or turns all of it off with `level.set_combat(None)`:
 
 ```rust
 fn started(&mut self, level: &mut Control<'_, Self>) {
@@ -793,7 +816,7 @@ for hit in blast.into_iter().flat_map(|blast| blast.reached) {
 
 The [`arsenal`](../examples/arsenal) example puts all this together: snowballs that push, pearls, fireballs, a bow, and golden apples.
 
-`Projectile::with_item` carries an item to return in `impact.item`, `stays` keeps an arrow stuck in a block until those ticks pass or the block changes, and `with_variant` sets the colour of a potion or tipped arrow. The [`projectiles`](../examples/projectiles) example uses these for bows, crossbows, tridents, ender pearls, and splash potions.
+`Projectile::with_item` carries an item to return in `impact.item`, `stays` keeps an arrow stuck in a block until those ticks pass or the block changes, and `with_variant` sets the colour of a potion or tipped arrow. The part `projectiles` of the server uses these for bows, crossbows, tridents, ender pearls, and splash potions.
 
 The [`spleef`](../examples/spleef) example is a complete minigame with a command, a countdown, an arena, and winners. See how [its tests](../tests/spleef.rs) play whole matches with `xo-testing`.
 

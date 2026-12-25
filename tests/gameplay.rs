@@ -1,0 +1,135 @@
+use xo_gameplay::projectiles::{self, Projectiles};
+use xo_gameplay::with_features;
+use xo_player::{Control, Feature, Module, Modules, PlaySession, PlayerId, Setup, SetupError};
+use xo_protocol::{GameMode, INPUT_START_JUMPING};
+use xo_testing::{SPAWN, TestServer};
+
+struct Peace;
+
+impl Module for Peace {
+    type Player = ();
+
+    fn started(&mut self, level: &mut Control<'_, Self>) {
+        level.set_combat(None);
+    }
+}
+
+struct OwnShots;
+
+impl Module for OwnShots {
+    type Player = ();
+
+    fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+        setup.turn_off(Feature::Projectiles);
+        Ok(())
+    }
+}
+
+struct Rested;
+
+impl Module for Rested {
+    type Player = ();
+
+    fn joined(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
+        if let Some(mut player) = level.player(id) {
+            player.pause_hunger(true);
+        }
+    }
+}
+
+fn complete(modules: Modules, is_wanted: impl Fn(Feature) -> bool) -> Modules {
+    let mut setup = modules.prepare().unwrap();
+    with_features(modules, &mut setup, is_wanted).unwrap()
+}
+
+fn opened(modules: &Modules) -> (TestServer, PlayerId, PlayerId) {
+    let mut server = TestServer::with_modules(GameMode::Survival, modules).unwrap();
+    server.start();
+    let (ana, leo) = (server.join("Ana"), server.join("Leo"));
+    let [x, y, z] = SPAWN;
+    server.walk_to(leo, [x + 2.0, y, z]);
+    server.ticks(20);
+    (server, ana, leo)
+}
+
+fn health(server: &TestServer, id: PlayerId) -> f32 {
+    server.player(id).map_or(0.0, PlaySession::health)
+}
+
+fn throws_pearls(modules: &Modules) -> bool {
+    let (mut server, ana, _) = opened(modules);
+    assert!(server.hold(ana, "ender_pearl", 1));
+    server.click_air(ana);
+    server.tick();
+    server.player(ana).unwrap().inventory().held().is_none()
+}
+
+fn is_tired_by_jumping(modules: &Modules) -> bool {
+    let (mut server, ana, _) = opened(modules);
+    server.press(ana, INPUT_START_JUMPING);
+    server.tick();
+    server.player(ana).unwrap().hunger().exhaustion > 0.0
+}
+
+#[test]
+fn everything_is_on_without_any_module() {
+    let modules = complete(Modules::default(), |_| true);
+    let (mut server, ana, leo) = opened(&modules);
+    server.fall(ana, 10.0);
+    assert_eq!(health(&server, ana), 13.0);
+    server.attack(ana, leo);
+    assert!(health(&server, leo) < 20.0);
+    assert!(throws_pearls(&modules));
+    assert!(is_tired_by_jumping(&modules));
+}
+
+#[test]
+fn the_owner_turns_off_each_part() {
+    let modules = complete(Modules::default(), |_| false);
+    let (mut server, ana, leo) = opened(&modules);
+    server.fall(ana, 10.0);
+    server.attack(ana, leo);
+    assert_eq!([ana, leo].map(|id| health(&server, id)), [20.0; 2]);
+    assert!(!throws_pearls(&modules));
+    assert!(!is_tired_by_jumping(&modules));
+}
+
+#[test]
+fn a_module_changes_or_turns_off_a_part() {
+    let modules = complete(Modules::default().with(|| Peace), |_| true);
+    let (mut server, ana, _) = opened(&modules);
+    server.fall(ana, 10.0);
+    assert_eq!(health(&server, ana), 20.0);
+    let modules = complete(Modules::default().with(|| OwnShots), |_| true);
+    assert!(!throws_pearls(&modules));
+    let modules = complete(Modules::default().with(|| Rested), |_| true);
+    assert!(!is_tired_by_jumping(&modules));
+}
+
+#[test]
+fn a_brought_part_replaces_the_one_of_the_server() {
+    let own = || Projectiles::new().pearl_cooldown(0);
+    let modules = complete(Modules::default().with(own), |_| true);
+    assert!(modules.contains::<Projectiles>());
+    let (mut server, ana, _) = opened(&modules);
+    assert!(server.hold(ana, "ender_pearl", 3));
+    server.click_air(ana);
+    server.ticks(8);
+    server.click_air(ana);
+    server.tick();
+    let held = server.player(ana).unwrap().inventory().held().cloned();
+    assert_eq!(held.map(|pearls| pearls.count), Some(1));
+    let twice = Modules::default().with(projectiles::module);
+    let modules = complete(twice, |_| true);
+    assert!(throws_pearls(&modules));
+}
+
+#[test]
+fn the_land_of_the_server_is_known_by_its_name() {
+    let modules = Modules::default();
+    let mut setup = modules.prepare().unwrap();
+    with_features(modules, &mut setup, |_| false).unwrap();
+    let blocks = xo_vanilla::block_palette(xo_vanilla::BLOCK_STATES_NBT).unwrap();
+    let generators = setup.take_generators().create(&blocks).unwrap();
+    assert!(generators.find("terrain").is_ok());
+}

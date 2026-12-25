@@ -1,4 +1,4 @@
-use crate::noise::{Noise, ease, scramble};
+use super::noise::{Noise, ease, scramble};
 
 pub(crate) const SEA_LEVEL: i32 = 62;
 const BEACH_TOP: i32 = SEA_LEVEL + 2;

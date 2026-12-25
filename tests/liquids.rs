@@ -1,5 +1,6 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use xo_gameplay::liquids;
 use xo_player::{Control, MAX_SCHEDULED_BLOCKS, Module, PlayerId, Zone, ZoneRules, Zones};
 use xo_protocol::GameMode;
 use xo_testing::{GROUND, TestServer};

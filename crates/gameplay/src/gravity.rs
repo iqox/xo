@@ -1,7 +1,5 @@
-#![forbid(unsafe_code)]
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
-use xo_server::api::{BlockSet, Control, Level, Module};
+use xo_player::{Control, Level, Module};
+use xo_world::BlockSet;
 
 const FALLING: [&str; 3] = ["minecraft:sand", "minecraft:red_sand", "minecraft:gravel"];
 const POWDER: &str = "_concrete_powder";

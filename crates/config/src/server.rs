@@ -3,6 +3,7 @@ use std::net::IpAddr;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
+use serde::Deserialize;
 use xo_protocol::GameMode;
 
 use crate::error::ConfigError;
@@ -45,6 +46,36 @@ pub struct PacksConfig {
     pub addresses: BTreeMap<String, String>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct GameplayConfig {
+    pub combat: bool,
+    pub projectiles: bool,
+    pub hunger: bool,
+    pub experience: bool,
+    pub crafting: bool,
+    pub furnaces: bool,
+    pub liquids: bool,
+    pub gravity: bool,
+    pub plants: bool,
+}
+
+impl Default for GameplayConfig {
+    fn default() -> Self {
+        Self {
+            combat: true,
+            projectiles: true,
+            hunger: true,
+            experience: true,
+            crafting: true,
+            furnaces: true,
+            liquids: true,
+            gravity: true,
+            plants: true,
+        }
+    }
+}
+
 pub const WORLDS_FOLDER: &str = "worlds";
 pub const WORLD_EXTENSION: &str = "redb";
 
@@ -64,6 +95,7 @@ pub struct ServerConfig {
     pub game_mode: GameMode,
     pub land: LandConfig,
     pub worlds: Vec<WorldConfig>,
+    pub gameplay: GameplayConfig,
     pub max_chunk_radius: u16,
     pub backup_minutes: u16,
     pub backups_kept: u16,
@@ -103,6 +135,7 @@ impl ServerConfig {
             server,
             world,
             worlds,
+            gameplay,
             view,
             backups,
             logs,
@@ -136,6 +169,7 @@ impl ServerConfig {
             game_mode: main_mode,
             land: land(world.generator, world.seed)?,
             worlds: other_worlds(worlds, main_mode)?,
+            gameplay,
             max_chunk_radius: number(
                 "view.max_chunk_radius",
                 view.max_chunk_radius,

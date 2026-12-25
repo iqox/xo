@@ -1,6 +1,7 @@
 use std::error::Error;
 
 use xo_config::WorldName;
+use xo_gameplay::{experience, furnaces};
 use xo_player::{
     ChatLine, Control, Furnace, Module, Modules, PlayerId, Station, UNLOAD_INTERVAL_TICKS,
 };
@@ -20,7 +21,9 @@ const FUEL: usize = 1;
 const RESULT: usize = 2;
 
 fn modules() -> Modules {
-    Modules::default().with(furnaces::module)
+    Modules::default()
+        .with(furnaces::module)
+        .with(experience::module)
 }
 
 fn server() -> Result<TestServer, Box<dyn Error>> {

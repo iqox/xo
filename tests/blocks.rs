@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex};
 
+use xo_gameplay::{gravity, plants};
 use xo_player::{
     BUSY_TICKS, Control, EditError, JournalEntry, MAX_BLOCKS_PER_TICK, MAX_CHANGED_BLOCKS,
     MAX_FALLING_BLOCKS, MAX_SCHEDULED_BLOCKS, Module, Modules, UNLOAD_INTERVAL_TICKS, Zone,
