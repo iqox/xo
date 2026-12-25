@@ -1,8 +1,9 @@
 use bytes::BytesMut;
 use xo_protocol::{
-    BlockAction, GamePacket, HeldItem, InventoryTransaction, ItemDrop, MAX_INPUT_FLAGS,
-    MOVE_MODE_RESET, MOVE_MODE_TELEPORT, MovePlayer, PlayerAuthInput, ProtocolError, SlotRef,
-    StackAction, StackRequest, UPDATE_BLOCK_NETWORK, UpdateBlock, UseItem,
+    BlockAction, BlockChange, GamePacket, HeldItem, InventoryTransaction, ItemDrop,
+    MAX_INPUT_FLAGS, MOVE_MODE_RESET, MOVE_MODE_TELEPORT, MovePlayer, PlayerAuthInput,
+    ProtocolError, SlotRef, StackAction, StackRequest, UPDATE_BLOCK_NETWORK, UpdateBlock,
+    UpdateBlockSynced, UseItem,
 };
 
 const STONE: i32 = -2_144_268_767;
@@ -62,6 +63,29 @@ fn encodes_update_block_like_gophertunnel() {
     });
     assert_eq!(packet.encode(&mut out), Ok(()));
     assert_eq!(out.to_vec(), hex("1504800101a19cc481080200"));
+}
+
+#[test]
+fn encodes_a_block_that_starts_and_stops_falling_like_gophertunnel() {
+    for (change, end) in [
+        (BlockChange::BecomesActor, "01"),
+        (BlockChange::BecomesBlock, "02"),
+    ] {
+        let mut out = BytesMut::new();
+        let packet = GamePacket::UpdateBlockSynced(UpdateBlockSynced {
+            update: UpdateBlock {
+                position: [2, 64, -1],
+                block: STONE_HASH,
+                flags: UPDATE_BLOCK_NETWORK,
+                layer: 0,
+            },
+            actor: 300,
+            change,
+        });
+        assert_eq!(packet.encode(&mut out), Ok(()));
+        let expected = format!("6e04800101a19cc481080200ac02{end}");
+        assert_eq!(out.to_vec(), hex(&expected));
+    }
 }
 
 #[test]

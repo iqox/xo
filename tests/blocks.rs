@@ -4,7 +4,7 @@ use xo_player::{
     BUSY_TICKS, Control, EditError, JournalEntry, MAX_BLOCKS_PER_TICK, MAX_CHANGED_BLOCKS,
     MAX_FALLING_BLOCKS, MAX_SCHEDULED_BLOCKS, Module, Modules, UNLOAD_INTERVAL_TICKS, Zone,
 };
-use xo_protocol::{GameMode, GamePacket, METADATA_VARIANT, MetadataValue};
+use xo_protocol::{BlockChange, GameMode, GamePacket, METADATA_VARIANT, MetadataValue};
 use xo_testing::{GROUND, TestServer};
 use xo_world::WorldError;
 
@@ -363,6 +363,22 @@ fn drop(watcher: &Watcher, server: &mut TestServer, position: [i32; 3]) -> Optio
     watcher.run(server, move |level| level.drop_block(position))
 }
 
+fn turned(packets: &[GamePacket], id: u64) -> Vec<([i32; 3], u32, BlockChange)> {
+    let turned = packets.iter().filter_map(|packet| match packet {
+        GamePacket::UpdateBlockSynced(turned) if turned.actor == id => {
+            Some((turned.update.position, turned.update.block, turned.change))
+        }
+        _ => None,
+    });
+    turned.collect()
+}
+
+fn is_removed(packets: &[GamePacket], id: u64) -> bool {
+    packets.iter().any(|packet| {
+        matches!(packet, GamePacket::RemoveActor(actor) if actor.unique_id == id.cast_signed())
+    })
+}
+
 fn above_ground(height: i32) -> [i32; 3] {
     [PLACE[0], GROUND + height, PLACE[2]]
 }
@@ -400,6 +416,9 @@ fn a_dropped_block_falls_and_lands_where_everyone_sees_it() {
     assert_eq!(shown.kind, "minecraft:falling_block");
     let variant = shown.metadata.0.get(&METADATA_VARIANT);
     assert_eq!(variant, Some(&MetadataValue::Int(sand.cast_signed())));
+    let air = named(&server, "air");
+    let started = [(above_ground(11), air, BlockChange::BecomesActor)];
+    assert_eq!(turned(&packets, id), started);
     let mut ticks = 0;
     while server.block_at(above_ground(1)) == Some("minecraft:air") && ticks < 100 {
         server.tick();
@@ -407,11 +426,12 @@ fn a_dropped_block_falls_and_lands_where_everyone_sees_it() {
     }
     assert!((20..30).contains(&ticks), "{ticks}");
     assert_eq!(server.block_at(above_ground(1)), Some("minecraft:sand"));
-    let removed = server.packets(ana).iter().any(|packet| {
-        matches!(packet, GamePacket::RemoveActor(actor) if actor.unique_id == id.cast_signed())
-    });
-    assert!(removed);
-    server.ticks(2);
+    let packets = server.packets(ana);
+    let landed = [(above_ground(1), sand, BlockChange::BecomesBlock)];
+    assert_eq!(turned(&packets, id), landed);
+    assert!(!is_removed(&packets, id));
+    server.ticks(3);
+    assert!(is_removed(&server.packets(ana), id));
     assert!(watcher.settled().concat().contains(&above_ground(1)));
     assert!(items(&server).is_empty());
 }

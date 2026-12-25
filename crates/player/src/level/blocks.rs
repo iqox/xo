@@ -148,7 +148,8 @@ impl Level {
         self.check_position(position).ok()?;
         self.world.set(position, self.world.air()).ok()?;
         self.note_change(position, block);
-        self.falling.start(position, block, hardened)
+        self.falling
+            .start(position, block, hardened, self.world.air())
     }
 
     fn note_change(&mut self, position: [i32; 3], previous: u32) {
@@ -201,6 +202,14 @@ impl Level {
             self.advance_falls();
             let gone = self.falling.take_gone();
             show_moving(&mut self.members, &gone, self.falling.all(), views);
+            for update in self.falling.take_turned() {
+                for (id, member) in &self.members {
+                    if member.visible_things.contains(&update.actor) {
+                        let view = views.entry(*id).or_default();
+                        view.push(GamePacket::UpdateBlockSynced(update));
+                    }
+                }
+            }
         }
     }
 
@@ -218,12 +227,16 @@ impl Level {
                 collision: &self.catalog.collision,
             };
             if let Some(landing) = self.falling.advance(id, terrain) {
-                self.land_block(landing);
+                if self.land_block(landing) {
+                    self.falling.settle(id, landing);
+                } else {
+                    self.falling.remove(id);
+                }
             }
         }
     }
 
-    fn land_block(&mut self, Landing { position, block }: Landing) {
+    fn land_block(&mut self, Landing { position, block }: Landing) -> bool {
         let replaced = self.world.block(position);
         let replaced = replaced.filter(|block| is_replaceable(&self.catalog.blocks, *block));
         if let Some(replaced) = replaced
@@ -233,7 +246,7 @@ impl Level {
             self.effects
                 .push((None, BlockEffect::Placed { position, block }));
             self.note_change(position, replaced);
-            return;
+            return true;
         }
         let SpawnCatalog {
             blocks,
@@ -247,5 +260,6 @@ impl Level {
         {
             self.dropped.scatter(position, vec![item]);
         }
+        false
     }
 }

@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
 use xo_protocol::{
-    ACTOR_FLAG_HAS_COLLISION, ACTOR_FLAG_HAS_GRAVITY, ActorMetadata, AddActor, GamePacket,
-    METADATA_HEIGHT, METADATA_VARIANT, METADATA_WIDTH, MetadataValue, MoveActorAbsolute,
+    ACTOR_FLAG_HAS_COLLISION, ACTOR_FLAG_HAS_GRAVITY, ActorMetadata, AddActor, BlockChange,
+    GamePacket, METADATA_HEIGHT, METADATA_VARIANT, METADATA_WIDTH, MetadataValue,
+    MoveActorAbsolute, UPDATE_BLOCK_NETWORK, UpdateBlock, UpdateBlockSynced,
 };
 use xo_world::{MIN_Y, column_position};
 
@@ -17,6 +18,7 @@ const SIZE: f32 = 0.98;
 const GRAVITY: f64 = 0.04;
 const DRAG: f64 = 0.02;
 const FLOOR_MARGIN: f64 = 1e-4;
+const LANDED_TICKS: u8 = 3;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FallingBlock {
@@ -24,6 +26,7 @@ pub(crate) struct FallingBlock {
     hardened: Option<u32>,
     feet: [f64; 3],
     speed: f64,
+    landed_ticks: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -36,6 +39,7 @@ pub(crate) struct Landing {
 pub(crate) struct FallingBlocks {
     falling: BTreeMap<u64, FallingBlock>,
     gone: Vec<u64>,
+    turned: Vec<UpdateBlockSynced>,
     started: u64,
 }
 
@@ -49,20 +53,22 @@ impl FallingBlocks {
         position: [i32; 3],
         block: u32,
         hardened: Option<u32>,
+        air: u32,
     ) -> Option<u64> {
         if !self.has_room() {
             return None;
         }
         let id = FIRST_FALLING_BLOCK_ID + self.started;
         self.started += 1;
-        let [x, y, z] = position.map(f64::from);
         let falling = FallingBlock {
             block,
             hardened,
-            feet: [x + 0.5, y, z + 0.5],
+            feet: feet_at(position),
             speed: 0.0,
+            landed_ticks: None,
         };
         self.falling.insert(id, falling);
+        self.turn(id, position, air, BlockChange::BecomesActor);
         Some(id)
     }
 
@@ -93,13 +99,56 @@ impl FallingBlocks {
 
     pub(crate) fn advance(&mut self, id: u64, terrain: Terrain<'_>) -> Option<Landing> {
         let falling = self.falling.get_mut(&id)?;
+        if let Some(left) = &mut falling.landed_ticks {
+            *left = left.saturating_sub(1);
+            if *left == 0 {
+                self.remove(id);
+            }
+            return None;
+        }
         let landing = falling.advance(terrain);
-        if landing.is_some() || falling.feet[1] < f64::from(MIN_Y) {
-            self.falling.remove(&id);
-            self.gone.push(id);
+        if landing.is_none() && falling.feet[1] < f64::from(MIN_Y) {
+            self.remove(id);
         }
         landing
     }
+
+    pub(crate) fn settle(&mut self, id: u64, Landing { position, block }: Landing) {
+        if let Some(falling) = self.falling.get_mut(&id) {
+            falling.feet = feet_at(position);
+            falling.speed = 0.0;
+            falling.landed_ticks = Some(LANDED_TICKS);
+            self.turn(id, position, block, BlockChange::BecomesBlock);
+        }
+    }
+
+    pub(crate) fn remove(&mut self, id: u64) {
+        if self.falling.remove(&id).is_some() {
+            self.gone.push(id);
+        }
+    }
+
+    pub(crate) fn take_turned(&mut self) -> Vec<UpdateBlockSynced> {
+        std::mem::take(&mut self.turned)
+    }
+
+    fn turn(&mut self, actor: u64, position: [i32; 3], block: u32, change: BlockChange) {
+        self.turned.push(UpdateBlockSynced {
+            update: UpdateBlock {
+                position,
+                block,
+                flags: UPDATE_BLOCK_NETWORK,
+                layer: 0,
+            },
+            actor,
+            change,
+        });
+    }
+}
+
+fn feet_at(position: [i32; 3]) -> [f64; 3] {
+    let [x, y, z] = position.map(f64::from);
+    [x + 0.5, y, z + 0.5]
 }
 
 impl FallingBlock {

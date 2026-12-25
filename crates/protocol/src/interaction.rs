@@ -165,6 +165,19 @@ pub struct UpdateBlock {
     pub layer: u32,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BlockChange {
+    BecomesActor,
+    BecomesBlock,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UpdateBlockSynced {
+    pub update: UpdateBlock,
+    pub actor: u64,
+    pub change: BlockChange,
+}
+
 pub(crate) fn read_player_auth_input(
     reader: &mut Reader<'_>,
 ) -> Result<PlayerAuthInput, ProtocolError> {
@@ -365,6 +378,15 @@ pub(crate) fn write_block_actor_data(
     }
     xo_nbt::encode(writer, NbtEncoding::NetworkLittleEndian, "", &block.data)?;
     Ok(())
+}
+
+pub(crate) fn write_update_block_synced(writer: &mut Writer<'_>, update: &UpdateBlockSynced) {
+    write_update_block(writer, &update.update);
+    writer.write_var_u64(update.actor);
+    writer.write_var_u64(match update.change {
+        BlockChange::BecomesActor => 1,
+        BlockChange::BecomesBlock => 2,
+    });
 }
 
 pub(crate) fn write_update_block(writer: &mut Writer<'_>, update: &UpdateBlock) {
