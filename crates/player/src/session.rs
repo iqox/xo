@@ -2442,7 +2442,7 @@ impl PlaySession {
             return;
         }
         let Some(consumable) = name.and_then(consumable) else {
-            if name.is_some_and(is_releasable) {
+            if name.is_some_and(is_releasable) && !is_charged_crossbow(name, &held) {
                 self.using = Some((held.network_id, 0));
             }
             return;
@@ -3495,6 +3495,10 @@ pub(crate) fn actor_flags(pose: Pose, is_invisible: bool) -> impl Iterator<Item 
     ];
     let active = flags.into_iter().filter(|(is_active, _)| *is_active);
     active.map(|(_, flag)| flag)
+}
+
+fn is_charged_crossbow(name: Option<&str>, held: &ItemStack) -> bool {
+    name == Some("minecraft:crossbow") && held.charged().is_some()
 }
 
 fn no_request() -> StackRequest {

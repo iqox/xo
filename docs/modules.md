@@ -711,6 +711,8 @@ for hit in blast.into_iter().flat_map(|blast| blast.reached) {
 
 The [`arsenal`](../examples/arsenal) example puts all this together: snowballs that push, pearls, fireballs, a bow, and golden apples.
 
+`Projectile::with_item` carries an item to return in `impact.item`, `stays` keeps an arrow stuck in a block until those ticks pass or the block changes, and `with_variant` sets the colour of a potion or tipped arrow. The [`projectiles`](../examples/projectiles) example uses these for bows, crossbows, tridents, ender pearls, and splash potions.
+
 The [`spleef`](../examples/spleef) example is a complete minigame with a command, a countdown, an arena, and winners. See how [its tests](../tests/spleef.rs) play whole matches with `xo-testing`.
 
 ## Maps

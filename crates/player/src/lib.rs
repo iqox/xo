@@ -144,8 +144,8 @@ pub use placement::{
     oriented_block, stacked_snow, upper_half,
 };
 pub use projectile::{
-    Aim, FIRST_PROJECTILE_ID, Impact, MAX_AIM_DISTANCE, MAX_PROJECTILE_SPEED, MAX_PROJECTILES,
-    PROJECTILE_LIFE_TICKS, Projectile, Struck,
+    Aim, FIRST_PROJECTILE_ID, Impact, MAX_AIM_DISTANCE, MAX_PROJECTILE_SPEED,
+    MAX_PROJECTILE_STAY_TICKS, MAX_PROJECTILES, PROJECTILE_LIFE_TICKS, Projectile, Struck,
 };
 pub use puppet::{FIRST_PUPPET_ID, MAX_PUPPET_DELAY, MAX_PUPPETS, Puppet, PuppetError, Steering};
 pub use recipe::{

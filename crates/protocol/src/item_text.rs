@@ -14,6 +14,10 @@ const ENCHANTMENT_LEVEL: &str = "lvl";
 const UNBREAKABLE: &str = "Unbreakable";
 const TAGS: &str = "xo";
 const DYE: &str = "customColor";
+const CHARGED_ITEM: &str = "chargedItem";
+const CHARGED_NAME: &str = "Name";
+const CHARGED_COUNT: &str = "Count";
+const CHARGED_DAMAGE: &str = "Damage";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Enchantment {
@@ -146,6 +150,45 @@ impl ItemStack {
     #[must_use]
     pub fn tag(&self, key: &str) -> Option<&str> {
         self.nbt.as_deref()?.get(TAGS)?.get(key)?.as_str()
+    }
+
+    #[must_use]
+    pub fn charged_with(self, name: &str, metadata: u32) -> Self {
+        let damage = i16::try_from(metadata).unwrap_or(0);
+        let item = NbtTag::Compound(Fields::from([
+            (CHARGED_NAME.to_owned(), NbtTag::String(name.to_owned())),
+            (CHARGED_COUNT.to_owned(), NbtTag::Byte(1)),
+            (CHARGED_DAMAGE.to_owned(), NbtTag::Short(damage)),
+        ]));
+        self.with_fields(|fields| {
+            fields.insert(CHARGED_ITEM.to_owned(), item);
+        })
+    }
+
+    #[must_use]
+    pub fn charged(&self) -> Option<(&str, u32)> {
+        let item = self.nbt.as_deref()?.get(CHARGED_ITEM)?;
+        let name = item.get(CHARGED_NAME)?.as_str()?;
+        let damage = item
+            .get(CHARGED_DAMAGE)
+            .and_then(NbtTag::as_i16)
+            .unwrap_or(0);
+        let metadata = u32::try_from(damage).ok()?;
+        Some((name, metadata))
+    }
+
+    #[must_use]
+    pub fn uncharged(mut self) -> Self {
+        let Some(fields) = self.nbt.as_deref().and_then(NbtTag::as_compound) else {
+            return self;
+        };
+        if !fields.contains_key(CHARGED_ITEM) {
+            return self;
+        }
+        let mut fields = fields.clone();
+        fields.remove(CHARGED_ITEM);
+        self.nbt = (!fields.is_empty()).then(|| Arc::new(NbtTag::Compound(fields)));
+        self
     }
 
     fn with_section(self, name: &str, change: impl FnOnce(&mut Fields)) -> Self {

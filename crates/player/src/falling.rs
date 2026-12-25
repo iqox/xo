@@ -251,12 +251,12 @@ impl Moving for FallingBlock {
         }))
     }
 
-    fn movement(&self, id: u64) -> GamePacket {
-        GamePacket::MoveActorAbsolute(MoveActorAbsolute {
+    fn movement(&self, id: u64) -> Option<GamePacket> {
+        Some(GamePacket::MoveActorAbsolute(MoveActorAbsolute {
             runtime_id: id,
             flags: 0,
             position: self.centre(),
             rotation: [0.0; 3],
-        })
+        }))
     }
 }

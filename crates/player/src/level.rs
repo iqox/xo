@@ -426,7 +426,7 @@ enum ChunkChanges {
 pub(crate) trait Moving {
     fn position(&self) -> [f32; 3];
     fn appearance(&self, id: u64) -> GamePacket;
-    fn movement(&self, id: u64) -> GamePacket;
+    fn movement(&self, id: u64) -> Option<GamePacket>;
 }
 
 struct Scene<'a> {
@@ -1829,6 +1829,7 @@ impl Level {
         self.dropped.wake(position);
         self.settling.add(position);
         self.replays.note_block(position);
+        self.projectiles.release_at(position);
         if self.containers.furnace(&self.world, position).is_none() {
             self.fires.put_out(position);
         }
@@ -2348,8 +2349,8 @@ fn show_moving<T: Moving>(
                 hide_thing(member, thing, &mut packets);
             } else if member.visible_things.insert(thing) {
                 packets.push(moving.appearance(thing));
-            } else {
-                packets.push(moving.movement(thing));
+            } else if let Some(packet) = moving.movement(thing) {
+                packets.push(packet);
             }
         }
         if !packets.is_empty() {

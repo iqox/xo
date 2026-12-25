@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use xo_protocol::{
     ACTOR_EVENT_FIREWORK, ACTOR_FLAG_HAS_COLLISION, ACTOR_FLAG_HAS_GRAVITY, ActorEvent,
-    ActorMetadata, AddActor, GamePacket, METADATA_FIREWORK, METADATA_HEIGHT, METADATA_WIDTH,
-    MetadataValue, MoveActorAbsolute,
+    ActorMetadata, AddActor, GamePacket, ItemStack, METADATA_FIREWORK, METADATA_HEIGHT,
+    METADATA_VARIANT, METADATA_WIDTH, MOVE_FLAG_ON_GROUND, MetadataValue, MoveActorAbsolute,
 };
 
 use crate::dropped_item::{Body, Terrain, block_at, to_wire};
@@ -14,6 +14,7 @@ use crate::screen::Sound;
 pub const FIRST_PROJECTILE_ID: u64 = 1 << 41;
 pub const MAX_PROJECTILES: usize = 1_024;
 pub const PROJECTILE_LIFE_TICKS: u32 = 1_200;
+pub const MAX_PROJECTILE_STAY_TICKS: u32 = PROJECTILE_LIFE_TICKS;
 pub const MAX_PROJECTILE_SPEED: f32 = 10.0;
 pub const MAX_AIM_DISTANCE: f32 = 128.0;
 
@@ -32,6 +33,9 @@ pub struct Projectile {
     gravity: f32,
     drag: f32,
     firework: Option<Firework>,
+    item: Option<ItemStack>,
+    stays: u32,
+    variant: Option<i32>,
 }
 
 impl Projectile {
@@ -47,6 +51,9 @@ impl Projectile {
             gravity: DEFAULT_GRAVITY,
             drag: DEFAULT_DRAG,
             firework: None,
+            item: None,
+            stays: 0,
+            variant: None,
         }
     }
 
@@ -68,6 +75,16 @@ impl Projectile {
     #[must_use]
     pub fn arrow() -> Self {
         Self::new("arrow").with_gravity(ARROW_GRAVITY)
+    }
+
+    #[must_use]
+    pub fn trident() -> Self {
+        Self::new("thrown_trident").with_gravity(ARROW_GRAVITY)
+    }
+
+    #[must_use]
+    pub fn splash_potion() -> Self {
+        Self::new("splash_potion").with_gravity(ARROW_GRAVITY)
     }
 
     pub(crate) fn rocket(firework: Firework) -> Self {
@@ -96,6 +113,26 @@ impl Projectile {
     }
 
     #[must_use]
+    pub fn with_item(mut self, item: ItemStack) -> Self {
+        if item.network_id != 0 && item.count > 0 {
+            self.item = Some(item);
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn stays(mut self, ticks: u32) -> Self {
+        self.stays = ticks.min(MAX_PROJECTILE_STAY_TICKS);
+        self
+    }
+
+    #[must_use]
+    pub fn with_variant(mut self, variant: i32) -> Self {
+        self.variant = Some(variant);
+        self
+    }
+
+    #[must_use]
     pub fn kind(&self) -> &str {
         &self.kind
     }
@@ -115,6 +152,7 @@ pub struct Impact {
     pub struck: Struck,
     pub position: [f32; 3],
     pub velocity: [f32; 3],
+    pub item: Option<ItemStack>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -130,6 +168,13 @@ pub(crate) struct Target {
     pub(crate) body: Body,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Stuck {
+    block: [i32; 3],
+    ticks_left: u32,
+    just_landed: bool,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Flying {
     projectile: Projectile,
@@ -137,11 +182,13 @@ pub(crate) struct Flying {
     position: [f64; 3],
     velocity: [f64; 3],
     age: u32,
+    stuck: Option<Stuck>,
 }
 
 #[derive(Debug)]
 pub(crate) struct Projectiles {
     flying: BTreeMap<u64, Flying>,
+    stuck_by_block: BTreeMap<[i32; 3], Vec<u64>>,
     gone: Vec<u64>,
     bursts: Vec<(u64, Flying)>,
     next_id: u64,
@@ -157,6 +204,7 @@ impl Projectiles {
     pub(crate) fn new() -> Self {
         Self {
             flying: BTreeMap::new(),
+            stuck_by_block: BTreeMap::new(),
             gone: Vec::new(),
             bursts: Vec::new(),
             next_id: FIRST_PROJECTILE_ID,
@@ -193,17 +241,35 @@ impl Projectiles {
                 position: position.map(f64::from),
                 velocity: velocity.map(|axis| f64::from(axis * slowed)),
                 age: 0,
+                stuck: None,
             },
         );
         Some(id)
     }
 
     pub(crate) fn remove(&mut self, id: u64) -> bool {
-        let is_flying = self.flying.remove(&id).is_some();
-        if is_flying {
-            self.gone.push(id);
+        let Some(flying) = self.flying.remove(&id) else {
+            return false;
+        };
+        if let Some(stuck) = flying.stuck {
+            untrack_stuck(&mut self.stuck_by_block, stuck.block, id);
         }
-        is_flying
+        self.gone.push(id);
+        true
+    }
+
+    pub(crate) fn release_at(&mut self, block: [i32; 3]) {
+        if self.stuck_by_block.is_empty() {
+            return;
+        }
+        let Some(ids) = self.stuck_by_block.remove(&block) else {
+            return;
+        };
+        for id in ids {
+            if self.flying.remove(&id).is_some() {
+                self.gone.push(id);
+            }
+        }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -229,8 +295,10 @@ impl Projectiles {
         hidden_from: impl Fn(PlayerId) -> Option<&'a BTreeSet<PlayerId>>,
     ) -> Vec<Impact> {
         let mut impacts = Vec::new();
-        let (gone, bursts) = (&mut self.gone, &mut self.bursts);
+        let (gone, bursts, stuck_by_block) =
+            (&mut self.gone, &mut self.bursts, &mut self.stuck_by_block);
         self.flying.retain(|id, flying| {
+            let was_stuck = flying.stuck.map(|stuck| stuck.block);
             let hidden = flying.thrower.and_then(&hidden_from);
             let is_seen = |target: &Target| hidden.is_none_or(|ids| !ids.contains(&target.id));
             let flight = flying.pass_tick(terrain, targets, &is_seen);
@@ -245,15 +313,35 @@ impl Projectiles {
                     struck,
                     position: to_wire(flying.position),
                     velocity: to_wire(flying.velocity),
+                    item: flying.projectile.item.take(),
                 });
             }
-            let is_going = matches!(flight, Flight::Going);
-            if !is_going {
+            let keeps_going = matches!(flight, Flight::Going)
+                || (flying.stuck.is_some() && matches!(flight, Flight::Struck(_)));
+            if keeps_going {
+                if was_stuck.is_none()
+                    && let Some(stuck) = flying.stuck
+                {
+                    stuck_by_block.entry(stuck.block).or_default().push(*id);
+                }
+            } else {
+                if let Some(block) = was_stuck {
+                    untrack_stuck(stuck_by_block, block, *id);
+                }
                 gone.push(*id);
             }
-            is_going
+            keeps_going
         });
         impacts
+    }
+}
+
+fn untrack_stuck(stuck_by_block: &mut BTreeMap<[i32; 3], Vec<u64>>, block: [i32; 3], id: u64) {
+    if let Some(ids) = stuck_by_block.get_mut(&block) {
+        ids.retain(|other| *other != id);
+        if ids.is_empty() {
+            stuck_by_block.remove(&block);
+        }
     }
 }
 
@@ -283,29 +371,48 @@ impl Moving for Flying {
             metadata.0.insert(METADATA_FIREWORK, content);
         } else {
             metadata.set_flag(ACTOR_FLAG_HAS_COLLISION);
-            metadata.set_flag(ACTOR_FLAG_HAS_GRAVITY);
+            if self.stuck.is_none() {
+                metadata.set_flag(ACTOR_FLAG_HAS_GRAVITY);
+            }
+        }
+        if let Some(variant) = self.projectile.variant {
+            metadata
+                .0
+                .insert(METADATA_VARIANT, MetadataValue::Int(variant));
         }
         let sides = [METADATA_WIDTH, METADATA_HEIGHT];
         metadata
             .0
             .extend(sides.map(|side| (side, MetadataValue::Float(SIZE))));
+        let velocity = if self.stuck.is_some() {
+            [0.0; 3]
+        } else {
+            to_wire(self.velocity)
+        };
         GamePacket::AddActor(Box::new(AddActor {
             runtime_id: id,
             kind: self.projectile.kind.clone(),
             position: self.position(),
-            velocity: to_wire(self.velocity),
+            velocity,
             rotation: self.rotation(),
             metadata,
         }))
     }
 
-    fn movement(&self, id: u64) -> GamePacket {
-        GamePacket::MoveActorAbsolute(MoveActorAbsolute {
+    fn movement(&self, id: u64) -> Option<GamePacket> {
+        if self.stuck.is_some_and(|stuck| !stuck.just_landed) {
+            return None;
+        }
+        Some(GamePacket::MoveActorAbsolute(MoveActorAbsolute {
             runtime_id: id,
-            flags: 0,
+            flags: if self.stuck.is_some() {
+                MOVE_FLAG_ON_GROUND
+            } else {
+                0
+            },
             position: self.position(),
             rotation: self.rotation(),
-        })
+        }))
     }
 }
 
@@ -322,6 +429,18 @@ impl Flying {
         targets: &[Target],
         is_seen: &impl Fn(&Target) -> bool,
     ) -> Flight {
+        if let Some(stuck) = &mut self.stuck {
+            stuck.just_landed = false;
+            if terrain.world.block(stuck.block).is_none() {
+                return Flight::Lost;
+            }
+            stuck.ticks_left = stuck.ticks_left.saturating_sub(1);
+            return if stuck.ticks_left == 0 {
+                Flight::Lost
+            } else {
+                Flight::Going
+            };
+        }
         self.age += 1;
         let firework = self.projectile.firework.as_ref();
         if self.age > firework.map_or(PROJECTILE_LIFE_TICKS, Firework::flight) {
@@ -346,6 +465,16 @@ impl Flying {
             part += 1.0;
             match self.advance(step, terrain, targets, is_seen) {
                 Flight::Going => {}
+                Flight::Struck(Struck::Block { position, face })
+                    if self.projectile.stays > 0 && self.projectile.firework.is_none() =>
+                {
+                    self.stuck = Some(Stuck {
+                        block: position,
+                        ticks_left: self.projectile.stays,
+                        just_landed: true,
+                    });
+                    return Flight::Struck(Struck::Block { position, face });
+                }
                 ended => return ended,
             }
         }
