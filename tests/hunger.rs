@@ -333,3 +333,32 @@ fn food_taken_with_the_wrong_name_gives_nothing() {
     server.tick();
     assert_eq!(hunger(&server, ana), before);
 }
+
+#[test]
+fn a_cake_has_seven_slices_for_who_is_hungry() {
+    const CAKE: [i32; 3] = [0, GROUND + 1, 1];
+    let (mut server, ana) = survival(hunger::module());
+    let [x, y, z] = CAKE;
+    server.console(&format!("fill {x} {y} {z} {x} {y} {z} cake"));
+    server.ticks(5);
+    let bite = |server: &mut TestServer| {
+        server.click_block(ana, CAKE);
+        server.ticks(6);
+    };
+    bite(&mut server);
+    assert_eq!(bites(&server, CAKE), Some(0));
+    feed(&mut server, ana, 1, 0.0);
+    for taken in 1..=6 {
+        bite(&mut server);
+        assert_eq!(bites(&server, CAKE), Some(taken));
+        assert_eq!(i32::from(hunger(&server, ana).food), 1 + 2 * taken);
+    }
+    bite(&mut server);
+    assert_eq!(server.block_at(CAKE), Some("minecraft:air"));
+    assert_eq!(hunger(&server, ana).food, 15);
+}
+
+fn bites(server: &TestServer, position: [i32; 3]) -> Option<i32> {
+    let block = server.level().terrain().block(position)?;
+    server.level().block_property(block, "bite_counter")
+}

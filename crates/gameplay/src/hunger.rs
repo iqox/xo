@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use xo_player::{
     BlockBreak, Cause, Control, Damage, Death, Decision, Effect, Hunger, Level, Module,
-    PlaySession, PlayerId, PlayerView,
+    PlaySession, PlayerId, PlayerView, Sound,
 };
 use xo_protocol::{GameMode, ItemStack};
 
@@ -16,6 +16,13 @@ const BLOW: f32 = 0.1;
 const EFFECT_TICK: f32 = 0.005;
 const BROKEN_BLOCK: f32 = 0.005;
 const LONGEST_STEP: f32 = 10.0;
+
+const CAKE: &str = "minecraft:cake";
+const BITES: &str = "bite_counter";
+const LAST_BITE: i32 = 6;
+const SLICE_FOOD: u8 = 2;
+const SLICE_SATURATION: f32 = 0.4;
+const EATING_SOUND: &str = "random.burp";
 
 const FULL: u8 = 20;
 const ENOUGH_TO_HEAL: u8 = 18;
@@ -208,16 +215,43 @@ impl Module for Appetite {
         }
     }
 
+    fn used(&mut self, level: &mut Control<'_, Self>, id: PlayerId, position: [i32; 3]) {
+        let Some(cake) = level
+            .terrain()
+            .block(position)
+            .filter(|block| level.terrain().name_of(*block) == Some(CAKE))
+        else {
+            return;
+        };
+        let Some(session) = Level::player(level, id).filter(|session| session.is_alive()) else {
+            return;
+        };
+        let hunger = session.hunger();
+        if hunger.food >= FULL && session.game_mode() != GameMode::Creative {
+            return;
+        }
+        let Some(bites) = level.block_property(cake, BITES) else {
+            return;
+        };
+        let left = if bites >= LAST_BITE {
+            Some(level.world().air())
+        } else {
+            level.with_block_property(cake, BITES, bites + 1)
+        };
+        if left.is_some_and(|left| level.set_block(position, left).is_ok())
+            && let Some(mut player) = level.player(id)
+        {
+            player.set_hunger(fed(hunger, SLICE_FOOD, SLICE_SATURATION));
+            player.play_sound(&Sound::new(EATING_SOUND));
+        }
+    }
+
     fn consumed(&mut self, level: &mut Control<'_, Self>, id: PlayerId, stack: &ItemStack) {
         if let Some((food, saturation)) = self.foods.get(&stack.network_id)
             && let Some(mut player) = level.player(id)
             && let Some(hunger) = player.session().map(PlaySession::hunger)
         {
-            player.set_hunger(Hunger {
-                food: hunger.food.saturating_add(*food),
-                saturation: hunger.saturation + saturation,
-                ..hunger
-            });
+            player.set_hunger(fed(hunger, *food, *saturation));
         }
     }
 
@@ -241,6 +275,14 @@ fn hunger_of(session: &PlaySession) -> Option<Hunger> {
         GameMode::Survival | GameMode::Adventure
     );
     (is_mortal && session.is_alive() && !session.is_hunger_paused()).then(|| session.hunger())
+}
+
+fn fed(hunger: Hunger, food: u8, saturation: f32) -> Hunger {
+    Hunger {
+        food: hunger.food.saturating_add(food),
+        saturation: hunger.saturation + saturation,
+        ..hunger
+    }
 }
 
 fn tired(mut hunger: Hunger, points: f32) -> Hunger {

@@ -107,6 +107,7 @@ pub const MAX_CLICK_DRIFT: f32 = 1.0;
 pub const REMEMBERED_POSITIONS: usize = 10;
 const DAMAGE_PER_ARMOUR_BLOW: f32 = 4.0;
 const HEALED_BY_REGENERATION: f32 = 1.0;
+const CAKE: &str = "minecraft:cake";
 const HURT_BY_SICKNESS: f32 = 1.0;
 const LEFT_BY_POISON: f32 = 1.0;
 const WINDOW_NOT_OPENED: u8 = 0xff;
@@ -2603,7 +2604,7 @@ impl PlaySession {
                 self.click(use_item);
                 if !self.use_container(world, containers, dropped, around, use_item, out)
                     && !self.use_sign(world, around, use_item, out)
-                    && !self.use_bed(world, around, use_item, out)
+                    && !self.use_told_block(world, around, use_item, out)
                     && !self.use_frame(world, around, use_item, out)
                     && !self.use_block(world, around, use_item, out)
                 {
@@ -2745,7 +2746,7 @@ impl PlaySession {
         self.push_armour(out);
     }
 
-    fn use_bed(
+    fn use_told_block(
         &mut self,
         world: &World,
         around: &mut dyn Surroundings,
@@ -2754,10 +2755,10 @@ impl PlaySession {
     ) -> bool {
         let position = use_item.position;
         let places_instead = self.pose.sneaking && self.inventory.held().is_some();
-        let is_bed = world
+        let is_told = world
             .block(position)
-            .is_some_and(|block| self.has_name(block, BED));
-        if !is_bed || places_instead || self.game_mode == GameMode::Spectator {
+            .is_some_and(|block| self.has_name(block, BED) || self.has_name(block, CAKE));
+        if !is_told || places_instead || self.game_mode == GameMode::Spectator {
             return false;
         }
         for position in [Some(position), neighbour(position, use_item.face)]

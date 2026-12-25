@@ -45,7 +45,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Dropping items, picking them up, and saving them with the world
 - Day and night, with the same time for everyone
 - Health, armour, fall damage, and combat between players
-- Hunger, healing with food, starvation, and experience
+- Hunger, healing with food, cakes, starvation, and experience
 - Effects, such as poison and regeneration, from golden apples, potions, milk, and bad food
 - Bows, crossbows, tridents, pearls, and splash potions
 - Crafting by hand and at the crafting table, furnaces, blast furnaces, and smokers, with the recipes of the game
