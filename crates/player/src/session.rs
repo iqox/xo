@@ -10,29 +10,28 @@ use xo_protocol::{
     ABILITY_OPERATOR_COMMANDS, ABILITY_TELEPORT, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB,
     ACTOR_FLAG_CRAWLING, ACTOR_FLAG_GLIDING, ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_IMMOBILE,
     ACTOR_FLAG_INVISIBLE, ACTOR_FLAG_ON_FIRE, ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SPRINTING,
-    ACTOR_FLAG_SWIMMING, ACTOR_FLAG_USING_ITEM, ATTRIBUTE_EXPERIENCE, ATTRIBUTE_EXPERIENCE_LEVEL,
-    ATTRIBUTE_FOOD, ATTRIBUTE_MOVEMENT, AbilityLayer, ActorMetadata, ArmourTable, Attribute,
-    BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED, BLOCK_ACTION_ABORT_BREAK,
-    BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY, BLOCK_ACTION_START_BREAK,
-    BLOCK_ACTION_STOP_BREAK, BLOCK_EVENT_LID, BlockAction, BlockActorData, BlockEvent,
-    BlockPalette, COMMAND_PERMISSION_ANY, COMMAND_PERMISSION_GAME_DIRECTORS, CONTAINER_TYPE_CHEST,
-    CONTAINER_TYPE_INVENTORY, ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose,
-    ContainerOpen, EffectChange, GameMode, GamePacket, HeldItemUpdate, HudElement,
-    INPUT_MISSED_SWING, INPUT_START_CRAWLING, INPUT_START_FLYING, INPUT_START_GLIDING,
-    INPUT_START_JUMPING, INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING,
-    INPUT_STOP_CRAWLING, INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING,
-    INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent,
-    InventorySlot, InventoryTransaction, ItemCooldown, ItemDrop, ItemEntry, ItemInstance,
-    ItemStack, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
-    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MiningTable, MovePlayer,
-    NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER, PERMISSION_OPERATOR,
-    PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius, SOUND_HIT, SOUND_PLACE,
-    SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SetActorMotion, SetHud, SpawnCatalog,
-    StackAction, StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, ToolKind,
-    UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK,
-    UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK,
-    WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS, WORLD_EVENT_STOP_CRACKS,
-    WORLD_EVENT_UPDATE_CRACKS, WorldEvent, WorldSound, clamp_chunk_radius,
+    ACTOR_FLAG_SWIMMING, ACTOR_FLAG_USING_ITEM, ATTRIBUTE_MOVEMENT, AbilityLayer, ActorMetadata,
+    ArmourTable, Attribute, BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED,
+    BLOCK_ACTION_ABORT_BREAK, BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY,
+    BLOCK_ACTION_START_BREAK, BLOCK_ACTION_STOP_BREAK, BLOCK_EVENT_LID, BlockAction,
+    BlockActorData, BlockEvent, BlockPalette, COMMAND_PERMISSION_ANY,
+    COMMAND_PERMISSION_GAME_DIRECTORS, CONTAINER_TYPE_CHEST, CONTAINER_TYPE_INVENTORY,
+    ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose, ContainerOpen, EffectChange,
+    GameMode, GamePacket, HeldItemUpdate, HudElement, INPUT_MISSED_SWING, INPUT_START_CRAWLING,
+    INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_JUMPING, INPUT_START_SNEAKING,
+    INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING, INPUT_STOP_FLYING,
+    INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING,
+    INTERACT_OPEN_INVENTORY, InventoryContent, InventorySlot, InventoryTransaction, ItemCooldown,
+    ItemDrop, ItemEntry, ItemInstance, ItemStack, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO,
+    METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH,
+    MOVE_MODE_RESET, MetadataValue, MiningTable, MovePlayer, NetworkChunkPublisherUpdate, OpenSign,
+    PERMISSION_MEMBER, PERMISSION_OPERATOR, PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius,
+    SOUND_HIT, SOUND_PLACE, SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SetActorMotion,
+    SetHud, SpawnCatalog, StackAction, StackOutcome, StackRequest, StackResponse,
+    TRIGGER_SIMULATION_TICK, ToolKind, UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK,
+    USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UpdateAbilities, UpdateAttributes, UpdateBlock,
+    UseItem, WORLD_EVENT_DESTROY_BLOCK, WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS,
+    WORLD_EVENT_STOP_CRACKS, WORLD_EVENT_UPDATE_CRACKS, WorldEvent, WorldSound, clamp_chunk_radius,
 };
 use xo_world::{World, column_position, visible_block_data};
 
@@ -49,11 +48,13 @@ use crate::container::{
 };
 use crate::dropped_item::{Body, DROPPED_ITEM_SIZE, DroppedItems, Terrain};
 use crate::effect::{ActiveEffect, Effect, Effects, LONGEST_EFFECT_TICKS, effect_packet};
+use crate::experience::Experience;
 use crate::fact::{Click, Fact};
 use crate::fall::{Fall, damage, is_held, softness};
 use crate::furnace::Heat;
 use crate::health::{DEFAULT_MAX_HEALTH, Health};
 use crate::hit::Strike;
+use crate::hunger::{FULL_FOOD, Hunger};
 use crate::interaction::{is_other_half, opened_like, used_block};
 use crate::inventory::{
     ARMOUR_SLOTS, GRID_SLOTS, InventoryItems, ItemPlace, LARGE_GRID_START, PlayerInventory,
@@ -105,7 +106,6 @@ const DAMAGE_PER_ARMOUR_BLOW: f32 = 4.0;
 const HEALED_BY_REGENERATION: f32 = 1.0;
 const WINDOW_NOT_OPENED: u8 = 0xff;
 const MAX_WINDOW: u8 = 99;
-pub(crate) const FULL_FOOD: u8 = 20;
 const THROW_HEIGHT: f32 = 1.3;
 const PICKUP_MARGIN: f32 = 1.0;
 const PICKUP_MARGIN_UP: f32 = 0.5;
@@ -115,7 +115,6 @@ const PREDICTED_SUCCESS: u8 = 1;
 const EYE_HEIGHT_RATIO: f32 = PLAYER_EYE_HEIGHT / PLAYER_HEIGHT;
 const STACK_REQUESTS_PER_TICK: u16 = 8;
 const MAX_SAVED_STACK_REQUESTS: u16 = 128;
-const MOST_LEVELS: f32 = 24_791.0;
 const WHOLE_BLOCK_CRACKED: f64 = 65_535.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -353,10 +352,12 @@ pub struct PlaySession {
     last_actor_click: u8,
     using: Option<(i32, u8)>,
     cooldowns: BTreeMap<i32, (String, u32)>,
-    food: u8,
+    hunger: Hunger,
+    keeps_hunger: bool,
     stack_requests: u16,
     burning: bool,
-    experience: (u16, f32),
+    experience: Experience,
+    shown_experience: Experience,
     hidden_hud: BTreeSet<HudElement>,
     is_flight_allowed: bool,
     walk_speed: f32,
@@ -423,10 +424,12 @@ impl PlaySession {
             last_actor_click: 0,
             using: None,
             cooldowns: BTreeMap::new(),
-            food: FULL_FOOD,
+            hunger: Hunger::default(),
+            keeps_hunger: false,
             stack_requests: MAX_SAVED_STACK_REQUESTS,
             burning: false,
-            experience: (0, 0.0),
+            experience: Experience::default(),
+            shown_experience: Experience::default(),
             hidden_hud: BTreeSet::new(),
             is_flight_allowed: false,
             walk_speed: BASE_WALK_SPEED,
@@ -473,6 +476,10 @@ impl PlaySession {
         session
             .health
             .absorb_up_to(record.absorption.unwrap_or(0.0));
+        session.keeps_hunger = record.hunger.is_some();
+        session.hunger = record.hunger.unwrap_or_default().bounded();
+        session.experience = record.experience.unwrap_or_default().bounded();
+        session.shown_experience = session.experience;
         session.set_aside = record.set_aside;
         session.home = record.home;
         let grid = &record.items.grid;
@@ -496,6 +503,8 @@ impl PlaySession {
             },
             health: (self.is_alive() && health < max).then_some(health),
             effects: self.active.iter().collect(),
+            hunger: (self.keeps_hunger && self.is_alive()).then_some(self.hunger),
+            experience: Some(self.experience).filter(|held| *held != Experience::default()),
             max_health: (max != DEFAULT_MAX_HEALTH).then_some(max),
             absorption: Some(self.health.absorption()).filter(|absorption| *absorption > 0.0),
             rotation: self.rotation,
@@ -730,8 +739,8 @@ impl PlaySession {
     pub(crate) fn show_life(&mut self, position: [f32; 3], out: &mut Vec<GamePacket>) {
         self.inventory_outdated = true;
         out.push(self.health_attribute());
-        if self.food < FULL_FOOD {
-            out.push(self.food_attribute());
+        if self.keeps_hunger || self.hunger.food < FULL_FOOD {
+            out.push(self.hunger_attributes());
         }
         if self.has_experience() {
             out.push(self.experience_attributes());
@@ -931,6 +940,12 @@ impl PlaySession {
         out.push(GamePacket::UpdateAbilities(self.abilities()));
         let mut attributes = vec![self.speed_attribute()];
         attributes.extend(self.health.attributes());
+        if self.keeps_hunger {
+            attributes.extend(self.hunger.attributes());
+        }
+        if self.has_experience() {
+            attributes.extend(self.shown_experience.attributes());
+        }
         out.push(self.attributes(attributes));
         out.push(self.window(WINDOW_INVENTORY, self.inventory.instances()));
         out.push(self.window(WINDOW_OFFHAND, vec![self.inventory.offhand()]));
@@ -1119,12 +1134,70 @@ impl PlaySession {
 
     #[must_use]
     pub fn food(&self) -> u8 {
-        self.food
+        self.hunger.food
+    }
+
+    #[must_use]
+    pub fn hunger(&self) -> Hunger {
+        self.hunger
+    }
+
+    #[must_use]
+    pub fn experience(&self) -> Experience {
+        self.experience
     }
 
     pub(crate) fn set_food(&mut self, food: u8, out: &mut Vec<GamePacket>) {
-        self.food = food.min(FULL_FOOD);
-        out.push(self.food_attribute());
+        let hunger = Hunger {
+            food,
+            ..self.hunger
+        };
+        self.hunger = hunger.bounded();
+        self.stop_hungry_sprint();
+        out.push(self.hunger_attributes());
+    }
+
+    pub(crate) fn set_hunger(&mut self, hunger: Hunger, out: &mut Vec<GamePacket>) {
+        let (before, was_kept) = (self.hunger, self.keeps_hunger);
+        self.hunger = hunger.bounded();
+        self.keeps_hunger = true;
+        self.stop_hungry_sprint();
+        let is_same =
+            (before.food, before.saturation) == (self.hunger.food, self.hunger.saturation);
+        if !was_kept || !is_same {
+            out.push(self.hunger_attributes());
+        }
+    }
+
+    pub(crate) fn set_experience(&mut self, experience: Experience, out: &mut Vec<GamePacket>) {
+        self.experience = experience.bounded();
+        if self.shown_experience != self.experience {
+            self.shown_experience = self.experience;
+            out.push(self.experience_attributes());
+        }
+    }
+
+    pub(crate) fn restore_nourishment(&mut self, record: &PlayerRecord, out: &mut Vec<GamePacket>) {
+        if self.keeps_hunger || record.hunger.is_some() {
+            self.set_hunger(record.hunger.unwrap_or_default(), out);
+            self.keeps_hunger = record.hunger.is_some();
+        }
+        let experience = record.experience.unwrap_or_default();
+        if self.experience != experience {
+            self.set_experience(experience, out);
+        }
+    }
+
+    fn can_sprint(&self) -> bool {
+        self.hunger.allows_sprinting()
+            || matches!(self.game_mode, GameMode::Creative | GameMode::Spectator)
+    }
+
+    fn stop_hungry_sprint(&mut self) {
+        if self.pose.sprinting && !self.can_sprint() {
+            self.pose.sprinting = false;
+            self.facts.push(Fact::Sprinted(false));
+        }
     }
 
     pub(crate) fn set_burning(&mut self, is_burning: bool, out: &mut Vec<GamePacket>) {
@@ -1135,12 +1208,11 @@ impl PlaySession {
     }
 
     pub(crate) fn has_experience(&self) -> bool {
-        self.experience != (0, 0.0)
+        self.shown_experience != Experience::default()
     }
 
     pub(crate) fn show_experience(&mut self, level: u16, progress: f32, out: &mut Vec<GamePacket>) {
-        let progress = if progress.is_finite() { progress } else { 0.0 };
-        self.experience = (level, progress.clamp(0.0, 1.0));
+        self.shown_experience = Experience { level, progress }.shown();
         out.push(self.experience_attributes());
     }
 
@@ -1163,32 +1235,15 @@ impl PlaySession {
     }
 
     fn experience_attributes(&self) -> GamePacket {
-        let (level, progress) = self.experience;
-        let bar = |name: &str, value, max| Attribute {
-            name: name.to_owned(),
-            min: 0.0,
-            max,
-            value,
-            default_min: 0.0,
-            default_max: max,
-            default: 0.0,
-        };
-        self.attributes(vec![
-            bar(ATTRIBUTE_EXPERIENCE_LEVEL, f32::from(level), MOST_LEVELS),
-            bar(ATTRIBUTE_EXPERIENCE, progress, 1.0),
-        ])
+        self.attributes(self.shown_experience.attributes().into())
     }
 
-    fn food_attribute(&self) -> GamePacket {
-        self.attributes(vec![Attribute {
-            name: ATTRIBUTE_FOOD.to_owned(),
-            min: 0.0,
-            max: f32::from(FULL_FOOD),
-            value: f32::from(self.food),
-            default_min: 0.0,
-            default_max: f32::from(FULL_FOOD),
-            default: f32::from(FULL_FOOD),
-        }])
+    fn hunger_attributes(&self) -> GamePacket {
+        self.attributes(if self.keeps_hunger {
+            self.hunger.attributes().into()
+        } else {
+            vec![self.hunger.food_attribute()]
+        })
     }
 
     fn check_using(&mut self) {
@@ -2167,6 +2222,7 @@ impl PlaySession {
             }
         }
         self.pose.gliding &= self.wears_elytra();
+        self.pose.sprinting &= self.can_sprint();
         if input.has_flag(INPUT_MISSED_SWING) {
             self.swung = true;
         }
@@ -2447,7 +2503,7 @@ impl PlaySession {
             }
             return;
         };
-        let is_full = self.food == FULL_FOOD && self.game_mode != GameMode::Creative;
+        let is_full = self.hunger.food == FULL_FOOD && self.game_mode != GameMode::Creative;
         if is_full && name.is_some_and(needs_hunger) {
             return;
         }

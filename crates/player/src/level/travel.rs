@@ -7,9 +7,10 @@ use super::copies::Asker;
 use super::orders::Events;
 use super::{Level, LevelEvent, Member, MemberState, PlayerId, push_packets, remove_actor};
 use crate::fact::{Fact, News};
+use crate::hunger::FULL_FOOD;
 use crate::module::Decision;
 use crate::record::PlayerRecord;
-use crate::session::{FULL_FOOD, PlaySession, PlaySettings};
+use crate::session::{PlaySession, PlaySettings};
 
 impl Level {
     pub fn follow(&mut self, order: Order, out: &mut Events) {

@@ -30,11 +30,13 @@ use crate::data::{
 use crate::display::Display;
 use crate::dropped_item::Terrain;
 use crate::effect::{ActiveEffect, Effect, LONGEST_EFFECT_TICKS};
+use crate::experience::Experience;
 use crate::fact::{Fact, News};
 use crate::firework::Firework;
 use crate::form::{Answers, Confirm, FormHandler, Menu, Questions};
 use crate::furnace::Furnace;
 use crate::hall::{Hall, HallError};
+use crate::hunger::Hunger;
 use crate::inventory::ItemPlace;
 use crate::module::{DataHandler, Decision, Module};
 use crate::note::Note;
@@ -863,7 +865,15 @@ impl PlayerControl<'_> {
     }
 
     pub fn set_food(&mut self, food: u8) -> &mut Self {
-        self.show(|session, out| session.set_food(food, out))
+        self.change(|session, out| session.set_food(food, out))
+    }
+
+    pub fn set_hunger(&mut self, hunger: Hunger) -> &mut Self {
+        self.change(|session, out| session.set_hunger(hunger, out))
+    }
+
+    pub fn set_experience(&mut self, experience: Experience) -> &mut Self {
+        self.show(|session, out| session.set_experience(experience, out))
     }
 
     pub fn set_max_health(&mut self, max: f32) -> &mut Self {
@@ -940,6 +950,7 @@ impl PlayerControl<'_> {
         self.change(|session, out| {
             session.set_respawn_point(respawn);
             session.restore_health(&record, out);
+            session.restore_nourishment(&record, out);
             session.restore_items(record.items, out);
         });
         self.level.move_player(self.id, position, self.out)

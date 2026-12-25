@@ -9,7 +9,9 @@ use xo_protocol::{EquipmentSlot, GameMode, ItemStack, SpawnCatalog};
 use xo_world::BLOCK_STATE_VERSION;
 
 use crate::effect::{ActiveEffect, Effect};
+use crate::experience::{Experience, HIGHEST_LEVEL};
 use crate::health::{DEFAULT_MAX_HEALTH, HIGHEST_ABSORPTION, HIGHEST_MAX_HEALTH};
+use crate::hunger::{FULL_FOOD, HIGHEST_EXHAUSTION, Hunger};
 use crate::inventory::{HOTBAR_SLOTS, InventoryItems};
 
 pub const RECORD_VERSION: i32 = 2;
@@ -31,6 +33,13 @@ const SET_ASIDE: &str = "SetAside";
 const HEALTH: &str = "Health";
 const MAX_HEALTH: &str = "MaxHealth";
 const ABSORPTION: &str = "Absorption";
+const HUNGER: &str = "Hunger";
+const FOOD: &str = "Food";
+const SATURATION: &str = "Saturation";
+const EXHAUSTION: &str = "Exhaustion";
+const EXPERIENCE: &str = "Experience";
+const LEVEL: &str = "Level";
+const PROGRESS: &str = "Progress";
 const EFFECTS: &str = "ActiveEffects";
 const EFFECT_ID: &str = "Id";
 const AMPLIFIER: &str = "Amplifier";
@@ -95,6 +104,8 @@ pub struct PlayerRecord {
     pub health: Option<f32>,
     pub max_health: Option<f32>,
     pub absorption: Option<f32>,
+    pub hunger: Option<Hunger>,
+    pub experience: Option<Experience>,
     pub effects: Vec<ActiveEffect>,
     pub home: Option<Home>,
 }
@@ -146,6 +157,8 @@ impl PlayerRecord {
                 (HEALTH, self.health.map(NbtTag::Float)),
                 (MAX_HEALTH, self.max_health.map(NbtTag::Float)),
                 (ABSORPTION, self.absorption.map(NbtTag::Float)),
+                (HUNGER, self.hunger.map(write_hunger)),
+                (EXPERIENCE, self.experience.map(write_experience)),
             ] {
                 fields.extend(value.map(|value| (name.to_owned(), value)));
             }
@@ -234,6 +247,8 @@ impl PlayerRecord {
             health,
             max_health,
             absorption,
+            hunger: root.get(HUNGER).map(read_hunger).transpose()?,
+            experience: root.get(EXPERIENCE).map(read_experience).transpose()?,
             effects: read_effects(&root)?,
             home: root.get(HOME).map(read_home).transpose()?,
         })
@@ -274,6 +289,51 @@ fn read_health(root: &NbtTag, name: &'static str, most: f32) -> Result<Option<f3
         None => Ok(None),
         Some(NbtTag::Float(value)) if *value > 0.0 && *value <= most => Ok(Some(*value)),
         Some(_) => Err(RecordError::InvalidField(name)),
+    }
+}
+
+fn write_hunger(hunger: Hunger) -> NbtTag {
+    let hunger = hunger.bounded();
+    compound([
+        (FOOD, NbtTag::Int(hunger.food.into())),
+        (SATURATION, NbtTag::Float(hunger.saturation)),
+        (EXHAUSTION, NbtTag::Float(hunger.exhaustion)),
+    ])
+}
+
+fn read_hunger(stored: &NbtTag) -> Result<Hunger, RecordError> {
+    let food = field(stored, FOOD, NbtTag::as_i32)?;
+    let food = u8::try_from(food).ok().filter(|food| *food <= FULL_FOOD);
+    let food = food.ok_or(RecordError::InvalidField(FOOD))?;
+    Ok(Hunger {
+        food,
+        saturation: read_amount(stored, SATURATION, food.into())?,
+        exhaustion: read_amount(stored, EXHAUSTION, HIGHEST_EXHAUSTION)?,
+    })
+}
+
+fn write_experience(experience: Experience) -> NbtTag {
+    let experience = experience.bounded();
+    compound([
+        (LEVEL, NbtTag::Int(experience.level.into())),
+        (PROGRESS, NbtTag::Float(experience.progress)),
+    ])
+}
+
+fn read_experience(stored: &NbtTag) -> Result<Experience, RecordError> {
+    let level = field(stored, LEVEL, NbtTag::as_i32)?;
+    let level = u16::try_from(level).ok();
+    let level = level.filter(|level| *level <= HIGHEST_LEVEL);
+    Ok(Experience {
+        level: level.ok_or(RecordError::InvalidField(LEVEL))?,
+        progress: read_amount(stored, PROGRESS, 1.0)?,
+    })
+}
+
+fn read_amount(stored: &NbtTag, name: &'static str, most: f32) -> Result<f32, RecordError> {
+    match stored.get(name) {
+        Some(NbtTag::Float(value)) if (0.0..=most).contains(value) => Ok(*value),
+        _ => Err(RecordError::InvalidField(name)),
     }
 }
 

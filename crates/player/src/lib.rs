@@ -20,6 +20,7 @@ mod display;
 mod dropped_item;
 mod effect;
 mod enchanting;
+mod experience;
 mod fact;
 mod fall;
 mod falling;
@@ -30,6 +31,7 @@ mod generators;
 mod hall;
 mod health;
 mod hit;
+mod hunger;
 mod interaction;
 mod inventory;
 mod level;
@@ -99,6 +101,7 @@ pub use dropped_item::{
     MAX_DROPPED_ITEMS_PER_CHUNK, SCATTERED_PICKUP_DELAY, THROWN_PICKUP_DELAY,
 };
 pub use effect::{ActiveEffect, Effect, LONGEST_EFFECT_TICKS};
+pub use experience::{Experience, HIGHEST_LEVEL};
 pub use fact::Click;
 pub use falling::{FIRST_FALLING_BLOCK_ID, MAX_FALLING_BLOCKS};
 pub use firework::{
@@ -117,6 +120,7 @@ pub use health::{
     DEFAULT_MAX_HEALTH, HIGHEST_MAX_HEALTH, KILL_CREDIT_TICKS, RESPAWN_PROTECTION_TICKS,
 };
 pub use hit::{PUSH, REACH};
+pub use hunger::{FULL_FOOD, HIGHEST_EXHAUSTION, Hunger};
 pub use interaction::{STONE_BUTTON_TICKS, UsedBlock, WOODEN_BUTTON_TICKS, used_block};
 pub use inventory::{
     ARMOUR_SLOTS, CREATED_OUTPUT_SLOT, GRID_SLOTS, HOTBAR_SLOTS, INVENTORY_SLOTS, InventoryItems,

@@ -68,11 +68,13 @@ pub const ACTOR_EVENT_FIREWORK: u8 = 25;
 pub const ACTOR_EVENT_STACK_SIZE: u8 = 69;
 
 pub const ATTRIBUTE_ABSORPTION: &str = "minecraft:absorption";
+pub const ATTRIBUTE_EXHAUSTION: &str = "minecraft:player.exhaustion";
 pub const ATTRIBUTE_EXPERIENCE: &str = "minecraft:player.experience";
 pub const ATTRIBUTE_EXPERIENCE_LEVEL: &str = "minecraft:player.level";
 pub const ATTRIBUTE_FOOD: &str = "minecraft:player.hunger";
 pub const ATTRIBUTE_HEALTH: &str = "minecraft:health";
 pub const ATTRIBUTE_MOVEMENT: &str = "minecraft:movement";
+pub const ATTRIBUTE_SATURATION: &str = "minecraft:player.saturation";
 
 const TYPE_BYTE: u32 = 0;
 const TYPE_SHORT: u32 = 1;

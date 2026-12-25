@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use bytes::BytesMut;
@@ -5,8 +6,9 @@ use xo_binary::{Reader, Writer};
 use xo_config::WorldName;
 use xo_nbt::{NbtEncoding, NbtTag};
 use xo_player::{
-    ARMOUR_SLOTS, AccountKey, ActiveEffect, Effect, Home, INVENTORY_SLOTS, InventoryItems,
-    PlaySession, PlaySettings, PlayerInventory, PlayerProfile, PlayerRecord, RecordError,
+    ARMOUR_SLOTS, AccountKey, ActiveEffect, Effect, Experience, Home, Hunger, INVENTORY_SLOTS,
+    InventoryItems, PlaySession, PlaySettings, PlayerInventory, PlayerProfile, PlayerRecord,
+    RecordError,
 };
 use xo_protocol::{GameMode, ItemStack, Skin, SpawnCatalog};
 
@@ -42,6 +44,8 @@ fn record() -> PlayerRecord {
         health: None,
         max_health: None,
         absorption: None,
+        hunger: None,
+        experience: None,
         effects: Vec::new(),
         home: WorldName::parse("arena").ok().map(|world| Home {
             world,
@@ -412,4 +416,56 @@ fn a_player_with_very_long_books_can_come_back() {
         });
     }
     assert_eq!(load(&save(&record)), Ok(record));
+}
+
+#[test]
+fn hunger_and_experience_survive_the_disk_and_old_players_have_none() {
+    let mut fed = record();
+    fed.hunger = Some(Hunger {
+        food: 7,
+        saturation: 1.5,
+        exhaustion: 3.25,
+    });
+    fed.experience = Some(Experience {
+        level: 24_791,
+        progress: 0.5,
+    });
+    assert_eq!(load(&save(&fed)), Ok(fed));
+    let old = load(&save(&record()));
+    let old = old.map(|record| (record.hunger, record.experience));
+    assert_eq!(old, Ok((None, None)));
+}
+
+#[test]
+fn impossible_hunger_and_experience_are_refused() {
+    let hunger = |food, saturation, exhaustion| {
+        edited(|root| {
+            set(root, &["Hunger"], NbtTag::Compound(BTreeMap::new()));
+            set(root, &["Hunger", "Food"], NbtTag::Int(food));
+            set(root, &["Hunger", "Saturation"], NbtTag::Float(saturation));
+            set(root, &["Hunger", "Exhaustion"], NbtTag::Float(exhaustion));
+        })
+        .map(|record| record.hunger.is_some())
+    };
+    let experience = |level, progress| {
+        edited(|root| {
+            set(root, &["Experience"], NbtTag::Compound(BTreeMap::new()));
+            set(root, &["Experience", "Level"], NbtTag::Int(level));
+            set(root, &["Experience", "Progress"], NbtTag::Float(progress));
+        })
+        .map(|record| record.experience.is_some())
+    };
+    let wrong = |name| Err(RecordError::InvalidField(name));
+    assert_eq!(hunger(20, 20.0, 40.0), Ok(true));
+    assert_eq!(hunger(21, 5.0, 0.0), wrong("Food"));
+    assert_eq!(hunger(-1, 0.0, 0.0), wrong("Food"));
+    assert_eq!(hunger(4, 5.0, 0.0), wrong("Saturation"));
+    assert_eq!(hunger(4, f32::NAN, 0.0), wrong("Saturation"));
+    assert_eq!(hunger(4, 1.0, 41.0), wrong("Exhaustion"));
+    assert_eq!(experience(24_791, 1.0), Ok(true));
+    assert_eq!(experience(24_792, 0.0), wrong("Level"));
+    assert_eq!(experience(-1, 0.0), wrong("Level"));
+    assert_eq!(experience(1, 1.5), wrong("Progress"));
+    let empty = with(&["Hunger"], NbtTag::Int(1)).map(|_| true);
+    assert_eq!(empty, wrong("Food"));
 }
