@@ -10,12 +10,14 @@ use tokio::task::spawn_blocking;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep};
 use xo_config::{AccessList, WorldName};
 use xo_player::{
-    Caller, Dispatch, JournalEntry, Level, LevelEvent, Order, PlayerId, PlayerProfile, Reply,
-    Report, TICKS_PER_SECOND, clean_message, join_packets,
+    Caller, DataAnswer, DataError, Dispatch, JournalEntry, Level, LevelEvent,
+    MAX_WAITING_DATA_REQUESTS, Order, PlayerId, PlayerProfile, Reply, Report, TICKS_PER_SECOND,
+    clean_message, join_packets,
 };
 use xo_protocol::GamePacket;
 use xo_storage::{Backup, StorageError};
 
+use crate::ledger::LedgerOrder;
 use crate::server_closed;
 use crate::status::{TickTimes, WorldStatus};
 use crate::storage::{
@@ -124,6 +126,7 @@ struct OtherWorld {
 
 pub(crate) struct Hub {
     pub(crate) opener: Arc<WorldOpener>,
+    pub(crate) ledger: mpsc::Sender<LedgerOrder>,
     pub(crate) requests: mpsc::Sender<Request>,
     pub(crate) commands: mpsc::Sender<LevelCommand>,
     pub(crate) online: watch::Sender<u32>,
@@ -153,6 +156,9 @@ struct LevelTask {
     role: Role,
     players: BTreeMap<PlayerId, Events>,
     storage: mpsc::Sender<StorageRequest>,
+    ledger: mpsc::Sender<LedgerOrder>,
+    data_answers: mpsc::Sender<(u64, DataAnswer)>,
+    data: mpsc::Receiver<(u64, DataAnswer)>,
     borrowers: Vec<Borrower>,
     backup_takers: Vec<BackupTaker>,
     out: Vec<(PlayerId, LevelEvent)>,
@@ -176,13 +182,14 @@ pub(crate) fn start_main(
 ) -> Result<oneshot::Receiver<()>, io::Error> {
     let OpenWorld { level, storage } = main;
     let link = start_storage(storage, &hub.opener)?;
+    let ledger = hub.ledger.clone();
     let role = MainRole {
         hub,
         worlds: BTreeMap::new(),
         routes: BTreeMap::new(),
         gives_up_at: None,
     };
-    let mut task = LevelTask::new(level, Role::Main(role), link.requests);
+    let mut task = LevelTask::new(level, Role::Main(role), link.requests, ledger);
     for world in others {
         task.add_world(world)?;
     }
@@ -249,7 +256,7 @@ fn start_other(world: OpenWorld, hub: &Hub) -> Result<OtherWorld, io::Error> {
     let (commands, received) = mpsc::channel(LEVEL_COMMANDS);
     let main = hub.commands.clone();
     let role = OtherRole { main: main.clone() };
-    let task = LevelTask::new(level, Role::Other(role), link.requests);
+    let task = LevelTask::new(level, Role::Other(role), link.requests, hub.ledger.clone());
     let ended = run_apart(task, received, received_orders, link.replies, link.thread)?;
     let still_open = hub.open_worlds.clone();
     tokio::spawn(async move {
@@ -265,12 +272,21 @@ fn start_other(world: OpenWorld, hub: &Hub) -> Result<OtherWorld, io::Error> {
 }
 
 impl LevelTask {
-    fn new(level: Level, role: Role, storage: mpsc::Sender<StorageRequest>) -> Self {
+    fn new(
+        level: Level,
+        role: Role,
+        storage: mpsc::Sender<StorageRequest>,
+        ledger: mpsc::Sender<LedgerOrder>,
+    ) -> Self {
+        let (data_answers, data) = mpsc::channel(MAX_WAITING_DATA_REQUESTS);
         Self {
             level,
             role,
             players: BTreeMap::new(),
             storage,
+            ledger,
+            data_answers,
+            data,
             borrowers: Vec::new(),
             backup_takers: Vec::new(),
             out: Vec::new(),
@@ -311,6 +327,11 @@ impl LevelTask {
                         return;
                     };
                     self.hear_storage(reply).await;
+                }
+                Some(answer) = self.data.recv(), if !self.is_closing => {
+                    let mut answers = vec![answer];
+                    answers.extend(std::iter::from_fn(|| self.data.try_recv().ok()));
+                    self.level.answer_data_requests(answers, &mut self.out);
                 }
                 order = orders.recv(), if !is_main && !self.is_closing => {
                     self.follow(order);
@@ -569,6 +590,7 @@ impl LevelTask {
     async fn deliver(&mut self) {
         loop {
             self.send_events();
+            self.ask_ledger();
             if matches!(self.role, Role::Main(_)) {
                 self.dispatch();
             } else {
@@ -576,6 +598,24 @@ impl LevelTask {
             }
             if self.out.is_empty() {
                 return;
+            }
+        }
+    }
+
+    fn ask_ledger(&mut self) {
+        for (id, request) in self.level.take_data_requests() {
+            let answers = self.data_answers.clone();
+            let order = LedgerOrder::Answer {
+                id,
+                request,
+                answers,
+            };
+            match self.ledger.try_send(order) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => self.level.refuse_data_request(id, DataError::Busy),
+                Err(TrySendError::Closed(_)) => {
+                    self.level.refuse_data_request(id, DataError::NotSaved);
+                }
             }
         }
     }

@@ -290,6 +290,44 @@ if let Some(mut player) = level.player(id) {
 
 `clear_name_tag`, `clear_list_name`, and `show_player` undo it. The name in the chat stays the same. Changing the name in the player list sends the skin again to everybody, so do it when a team is chosen and not on every tick. A hidden player is only hidden from that one player, cannot be hit by them, and is seen again after either of the two leaves the world. Use either `set_text_below_name` or `show_health_below_names`, because both use the same place.
 
+## Saving data
+
+Coins, wins, and ranks live in `data.redb`, apart from the worlds, so every world sees the same ones. A key has a name of the form `module:name` and a type: `Number`, `Words` for up to 4 KiB of text, and `Record<T>` for up to 64 KiB of anything `serde` can write. A value belongs to a player, to a world, or to the whole server.
+
+```rust
+const COINS: Number = Number::ranked("reward:coins");
+
+fn died(&mut self, level: &mut Control<'_, Self>, _: PlayerId, death: &Death) {
+    let Some(killer) = death.killer else { return };
+    let Some(owner) = level.account(killer) else { return };
+    level.change(Change::new().add(&owner, &COINS, 5), move |_, level, coins| {
+        match coins.as_deref() {
+            Ok([total]) => level.tell(killer, format!("{total} coins")),
+            _ => level.tell(killer, "Your coins were not saved"),
+        }
+    });
+}
+```
+
+- The world never waits for the disk. The answer arrives a moment later, usually in the next tick, and `Ok` means that it is already on the disk. Do not give the prize before.
+- A `Change` has up to 64 steps, and either all of them happen or none does: `add`, `take`, `set`, `replace`, and `remove`. This is a purchase that nobody can make without enough coins: `Change::new().take(&owner, &COINS, 50).set(&owner, &KIT, "archer".to_owned())`. It fails with `DataError::NotEnough`. The answer has the new number of each `add` and `take`, in order.
+- Send what changes, not the total: two worlds that `add` at once lose nothing. For the rest, `level.read` gives the value and its `revision`, and `replace` with that revision fails with `Changed` if somebody else wrote in between. Revision 0 means that there is nothing yet.
+- `level.top(&COINS, 10, ...)` lists the highest numbers with their names. It only knows the numbers changed with a key made with `Number::ranked`.
+- A world can have 256 requests without an answer. The next ones get `Busy` in the next tick.
+- `Owner::World` is refused in the copy of a world, because the copy disappears. Use `Owner::World` with the name of its template, or `Owner::Server`.
+- Any module can read the keys of another if it knows their names. Without `xbox_auth`, a player can use the data of another one by taking their name.
+- Items live in the world file, which is saved every 30 seconds, so a power cut just after a purchase can lose the item but not the change of the coins.
+
+`prepare` runs once, before any world opens, and an error there stops the start. A module can use it to keep the data in its own database, with a type that implements `Ledger`:
+
+```rust
+fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+    setup.keep_data_in(|| Ok(Box::new(MyDatabase::connect()?)))
+}
+```
+
+It has its own thread, so it may wait for the network. `Change::apply` says what to write for a change, and the `id` of each one is never repeated. The backups do not copy such a database.
+
 ## The camera
 
 A scene moves the camera of one player away from its eyes and gives it back at the end:

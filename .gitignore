@@ -4,6 +4,8 @@
 !/modules/.gitkeep
 /nethernet_identity.key
 /world.redb
+/data.redb
+/data.redb.new
 /xo.toml
 /modules.toml
 /access.toml

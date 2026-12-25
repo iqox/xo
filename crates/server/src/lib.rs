@@ -6,6 +6,7 @@ pub mod api;
 mod backup_folder;
 mod console;
 mod import;
+mod ledger;
 mod level;
 mod logs;
 mod private_file;
@@ -47,6 +48,7 @@ use xo_protocol::{
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
 
 pub use backup_folder::{BackupFolder, NewBackup};
+pub use ledger::{DATA_PATH, LedgerOrder, LedgerThread};
 pub use logs::{LogFolder, MAX_LOG_BYTES, one_entry, start_logs};
 pub use status::{TickSummary, TickTimes, WorldStatus, uptime};
 
@@ -233,9 +235,11 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
             return Err(io::Error::other(ALLOWLIST_WITHOUT_ACCOUNTS));
         }
         tracing::warn!(
-            "xbox_auth is off: anyone can join under any name, without operators or bans"
+            "xbox_auth is off: anyone can join under any name, without operators or bans, and use the saved data of any other player"
         );
     }
+    let mut setup = modules.prepare().map_err(io::Error::other)?;
+    let ledger = LedgerThread::start(Path::new(DATA_PATH), setup.take_ledger())?;
     let max_players = u32::from(config.max_players);
     let max_connections_per_ip = usize::from(config.max_connections_per_address);
     let mut advertisement = ServerAdvertisement {
@@ -290,6 +294,7 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     let upkeep_task = tokio::spawn(upkeep.run(requests));
     let hub = Hub {
         opener,
+        ledger: ledger.orders(),
         requests: requests_tx,
         commands: level.clone(),
         online: online_tx,
@@ -453,6 +458,7 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     if timeout(UPKEEP_GRACE, upkeep_task).await.is_err() {
         tracing::error!("closing before the backup stopped");
     }
+    ledger.close().await;
     refresher.abort();
     listener.close().await;
     tracing::info!("listener closed");
