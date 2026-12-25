@@ -4,12 +4,13 @@
 use std::collections::BTreeMap;
 
 use xo_server::api::{
-    Control, Furnace, Ingredient, ItemStack, KnownIngredient, Module, Product, Recipe, Setup,
-    SetupError, Station,
+    Control, Furnace, Ingredient, ItemStack, KnownIngredient, Module, PlaySession, PlayerId,
+    Product, Recipe, Setup, SetupError, Sound, Station,
 };
 
 const SMELTING: &str = include_str!("../data/smelting.txt");
 const FUELS: &str = include_str!("../data/fuels.txt");
+const EXPERIENCE: &str = include_str!("../data/experience.txt");
 const COOK_TICKS: u16 = 200;
 const FAST_COOK_TICKS: u16 = 100;
 const STATIONS: [Station; 3] = [Station::Furnace, Station::BlastFurnace, Station::Smoker];
@@ -25,6 +26,7 @@ struct Smelting {
 pub struct Furnaces {
     smelting: BTreeMap<(Station, i32), Vec<Smelting>>,
     fuels: BTreeMap<i32, u16>,
+    experience: BTreeMap<i32, f64>,
     lava_bucket: Option<ItemStack>,
     bucket: Option<ItemStack>,
 }
@@ -67,6 +69,13 @@ impl Module for Furnaces {
                 self.fuels.insert(item.network_id, ticks);
             }
         }
+        for line in EXPERIENCE.lines() {
+            if let Some((name, points)) = line.split_once(' ')
+                && let (Some(item), Ok(points)) = (level.item(name, 1), points.parse())
+            {
+                self.experience.insert(item.network_id, points);
+            }
+        }
         self.lava_bucket = level.item("lava_bucket", 1);
         self.bucket = level.item("bucket", 1);
         level.open_stations(&STATIONS);
@@ -89,6 +98,24 @@ impl Module for Furnaces {
             && let Some(ticks) = next
         {
             level.schedule(position, ticks.into());
+        }
+    }
+
+    fn collected(
+        &mut self,
+        level: &mut Control<'_, Self>,
+        id: PlayerId,
+        _position: [i32; 3],
+        stack: &ItemStack,
+    ) {
+        let each = self.experience.get(&stack.network_id).copied();
+        let points = whole_points(each.unwrap_or(0.0) * f64::from(stack.count), level.roll());
+        if points > 0
+            && let Some(mut player) = level.player(id)
+            && let Some(experience) = player.session().map(PlaySession::experience)
+        {
+            player.set_experience(experience.plus(points));
+            player.play_sound(&Sound::new("random.orb"));
         }
     }
 }
@@ -162,6 +189,11 @@ impl Furnaces {
             false => without_one(fuel),
         };
     }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn whole_points(points: f64, roll: f64) -> u32 {
+    points.floor() as u32 + u32::from(roll < points.fract())
 }
 
 fn without_one(stack: ItemStack) -> Option<ItemStack> {

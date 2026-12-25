@@ -324,7 +324,9 @@ fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
 - Players cannot put items in the result.
 - A furnace works with its window closed while its chunk is in use. With nobody near, it waits, and goes on where it was when somebody returns. What it holds and its progress are saved with the world.
 
-The example `furnaces` is the complete module: the 234 recipes and the fuels of the game. It gives no experience.
+- `collected` tells who took how many items from the result, whether they went to the inventory or to the floor. It is the moment to give experience: nothing can be put back in the result, so each item counts once.
+
+The example `furnaces` is the complete module: the 234 recipes, the fuels, and the experience of the game. The experience of a furnace that is broken with something in its result is lost.
 
 The example `liquids` adds flowing water and lava, infinite water sources, waterlogging in the second layer with `set_second_layer`, obsidian, cobblestone, and stone, washing away fragile blocks with `block_drops`, protected-zone checks with `may_edit`, and buckets.
 

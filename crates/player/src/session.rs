@@ -1962,6 +1962,8 @@ impl PlaySession {
                 around,
                 station,
             };
+            let key = self.container.map(|open| open.container);
+            let made = key.and_then(|key| Some((key, containers.made(key)?.clone())));
             let response = match self.container {
                 Some(_) if has_lost_station => rejected,
                 Some(open) => containers.answer(
@@ -1983,6 +1985,14 @@ impl PlaySession {
             };
             if response.outcome != StackOutcome::Rejected {
                 self.inventory = next;
+                if let Some((key, made)) = made {
+                    let left = containers.made(key).map_or(0, |left| left.count);
+                    let count = made.count.saturating_sub(left);
+                    if count > 0 {
+                        let taken = ItemStack { count, ..made };
+                        self.facts.push(Fact::Collected(key, taken));
+                    }
+                }
             }
             response
         };

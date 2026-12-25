@@ -9,7 +9,7 @@ use xo_protocol::{
 };
 use xo_world::{ITEM_TAG_FIELD, World, column_position};
 
-use crate::furnace::{FURNACE_SLOTS, Furnace, Heat};
+use crate::furnace::{FURNACE_SLOTS, Furnace, Heat, RESULT_SLOT};
 use crate::inventory::{ContainerItems, ContainerSlot, PlayerInventory};
 use crate::placement::is_skull;
 use crate::session::{BlockEffect, neighbour};
@@ -254,6 +254,12 @@ impl Containers {
             .get(&key)
             .map(|container| container.items.instances())
             .unwrap_or_default()
+    }
+
+    pub(crate) fn made(&self, key: [i32; 3]) -> Option<&ItemStack> {
+        let container = self.open.get(&key)?;
+        container.kind.station()?;
+        container.items.stack(RESULT_SLOT)
     }
 
     pub(crate) fn answer(

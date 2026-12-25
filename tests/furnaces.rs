@@ -707,3 +707,48 @@ fn every_smelting_recipe_is_known_and_wrong_contents_are_refused() -> TestResult
     assert!(server.level().furnace(PLACE).is_some());
     Ok(())
 }
+
+fn points(server: &TestServer, id: PlayerId) -> f32 {
+    let experience = server.player(id).map(|session| session.experience());
+    let experience = experience.unwrap_or_default();
+    assert!(experience.level < 2);
+    f32::from(experience.level) * 7.0 + experience.progress * f32::from(7 + 2 * experience.level)
+}
+
+#[test]
+fn what_is_taken_from_the_result_teaches_once() -> TestResult {
+    let (mut server, id) = at_the("furnace")?;
+    assert!(put(&mut server, id, INGREDIENT, "raw_gold", 3));
+    assert!(put(&mut server, id, FUEL, "coal", 2));
+    server.ticks(650);
+    assert_eq!(points(&server, id), 0.0);
+    assert!(!take(&mut server, id, INGREDIENT, 1));
+    assert!(take(&mut server, id, FUEL, 1));
+    assert_eq!(points(&server, id), 0.0);
+    server.close_window(id);
+    server.ticks(2);
+    let (kind, ids) = open(&mut server, id).ok_or("the furnace did not open")?;
+    let taken = StackAction::Take {
+        count: 1,
+        source: inside(kind, RESULT, ids[RESULT]),
+        destination: server.cursor_slot(id),
+    };
+    let too_many = StackAction::Take {
+        count: 9,
+        source: inside(kind, RESULT, ids[RESULT]),
+        destination: server.cursor_slot(id),
+    };
+    assert!(!server.move_items(id, vec![taken, too_many]));
+    server.tick();
+    assert_eq!(points(&server, id), 0.0);
+    assert!(take(&mut server, id, RESULT, 1));
+    server.tick();
+    assert!((points(&server, id) - 1.0).abs() < 0.01);
+    assert!(take(&mut server, id, RESULT, 2));
+    server.tick();
+    assert!((points(&server, id) - 3.0).abs() < 0.01);
+    assert!(!take(&mut server, id, RESULT, 1));
+    server.ticks(300);
+    assert!((points(&server, id) - 3.0).abs() < 0.01);
+    Ok(())
+}

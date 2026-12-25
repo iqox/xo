@@ -37,6 +37,7 @@ pub(crate) enum Fact {
     Consumed(ItemStack),
     Released(ItemStack, u8),
     PickedUp(ItemStack),
+    Collected([i32; 3], ItemStack),
     Opened([i32; 3]),
     Closed([i32; 3]),
     WroteSign([i32; 3]),

@@ -4,4 +4,6 @@
 
 `fuels.txt` (SHA-256 `e3a5d585a1a81322a38f8617b5a17032c6224a0591706bdc65a27f6755f32576`) lists the ticks each fuel burns in a furnace, from the values in the Go code of Dragonfly (`https://github.com/df-mc/dragonfly`, commit `c57ad881c65cfb68e23b572e58c9f72b4a8db106`), distributed under the MIT License, included as `LICENSE-dragonfly`.
 
+`experience.txt` (SHA-256 `d85e6456d6a4f7de162dee65b5484268a19d307b8e171ddf7e27616f4356d624`) lists the points that each smelted item gives, from the values in the Go code of the same commit of Dragonfly. Dragonfly does not smelt green dye, leaf litter, popped chorus fruit, resin bricks, or smooth basalt: they have 0.1 here, the usual value of the others.
+
 A line of `smelting.txt` is the block, the name, the ingredient, `>`, and the result with its count; `=` gives the number of an item that has several. The hashes are of the files with Unix line endings.
