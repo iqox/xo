@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::error::Error;
 
 use bytes::Bytes;
+use serde::de::DeserializeOwned;
 use xo_pack::Pack;
 use xo_protocol::SpawnCatalog;
 use xo_world::Generator;
@@ -11,6 +12,7 @@ use crate::custom_block::CustomBlock;
 use crate::data::{Ledger, LedgerError};
 use crate::generators::{GeneratorBlocks, GeneratorPlans};
 use crate::hall::{Hall, HallPlan, MAX_HALLS};
+use crate::options::OptionPlans;
 use crate::recipe::Recipe;
 
 pub type SetupError = Box<dyn Error + Send + Sync>;
@@ -56,6 +58,7 @@ pub struct Setup {
     content: CustomContent,
     recipes: Vec<Recipe>,
     generators: GeneratorPlans,
+    options: OptionPlans,
 }
 
 impl Setup {
@@ -66,6 +69,18 @@ impl Setup {
     #[must_use]
     pub fn is_off(&self, feature: Feature) -> bool {
         self.turned_off.contains(&feature)
+    }
+
+    pub fn options<T: DeserializeOwned + Send + Sync + 'static>(
+        &mut self,
+        name: &'static str,
+        defaults: &'static str,
+    ) -> Result<(), SetupError> {
+        self.options.add::<T>(name, defaults)
+    }
+
+    pub fn take_options(&mut self) -> OptionPlans {
+        std::mem::take(&mut self.options)
     }
 
     pub fn keep_data_in(

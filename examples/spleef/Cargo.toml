@@ -6,4 +6,5 @@ edition = "2024"
 rust-version = "1.100"
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
 xo-server = { path = "../../crates/server" }

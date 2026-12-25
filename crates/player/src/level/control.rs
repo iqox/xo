@@ -2,6 +2,7 @@ use std::any::Any;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
+use std::sync::Arc;
 
 use thiserror::Error;
 use xo_command::Target;
@@ -516,6 +517,11 @@ impl<M: Module> Control<'_, M> {
     pub fn notify_all(&mut self, message: impl Any + Send + Sync) {
         let note = Note::new(self.level.atlas.name.clone(), message);
         self.level.notify_all(note);
+    }
+
+    #[must_use]
+    pub fn options<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
+        self.level.options.get()
     }
 
     pub fn tell_hall<H: Hall>(&mut self, message: H::Message) -> Result<(), HallError<H::Message>> {

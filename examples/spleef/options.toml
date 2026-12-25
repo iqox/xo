@@ -1,0 +1,12 @@
+# Spleef reads this file when the server starts and each time you type `reload`.
+
+# Seconds of countdown before a match begins.
+countdown = 5
+
+[texts]
+not_here = "Spleef is played in the main world"
+wait = "Wait for the next match"
+go = "Go!"
+goal = "Break the snow under the others"
+out = "{player} is out"
+wins = "{player} wins! Wins today: {wins}"

@@ -105,6 +105,77 @@ fn copy_failed(&mut self, level: &mut Control<'_, Self>, copy: &str, reason: &st
 
 In `xo-testing`, add the world with `TestServer::add_template` so that it can be copied; the copy opens on the next tick. To copy `main`, call it with `main`, the game mode of the server, and the modules of the main world, instead of installing them yourself.
 
+## What the worlds share
+
+Each world has its own thread, so one slow world never holds the others. What belongs to all of them has a place according to how it is used:
+
+| What | Where |
+| --- | --- |
+| Texts, prices, and options, which modules only read | [A file of options](#texts-and-options) |
+| Coins, wins, and ranks, which stay after a restart | [The saved data](#saving-data) |
+| Queues, parties, and other lists that change all the time | [A hall](#one-place-for-the-whole-server) |
+| Something that happened in one world and another must know | [A note](#notes-between-worlds-and-modules) |
+
+## Texts and options
+
+A module can have a file that the owner of the server edits, `config/<name>.toml`. Write the file with its first values next to `Cargo.toml`, describe it with a type, and add `serde = { version = "1", features = ["derive"] }` to the dependencies:
+
+```toml
+countdown = 5
+welcome = "Hello, {player}!"
+```
+
+```rust
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Options {
+    countdown: u32,
+    welcome: String,
+}
+
+#[derive(Default)]
+struct Lobby {
+    options: Arc<Options>,
+}
+
+impl Lobby {
+    fn read_options(&mut self, level: &Control<'_, Self>) {
+        if let Some(options) = level.options() {
+            self.options = options;
+        }
+    }
+}
+
+impl Module for Lobby {
+    type Player = ();
+
+    fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+        setup.options::<Options>("lobby", include_str!("../options.toml"))
+    }
+
+    fn started(&mut self, level: &mut Control<'_, Self>) {
+        self.read_options(level);
+    }
+
+    fn reloaded(&mut self, level: &mut Control<'_, Self>) {
+        self.read_options(level);
+    }
+
+    fn joined(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
+        if let Some(name) = level.profile(id).map(|profile| profile.name.clone()) {
+            level.tell(id, self.options.welcome.replace("{player}", &name));
+        }
+    }
+}
+```
+
+- The server creates the file the first time, reads it once, and gives the same copy to all the worlds and halls. Reading it never waits.
+- `reload` reads the files again and calls `reloaded` in every world and hall. If any file has a mistake, nothing changes and the server says which file and why. Each world takes the new copy as soon as it can, so for a moment two worlds can have different ones.
+- An option missing from the file takes the value of the module, so the files of the owners still work when an update adds options. A table in brackets counts as one option: if the file has it, all of it comes from the file.
+- With `deny_unknown_fields`, a misspelled name is a mistake instead of being ignored.
+- The name has lowercase letters, digits, `-`, and `_`, and the file up to 64 KiB. A module can have several files, each with its own type.
+- In `xo-testing`, the options have the values of the module; `TestServer::write_options` and `reload_options` change them.
+
 ## Notes between worlds and modules
 
 Worlds share nothing, but their modules can write to each other. A note is any type of yours, and `heard` reads it on the other side:

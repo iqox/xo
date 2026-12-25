@@ -41,6 +41,7 @@ mod mining;
 mod module;
 mod modules;
 mod note;
+mod options;
 mod pace;
 mod particle;
 mod placement;
@@ -144,6 +145,7 @@ pub use mining::{
 pub use module::{Decision, Module, PlayerView};
 pub use modules::Modules;
 pub use note::Note;
+pub use options::{MAX_OPTIONS_NAME_BYTES, ModuleOptions, OptionPlans};
 pub use pace::{ChunkPace, INITIAL_WINDOW_BYTES, MAX_QUEUE_MS, MAX_WINDOW_BYTES, MIN_WINDOW_BYTES};
 pub use particle::{MAX_PARTICLE_NAME_BYTES, MAX_PARTICLE_VARIABLES, Particle};
 pub use placement::{

@@ -8,13 +8,14 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinSet, spawn_blocking};
 use tokio::time::{Instant, MissedTickBehavior, interval_at, timeout, timeout_at};
 use xo_config::{ServerConfig, WorldName};
-use xo_player::{Caller, Reply, ServerRequest};
+use xo_player::{Caller, ModuleOptions, OptionPlans, Reply, ServerRequest};
 use xo_storage::{Backup, StorageError};
 
 use crate::access::ACCESS_PATH;
 use crate::backup_folder::{BackupFolder, NewBackup, is_inside};
 use crate::ledger::{DATA_PATH, LedgerOrder};
 use crate::level::{Answers, LevelCommand};
+use crate::options::read_options;
 use crate::worlds::WorldOpener;
 use crate::{CONFIG_PATH, logs, parse_config, private_file, status};
 
@@ -24,7 +25,7 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const SAVE_PATIENCE: Duration = Duration::from_secs(60);
 const STATUS_PATIENCE: Duration = Duration::from_secs(3);
 const LISTED_WORLDS: usize = 10;
-const NEEDS_RESTART: &str = "The name, the description, the player limit, the backups, and the logs are applied. The other changes need a restart";
+const NEEDS_RESTART: &str = "The name, the description, the player limit, the backups, the logs, and the options of the modules are applied. The other changes need a restart";
 const NO_ANSWER: &str = "it does not answer";
 
 pub(crate) type Request = (Option<Caller>, ServerRequest);
@@ -34,6 +35,8 @@ pub(crate) struct Upkeep {
     pub(crate) opener: Arc<WorldOpener>,
     pub(crate) ledger: mpsc::WeakSender<LedgerOrder>,
     pub(crate) settings: watch::Sender<ServerConfig>,
+    pub(crate) option_files: Arc<OptionPlans>,
+    pub(crate) options: watch::Sender<ModuleOptions>,
     pub(crate) is_closing: watch::Receiver<bool>,
 }
 
@@ -115,9 +118,12 @@ impl Upkeep {
     }
 
     async fn reload(&self) -> Reply {
-        let read = spawn_blocking(|| parse_config(Path::new(CONFIG_PATH))).await;
-        let written = match read.map_err(io::Error::other).flatten() {
-            Ok(written) => written,
+        let files = Arc::clone(&self.option_files);
+        let read = spawn_blocking(move || {
+            Ok((parse_config(Path::new(CONFIG_PATH))?, read_options(&files)?))
+        });
+        let (written, options) = match read.await.map_err(io::Error::other).flatten() {
+            Ok(read) => read,
             Err(err) => return Reply::failed(format!("Nothing changed: {err}")),
         };
         let (settings, needs_restart) = self.settings.borrow().reload(written);
@@ -127,10 +133,15 @@ impl Upkeep {
         }
         logs::keep(settings.logs_kept);
         self.settings.send_replace(settings);
+        self.options.send_replace(options);
         if needs_restart {
             Reply::failed(NEEDS_RESTART)
         } else {
-            Reply::done(format!("{CONFIG_PATH} is applied"))
+            Reply::done(if self.option_files.is_empty() {
+                format!("{CONFIG_PATH} is applied")
+            } else {
+                format!("{CONFIG_PATH} and the options of the modules are applied")
+            })
         }
     }
 }

@@ -1,4 +1,4 @@
-use xo_player::PlayerId;
+use xo_player::{Modules, PlayerId};
 use xo_protocol::GameMode;
 use xo_testing::TestServer;
 
@@ -6,11 +6,11 @@ const FLOOR: [i32; 3] = [40, 120, 40];
 const FALLEN: [f32; 3] = [40.0, 114.0, 40.0];
 
 fn server() -> TestServer {
-    let mut server = match TestServer::new(GameMode::Survival) {
+    let modules = Modules::default().with(spleef::module);
+    let mut server = match TestServer::with_modules(GameMode::Survival, &modules) {
         Ok(server) => server,
         Err(err) => unreachable!("{err}"),
     };
-    assert_eq!(server.level_mut().install(spleef::module()), Ok(()));
     server.start();
     server.ticks(3);
     assert_eq!(server.block_at(FLOOR), Some("minecraft:snow"));
@@ -115,6 +115,7 @@ fn other_worlds_have_no_spleef() {
         level.install(spleef::module())
     });
     assert!(opened.is_ok());
+    server.start();
     let ana = server.join("Ana");
     server.console("world tp sky Ana");
     server.ticks(5);

@@ -36,6 +36,7 @@ use crate::inventory::ARMOUR_SLOTS;
 use crate::map_picture::{MapPictures, SeenMaps};
 use crate::mining::without_damage;
 use crate::module::{Author, Decision, InstalledModules, Module};
+use crate::options::ModuleOptions;
 use crate::projectile::{Projectiles, Target};
 use crate::puppet::Strings;
 use crate::recipe::RecipeBook;
@@ -414,6 +415,7 @@ pub struct Level {
     halls: Halls,
     pictures: MapPictures,
     recipes: Arc<RecipeBook>,
+    options: ModuleOptions,
     stations: OpenStations,
     fires: Fires,
 }
@@ -567,6 +569,7 @@ impl Level {
             halls: Halls::default(),
             pictures: MapPictures::default(),
             recipes: Arc::default(),
+            options: ModuleOptions::default(),
             stations: OpenStations::new(),
             fires: Fires::default(),
         }
@@ -575,6 +578,15 @@ impl Level {
     #[must_use]
     pub fn with_upgrades(self, upgrades: Arc<BlockUpgrades>) -> Self {
         Self { upgrades, ..self }
+    }
+
+    pub fn share_options(&mut self, options: ModuleOptions) {
+        self.options = options;
+    }
+
+    #[must_use]
+    pub fn options(&self) -> &ModuleOptions {
+        &self.options
     }
 
     pub fn teach(&mut self, recipes: Arc<RecipeBook>) {

@@ -193,6 +193,8 @@ pub trait Module: Send + Sized + 'static {
 
     fn started(&mut self, _level: &mut Control<'_, Self>) {}
 
+    fn reloaded(&mut self, _level: &mut Control<'_, Self>) {}
+
     fn ticked(&mut self, _level: &mut Control<'_, Self>) {}
 
     fn stopping(&mut self, _level: &mut Control<'_, Self>) {}
@@ -302,6 +304,7 @@ type Events = Vec<(PlayerId, LevelEvent)>;
 #[derive(Clone, Copy)]
 enum Moment<'a> {
     Started,
+    Reloaded,
     Ticked,
     Stopping,
     Told(&'a News),
@@ -575,6 +578,7 @@ impl<M: Module> Installed for Installation<M> {
     fn live(&mut self, level: &mut Level, out: &mut Events, moment: Moment<'_>) {
         match moment {
             Moment::Started => self.run(level, out, M::started),
+            Moment::Reloaded => self.run(level, out, M::reloaded),
             Moment::Ticked => {
                 self.run_timers(level, out);
                 self.run(level, out, M::ticked);
@@ -765,6 +769,10 @@ impl InstalledModules {
 
     pub(crate) fn started(&mut self, level: &mut Level, out: &mut Events) {
         self.live(level, out, Moment::Started);
+    }
+
+    pub(crate) fn reloaded(&mut self, level: &mut Level, out: &mut Events) {
+        self.live(level, out, Moment::Reloaded);
     }
 
     pub(crate) fn ticked(&mut self, level: &mut Level, out: &mut Events) {

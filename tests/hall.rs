@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use xo_config::WorldName;
 use xo_player::{
     ChatLine, CopyNumbers, Decision, HallDoors, HallError, HallOrder, MAX_HALL_RESTARTS, Modules,
@@ -459,7 +459,15 @@ async fn a_slow_hall_gives_back_what_does_not_fit_and_loses_nothing_it_took() {
 
     let (orders, mut ordered) = mpsc::channel(8);
     assert!(accepted(&mut server, ana, MAX_WAITING_MESSAGES));
-    let open = halls.start(&copies, &ledger.orders(), &orders).unwrap();
+    let (_, options) = watch::channel(
+        setup
+            .take_options()
+            .read(|_, defaults| Ok::<_, std::io::Error>(defaults.to_owned()))
+            .unwrap(),
+    );
+    let open = halls
+        .start(&copies, &options, &ledger.orders(), &orders)
+        .unwrap();
     drop(orders);
     go_on.send(()).unwrap();
     for number in 0..MAX_WAITING_MESSAGES {

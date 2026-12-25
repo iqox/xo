@@ -11,6 +11,7 @@ mod import;
 mod ledger;
 mod level;
 mod logs;
+mod options;
 mod packs;
 mod private_file;
 mod shutdown;
@@ -67,6 +68,7 @@ pub use status::{TickSummary, TickTimes, WorldStatus, uptime};
 
 use crate::import::WorldToImport;
 use crate::level::{Events, Hub, LEVEL_COMMANDS, LevelCommand, Route, start_main};
+use crate::options::read_options;
 use crate::packs::Download;
 use crate::upkeep::{Upkeep, WAITING_REQUESTS};
 use crate::worlds::WorldOpener;
@@ -268,6 +270,8 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     let packs = read_packs(Path::new(PACKS_FOLDER), &config.packs, &mut setup)?;
     let packs = Arc::new(packs);
     let ledger = LedgerThread::start(Path::new(DATA_PATH), setup.take_ledger())?;
+    let option_files = Arc::new(setup.take_options());
+    let (options_tx, options) = watch::channel(read_options(&option_files)?);
     let max_players = u32::from(config.max_players);
     let max_connections_per_ip = usize::from(config.max_connections_per_address);
     let mut advertisement = ServerAdvertisement {
@@ -322,6 +326,8 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         opener: Arc::clone(&opener),
         ledger: ledger.orders().downgrade(),
         settings: settings_tx,
+        option_files,
+        options: options_tx,
         is_closing,
     };
     let upkeep_task = tokio::spawn(upkeep.run(requests));
@@ -334,6 +340,7 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         ledger: ledger.orders(),
         generators,
         requests: requests_tx,
+        options: options.clone(),
         commands: level.clone(),
         online: online_tx,
         stop: stop_tx,
@@ -341,7 +348,7 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         open_worlds,
     };
     let mut level_task = start_main(main_world, other_worlds, hub, level_commands)?;
-    let halls = halls.start(&copy_numbers, &ledger.orders(), &hall_orders_tx)?;
+    let halls = halls.start(&copy_numbers, &options, &ledger.orders(), &hall_orders_tx)?;
     drop(hall_orders_tx);
     console::read_console(level.downgrade())?;
     let mut next_id: PlayerId = 0;
@@ -560,15 +567,20 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
 }
 
 fn read_config(path: &Path) -> Result<ServerConfig, io::Error> {
+    write_defaults(path, DEFAULT_FILE)?;
+    parse_config(path)
+}
+
+fn write_defaults(path: &Path, defaults: &str) -> Result<(), io::Error> {
     match OpenOptions::new().write(true).create_new(true).open(path) {
         Ok(mut file) => {
-            file.write_all(DEFAULT_FILE.as_bytes())?;
+            file.write_all(defaults.as_bytes())?;
             tracing::info!(path = %path.display(), "settings file created");
         }
         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
         Err(err) => return Err(err),
     }
-    parse_config(path)
+    Ok(())
 }
 
 fn parse_config(path: &Path) -> Result<ServerConfig, io::Error> {

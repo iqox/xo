@@ -8,9 +8,9 @@ use xo_command::CommandSetError;
 use xo_config::{ConfigError, WorldName};
 use xo_player::{
     AccountKey, Caller, DataAnswer, DataRequest, Dispatch, HallDoors, HallError, HallEvent, Ledger,
-    Level, LevelEvent, LevelSettings, LoadedPlayer, Modules, OpenHall, Order, PlaySession,
-    PlayerId, PlayerProfile, PlayerRecord, RecipeBook, Report, ServerRequest, Setup, SetupError,
-    UnsavedPlayer, answer_requests, vanilla_commands,
+    Level, LevelEvent, LevelSettings, LoadedPlayer, ModuleOptions, Modules, OpenHall, OptionPlans,
+    Order, PlaySession, PlayerId, PlayerProfile, PlayerRecord, RecipeBook, Report, ServerRequest,
+    Setup, SetupError, UnsavedPlayer, answer_requests, vanilla_commands,
 };
 use xo_protocol::{
     Disconnect, GameMode, GamePacket, PackResponse, RequestChunkRadius, ResourcePackClientResponse,
@@ -80,6 +80,8 @@ pub struct TestServer {
     changes: u128,
     ticks: u64,
     halls: Vec<OpenHall>,
+    option_plans: OptionPlans,
+    written_options: BTreeMap<String, String>,
     to_halls: Sender<(usize, HallEvent)>,
     hall_events: Receiver<(usize, HallEvent)>,
 }
@@ -132,6 +134,8 @@ impl TestServer {
             changes: 0,
             ticks: 0,
             halls: Vec::new(),
+            option_plans: OptionPlans::default(),
+            written_options: BTreeMap::new(),
             to_halls,
             hall_events,
         })
@@ -163,8 +167,43 @@ impl TestServer {
         for level in self.worlds.values_mut() {
             self.level.introduce(level);
         }
-        let halls = plans.into_iter().map(|plan| plan.open(copies.clone()));
+        self.option_plans = setup.take_options();
+        let options = self.read_options()?;
+        self.level.share_options(options.clone());
+        for level in self.worlds.values_mut() {
+            level.share_options(options.clone());
+        }
+        let halls = plans
+            .into_iter()
+            .map(|plan| plan.open(copies.clone(), options.clone()));
         self.halls = halls.collect();
+        Ok(())
+    }
+
+    fn read_options(&self) -> Result<ModuleOptions, SetupError> {
+        self.option_plans.read(|name, defaults| {
+            let written = self.written_options.get(name);
+            Ok::<_, SetupError>(written.map_or(defaults, String::as_str).to_owned())
+        })
+    }
+
+    pub fn write_options(&mut self, name: &str, text: &str) {
+        self.written_options.insert(name.into(), text.into());
+    }
+
+    pub fn reload_options(&mut self) -> Result<(), SetupError> {
+        let options = self.read_options()?;
+        self.change(|level, out| level.change_options(options.clone(), out));
+        let names: Vec<WorldName> = self.worlds.keys().cloned().collect();
+        for name in &names {
+            self.change_in(Some(name), |level, out| {
+                level.change_options(options.clone(), out);
+            });
+        }
+        for hall in &mut self.halls {
+            hall.change_options(options.clone());
+        }
+        self.run_halls();
         Ok(())
     }
 
@@ -223,6 +262,7 @@ impl TestServer {
         let level = level_of(world, &self.catalog, game_mode, NOON, SPAWN)?;
         let mut level = level.named(name.clone());
         level.teach(Arc::clone(self.level.recipes()));
+        level.share_options(self.level.options().clone());
         prepare(&mut level)?;
         self.level.introduce(&mut level);
         self.worlds.insert(name.clone(), level);
@@ -280,6 +320,7 @@ impl TestServer {
             .map_err(|error| error.to_string())?;
         let mut level = level.named(copy.clone());
         level.teach(Arc::clone(self.level.recipes()));
+        level.share_options(self.level.options().clone());
         let installed = modules.install_in(&mut level);
         installed.map_err(|error| error.to_string())?;
         self.level.introduce(&mut level);

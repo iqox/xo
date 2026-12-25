@@ -2,20 +2,41 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
+use serde::Deserialize;
 use xo_server::api::{
     Access, BlockBreak, Call, Caller, Command, Control, Damage, Decision, GameMode, ItemStack,
-    Menu, Module, PlayerId, PlayerProfile, PlayerView, Reply, Sidebar, Sound, Terrain, TimerId,
-    Title, Zone, seconds,
+    Menu, Module, PlayerId, PlayerProfile, PlayerView, Reply, Setup, SetupError, Sidebar, Sound,
+    Terrain, TimerId, Title, Zone, seconds,
 };
 
 const FLOOR: ([i32; 3], [i32; 3]) = ([32, 120, 32], [47, 120, 47]);
 const START: [f32; 3] = [40.0, 121.0, 40.0];
 const LOWEST: f32 = 115.0;
-const COUNTDOWN: u32 = 5;
+const DEFAULT_OPTIONS: &str = include_str!("../options.toml");
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Options {
+    countdown: u32,
+    texts: Texts,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Texts {
+    not_here: String,
+    wait: String,
+    go: String,
+    goal: String,
+    out: String,
+    wins: String,
+}
 
 #[derive(Default)]
 pub struct Spleef {
+    options: Arc<Options>,
     is_open: bool,
     players: BTreeSet<PlayerId>,
     countdown: Option<TimerId>,
@@ -31,6 +52,10 @@ pub fn module() -> Spleef {
 
 impl Module for Spleef {
     type Player = u32;
+
+    fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+        setup.options::<Options>("spleef", DEFAULT_OPTIONS)
+    }
 
     fn commands(&self) -> Vec<Command> {
         vec![Command {
@@ -52,10 +77,10 @@ impl Module for Spleef {
             return Err(Reply::failed("Only players can join"));
         };
         if !self.is_open {
-            return Err(Reply::failed("Spleef is played in the main world"));
+            return Err(Reply::failed(self.options.texts.not_here.as_str()));
         }
         if self.is_playing || self.players.contains(&id) {
-            return Err(Reply::failed("Wait for the next match"));
+            return Err(Reply::failed(self.options.texts.wait.as_str()));
         }
         let menu = Menu::new("Spleef")
             .text(format!("Players waiting: {}", self.players.len()))
@@ -65,7 +90,12 @@ impl Module for Spleef {
         Ok(Vec::new())
     }
 
+    fn reloaded(&mut self, level: &mut Control<'_, Self>) {
+        self.read_options(level);
+    }
+
     fn started(&mut self, level: &mut Control<'_, Self>) {
+        self.read_options(level);
         self.is_open = level.name().is_main();
         if !self.is_open {
             return;
@@ -123,9 +153,15 @@ impl Module for Spleef {
 }
 
 impl Spleef {
+    fn read_options(&mut self, level: &Control<'_, Self>) {
+        if let Some(options) = level.options() {
+            self.options = options;
+        }
+    }
+
     fn enter(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
         if self.is_playing || !self.players.insert(id) {
-            level.tell(id, "Wait for the next match");
+            level.tell(id, self.options.texts.wait.as_str());
             return;
         }
         if let Some(mut player) = level.player(id) {
@@ -134,7 +170,7 @@ impl Spleef {
             player.teleport(START);
         }
         if self.countdown.is_none() {
-            self.seconds_left = COUNTDOWN;
+            self.seconds_left = self.options.countdown;
             self.countdown = Some(level.every(seconds(1), Self::count));
         }
         self.show_survivors(level);
@@ -167,7 +203,8 @@ impl Spleef {
         self.is_alone = self.players.len() == 1;
         let shovel = level.item("diamond_shovel", 1);
         let shovel = shovel.map(|shovel| shovel.named("§bSnow breaker").unbreakable());
-        let title = Title::new("Go!").subtitle("Break the snow under the others");
+        let texts = &self.options.texts;
+        let title = Title::new(&texts.go).subtitle(&texts.goal);
         for id in &self.players {
             if let Some(mut player) = level.player(*id) {
                 player
@@ -188,7 +225,7 @@ impl Spleef {
         }
         self.show_survivors(level);
         if let Some(name) = name {
-            level.broadcast(format!("{name} is out"));
+            level.broadcast(self.options.texts.out.replace("{player}", &name));
         }
         let survivors = self.players.len();
         if self.is_playing && (survivors == 0 || (survivors == 1 && !self.is_alone)) {
@@ -211,7 +248,8 @@ impl Spleef {
                 player.hide_sidebar().restore_state();
             }
             if let (Some(name), Some(wins)) = (name, wins) {
-                level.broadcast(format!("{name} wins! Wins today: {wins}"));
+                let text = self.options.texts.wins.replace("{player}", &name);
+                level.broadcast(text.replace("{wins}", &wins.to_string()));
             }
         }
         build(level);

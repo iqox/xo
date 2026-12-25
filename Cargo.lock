@@ -1906,6 +1906,7 @@ dependencies = [
 name = "spleef"
 version = "0.0.1"
 dependencies = [
+ "serde",
  "xo-server",
 ]
 
@@ -2633,11 +2634,13 @@ dependencies = [
  "p384",
  "redb",
  "ruby",
+ "serde",
  "serde_json",
  "sha2",
  "spleef",
  "str0m",
  "tokio",
+ "toml",
  "xo-auth",
  "xo-binary",
  "xo-command",
@@ -2780,6 +2783,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "toml",
  "xo-binary",
  "xo-command",
  "xo-config",

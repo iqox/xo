@@ -12,6 +12,7 @@ use crate::data::{
 };
 use crate::level::{CopyNumbers, DataDesk, PlayerId};
 use crate::note::Note;
+use crate::options::ModuleOptions;
 use crate::timer::seconds;
 
 pub const MAX_HALLS: usize = 32;
@@ -43,6 +44,8 @@ pub trait Hall: Send + Sized + 'static {
     fn not_sent(&mut self, _hall: &mut HallControl<'_, Self>, _id: PlayerId, _world: &str) {}
 
     fn copy_failed(&mut self, _hall: &mut HallControl<'_, Self>, _copy: &str, _reason: &str) {}
+
+    fn reloaded(&mut self, _hall: &mut HallControl<'_, Self>) {}
 
     fn stopping(&mut self, _hall: &mut HallControl<'_, Self>) {}
 }
@@ -137,6 +140,7 @@ struct Desk<H: Hall> {
     now: u64,
     whereabouts: BTreeMap<PlayerId, WorldName>,
     copies: CopyNumbers,
+    options: ModuleOptions,
     orders: Vec<HallOrder>,
     data: DataDesk,
     requests: BTreeMap<u64, DataHandler<H>>,
@@ -157,6 +161,11 @@ pub struct HallControl<'a, H: Hall> {
 }
 
 impl<H: Hall> HallControl<'_, H> {
+    #[must_use]
+    pub fn options<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
+        self.desk.options.get()
+    }
+
     pub fn open_copy(&mut self, template: &str) -> String {
         let Ok(world) = WorldName::parse(template) else {
             let template = template.to_owned();
@@ -270,6 +279,7 @@ trait Running: Send {
     fn next_due(&self) -> Option<u64>;
     fn hear(&mut self, event: HallEvent);
     fn answer(&mut self, answers: Vec<(u64, DataAnswer)>);
+    fn change_options(&mut self, options: ModuleOptions);
     fn stop(&mut self);
     fn take_orders(&mut self) -> Vec<HallOrder>;
     fn take_failures(&mut self) -> usize;
@@ -409,6 +419,11 @@ impl<H: Hall> Running for Life<H> {
         }
     }
 
+    fn change_options(&mut self, options: ModuleOptions) {
+        self.desk.options = options;
+        self.try_to_run(H::reloaded);
+    }
+
     fn stop(&mut self) {
         if !self.run(H::stopping) && self.hall.is_some() {
             self.failures += 1;
@@ -428,7 +443,7 @@ impl<H: Hall> Running for Life<H> {
     }
 }
 
-type Open = Box<dyn FnOnce(CopyNumbers) -> Box<dyn Running> + Send>;
+type Open = Box<dyn FnOnce(CopyNumbers, ModuleOptions) -> Box<dyn Running> + Send>;
 
 pub struct HallPlan {
     pub kind: TypeId,
@@ -438,7 +453,7 @@ pub struct HallPlan {
 
 impl HallPlan {
     pub(crate) fn new<H: Hall>(create: impl Fn() -> H + Send + 'static) -> Self {
-        let open = |copies| -> Box<dyn Running> {
+        let open = |copies, options| -> Box<dyn Running> {
             Box::new(Life {
                 create: Box::new(create),
                 hall: None,
@@ -446,6 +461,7 @@ impl HallPlan {
                     now: 0,
                     whereabouts: BTreeMap::new(),
                     copies,
+                    options,
                     orders: Vec::new(),
                     data: DataDesk::default(),
                     requests: BTreeMap::new(),
@@ -464,8 +480,8 @@ impl HallPlan {
     }
 
     #[must_use]
-    pub fn open(self, copies: CopyNumbers) -> OpenHall {
-        let mut running = (self.open)(copies);
+    pub fn open(self, copies: CopyNumbers, options: ModuleOptions) -> OpenHall {
+        let mut running = (self.open)(copies, options);
         running.begin();
         OpenHall(running)
     }
@@ -485,6 +501,10 @@ impl OpenHall {
 
     pub fn hear(&mut self, event: HallEvent) {
         self.0.hear(event);
+    }
+
+    pub fn change_options(&mut self, options: ModuleOptions) {
+        self.0.change_options(options);
     }
 
     pub fn stop(&mut self) {

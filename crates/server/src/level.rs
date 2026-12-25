@@ -11,8 +11,8 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep};
 use xo_config::{AccessList, WorldName};
 use xo_player::{
     Caller, DataAnswer, Dispatch, HallOrder, JournalEntry, Level, LevelEvent,
-    MAX_WAITING_DATA_REQUESTS, Order, PlayerId, PlayerProfile, Reply, Report, TICKS_PER_SECOND,
-    clean_message, join_packets,
+    MAX_WAITING_DATA_REQUESTS, ModuleOptions, Order, PlayerId, PlayerProfile, Reply, Report,
+    TICKS_PER_SECOND, clean_message, join_packets,
 };
 use xo_protocol::GamePacket;
 use xo_storage::{Backup, StorageError};
@@ -134,6 +134,7 @@ pub(crate) struct Hub {
     pub(crate) ledger: mpsc::Sender<LedgerOrder>,
     pub(crate) generators: GeneratorPool,
     pub(crate) requests: mpsc::Sender<Request>,
+    pub(crate) options: watch::Receiver<ModuleOptions>,
     pub(crate) commands: mpsc::Sender<LevelCommand>,
     pub(crate) online: watch::Sender<u32>,
     pub(crate) stop: mpsc::Sender<()>,
@@ -165,6 +166,7 @@ struct LevelTask {
     ledger: mpsc::Sender<LedgerOrder>,
     data_answers: mpsc::Sender<(u64, DataAnswer)>,
     data: mpsc::Receiver<(u64, DataAnswer)>,
+    options: watch::Receiver<ModuleOptions>,
     borrowers: Vec<Borrower>,
     backup_takers: Vec<BackupTaker>,
     out: Vec<(PlayerId, LevelEvent)>,
@@ -191,13 +193,14 @@ pub(crate) fn start_main(
     let generator = Arc::clone(level.world().generator());
     let link = start_storage(storage, seed, generator, &hub.opener, &hub.generators)?;
     let ledger = hub.ledger.clone();
+    let options = hub.options.clone();
     let role = MainRole {
         hub,
         worlds: BTreeMap::new(),
         routes: BTreeMap::new(),
         gives_up_at: None,
     };
-    let mut task = LevelTask::new(level, Role::Main(role), link.requests, ledger);
+    let mut task = LevelTask::new(level, Role::Main(role), link.requests, ledger, options);
     for world in others {
         task.add_world(world)?;
     }
@@ -283,7 +286,13 @@ fn start_other(world: OpenWorld, hub: &Hub) -> Result<OtherWorld, io::Error> {
     let (commands, received) = mpsc::channel(LEVEL_COMMANDS);
     let main = hub.commands.clone();
     let role = OtherRole { main: main.clone() };
-    let task = LevelTask::new(level, Role::Other(role), link.requests, hub.ledger.clone());
+    let task = LevelTask::new(
+        level,
+        Role::Other(role),
+        link.requests,
+        hub.ledger.clone(),
+        hub.options.clone(),
+    );
     let ended = run_apart(task, received, received_orders, link.replies, link.thread)?;
     let still_open = hub.open_worlds.clone();
     tokio::spawn(async move {
@@ -300,11 +309,13 @@ fn start_other(world: OpenWorld, hub: &Hub) -> Result<OtherWorld, io::Error> {
 
 impl LevelTask {
     fn new(
-        level: Level,
+        mut level: Level,
         role: Role,
         storage: mpsc::Sender<StorageRequest>,
         ledger: mpsc::Sender<LedgerOrder>,
+        mut options: watch::Receiver<ModuleOptions>,
     ) -> Self {
+        level.share_options(options.borrow_and_update().clone());
         let (data_answers, data) = mpsc::channel(MAX_WAITING_DATA_REQUESTS);
         Self {
             level,
@@ -314,6 +325,7 @@ impl LevelTask {
             ledger,
             data_answers,
             data,
+            options,
             borrowers: Vec::new(),
             backup_takers: Vec::new(),
             out: Vec::new(),
@@ -362,6 +374,10 @@ impl LevelTask {
                 }
                 Some((hall, order)) = next_hall_order(&mut self.role), if !self.is_closing => {
                     self.level.follow_hall(hall, order, &mut self.out);
+                }
+                Ok(()) = self.options.changed(), if !self.is_closing => {
+                    let options = self.options.borrow_and_update().clone();
+                    self.level.change_options(options, &mut self.out);
                 }
                 order = orders.recv(), if !is_main && !self.is_closing => {
                     self.follow(order);

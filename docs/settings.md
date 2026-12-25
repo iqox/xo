@@ -117,6 +117,7 @@ Players download from the server at up to 640 KiB per second, so a pack of 10 Mi
 | --- | --- |
 | `access.toml` | Operators, bans, and allowlist. Stop the server before you edit it |
 | `modules.toml` | The [modules](first-module.md) in use |
+| `config/<name>.toml` | The texts and options of each module that has them. The server creates the file the first time; edit it and type `reload` |
 | `nethernet_identity.key` | The private key of your server. Never share it |
 
 To see more detail in the log, set the environment variable `RUST_LOG` to `debug`.

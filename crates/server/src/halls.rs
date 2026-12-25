@@ -9,7 +9,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep_until, timeout};
 use xo_player::{
     CopyNumbers, DataAnswer, HallDoors, HallError, HallEvent, HallNews, HallOrder, HallPlace,
-    HallPlan, MAX_WAITING_DATA_REQUESTS, OpenHall, TICKS_PER_SECOND,
+    HallPlan, MAX_WAITING_DATA_REQUESTS, ModuleOptions, OpenHall, TICKS_PER_SECOND,
 };
 
 use crate::ledger::{LedgerOrder, ask_ledger};
@@ -64,6 +64,7 @@ impl Halls {
     pub fn start(
         self,
         copies: &CopyNumbers,
+        options: &watch::Receiver<ModuleOptions>,
         ledger: &mpsc::Sender<LedgerOrder>,
         orders: &mpsc::Sender<(usize, HallOrder)>,
     ) -> Result<OpenHalls, io::Error> {
@@ -77,13 +78,15 @@ impl Halls {
                 events,
                 orders: orders.clone(),
                 ledger: ledger.clone(),
+                options: options.clone(),
                 is_stopping: is_stopping.clone(),
                 started_at: Instant::now(),
             };
             std::thread::Builder::new()
                 .name(format!("hall {}", plan.name))
                 .spawn(move || {
-                    runtime.block_on(task.run(plan.open(copies)));
+                    let options = task.options.borrow_and_update().clone();
+                    runtime.block_on(task.run(plan.open(copies, options)));
                     drop(task);
                     drop(working);
                 })?;
@@ -137,6 +140,7 @@ struct HallTask {
     events: mpsc::Receiver<HallEvent>,
     orders: mpsc::Sender<(usize, HallOrder)>,
     ledger: mpsc::Sender<LedgerOrder>,
+    options: watch::Receiver<ModuleOptions>,
     is_stopping: watch::Receiver<bool>,
     started_at: Instant,
 }
@@ -150,16 +154,20 @@ impl HallTask {
                 let since_start = Duration::from_millis(tick.saturating_mul(TICK_MILLIS));
                 self.started_at + since_start
             });
-            let (mut event, mut answer) = (None, None);
+            let (mut event, mut answer, mut options) = (None, None, None);
             tokio::select! {
                 biased;
                 _ = self.is_stopping.wait_for(|is_stopping| *is_stopping) => break,
+                Ok(()) = self.options.changed() => options = Some(self.options.borrow_and_update().clone()),
                 Some(answered) = answers.recv() => answer = Some(answered),
                 () = sleep_until(due.unwrap_or(self.started_at)), if due.is_some() => {}
                 Some(heard) = self.events.recv() => event = Some(heard),
             }
             let elapsed = self.started_at.elapsed().as_millis() / u128::from(TICK_MILLIS);
             hall.pass_time(u64::try_from(elapsed).unwrap_or(u64::MAX));
+            if let Some(options) = options {
+                hall.change_options(options);
+            }
             if let Some(event) = event {
                 hall.hear(event);
             }

@@ -2,6 +2,7 @@ use xo_protocol::{Disconnect, GamePacket};
 use xo_world::Column;
 
 use super::{Level, LevelEvent, LoadedPlayer, PlayerId, PlayerProfile};
+use crate::options::ModuleOptions;
 
 type Events = Vec<(PlayerId, LevelEvent)>;
 
@@ -29,6 +30,13 @@ impl Level {
     pub fn start(&mut self, out: &mut Events) {
         self.settle(out, |level, out| {
             level.with_modules(out, |modules, level, out| modules.started(level, out));
+        });
+    }
+
+    pub fn change_options(&mut self, options: ModuleOptions, out: &mut Events) {
+        self.options = options;
+        self.settle(out, |level, out| {
+            level.with_modules(out, |modules, level, out| modules.reloaded(level, out));
         });
     }
 
