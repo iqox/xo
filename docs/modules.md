@@ -643,6 +643,7 @@ fn record_match(level: &mut Control<'_, Arena>, zone: Zone) {
 
 - A recording keeps who is in the zone, how they move, what they hold and wear, their swings and their wounds, and the blocks that change. It does not keep spectators, dropped items, projectiles, chat, or what is inside chests.
 - It stops by itself at the ticks or the bytes you gave. `is_recording` tells you, and `stop_recording` still gives you what was recorded.
+- A skin that does not fit in the size you gave is recorded as a plain grey one. Give `MAX_REPLAY_BYTES` (4 MiB) to keep big skins.
 - `play_replay` shows the players as characters that nobody can hit. Use `set_replay_speed` (0 pauses it, 16 is the fastest), `jump_replay`, and `stop_replay`; `replay_tick` tells where it is, and `None` means that it ended.
 - **A replay changes the real blocks of the zone.** They come back when it ends, when you stop it, or when the world closes, but not if the server is killed in the middle. Play it in a copy of the world when that matters, and keep players from building there meanwhile.
 - `from_bytes` checks everything, so the bytes can come from a file. Blocks and items are kept by number: play a replay with the same version of the game that recorded it.

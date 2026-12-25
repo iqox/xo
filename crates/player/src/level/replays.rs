@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use bytes::BytesMut;
 use xo_binary::Writer;
@@ -18,7 +18,18 @@ use crate::replay::{
     MAX_REPLAY_BYTES, MAX_REPLAY_SPEED, MAX_REPLAY_TICKS, MAX_REPLAYS, Pose, Replay, ReplayError,
     ReplayEvent, is_recordable,
 };
+use crate::replay_skin::write_skin;
 use crate::zone::Zone;
+
+const PLAIN_SKIN_SIDE: u32 = 64;
+const PLAIN_SKIN_COLOUR: [u8; 4] = [150, 150, 150, 255];
+const PLAIN_SKIN_PIXELS: usize = 64 * 64;
+
+static PLAIN_SKIN: LazyLock<Arc<Skin>> = LazyLock::new(|| {
+    let pixels = PLAIN_SKIN_COLOUR.repeat(PLAIN_SKIN_PIXELS);
+    let skin = Skin::from_pixels(PLAIN_SKIN_SIDE, PLAIN_SKIN_SIDE, pixels, false);
+    Arc::new(skin.unwrap_or_default())
+});
 
 const VISIBLE_FIELDS: [&str; 3] = ["ench", "Trim", "customColor"];
 
@@ -140,9 +151,10 @@ impl Recording {
                 *last = pose;
                 *actor
             } else {
+                let skin = self.fitting(&member.profile.skin);
                 events.push(ReplayEvent::Enter {
                     name: member.profile.name.clone(),
-                    skin: skin_index(&mut self.replay.skins, &member.profile.skin),
+                    skin: skin_index(&mut self.replay.skins, skin),
                     pose: Box::new(pose.clone()),
                 });
                 let actor = self.entered;
@@ -172,6 +184,15 @@ impl Recording {
             }
         }
         self.keep(events, known_skins)
+    }
+
+    fn fitting(&self, skin: &Arc<Skin>) -> Arc<Skin> {
+        let mut bytes = BytesMut::new();
+        let written = write_skin(&mut Writer::new(&mut bytes), skin);
+        if written.is_ok() && self.size + bytes.len() <= self.max_bytes {
+            return Arc::clone(skin);
+        }
+        Arc::clone(&PLAIN_SKIN)
     }
 
     fn keep(&mut self, events: Vec<ReplayEvent>, known_skins: usize) -> bool {
@@ -631,12 +652,12 @@ fn note_changes(actor: u32, last: &Pose, pose: &Pose, events: &mut Vec<ReplayEve
     }
 }
 
-fn skin_index(skins: &mut Vec<Arc<Skin>>, skin: &Arc<Skin>) -> usize {
+fn skin_index(skins: &mut Vec<Arc<Skin>>, skin: Arc<Skin>) -> usize {
     let mut known = skins.iter();
     known
-        .position(|known| Arc::ptr_eq(known, skin) || known == skin)
+        .position(|known| Arc::ptr_eq(known, &skin) || *known == skin)
         .unwrap_or_else(|| {
-            skins.push(Arc::clone(skin));
+            skins.push(skin);
             skins.len() - 1
         })
 }

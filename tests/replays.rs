@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::sync::mpsc::channel;
 
 use bytes::BytesMut;
@@ -5,10 +6,12 @@ use xo_binary::Writer;
 use xo_nbt::{NbtEncoding, NbtTag};
 use xo_player::{
     Combat, Control, FIRST_DISPLAY_ID, MAX_REPLAY_BYTES, MAX_REPLAY_SPEED, MAX_REPLAY_TICKS,
-    MAX_REPLAYS, Module, PlaybackId, PlayerId, RecordingId, Replay, ReplayError, Structure, Zone,
+    MAX_REPLAYS, Module, PlaybackId, PlayerId, PlayerProfile, RecordingId, Replay, ReplayError,
+    Structure, Zone,
 };
 use xo_protocol::{
     ACTOR_EVENT_HURT, ANIMATE_SWING_ARM, Disconnect, GameMode, GamePacket, INPUT_MISSED_SWING,
+    PlayerList, Skin,
 };
 use xo_testing::{GROUND, SPAWN, TestServer};
 
@@ -457,6 +460,46 @@ fn a_recording_stops_at_its_limits() {
     }
     let refused = record_up_to(&mut server, 10, 1_024);
     assert_eq!(refused, Err(ReplayError::TooMany));
+}
+
+#[test]
+fn a_skin_that_does_not_fit_never_hides_the_player() {
+    let mut server = start_server();
+    let skin = Skin {
+        geometry: vec![b' '; 600 * 1024],
+        ..Skin::default()
+    };
+    server.join_as(PlayerProfile {
+        name: "Ana".to_owned(),
+        uuid: [7; 16],
+        xuid: "7".to_owned(),
+        play_fab_id: String::new(),
+        skin: Arc::new(skin.clone()),
+    });
+    server.ticks(10);
+    for (max_bytes, fits) in [(512 * 1024, false), (1024 * 1024, true)] {
+        let recording = record_up_to(&mut server, 1_000, max_bytes).unwrap();
+        server.ticks(5);
+        assert!(server.level().is_recording(recording));
+        let replay = stop(&mut server, recording);
+        assert!(replay.ticks() >= 5);
+        assert!(replay.to_bytes().unwrap().len() <= max_bytes);
+        let watcher = server.join("Watcher");
+        server.ticks(10);
+        server.packets(watcher);
+        play(&mut server, &replay).unwrap();
+        let packets = server.packets(watcher);
+        assert!(shown_as(&packets, "Ana").is_some());
+        let skins = packets.iter().filter_map(|packet| match packet {
+            GamePacket::PlayerList(PlayerList::Add(entries)) => Some(entries),
+            _ => None,
+        });
+        let shown = skins.flatten().find(|entry| entry.name == "Ana").unwrap();
+        assert_eq!(*shown.skin == skin, fits);
+        assert_eq!(shown.skin.image.data.is_empty(), fits);
+        server.leave(watcher);
+        server.ticks(10);
+    }
 }
 
 #[test]
