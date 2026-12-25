@@ -23,13 +23,16 @@ use crate::chest_menu::{ChestContent, ChestHandler, ChestMenu};
 use crate::combat::{Cause, Combat, Harm};
 use crate::connection::connected_block;
 use crate::container::{new_block_data, partner, separate_chest};
+use crate::data::{
+    Change, DataAnswer, DataError, DataOutcome, DataRequest, Found, Key, Number, Owner, Standing,
+};
 use crate::display::Display;
 use crate::dropped_item::Terrain;
 use crate::effect::{ActiveEffect, Effect, LONGEST_EFFECT_TICKS};
 use crate::fact::{Fact, News};
 use crate::form::{Answers, Confirm, FormHandler, Menu, Questions};
 use crate::inventory::ItemPlace;
-use crate::module::Module;
+use crate::module::{DataHandler, Module};
 use crate::note::Note;
 use crate::placement::other_half_of_bed;
 use crate::projectile::{Aim, Projectile, first_aimed_at};
@@ -75,6 +78,7 @@ pub struct Control<'a, M: Module> {
     pub(crate) timers: &'a mut Timers<M>,
     pub(crate) forms: &'a mut BTreeMap<(PlayerId, u32), FormHandler<M>>,
     pub(crate) chests: &'a mut BTreeMap<PlayerId, ChestHandler<M>>,
+    pub(crate) requests: &'a mut BTreeMap<u64, DataHandler<M>>,
 }
 
 impl<M: Module> Deref for Control<'_, M> {
@@ -459,6 +463,58 @@ impl<M: Module> Control<'_, M> {
     pub fn send_player(&mut self, id: PlayerId, world: &str) -> bool {
         let world = self.level.world_called(world);
         world.is_some_and(|world| self.level.send_to(id, &world))
+    }
+
+    #[must_use]
+    pub fn account(&self, id: PlayerId) -> Option<Owner> {
+        let profile = self.level.profile(id)?;
+        (!Level::is_puppet(id)).then(|| Owner::Player(profile.account()))
+    }
+
+    pub fn read<K: Key>(
+        &mut self,
+        owner: &Owner,
+        key: &K,
+        then: impl FnOnce(&mut M, &mut Control<'_, M>, Result<Found<K::Value>, DataError>)
+        + Send
+        + 'static,
+    ) {
+        self.ask_for_data(DataRequest::read(owner, key), |module, level, answer| {
+            then(module, level, answer.and_then(DataOutcome::found::<K>));
+        });
+    }
+
+    pub fn change(
+        &mut self,
+        mut change: Change,
+        then: impl FnOnce(&mut M, &mut Control<'_, M>, Result<Vec<i64>, DataError>) + Send + 'static,
+    ) {
+        change.name_players(|account| self.level.name_of_account(account));
+        self.ask_for_data(DataRequest::change(change), |module, level, answer| {
+            then(module, level, answer.and_then(DataOutcome::totals));
+        });
+    }
+
+    pub fn top(
+        &mut self,
+        key: &Number,
+        count: u8,
+        then: impl FnOnce(&mut M, &mut Control<'_, M>, Result<Vec<Standing>, DataError>)
+        + Send
+        + 'static,
+    ) {
+        self.ask_for_data(DataRequest::top(key, count), |module, level, answer| {
+            then(module, level, answer.and_then(DataOutcome::standings));
+        });
+    }
+
+    fn ask_for_data(
+        &mut self,
+        request: Result<DataRequest, DataError>,
+        then: impl FnOnce(&mut M, &mut Control<'_, M>, DataAnswer) + Send + 'static,
+    ) {
+        let id = self.level.data.ask(request);
+        self.requests.insert(id, Box::new(then));
     }
 
     pub fn stop_server(&mut self) {

@@ -13,6 +13,7 @@ mod commands;
 mod connection;
 mod consumable;
 mod container;
+mod data;
 mod display;
 mod dropped_item;
 mod effect;
@@ -41,6 +42,7 @@ mod schedule;
 mod scores;
 mod screen;
 mod session;
+mod setup;
 mod sign;
 mod stored_item;
 mod support;
@@ -67,6 +69,12 @@ pub use combat::{ATTACK_DELAY_TICKS, Cause, Combat, Damage, Death};
 pub use commands::{MAX_FILLED_BY_COMMAND, MAX_GIVEN_ITEMS, vanilla_commands};
 pub use connection::connected_block;
 pub use container::{CONTAINER_SLOTS, Containers};
+pub use data::{
+    Action, Applied, Change, ChangeAnswer, DataAnswer, DataError, DataOutcome, DataRequest,
+    DataValue, Edit, Found, Key, Ledger, LedgerError, MAX_CHANGE_STEPS, MAX_KEY_BYTES,
+    MAX_RECORD_BYTES, MAX_WORDS_BYTES, Number, NumberedChange, Owner, ReadAnswer, Record, Standing,
+    Step, StoredValue, Words, answer_requests,
+};
 pub use display::{
     Display, FIRST_DISPLAY_ID, MAX_DISPLAY_SCALE, MAX_DISPLAY_TEXT_BYTES, MAX_DISPLAYS, Touch,
 };
@@ -92,11 +100,7 @@ pub use inventory::{
 pub use level::{
     COLUMNS_LOADED_AHEAD, Caller, Control, CopyError, Dispatch, EMPTY_COPY_TICKS, EditError,
     JournalEntry, LISTED_PLAYERS_SHOWN, Level, LevelEvent, LevelSettings, LoadedPlayer,
-    MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK, MAX_CHANGED_BLOCKS, MAX_FILLED_BLOCKS,
-    MAX_KEPT_COLUMNS, MAX_LOADING_COLUMNS, MAX_LOADING_PLAYERS, MAX_OTHER_WORLDS,
-    MAX_RECENT_PLAYERS, Order, PlayerControl, PlayerId, PlayerProfile, Report, SAVE_INTERVAL_TICKS,
-    SavedPlayer, ServerRequest, Stage, TICKS_PER_SECOND, TIME_INTERVAL_TICKS, Traveller,
-    UNLOAD_INTERVAL_TICKS, UnsavedLevel, UnsavedPlayer, VOID_DEPTH, join_packets,
+    MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK, MAX_CHANGED_BLOCKS, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, MAX_LOADING_COLUMNS, MAX_LOADING_PLAYERS, MAX_OTHER_WORLDS, MAX_RECENT_PLAYERS, Order, PlayerControl, PlayerId, PlayerProfile, Report, SAVE_INTERVAL_TICKS, SavedPlayer, ServerRequest, Stage, TICKS_PER_SECOND, TIME_INTERVAL_TICKS, Traveller, UNLOAD_INTERVAL_TICKS, UnsavedLevel, UnsavedPlayer, VOID_DEPTH, join_packets, MAX_WAITING_DATA_REQUESTS,
     keep_last_movements,
 };
 pub use mining::{
@@ -126,6 +130,7 @@ pub use session::{
     RESYNC_DISTANCE, SNEAKING_HEIGHT, TICKS_BETWEEN_USES, WINDOW_ARMOUR, WINDOW_INTERFACE,
     WINDOW_INVENTORY, WINDOW_OFFHAND, block_updates,
 };
+pub use setup::{Setup, SetupError};
 pub use sign::{MAX_SIGN_CHARACTERS, sign_block};
 pub use support::{attached_block, is_supported};
 pub use terrain::Terrain;

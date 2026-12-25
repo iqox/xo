@@ -10,6 +10,7 @@ use xo_world::World;
 use crate::attempt::{Attempt, BlockBreak, BlockPlacement, ChatLine};
 use crate::chest_menu::ChestHandler;
 use crate::combat::{Damage, Death};
+use crate::data::DataAnswer;
 use crate::display::Touch;
 use crate::fact::{Click, Fact, News};
 use crate::form::FormHandler;
@@ -19,6 +20,7 @@ use crate::projectile::Impact;
 use crate::reply::Reply;
 use crate::schedule::Awaited;
 use crate::session::PlaySession;
+use crate::setup::{Setup, SetupError};
 use crate::terrain::Terrain;
 use crate::timer::{Timers, Work};
 use crate::zone::Zone;
@@ -56,6 +58,10 @@ pub struct PlayerView<'a, P> {
 
 pub trait Module: Send + Sized + 'static {
     type Player: Default + Send + 'static;
+
+    fn prepare(_setup: &mut Setup) -> Result<(), SetupError> {
+        Ok(())
+    }
 
     fn may_join(&mut self, _profile: &PlayerProfile) -> Decision {
         Decision::Allow
@@ -298,7 +304,11 @@ impl<'a> Author<'a> {
     }
 }
 
+pub(crate) type DataHandler<M> = Box<dyn FnOnce(&mut M, &mut Control<'_, M>, DataAnswer) + Send>;
+
 trait Installed: Send {
+    fn asked(&self, request: u64) -> bool;
+    fn answer(&mut self, level: &mut Level, out: &mut Events, request: u64, answer: DataAnswer);
     fn admit(&mut self, profile: &PlayerProfile) -> Decision;
     fn decide(&mut self, author: Author<'_>, world: &World, attempt: &mut Attempt<'_>) -> Decision;
     fn judge(
@@ -325,6 +335,7 @@ struct Installation<M: Module> {
     timers: Timers<M>,
     forms: BTreeMap<(PlayerId, u32), FormHandler<M>>,
     chests: BTreeMap<PlayerId, ChestHandler<M>>,
+    requests: BTreeMap<u64, DataHandler<M>>,
 }
 
 impl<M: Module> Installation<M> {
@@ -342,6 +353,7 @@ impl<M: Module> Installation<M> {
             timers: &mut self.timers,
             forms: &mut self.forms,
             chests: &mut self.chests,
+            requests: &mut self.requests,
         };
         work(&mut self.module, control)
     }
@@ -455,6 +467,16 @@ impl<M: Module> Installation<M> {
 }
 
 impl<M: Module> Installed for Installation<M> {
+    fn asked(&self, request: u64) -> bool {
+        self.requests.contains_key(&request)
+    }
+
+    fn answer(&mut self, level: &mut Level, out: &mut Events, request: u64, answer: DataAnswer) {
+        if let Some(then) = self.requests.remove(&request) {
+            self.run(level, out, |module, control| then(module, control, answer));
+        }
+    }
+
     fn admit(&mut self, profile: &PlayerProfile) -> Decision {
         self.module.may_join(profile)
     }
@@ -592,6 +614,7 @@ impl InstalledModules {
                 timers: Timers::new(),
                 forms: BTreeMap::new(),
                 chests: BTreeMap::new(),
+                requests: BTreeMap::new(),
             }),
             has_failed: false,
         });
@@ -662,6 +685,21 @@ impl InstalledModules {
         if let Some(entry) = self.entries.get_mut(awaited.owner) {
             let moment = Moment::Due(awaited.position);
             entry.call((), |installed| installed.live(level, out, moment));
+        }
+    }
+
+    pub(crate) fn answer(
+        &mut self,
+        level: &mut Level,
+        out: &mut Events,
+        request: u64,
+        answer: DataAnswer,
+    ) {
+        let mut entries = self.entries.iter_mut();
+        if let Some(entry) = entries.find(|entry| entry.installed.asked(request)) {
+            entry.call((), |installed| {
+                installed.answer(level, out, request, answer)
+            });
         }
     }
 

@@ -50,6 +50,7 @@ use crate::stored_item::item_named;
 use crate::terrain::Terrain;
 use atlas::Atlas;
 use copies::Copies;
+use data::{DataDesk, Departed};
 use post::Post;
 
 mod admission;
@@ -59,6 +60,7 @@ mod blocks;
 mod camera;
 mod control;
 mod copies;
+mod data;
 mod gate;
 mod harm;
 mod operator;
@@ -73,6 +75,7 @@ pub use atlas::{Dispatch, MAX_OTHER_WORLDS, Order, Report, ServerRequest, Stage,
 pub use blocks::MAX_CHANGED_BLOCKS;
 pub use control::{Control, EditError, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, PlayerControl};
 pub use copies::{CopyError, EMPTY_COPY_TICKS};
+pub use data::MAX_WAITING_DATA_REQUESTS;
 pub use harm::VOID_DEPTH;
 pub use orders::Caller;
 pub use speech::JournalEntry;
@@ -386,6 +389,8 @@ pub struct Level {
     last_puppet: PlayerId,
     atlas: Atlas,
     copies: Copies,
+    data: DataDesk,
+    departed: Departed,
 }
 
 #[derive(Debug)]
@@ -493,6 +498,8 @@ impl Level {
             last_puppet: 0,
             atlas: Atlas::default(),
             copies: Copies::default(),
+            data: DataDesk::default(),
+            departed: Departed::default(),
         }
     }
 
@@ -1043,6 +1050,7 @@ impl Level {
             return;
         };
         let closed = session.open_container().map(Fact::Closed);
+        self.departed.remember(&member.profile);
         let left = Fact::Left(Box::new(member.profile));
         let facts = session.take_facts().into_iter().chain(closed);
         self.facts
@@ -1317,6 +1325,7 @@ impl Level {
         let mut relocated = BTreeSet::new();
         self.ticks += 1;
         self.release_buttons(self.ticks);
+        self.tell_refused_requests(out);
         if self.modules.is_empty() {
             self.settling.clear();
         } else {

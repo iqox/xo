@@ -5,9 +5,9 @@ use thiserror::Error;
 use xo_command::CommandSetError;
 use xo_config::{ConfigError, WorldName};
 use xo_player::{
-    AccountKey, Caller, Dispatch, Level, LevelEvent, LevelSettings, LoadedPlayer, Modules, Order,
-    PlaySession, PlayerId, PlayerProfile, PlayerRecord, Report, ServerRequest, UnsavedPlayer,
-    vanilla_commands,
+    AccountKey, Caller, Dispatch, Ledger, Level, LevelEvent, LevelSettings, LoadedPlayer, Modules,
+    Order, PlaySession, PlayerId, PlayerProfile, PlayerRecord, Report, ServerRequest,
+    UnsavedPlayer, answer_requests, vanilla_commands,
 };
 use xo_protocol::{
     Disconnect, GameMode, GamePacket, PackResponse, RequestChunkRadius, ResourcePackClientResponse,
@@ -16,11 +16,14 @@ use xo_protocol::{
 use xo_vanilla::VanillaError;
 use xo_world::{Column, MIN_Y, UnsavedColumn, World};
 
+use crate::ledger::MemoryLedger;
+
 pub const SPAWN: [f32; 3] = [0.5, 64.0, 0.5];
 pub const GROUND: i32 = 63;
 
 const CHUNK_RADIUS: i32 = 4;
 const MAX_PLAYERS: usize = 100;
+const MAX_ROUNDS: usize = 64;
 const NOON: i64 = 6_000;
 const AIR: &str = "minecraft:air";
 const STONE: &str = "minecraft:stone";
@@ -46,7 +49,6 @@ pub fn catalog() -> Result<&'static SpawnCatalog, TestError> {
 type Events = Vec<(PlayerId, LevelEvent)>;
 type Columns = BTreeMap<[i32; 2], Column>;
 
-#[derive(Debug)]
 pub struct TestServer {
     pub(crate) level: Level,
     game_mode: GameMode,
@@ -63,6 +65,8 @@ pub struct TestServer {
     disk: BTreeMap<WorldName, Columns>,
     copying: Vec<WorldName>,
     ending: Vec<WorldName>,
+    ledger: Box<dyn Ledger>,
+    changes: u128,
 }
 
 impl TestServer {
@@ -84,7 +88,17 @@ impl TestServer {
             disk: BTreeMap::new(),
             copying: Vec::new(),
             ending: Vec::new(),
+            ledger: Box::new(MemoryLedger::new()),
+            changes: 0,
         })
+    }
+
+    pub fn keep_data_in(&mut self, ledger: impl Ledger) {
+        self.ledger = Box::new(ledger);
+    }
+
+    pub fn ledger(&mut self) -> &mut dyn Ledger {
+        self.ledger.as_mut()
     }
 
     pub fn add_world(&mut self, name: &str, game_mode: GameMode) -> Result<(), TestError> {
@@ -346,7 +360,7 @@ impl TestServer {
             return;
         };
         let stored = self.disk.get(level.name());
-        loop {
+        for _ in 0..MAX_ROUNDS {
             for (id, account) in level.take_player_requests() {
                 let record = self.stored.get(&account).cloned();
                 let loaded = record.map_or(LoadedPlayer::New, |record| {
@@ -360,9 +374,19 @@ impl TestServer {
                 let column = column.unwrap_or_else(|| level.world().generate(*position));
                 level.load(*position, column, &mut out);
             }
-            if columns.is_empty() {
+            let requests = level.take_data_requests();
+            if columns.is_empty() && requests.is_empty() {
                 break;
             }
+            if requests.is_empty() {
+                continue;
+            }
+            let (ids, requests): (Vec<u64>, _) = requests.into_iter().unzip();
+            let (answers, _) = answer_requests(self.ledger.as_mut(), requests, || {
+                self.changes += 1;
+                self.changes.to_le_bytes()
+            });
+            level.answer_data_requests(ids.into_iter().zip(answers).collect(), &mut out);
         }
         let reports = level.take_reports();
         for (id, event) in out {
