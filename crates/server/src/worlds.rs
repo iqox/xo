@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use xo_config::{ServerConfig, WORLD_EXTENSION, WORLDS_FOLDER, WorldConfig, WorldName};
-use xo_player::{Level, LevelSettings, MAX_OTHER_WORLDS, Modules, vanilla_commands};
+use xo_player::{
+    Level, LevelSettings, MAX_OTHER_WORLDS, Modules, Recipe, RecipeBook, vanilla_commands,
+};
 use xo_protocol::SpawnCatalog;
 use xo_storage::{CACHE_BYTES, LevelData, Snapshot, Storage, StorageError};
 use xo_world::{BlockUpgrades, Column, FlatGenerator, Generator, MAX_Y, MIN_Y, World};
@@ -34,6 +36,7 @@ pub(crate) enum WorldStorage {
 
 pub(crate) struct WorldOpener {
     catalog: SpawnCatalog,
+    recipes: Arc<RecipeBook>,
     upgrades: Arc<BlockUpgrades>,
     air: u32,
     modules: Modules,
@@ -45,14 +48,17 @@ pub(crate) struct WorldOpener {
 impl WorldOpener {
     pub(crate) fn new(
         catalog: SpawnCatalog,
+        recipes: Vec<Recipe>,
         modules: Modules,
         config: &ServerConfig,
     ) -> Result<Self, io::Error> {
+        let recipes = RecipeBook::new(recipes, &catalog).map_err(io::Error::other)?;
         let upgrades =
             BlockUpgrades::decode(xo_vanilla::BLOCK_UPGRADES_NBT).map_err(io::Error::other)?;
         Ok(Self {
             air: block_named(&catalog, &upgrades, AIR_BLOCK)?,
             catalog,
+            recipes: Arc::new(recipes),
             upgrades: Arc::new(upgrades),
             modules,
             config: config.clone(),
@@ -216,6 +222,7 @@ impl WorldOpener {
         let mut level = Level::new(world, self.catalog.clone(), settings)
             .named(name)
             .with_upgrades(Arc::clone(&self.upgrades));
+        level.teach(Arc::clone(&self.recipes));
         level.set_commands(vanilla_commands().map_err(io::Error::other)?);
         let installed = self.modules.install_in(&mut level);
         installed.map_err(io::Error::other)?;

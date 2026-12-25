@@ -10,6 +10,7 @@ use crate::error::ProtocolError;
 use crate::item_upgrade::ItemUpgrades;
 use crate::mining::MiningTable;
 use crate::pack::PackOffer;
+use crate::recipe::CraftingData;
 
 const FNV_OFFSET_BASIS: u32 = 0x811c_9dc5;
 const FNV_PRIME: u32 = 0x0100_0193;
@@ -138,6 +139,7 @@ impl CollisionShapes {
 pub struct SpawnCatalog {
     pub items: Arc<[ItemEntry]>,
     pub creative: Arc<CreativeContent>,
+    pub crafting: Arc<CraftingData>,
     pub voxel_shapes: Arc<VoxelShapes>,
     pub biomes: Arc<[BiomeDefinition]>,
     pub stack_sizes: Arc<ItemStackSizes>,
@@ -355,6 +357,7 @@ impl Default for SpawnCatalog {
         Self {
             items: Arc::from(Vec::new()),
             creative: Arc::default(),
+            crafting: Arc::default(),
             voxel_shapes: Arc::default(),
             biomes: Arc::from(Vec::new()),
             stack_sizes: Arc::default(),

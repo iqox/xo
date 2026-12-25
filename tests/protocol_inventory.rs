@@ -1,9 +1,12 @@
+use std::sync::Arc;
+
 use bytes::BytesMut;
 use xo_binary::Writer;
 use xo_protocol::{
-    ContainerClose, ContainerOpen, ContainerSlots, GamePacket, HeldItem, Interact,
-    InventoryContent, ItemInstance, ItemStack, MAX_STACK_ACTIONS_PER_PACKET, MAX_STACK_REQUESTS,
-    MobEquipment, ProtocolError, SlotInfo, SlotRef, StackAction, StackOutcome, StackRequest,
+    ContainerClose, ContainerOpen, ContainerSetData, ContainerSlots, CraftingData, CraftingRecipe,
+    GamePacket, HeldItem, Interact, InventoryContent, ItemInstance, ItemStack,
+    MAX_STACK_ACTIONS_PER_PACKET, MAX_STACK_REQUESTS, MobEquipment, ProtocolError,
+    RecipeIngredient, RecipeShape, SlotInfo, SlotRef, StackAction, StackOutcome, StackRequest,
     StackResponse,
 };
 
@@ -43,6 +46,56 @@ fn stack(network_id: i32, count: u16, block_runtime_id: i32) -> ItemStack {
 }
 
 #[test]
+fn the_recipes_are_written_as_the_client_reads_them() -> Result<(), ProtocolError> {
+    let stone = |metadata| RecipeIngredient::Item {
+        name: "minecraft:stone".to_owned(),
+        metadata,
+    };
+    let data = CraftingData {
+        recipes: vec![
+            CraftingRecipe {
+                network_id: 1,
+                name: "slab".to_owned(),
+                shape: Some(RecipeShape {
+                    width: 2,
+                    height: 1,
+                    is_mirrored: true,
+                }),
+                ingredients: vec![stone(None), RecipeIngredient::Empty],
+                results: vec![stack(1, 2, STONE)],
+                block: "crafting_table".to_owned(),
+                priority: 50,
+            },
+            CraftingRecipe {
+                network_id: 300,
+                name: "tag".to_owned(),
+                shape: None,
+                ingredients: vec![
+                    RecipeIngredient::Tag("minecraft:planks".to_owned()),
+                    stone(Some(5)),
+                ],
+                results: vec![stack(1, 1, STONE)],
+                block: "furnace".to_owned(),
+                priority: -1,
+            },
+        ],
+        shield_runtime_id: 380,
+    };
+    let expected = concat!(
+        "340104736c616204020201046e616d650f6d696e6563726166743a73746f6e65feff030200feff03",
+        "000102020000bdc7f7fc0f0a00000000000000000000000000000000000000000000000000000e63",
+        "72616674696e675f7461626c6564010102000101037461670201086974656d5f746167106d696e65",
+        "63726166743a706c616e6b73feff030201046e616d650f6d696e6563726166743a73746f6e650a02",
+        "0102010000bdc7f7fc0f0a0000000000000000000000000000000000000000000000000000076675",
+        "726e61636501010200ac0200000000000000000001",
+    );
+    let mut out = BytesMut::new();
+    GamePacket::CraftingData(Arc::new(data)).encode(&mut out)?;
+    assert_eq!(out.as_ref(), hex(expected));
+    Ok(())
+}
+
+#[test]
 fn server_inventory_packets_match_gophertunnel_bytes() {
     let cases = [
         (
@@ -61,6 +114,14 @@ fn server_inventory_packets_match_gophertunnel_bytes() {
                 server_side: false,
             }),
             "2f00ff00",
+        ),
+        (
+            GamePacket::ContainerSetData(ContainerSetData {
+                window: 3,
+                key: 1,
+                value: 1600,
+            }),
+            "3303028019",
         ),
         (
             GamePacket::InventoryContent(Box::new(InventoryContent {
@@ -318,8 +379,14 @@ fn decodes_every_remaining_stack_action_as_unsupported_or_mine_block() {
                 predicted_durability: 120,
                 stack_id: 42,
             },
-            StackAction::Unsupported(12),
-            StackAction::Unsupported(13),
+            StackAction::CraftRecipe {
+                recipe_id: 300,
+                times: 2,
+            },
+            StackAction::CraftRecipeAuto {
+                recipe_id: 7,
+                times: 1,
+            },
             StackAction::Unsupported(15),
             StackAction::Unsupported(16),
             StackAction::Unsupported(17),

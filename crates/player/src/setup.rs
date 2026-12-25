@@ -8,6 +8,7 @@ use crate::custom::{CustomContent, CustomItem};
 use crate::custom_block::CustomBlock;
 use crate::data::{Ledger, LedgerError};
 use crate::hall::{Hall, HallPlan, MAX_HALLS};
+use crate::recipe::Recipe;
 
 pub type SetupError = Box<dyn Error + Send + Sync>;
 
@@ -18,6 +19,7 @@ pub struct Setup {
     packs: Vec<Pack>,
     are_packs_required: bool,
     content: CustomContent,
+    recipes: Vec<Recipe>,
 }
 
 impl Setup {
@@ -77,6 +79,14 @@ impl Setup {
     #[must_use]
     pub fn are_packs_required(&self) -> bool {
         self.are_packs_required
+    }
+
+    pub fn recipes(&mut self, recipes: Vec<Recipe>) {
+        self.recipes.extend(recipes);
+    }
+
+    pub fn take_recipes(&mut self) -> Vec<Recipe> {
+        std::mem::take(&mut self.recipes)
     }
 
     pub fn take_halls(&mut self) -> Vec<HallPlan> {

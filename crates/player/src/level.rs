@@ -37,6 +37,7 @@ use crate::mining::without_damage;
 use crate::module::{Author, Decision, InstalledModules, Module};
 use crate::projectile::{Projectiles, Target};
 use crate::puppet::Strings;
+use crate::recipe::RecipeBook;
 use crate::record::{AccountKey, PlayerRecord};
 use crate::schedule::{Schedule, Settling};
 use crate::scores::Scores;
@@ -47,6 +48,7 @@ use crate::session::{
 use crate::sign::shown_text;
 use crate::weather::{FIRST_LIGHTNING_ID, Weather};
 
+use crate::station::{Craft, Crafted, OpenStations, Station};
 use crate::stored_item::item_named;
 use crate::terrain::Terrain;
 use atlas::Atlas;
@@ -409,6 +411,8 @@ pub struct Level {
     departed: Departed,
     halls: Halls,
     pictures: MapPictures,
+    recipes: Arc<RecipeBook>,
+    stations: OpenStations,
 }
 
 #[derive(Debug)]
@@ -431,7 +435,25 @@ struct Scene<'a> {
     palette: &'a BlockPalette,
     others: &'a BTreeMap<PlayerId, Member>,
     modules: &'a mut InstalledModules,
+    recipes: &'a RecipeBook,
+    stations: &'a OpenStations,
     refusal: Option<String>,
+}
+
+impl<'a> Scene<'a> {
+    fn author<'b>(&self, session: &'b PlaySession) -> Author<'b>
+    where
+        'a: 'b,
+    {
+        Author {
+            id: self.id,
+            profile: self.profile,
+            session,
+            is_operator: self.is_operator,
+            tick: self.tick,
+            palette: self.palette,
+        }
+    }
 }
 
 impl Surroundings for Scene<'_> {
@@ -441,14 +463,7 @@ impl Surroundings for Scene<'_> {
     }
 
     fn allows(&mut self, session: &PlaySession, world: &World, attempt: Attempt<'_>) -> bool {
-        let author = Author {
-            id: self.id,
-            profile: self.profile,
-            session,
-            is_operator: self.is_operator,
-            tick: self.tick,
-            palette: self.palette,
-        };
+        let author = self.author(session);
         match self.modules.decide(author, world, attempt) {
             Decision::Allow => true,
             Decision::Refuse(reason) => {
@@ -456,6 +471,25 @@ impl Surroundings for Scene<'_> {
                 false
             }
         }
+    }
+
+    fn has_station(&self, station: Station) -> bool {
+        self.stations.contains_key(&station)
+    }
+
+    fn craft(
+        &mut self,
+        session: &PlaySession,
+        station: Station,
+        craft: &Craft,
+        inputs: &[ItemStack],
+    ) -> Option<Crafted> {
+        let recipe = self.recipes.get(craft.recipe())?;
+        if !recipe.fits(station) {
+            return None;
+        }
+        let author = self.author(session);
+        self.modules.craft(author, station, craft, inputs)
     }
 }
 
@@ -524,12 +558,24 @@ impl Level {
             departed: Departed::default(),
             halls: Halls::default(),
             pictures: MapPictures::default(),
+            recipes: Arc::default(),
+            stations: OpenStations::new(),
         }
     }
 
     #[must_use]
     pub fn with_upgrades(self, upgrades: Arc<BlockUpgrades>) -> Self {
         Self { upgrades, ..self }
+    }
+
+    pub fn teach(&mut self, recipes: Arc<RecipeBook>) {
+        self.catalog.crafting = Arc::clone(recipes.packet());
+        self.recipes = recipes;
+    }
+
+    #[must_use]
+    pub fn recipes(&self) -> &Arc<RecipeBook> {
+        &self.recipes
     }
 
     pub fn install<M: Module>(&mut self, module: M) -> Result<(), CommandSetError> {
@@ -1241,6 +1287,8 @@ impl Level {
                     palette: &self.catalog.blocks,
                     others: &self.members,
                     modules: &mut self.modules,
+                    recipes: &self.recipes,
+                    stations: &self.stations,
                     refusal: None,
                 };
                 let outcome = session.handle(

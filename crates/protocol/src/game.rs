@@ -45,10 +45,11 @@ use crate::interface::{
     write_spawn_particle, write_stop_sound, write_toast_request, write_transfer,
 };
 use crate::inventory::{
-    ContainerClose, ContainerOpen, Interact, InventoryContent, InventorySlot, MobEquipment,
-    StackRequest, StackResponse, read_container_close, read_interact, read_item_stack_request,
-    read_mob_equipment, write_container_close, write_container_open, write_inventory_content,
-    write_inventory_slot, write_item_stack_response,
+    ContainerClose, ContainerOpen, ContainerSetData, Interact, InventoryContent, InventorySlot,
+    MobEquipment, StackRequest, StackResponse, read_container_close, read_interact,
+    read_item_stack_request, read_mob_equipment, write_container_close, write_container_open,
+    write_container_set_data, write_inventory_content, write_inventory_slot,
+    write_item_stack_response,
 };
 use crate::item::{
     BlockEntry, CreativeContent, ItemEntry, VoxelShapes, write_creative_content,
@@ -65,6 +66,7 @@ use crate::player::{
     RemoveActor, write_add_player, write_animate, write_held_item_update,
     write_mob_armour_equipment, write_move_actor_absolute, write_player_list,
 };
+use crate::recipe::{CraftingData, write_crafting_data};
 use crate::text::{Text, read_text, write_text};
 
 const SPAWN_OF_WORLD: i32 = 1;
@@ -113,6 +115,8 @@ pub const ID_CONTAINER_OPEN: u16 = 46;
 pub const ID_CONTAINER_CLOSE: u16 = 47;
 pub const ID_INVENTORY_CONTENT: u16 = 49;
 pub const ID_INVENTORY_SLOT: u16 = 50;
+pub const ID_CONTAINER_SET_DATA: u16 = 51;
+pub const ID_CRAFTING_DATA: u16 = 52;
 pub const ID_LEVEL_CHUNK: u16 = 58;
 pub const ID_BIOME_DEFINITION_LIST: u16 = 122;
 pub const ID_REQUEST_CHUNK_RADIUS: u16 = 69;
@@ -324,12 +328,14 @@ pub enum GamePacket {
     LevelChunk(LevelChunk),
     PlayStatus(PlayStatus),
     CreativeContent(Arc<CreativeContent>),
+    CraftingData(Arc<CraftingData>),
     SetLocalPlayerAsInitialised(SetLocalPlayerAsInitialised),
     Interact(Interact),
     MobEquipment(MobEquipment),
     BlockPickRequest([i32; 3]),
     ContainerOpen(ContainerOpen),
     ContainerClose(ContainerClose),
+    ContainerSetData(ContainerSetData),
     InventoryContent(Box<InventoryContent>),
     ItemStackRequest(Vec<StackRequest>),
     ItemStackResponse(Vec<StackResponse>),
@@ -416,12 +422,14 @@ impl GamePacket {
             Self::LevelChunk(_) => ID_LEVEL_CHUNK,
             Self::PlayStatus(_) => ID_PLAY_STATUS,
             Self::CreativeContent(_) => ID_CREATIVE_CONTENT,
+            Self::CraftingData(_) => ID_CRAFTING_DATA,
             Self::SetLocalPlayerAsInitialised(_) => ID_SET_LOCAL_PLAYER_AS_INITIALISED,
             Self::Interact(_) => ID_INTERACT,
             Self::MobEquipment(_) => ID_MOB_EQUIPMENT,
             Self::BlockPickRequest(_) => ID_BLOCK_PICK_REQUEST,
             Self::ContainerOpen(_) => ID_CONTAINER_OPEN,
             Self::ContainerClose(_) => ID_CONTAINER_CLOSE,
+            Self::ContainerSetData(_) => ID_CONTAINER_SET_DATA,
             Self::InventoryContent(_) => ID_INVENTORY_CONTENT,
             Self::ItemStackRequest(_) => ID_ITEM_STACK_REQUEST,
             Self::ItemStackResponse(_) => ID_ITEM_STACK_RESPONSE,
@@ -514,6 +522,8 @@ impl GamePacket {
             Self::LevelChunk(chunk) => write_level_chunk(&mut writer, chunk)?,
             Self::PlayStatus(status) => writer.write_u32_be(status.status.to_wire() as u32),
             Self::CreativeContent(creative) => write_creative_content(&mut writer, creative)?,
+            Self::CraftingData(data) => write_crafting_data(&mut writer, data)?,
+            Self::ContainerSetData(data) => write_container_set_data(&mut writer, data),
             Self::ContainerOpen(open) => write_container_open(&mut writer, open),
             Self::UpdateBlock(update) => write_update_block(&mut writer, update),
             Self::UpdateBlockSynced(update) => write_update_block_synced(&mut writer, update),

@@ -46,6 +46,15 @@ pub(crate) fn read_stored(stored: &NbtTag, catalog: &SpawnCatalog) -> StoredStac
     known_stack(stored, catalog).map_or(StoredStack::Unknown, StoredStack::Known)
 }
 
+pub(crate) fn item_with_data(name: &str, data: i16, catalog: &SpawnCatalog) -> Option<ItemStack> {
+    let entry = catalog.items.iter().find(|entry| entry.name == name)?;
+    let metadata = u32::try_from(data).ok()?;
+    let created = catalog.creative.items.iter().map(|created| &created.item);
+    let mut same = created
+        .filter(|item| item.network_id == i32::from(entry.runtime_id) && item.metadata == metadata);
+    same.next().cloned()
+}
+
 pub(crate) fn item_named(name: &str, catalog: &SpawnCatalog) -> Option<ItemStack> {
     let (network_id, metadata) = current_item(name, 0, catalog)?;
     let metadata = u32::try_from(metadata).ok()?;

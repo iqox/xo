@@ -23,6 +23,7 @@ const INVENTORY: &str = "Inventory";
 const ARMOUR: &str = "Armor";
 const OFFHAND: &str = "Offhand";
 const CURSOR: &str = "Cursor";
+const GRID: &str = "Grid";
 const GAME_MODE: &str = "PlayerGameMode";
 const WORLD: &str = "World";
 const HOME: &str = "SpawnPoint";
@@ -134,7 +135,10 @@ impl PlayerRecord {
                     (POSITION, floats(home.position)),
                 ])
             });
+            let has_grid = items.grid.iter().any(Option::is_some);
+            let grid = has_grid.then(|| write_stacks(&items.grid, catalog));
             for (name, value) in [
+                (GRID, grid.transpose()?),
                 (WORLD, world),
                 (HOME, home),
                 (GAME_MODE, mode),
@@ -208,6 +212,10 @@ impl PlayerRecord {
             catalog.equipment.slot(stack.network_id) == Some(EquipmentSlot::Offhand)
         })?;
         let [cursor] = read_stacks(&root, CURSOR, catalog, &mut unusable, |_, _| true)?;
+        let grid = match root.get(GRID) {
+            Some(_) => read_stacks(&root, GRID, catalog, &mut unusable, |_, _| true)?,
+            None => std::array::from_fn(|_| None),
+        };
         let set_aside = return_to_free_slots(unusable, &mut slots, catalog)?;
         Ok(Self {
             world,
@@ -218,6 +226,7 @@ impl PlayerRecord {
                 armour,
                 offhand,
                 cursor,
+                grid,
                 held_slot,
             },
             set_aside,

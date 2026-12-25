@@ -21,6 +21,7 @@ use crate::reply::Reply;
 use crate::schedule::Awaited;
 use crate::session::PlaySession;
 use crate::setup::{Setup, SetupError};
+use crate::station::{Craft, Crafted, Station};
 use crate::terrain::Terrain;
 use crate::timer::{Timers, Work};
 use crate::zone::Zone;
@@ -136,6 +137,16 @@ pub trait Module: Send + Sized + 'static {
         _request: &StackRequest,
     ) -> Decision {
         Decision::Allow
+    }
+
+    fn may_craft(
+        &mut self,
+        _player: &mut PlayerView<'_, Self::Player>,
+        _station: Station,
+        _craft: &Craft,
+        _inputs: &[ItemStack],
+    ) -> Option<Crafted> {
+        None
     }
 
     fn may_hurt(
@@ -311,6 +322,13 @@ trait Installed: Send {
     fn answer(&mut self, level: &mut Level, out: &mut Events, request: u64, answer: DataAnswer);
     fn admit(&mut self, profile: &PlayerProfile) -> Decision;
     fn decide(&mut self, author: Author<'_>, world: &World, attempt: &mut Attempt<'_>) -> Decision;
+    fn craft(
+        &mut self,
+        author: Author<'_>,
+        station: Station,
+        craft: &Craft,
+        inputs: &[ItemStack],
+    ) -> Option<Crafted>;
     fn judge(
         &mut self,
         victim: Author<'_>,
@@ -501,6 +519,17 @@ impl<M: Module> Installed for Installation<M> {
         }
     }
 
+    fn craft(
+        &mut self,
+        author: Author<'_>,
+        station: Station,
+        craft: &Craft,
+        inputs: &[ItemStack],
+    ) -> Option<Crafted> {
+        let player = &mut author.view(self.players.entry(author.id).or_default());
+        self.module.may_craft(player, station, craft, inputs)
+    }
+
     fn judge(
         &mut self,
         victim: Author<'_>,
@@ -631,6 +660,20 @@ impl InstalledModules {
         mut attempt: Attempt<'_>,
     ) -> Decision {
         self.first_refusal(|installed| installed.decide(author, world, &mut attempt))
+    }
+
+    pub(crate) fn craft(
+        &mut self,
+        author: Author<'_>,
+        station: Station,
+        craft: &Craft,
+        inputs: &[ItemStack],
+    ) -> Option<Crafted> {
+        self.entries.iter_mut().find_map(|entry| {
+            entry.call(None, |installed| {
+                installed.craft(author, station, craft, inputs)
+            })
+        })
     }
 
     pub(crate) fn judge(

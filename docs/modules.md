@@ -246,6 +246,59 @@ fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
 
 The examples `gravity` (sand, gravel, and concrete powder) and `plants` (crops, nether wart, sugar cane, and cactus) are complete modules made with this.
 
+## Stations and recipes
+
+The players craft nothing until a module opens a station and answers `may_craft`. The recipes are given once, in `prepare`, and every client learns them when it joins:
+
+```rust
+fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+    setup.recipes(vec![Recipe::Shapeless {
+        name: "flint_from_gravel".to_owned(),
+        ingredients: vec![Ingredient::Item {
+            name: "minecraft:gravel".to_owned(),
+            data: None,
+        }],
+        results: vec![Product::new("minecraft:flint", 1)],
+        priority: 0,
+    }]);
+    Ok(())
+}
+
+fn started(&mut self, level: &mut Control<'_, Self>) {
+    self.recipes = Arc::clone(level.recipes());
+    level.open_stations(&[Station::Inventory]);
+}
+
+fn may_craft(
+    &mut self,
+    _player: &mut PlayerView<'_, Self::Player>,
+    _station: Station,
+    craft: &Craft,
+    inputs: &[ItemStack],
+) -> Option<Crafted> {
+    let Craft::Recipe { id, times } = *craft else {
+        return None;
+    };
+    let recipe = self.recipes.get(id)?;
+    let gravel = inputs.iter().position(|input| input.count > 0)?;
+    let results = recipe.results.iter().map(|result| ItemStack {
+        count: result.count * u16::from(times),
+        ..result.clone()
+    });
+    Some(Crafted {
+        consumed: vec![(gravel, times)],
+        results: results.collect(),
+    })
+}
+```
+
+- `Craft::Recipe` is what lies in the grid: `inputs` has its 4 or 9 places, also the empty ones. `Craft::Auto` comes from the recipe book: `inputs` has only the stacks the client wants to spend, also from the inventory, with the count it wants to spend.
+- The module decides if the items match the recipe. This short example does not look at the item: a real module must. `level.recipes()` gives the recipes with the numbers of their items.
+- `consumed` says how many items of each input are spent. xo compares it with what the client says and with what is really there, and takes the items at that moment. If anything is different, or the client does not take every result, nothing changes.
+- The first module that answers `Some` decides. With `None` from all of them, the craft is refused.
+- A recipe with an unknown item, no result, or a shape that does not fit stops the start of the server with an error.
+- What is left in the grid goes back to the inventory when the player closes it, changes mode, or leaves. If it does not fit it falls to the ground, and it is saved with the player if it cannot fall.
+
 ## Asking and showing
 
 Each button carries the code it runs, and each answer has the type of its question:

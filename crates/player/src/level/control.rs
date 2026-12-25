@@ -45,6 +45,7 @@ use crate::scores::Scores;
 use crate::screen::{BossBar, Sidebar, Sound, Title};
 use crate::session::{PlaySession, neighbour};
 use crate::sign::{MAX_SIGN_CHARACTERS, new_sign_data, with_text};
+use crate::station::Station;
 use crate::support::is_supported;
 use crate::timer::{TimerId, Timers, Work};
 use crate::weather::{Weather, lightning};
@@ -238,6 +239,12 @@ impl<M: Module> Control<'_, M> {
 
     pub fn drop_block_hardening(&mut self, position: [i32; 3], hardened: u32) -> Option<u64> {
         self.level.drop_block(position, Some(hardened))
+    }
+
+    pub fn open_stations(&mut self, stations: &[Station]) {
+        for station in stations {
+            self.level.stations.entry(*station).or_insert(self.owner);
+        }
     }
 
     pub fn schedule(&mut self, position: [i32; 3], ticks: u32) -> bool {

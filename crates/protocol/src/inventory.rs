@@ -13,10 +13,12 @@ pub const MAX_ITEM_IDENTIFIER_BYTES: usize = 256;
 pub const INTERACT_OPEN_INVENTORY: u8 = 6;
 pub const CONTAINER_TYPE_INVENTORY: u8 = 0xff;
 pub const CONTAINER_TYPE_CHEST: u8 = 0;
+pub const CONTAINER_TYPE_CRAFTING_TABLE: u8 = 1;
 
 pub const CONTAINER_ARMOUR: u8 = 6;
 pub const CONTAINER_LEVEL_ENTITY: u8 = 7;
 pub const CONTAINER_COMBINED_HOTBAR_AND_INVENTORY: u8 = 12;
+pub const CONTAINER_CRAFTING_INPUT: u8 = 13;
 pub const CONTAINER_HOTBAR: u8 = 28;
 pub const CONTAINER_INVENTORY: u8 = 29;
 pub const CONTAINER_SHULKER_BOX: u8 = 30;
@@ -72,6 +74,13 @@ pub struct ContainerClose {
     pub window: u8,
     pub container_type: u8,
     pub server_side: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ContainerSetData {
+    pub window: u8,
+    pub key: i32,
+    pub value: i32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -166,6 +175,14 @@ pub enum StackAction {
         creative_id: u32,
         crafts: u8,
     },
+    CraftRecipe {
+        recipe_id: u32,
+        times: u8,
+    },
+    CraftRecipeAuto {
+        recipe_id: u32,
+        times: u8,
+    },
     CraftResultsDeprecated,
     MineBlock {
         hotbar_slot: i32,
@@ -249,6 +266,12 @@ pub(crate) fn write_container_open(writer: &mut Writer<'_>, open: &ContainerOpen
         writer.write_var_i32(axis);
     }
     writer.write_var_i64(open.entity_unique_id);
+}
+
+pub(crate) fn write_container_set_data(writer: &mut Writer<'_>, data: &ContainerSetData) {
+    writer.write_u8(data.window);
+    writer.write_var_i32(data.key);
+    writer.write_var_i32(data.value);
 }
 
 pub(crate) fn read_mob_equipment(reader: &mut Reader<'_>) -> Result<MobEquipment, ProtocolError> {
@@ -443,19 +466,18 @@ fn read_stack_action(reader: &mut Reader<'_>) -> Result<StackAction, ProtocolErr
             reader.read_var_i32()?;
             StackAction::Unsupported(id)
         }
-        ACTION_CRAFT_RECIPE => {
-            reader.read_var_u32()?;
-            reader.read_u8()?;
-            StackAction::Unsupported(id)
-        }
+        ACTION_CRAFT_RECIPE => StackAction::CraftRecipe {
+            recipe_id: reader.read_var_u32()?,
+            times: reader.read_u8()?,
+        },
         ACTION_CRAFT_RECIPE_AUTO => {
-            reader.read_var_u32()?;
-            reader.read_u8()?;
+            let recipe_id = reader.read_var_u32()?;
+            let times = reader.read_u8()?;
             let count = read_bounded_len(reader, MAX_STACK_ACTIONS)?;
             for _ in 0..count {
                 skip_item_descriptor_count(reader)?;
             }
-            StackAction::Unsupported(id)
+            StackAction::CraftRecipeAuto { recipe_id, times }
         }
         ACTION_CRAFT_RECIPE_OPTIONAL => {
             reader.read_var_u32()?;

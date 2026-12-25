@@ -1,12 +1,15 @@
 use serde_json::Value;
-use xo_player::{HOTBAR_SLOTS, PlaySession, PlayerId, clean_message};
+use xo_player::{
+    CREATED_OUTPUT_SLOT, HOTBAR_SLOTS, PlaySession, PlayerId, PlayerInventory, clean_message,
+};
 use xo_protocol::{
-    AuthoredText, BLOCK_ACTION_START_BREAK, BlockAction, CONTAINER_CURSOR, CONTAINER_LEVEL_ENTITY,
+    AuthoredText, BLOCK_ACTION_START_BREAK, BlockAction, CONTAINER_COMBINED_HOTBAR_AND_INVENTORY,
+    CONTAINER_CRAFTING_INPUT, CONTAINER_CREATED_OUTPUT, CONTAINER_CURSOR, CONTAINER_LEVEL_ENTITY,
     CONTAINER_TYPE_CHEST, CommandOrigin, CommandRequest, ContainerClose, FormAnswer, FormResponse,
-    GamePacket, HeldItem, InventoryTransaction, ItemDrop, ItemStack, MobEquipment,
-    PLAYER_ACTION_RESPAWN, PLAYER_EYE_HEIGHT, PlayerAction, PlayerAuthInput, RESPAWN_CLIENT_READY,
-    Respawn, SlotRef, StackAction, StackRequest, Text, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK,
-    UseItem,
+    GamePacket, HeldItem, INTERACT_OPEN_INVENTORY, Interact, InventoryTransaction, ItemDrop,
+    ItemStack, MobEquipment, PLAYER_ACTION_RESPAWN, PLAYER_EYE_HEIGHT, PlayerAction,
+    PlayerAuthInput, RESPAWN_CLIENT_READY, Respawn, SlotRef, StackAction, StackOutcome,
+    StackRequest, Text, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UseItem,
 };
 
 use crate::server::{SPAWN, TestServer};
@@ -15,6 +18,9 @@ const FACE_UP: u8 = 1;
 const PREDICTED_SUCCESS: u8 = 1;
 const PLAYER_INPUT: u8 = 1;
 const LONGEST_STEP: f32 = 4.0;
+const SMALL_GRID: u8 = 28;
+const LARGE_GRID: u8 = 32;
+const ANY_WINDOW: u8 = 0xff;
 
 impl TestServer {
     #[must_use]
@@ -100,6 +106,112 @@ impl TestServer {
             };
             self.send(id, GamePacket::ContainerClose(close));
         }
+    }
+
+    pub fn open_inventory(&mut self, id: PlayerId) {
+        let interact = Interact {
+            action: INTERACT_OPEN_INVENTORY,
+            target_runtime_id: id,
+            position: None,
+        };
+        self.send(id, GamePacket::Interact(interact));
+    }
+
+    pub fn close_window(&mut self, id: PlayerId) {
+        let close = ContainerClose {
+            window: ANY_WINDOW,
+            container_type: CONTAINER_TYPE_CHEST,
+            server_side: false,
+        };
+        self.send(id, GamePacket::ContainerClose(close));
+    }
+
+    pub fn move_items(&mut self, id: PlayerId, actions: Vec<StackAction>) -> bool {
+        self.last_request -= 2;
+        let request = StackRequest {
+            id: self.last_request,
+            actions,
+        };
+        self.send_request(id, request)
+    }
+
+    pub fn send_request(&mut self, id: PlayerId, request: StackRequest) -> bool {
+        let number = request.id;
+        self.send(id, GamePacket::ItemStackRequest(vec![request]));
+        let sent = self.sent.get(&id).into_iter().flatten();
+        let mut answers = sent.rev().filter_map(|packet| match packet {
+            GamePacket::ItemStackResponse(responses) => responses.last(),
+            _ => None,
+        });
+        answers.next().is_some_and(|answer| {
+            answer.request_id == number && answer.outcome != StackOutcome::Rejected
+        })
+    }
+
+    #[must_use]
+    pub fn inventory_slot(&self, id: PlayerId, slot: u8) -> SlotRef {
+        let inventory = self.player(id).map(PlaySession::inventory);
+        let instances = inventory.map(PlayerInventory::instances);
+        let instance = instances.and_then(|slots| slots.into_iter().nth(slot.into()));
+        SlotRef {
+            container: CONTAINER_COMBINED_HOTBAR_AND_INVENTORY,
+            dynamic_id: None,
+            slot,
+            stack_id: instance.map_or(0, |instance| instance.stack_id),
+        }
+    }
+
+    #[must_use]
+    pub fn cursor_slot(&self, id: PlayerId) -> SlotRef {
+        let inventory = self.player(id).map(PlaySession::inventory);
+        SlotRef {
+            container: CONTAINER_CURSOR,
+            dynamic_id: None,
+            slot: 0,
+            stack_id: inventory.map_or(0, |inventory| inventory.cursor_instance().stack_id),
+        }
+    }
+
+    #[must_use]
+    pub fn grid_slot(&self, id: PlayerId, cell: u8) -> SlotRef {
+        let session = self.player(id);
+        let grid = session.map(|session| session.inventory().grid());
+        let instance = grid.and_then(|grid| grid.into_iter().nth(cell.into()));
+        let first = match session.is_some_and(PlaySession::is_inventory_open) {
+            true => SMALL_GRID,
+            false => LARGE_GRID,
+        };
+        SlotRef {
+            container: CONTAINER_CRAFTING_INPUT,
+            dynamic_id: None,
+            slot: first + cell,
+            stack_id: instance.map_or(0, |instance| instance.stack_id),
+        }
+    }
+
+    #[must_use]
+    pub fn created_slot() -> SlotRef {
+        SlotRef {
+            container: CONTAINER_CREATED_OUTPUT,
+            dynamic_id: None,
+            slot: CREATED_OUTPUT_SLOT,
+            stack_id: 0,
+        }
+    }
+
+    pub fn lay(&mut self, id: PlayerId, cell: u8, item: &str, count: u8) -> bool {
+        if !self.hold(id, item, count.into()) {
+            return false;
+        }
+        let held = self
+            .player(id)
+            .map(|session| session.inventory().held_slot());
+        let place = StackAction::Place {
+            count,
+            source: self.inventory_slot(id, held.unwrap_or_default()),
+            destination: self.grid_slot(id, cell),
+        };
+        self.move_items(id, vec![place])
     }
 
     fn respond(&mut self, id: PlayerId, answer: FormAnswer) {

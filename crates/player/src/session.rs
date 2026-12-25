@@ -54,7 +54,9 @@ use crate::fall::{Fall, damage, is_held, softness};
 use crate::health::{DEFAULT_MAX_HEALTH, Health};
 use crate::hit::Strike;
 use crate::interaction::{is_other_half, opened_like, used_block};
-use crate::inventory::{ARMOUR_SLOTS, InventoryItems, ItemPlace, PlayerInventory};
+use crate::inventory::{
+    ARMOUR_SLOTS, InventoryItems, ItemPlace, LARGE_GRID_START, PlayerInventory, SMALL_GRID_START,
+};
 use crate::level::chunk_of;
 use crate::menu_window::{MenuWindow, clicked_slot};
 use crate::mining::{
@@ -69,6 +71,7 @@ use crate::placement::{
 use crate::record::{Home, PlayerRecord};
 use crate::screen::{BossBar, Screen, Sidebar};
 use crate::sign::{faces_front, is_sign, is_waxed, sign_block, with_text, written_text};
+use crate::station::{PlayerBench, Station};
 use crate::stored_item::item_named;
 use crate::support::{attached_block, is_supported};
 
@@ -457,7 +460,9 @@ impl PlaySession {
             .absorb_up_to(record.absorption.unwrap_or(0.0));
         session.set_aside = record.set_aside;
         session.home = record.home;
-        session.inventory_outdated = record.items.cursor.is_some();
+        let grid = &record.items.grid;
+        session.inventory_outdated =
+            record.items.cursor.is_some() || grid.iter().any(Option::is_some);
         session.game_mode = record.game_mode.unwrap_or(settings.game_mode);
         session.flying = session.game_mode == GameMode::Spectator;
         session.inventory = PlayerInventory::with_items(catalog, session.game_mode, record.items);
@@ -685,6 +690,7 @@ impl PlaySession {
         let stacks = items.slots.into_iter().chain(items.armour);
         stacks
             .chain([items.offhand, items.cursor])
+            .chain(items.grid)
             .flatten()
             .filter(|stack| !vanishes(stack))
             .collect()
@@ -1246,6 +1252,7 @@ impl PlaySession {
                 if interact.action == INTERACT_OPEN_INVENTORY && !self.inventory_open =>
             {
                 self.inventory_open = true;
+                self.inventory_outdated |= self.inventory.has_grid_items();
                 out.push(GamePacket::ContainerOpen(ContainerOpen {
                     window: 0,
                     container_type: CONTAINER_TYPE_INVENTORY,
@@ -1272,7 +1279,7 @@ impl PlaySession {
                 }
                 if is_any || open.is_some() {
                     self.inventory_open = false;
-                    self.return_cursor(world, dropped, Some(around));
+                    self.put_away(world, dropped, Some(around));
                 }
                 out.push(GamePacket::ContainerClose(ContainerClose {
                     window: close.window,
@@ -1405,6 +1412,9 @@ impl PlaySession {
         if is_lost {
             self.close_container(world, containers, dropped, None, out);
         }
+        if self.container.is_none() && !self.inventory_open {
+            self.inventory_outdated |= self.inventory.return_grid();
+        }
     }
 
     pub(crate) fn pickup_area(&self) -> Option<[[f32; 3]; 2]> {
@@ -1487,23 +1497,33 @@ impl PlaySession {
         out.push(self.inventory_slot(item.slot, left));
     }
 
-    fn return_cursor(
+    fn put_away(
         &mut self,
         world: &World,
         dropped: &mut DroppedItems,
-        around: Option<&mut dyn Surroundings>,
+        mut around: Option<&mut dyn Surroundings>,
     ) {
         self.inventory_outdated |= self.inventory.return_cursor();
-        let Some(stack) = self.inventory.cursor().cloned() else {
-            return;
-        };
-        let is_allowed =
-            |around: &mut dyn Surroundings| around.allows(self, world, Attempt::Drop(&stack));
-        if self.drop_room(world, dropped) > 0 && around.is_none_or(is_allowed) {
-            self.inventory.take_cursor();
-            self.facts.push(Fact::Dropped(stack.clone()));
-            self.throw(world, dropped, stack);
+        self.inventory_outdated |= self.inventory.return_grid();
+        for (location, stack) in self.inventory.loose() {
+            let is_allowed = match &mut around {
+                Some(around) => around.allows(self, world, Attempt::Drop(&stack)),
+                None => true,
+            };
+            if self.drop_room(world, dropped) > 0 && is_allowed {
+                self.inventory.take_loose(location);
+                self.inventory_outdated = true;
+                self.facts.push(Fact::Dropped(stack.clone()));
+                self.throw(world, dropped, stack);
+            }
         }
+    }
+
+    fn station(&self, around: &dyn Surroundings) -> Option<Station> {
+        let is_free = self.menu.is_none() && self.container.is_none() && self.inventory_open;
+        is_free
+            .then_some(Station::Inventory)
+            .filter(|station| around.has_station(*station))
     }
 
     pub(crate) fn close_container(
@@ -1514,10 +1534,15 @@ impl PlaySession {
         around: Option<&mut dyn Surroundings>,
         out: &mut Vec<GamePacket>,
     ) {
-        if let Some(open) = self.container.take() {
+        let open = self.container.take();
+        if let Some(open) = open {
             self.facts.push(Fact::Closed(open.container));
             containers.leave(world, open.container, self.runtime_id);
-            self.return_cursor(world, dropped, around);
+        }
+        if open.is_some() || self.inventory.has_grid_items() {
+            self.put_away(world, dropped, around);
+        }
+        if let Some(open) = open {
             out.push(GamePacket::ContainerClose(ContainerClose {
                 window: open.window,
                 container_type: CONTAINER_TYPE_CHEST,
@@ -1714,6 +1739,12 @@ impl PlaySession {
         }
         let mut interface = vec![ItemInstance::empty(); INTERFACE_SLOTS];
         interface[0] = self.inventory.cursor_instance();
+        for (slot, item) in interface[SMALL_GRID_START..LARGE_GRID_START]
+            .iter_mut()
+            .zip(self.inventory.grid())
+        {
+            *slot = item;
+        }
         out.push(self.window(WINDOW_INVENTORY, self.inventory.instances()));
         self.push_armour(out);
         out.push(self.window(WINDOW_INTERFACE, interface));
@@ -1801,10 +1832,11 @@ impl PlaySession {
         } else {
             let mut next = self.inventory.clone();
             next.limit_drops(self.drop_room(world, dropped));
-            let mut may_drop = |world: &World, stacks: &[ItemStack]| {
-                stacks
-                    .iter()
-                    .all(|stack| around.allows(self, world, Attempt::Drop(stack)))
+            let station = self.station(around);
+            let mut bench = PlayerBench {
+                session: self,
+                around,
+                station,
             };
             let response = match self.container {
                 Some(open) => containers.answer(
@@ -1813,11 +1845,11 @@ impl PlaySession {
                     self.runtime_id,
                     &mut next,
                     request,
-                    &mut may_drop,
+                    &mut bench,
                 ),
                 None => {
-                    let response = next.handle(request);
-                    if may_drop(world, next.dropped()) {
+                    let response = next.handle_at(request, &mut bench);
+                    if bench.allows_drops(world, next.dropped()) {
                         response
                     } else {
                         rejected

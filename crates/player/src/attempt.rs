@@ -3,6 +3,7 @@ use xo_world::World;
 
 use crate::combat::Death;
 use crate::session::PlaySession;
+use crate::station::{Craft, Crafted, Station};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChatLine {
@@ -45,6 +46,20 @@ pub trait Surroundings {
 
     fn allows(&mut self, _session: &PlaySession, _world: &World, _attempt: Attempt<'_>) -> bool {
         true
+    }
+
+    fn has_station(&self, _station: Station) -> bool {
+        false
+    }
+
+    fn craft(
+        &mut self,
+        _session: &PlaySession,
+        _station: Station,
+        _craft: &Craft,
+        _inputs: &[ItemStack],
+    ) -> Option<Crafted> {
+        None
     }
 }
 

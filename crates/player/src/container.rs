@@ -13,6 +13,7 @@ use crate::inventory::{ContainerItems, ContainerSlot, PlayerInventory};
 use crate::placement::is_skull;
 use crate::session::{BlockEffect, neighbour};
 use crate::sign::new_sign_data;
+use crate::station::PlayerBench;
 use crate::stored_item::{
     StoredStack, item_named, read_stored, slot_of, stored_items, with_stored,
 };
@@ -226,7 +227,7 @@ impl Containers {
         viewer: u64,
         inventory: &mut PlayerInventory,
         request: &StackRequest,
-        may_drop: &mut dyn FnMut(&World, &[ItemStack]) -> bool,
+        bench: &mut PlayerBench<'_>,
     ) -> StackResponse {
         let rejected = StackResponse {
             request_id: request.id,
@@ -237,8 +238,8 @@ impl Containers {
             .get_mut(&key)
             .filter(|container| container.viewers.contains(&viewer))
         else {
-            let response = inventory.handle(request);
-            return if may_drop(world, inventory.dropped()) {
+            let response = inventory.handle_at(request, bench);
+            return if bench.allows_drops(world, inventory.dropped()) {
                 response
             } else {
                 rejected
@@ -246,7 +247,8 @@ impl Containers {
         };
         let mut next_inventory = inventory.clone();
         let mut next_items = container.items.clone();
-        let (response, touched) = next_inventory.handle_beside(request, &mut next_items, viewer);
+        let (response, touched) =
+            next_inventory.handle_beside(request, &mut next_items, viewer, bench);
         let mut stored: BTreeMap<[i32; 3], NbtTag> = BTreeMap::new();
         for slot in &touched {
             let Some(half) = container.halves.get(slot / CONTAINER_SLOTS).copied() else {
@@ -269,7 +271,7 @@ impl Containers {
             };
             stored.insert(half, data);
         }
-        if !may_drop(world, next_inventory.dropped()) {
+        if !bench.allows_drops(world, next_inventory.dropped()) {
             return rejected;
         }
         for (half, data) in stored {

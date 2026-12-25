@@ -80,6 +80,7 @@ pub fn load() -> Result<SpawnCatalog, VanillaError> {
     let tables = [BLOCK_MINING, BLOCK_DROPS, TOOLS];
     let mining = mining_table(&items, &creative, &blocks, tables)?;
     Ok(SpawnCatalog {
+        crafting: Arc::default(),
         items: Arc::from(items),
         creative: Arc::new(creative),
         voxel_shapes: Arc::new(voxel_shapes),

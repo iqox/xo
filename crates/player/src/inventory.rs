@@ -3,17 +3,22 @@ use std::sync::Arc;
 
 use xo_protocol::{
     CONTAINER_ARMOUR, CONTAINER_BARREL, CONTAINER_COMBINED_HOTBAR_AND_INVENTORY,
-    CONTAINER_CREATED_OUTPUT, CONTAINER_CURSOR, CONTAINER_HOTBAR, CONTAINER_INVENTORY,
-    CONTAINER_LEVEL_ENTITY, CONTAINER_OFFHAND, CONTAINER_SHULKER_BOX, ContainerSlots,
-    CreativeContent, DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots, GameMode, ItemDrop,
-    ItemInstance, ItemStack, ItemStackSizes, SlotInfo, SlotRef, SpawnCatalog, StackAction,
-    StackOutcome, StackRequest, StackResponse,
+    CONTAINER_CRAFTING_INPUT, CONTAINER_CREATED_OUTPUT, CONTAINER_CURSOR, CONTAINER_HOTBAR,
+    CONTAINER_INVENTORY, CONTAINER_LEVEL_ENTITY, CONTAINER_OFFHAND, CONTAINER_SHULKER_BOX,
+    ContainerSlots, CreativeContent, DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots,
+    GameMode, ItemDrop, ItemInstance, ItemStack, ItemStackSizes, SlotInfo, SlotRef, SpawnCatalog,
+    StackAction, StackOutcome, StackRequest, StackResponse,
 };
+
+use crate::station::{Bench, Craft, NoBench, Station};
 
 pub const INVENTORY_SLOTS: usize = 36;
 pub const HOTBAR_SLOTS: u8 = 9;
 pub const CREATED_OUTPUT_SLOT: u8 = 50;
 pub const ARMOUR_SLOTS: usize = 4;
+pub const GRID_SLOTS: usize = 9;
+pub(crate) const SMALL_GRID_START: usize = 28;
+pub(crate) const LARGE_GRID_START: usize = 32;
 pub const OFFHAND_PROTOCOL_SLOT: u8 = 1;
 const FIRST_CONTAINER_STACK_ID: i32 = 1 << 30;
 
@@ -24,11 +29,12 @@ struct Slot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Location {
+pub(crate) enum Location {
     Slot(usize),
     Armour(usize),
     Offhand,
     Cursor,
+    Grid(usize),
     Created,
     Container(usize),
 }
@@ -151,6 +157,7 @@ pub struct InventoryItems {
     pub armour: [Option<ItemStack>; ARMOUR_SLOTS],
     pub offhand: Option<ItemStack>,
     pub cursor: Option<ItemStack>,
+    pub grid: [Option<ItemStack>; GRID_SLOTS],
     pub held_slot: u8,
 }
 
@@ -161,6 +168,7 @@ impl Default for InventoryItems {
             armour: std::array::from_fn(|_| None),
             offhand: None,
             cursor: None,
+            grid: std::array::from_fn(|_| None),
             held_slot: 0,
         }
     }
@@ -172,6 +180,7 @@ struct Contents {
     armour: [Option<Slot>; ARMOUR_SLOTS],
     offhand: Option<Slot>,
     cursor: Option<Slot>,
+    grid: [Option<Slot>; GRID_SLOTS],
     created: Option<Slot>,
     next_stack_id: i32,
 }
@@ -200,6 +209,10 @@ struct Transaction<'a> {
     creative_mode: bool,
     drop_room: usize,
     dropped: Vec<ItemStack>,
+    bench: &'a mut dyn Bench,
+    station: Option<Station>,
+    has_crafted: bool,
+    results: Vec<Option<ItemStack>>,
     request_id: i32,
     touched: Vec<SlotRef>,
     changed: Vec<Location>,
@@ -214,6 +227,7 @@ impl PlayerInventory {
                 armour: std::array::from_fn(|_| None),
                 offhand: None,
                 cursor: None,
+                grid: std::array::from_fn(|_| None),
                 created: None,
                 next_stack_id: 1,
             },
@@ -242,6 +256,7 @@ impl PlayerInventory {
         contents.armour = items.armour.map(&mut stacked);
         contents.offhand = stacked(items.offhand);
         contents.cursor = stacked(items.cursor);
+        contents.grid = items.grid.map(&mut stacked);
         contents.next_stack_id = ids.next().unwrap_or(1);
         inventory
     }
@@ -250,12 +265,14 @@ impl PlayerInventory {
     pub fn items(&self) -> InventoryItems {
         let mut settled = self.clone();
         settled.return_cursor();
+        settled.return_grid();
         let item = |slot: Option<Slot>| slot.map(|slot| slot.item);
         InventoryItems {
             slots: settled.contents.slots.map(item),
             armour: settled.contents.armour.map(item),
             offhand: item(settled.contents.offhand),
             cursor: item(settled.contents.cursor),
+            grid: settled.contents.grid.map(item),
             held_slot: settled.held_slot,
         }
     }
@@ -350,10 +367,41 @@ impl PlayerInventory {
     }
 
     pub fn return_cursor(&mut self) -> bool {
-        let Some(mut held) = self.contents.cursor.take() else {
+        let Some(held) = self.contents.cursor.take() else {
             return false;
         };
         self.last_requests.remove(&Location::Cursor);
+        self.contents.cursor = self.stow(held);
+        true
+    }
+
+    #[must_use]
+    pub fn grid(&self) -> [ItemInstance; GRID_SLOTS] {
+        std::array::from_fn(|index| instance(&self.contents.grid[index]))
+    }
+
+    pub(crate) fn has_grid_items(&self) -> bool {
+        self.contents.grid.iter().any(Option::is_some)
+    }
+
+    pub(crate) fn return_grid(&mut self) -> bool {
+        let mut has_moved = false;
+        for index in 0..GRID_SLOTS {
+            let Some(held) = self.contents.grid[index].take() else {
+                continue;
+            };
+            let count = held.item.count;
+            let left = self.stow(held);
+            if left.as_ref().is_none_or(|left| left.item.count != count) {
+                self.last_requests.remove(&Location::Grid(index));
+                has_moved = true;
+            }
+            self.contents.grid[index] = left;
+        }
+        has_moved
+    }
+
+    fn stow(&mut self, mut held: Slot) -> Option<Slot> {
         let max = u16::from(self.stack_sizes.max(held.item.network_id));
         for (index, slot) in self.contents.slots.iter_mut().enumerate() {
             let Some(slot) = slot
@@ -370,16 +418,14 @@ impl PlayerInventory {
             }
         }
         if held.item.count == 0 {
-            return true;
+            return None;
         }
-        match self.contents.slots.iter().position(Option::is_none) {
-            Some(index) => {
-                self.contents.slots[index] = Some(held);
-                self.last_requests.remove(&Location::Slot(index));
-            }
-            None => self.contents.cursor = Some(held),
-        }
-        true
+        let Some(index) = self.contents.slots.iter().position(Option::is_none) else {
+            return Some(held);
+        };
+        self.contents.slots[index] = Some(held);
+        self.last_requests.remove(&Location::Slot(index));
+        None
     }
 
     pub(crate) fn pick_up(&mut self, stack: &ItemStack) -> PickedUp {
@@ -488,13 +534,18 @@ impl PlayerInventory {
         self.set_item(ItemPlace::Offhand, items.offhand);
         let id = self.contents.next_id();
         self.contents.cursor = items.cursor.map(|item| Slot { item, id });
+        for (index, item) in items.grid.into_iter().enumerate() {
+            let id = self.contents.next_id();
+            self.contents.grid[index] = item.map(|item| Slot { item, id });
+        }
     }
 
     pub(crate) fn clear(&mut self) -> u32 {
         let next_stack_id = self.contents.next_id();
         let contents = &self.contents;
         let worn = contents.armour.iter().chain([&contents.offhand]);
-        let stacks = contents.slots.iter().chain(worn).chain([&contents.cursor]);
+        let stacks = contents.slots.iter().chain(worn);
+        let stacks = stacks.chain([&contents.cursor]).chain(&contents.grid);
         let removed = stacks.flatten().map(|slot| u32::from(slot.item.count));
         let removed = removed.sum();
         self.contents = Contents {
@@ -502,6 +553,7 @@ impl PlayerInventory {
             armour: std::array::from_fn(|_| None),
             offhand: None,
             cursor: None,
+            grid: std::array::from_fn(|_| None),
             created: None,
             next_stack_id,
         };
@@ -599,9 +651,24 @@ impl PlayerInventory {
         std::mem::take(&mut self.dropped)
     }
 
-    pub(crate) fn take_cursor(&mut self) -> Option<ItemStack> {
-        self.last_requests.remove(&Location::Cursor);
-        self.contents.cursor.take().map(|slot| slot.item)
+    pub(crate) fn loose(&self) -> Vec<(Location, ItemStack)> {
+        let grid = self.contents.grid.iter().enumerate();
+        let grid = grid.map(|(index, slot)| (Location::Grid(index), slot));
+        [(Location::Cursor, &self.contents.cursor)]
+            .into_iter()
+            .chain(grid)
+            .filter_map(|(location, slot)| Some((location, slot.as_ref()?.item.clone())))
+            .collect()
+    }
+
+    pub(crate) fn take_loose(&mut self, location: Location) {
+        let slot = match location {
+            Location::Cursor => &mut self.contents.cursor,
+            Location::Grid(index) => &mut self.contents.grid[index],
+            _ => return,
+        };
+        *slot = None;
+        self.last_requests.remove(&location);
     }
 
     pub(crate) fn drop_from_slot(
@@ -642,7 +709,15 @@ impl PlayerInventory {
     }
 
     pub fn handle(&mut self, request: &StackRequest) -> StackResponse {
-        self.handle_beside(request, &mut ContainerItems::new(Vec::new()), 0)
+        self.handle_at(request, &mut NoBench)
+    }
+
+    pub(crate) fn handle_at(
+        &mut self,
+        request: &StackRequest,
+        bench: &mut dyn Bench,
+    ) -> StackResponse {
+        self.handle_beside(request, &mut ContainerItems::new(Vec::new()), 0, bench)
             .0
     }
 
@@ -651,6 +726,7 @@ impl PlayerInventory {
         request: &StackRequest,
         beside: &mut ContainerItems,
         viewer: u64,
+        bench: &mut dyn Bench,
     ) -> (StackResponse, Vec<usize>) {
         let mut touched = Vec::new();
         let mut transaction = Transaction {
@@ -664,14 +740,21 @@ impl PlayerInventory {
             creative_mode: self.game_mode == GameMode::Creative,
             drop_room: self.drop_room,
             dropped: Vec::new(),
+            station: bench.station(),
+            bench,
+            has_crafted: false,
+            results: Vec::new(),
             request_id: request.id,
             touched: Vec::new(),
             changed: Vec::new(),
         };
-        let applied = request
-            .actions
-            .iter()
-            .try_for_each(|action| transaction.apply(action));
+        let mut actions = request.actions.as_slice();
+        let mut applied = Some(());
+        while let ([action, next @ ..], Some(())) = (actions, applied) {
+            applied = transaction.apply(action, next);
+            actions = next;
+        }
+        let applied = applied.filter(|()| transaction.has_taken_results());
         let outcome = match applied {
             Some(()) => {
                 transaction.contents.created = None;
@@ -701,7 +784,7 @@ impl PlayerInventory {
 }
 
 impl Transaction<'_> {
-    fn apply(&mut self, action: &StackAction) -> Option<()> {
+    fn apply(&mut self, action: &StackAction, next: &[StackAction]) -> Option<()> {
         match *action {
             StackAction::Take {
                 count,
@@ -723,12 +806,29 @@ impl Transaction<'_> {
                 self.dropped.push(item);
                 Some(())
             }
+            StackAction::Consume { source, .. } if self.has_crafted => {
+                let location = location_of(&source, self.station)?;
+                self.touch(source, location);
+                Some(())
+            }
+            StackAction::CraftRecipe { recipe_id, times } => {
+                let id = recipe_id;
+                self.craft(&Craft::Recipe { id, times }, next)
+            }
+            StackAction::CraftRecipeAuto { recipe_id, times } => {
+                let id = recipe_id;
+                self.craft(&Craft::Auto { id, times }, next)
+            }
+            StackAction::Create { results_slot } if !self.results.is_empty() => {
+                let result = self.results.get_mut(usize::from(results_slot))?.take()?;
+                self.make(result)
+            }
             StackAction::Consume { count, source } | StackAction::Destroy { count, source } => {
                 self.creative_mode.then_some(())?;
                 self.remove(count, source).map(drop)
             }
             StackAction::CraftCreative { creative_id, .. } => {
-                self.creative_mode.then_some(())?;
+                (self.creative_mode && !self.has_crafted).then_some(())?;
                 self.craft_creative(creative_id)
             }
             StackAction::MineBlock {
@@ -739,6 +839,90 @@ impl Transaction<'_> {
             StackAction::Create { .. } | StackAction::CraftResultsDeprecated => Some(()),
             StackAction::Unsupported(_) => None,
         }
+    }
+
+    fn craft(&mut self, craft: &Craft, next: &[StackAction]) -> Option<()> {
+        let station = self.station?;
+        if self.has_crafted || self.contents.created.is_some() || craft.times() == 0 {
+            return None;
+        }
+        let claimed = self.claims(matches!(craft, Craft::Auto { .. }), next)?;
+        let inputs: Vec<(Location, ItemStack)> = match craft {
+            Craft::Recipe { .. } => (0..station.grid_slots())
+                .map(|index| {
+                    (
+                        Location::Grid(index),
+                        instance(&self.contents.grid[index]).stack,
+                    )
+                })
+                .collect(),
+            Craft::Auto { .. } => claimed
+                .iter()
+                .filter_map(|(location, count)| {
+                    let stack = self.get(*location).as_ref()?.item.clone();
+                    let count = u16::from(*count);
+                    Some((*location, ItemStack { count, ..stack }))
+                })
+                .collect(),
+        };
+        let stacks: Vec<ItemStack> = inputs.iter().map(|(_, stack)| stack.clone()).collect();
+        let crafted = self.bench.craft(craft, &stacks)?;
+        let mut consumed: BTreeMap<Location, u8> = BTreeMap::new();
+        for (index, count) in crafted.consumed.into_iter().filter(|(_, count)| *count > 0) {
+            let spent = consumed.entry(inputs.get(index)?.0).or_default();
+            *spent = spent.checked_add(count)?;
+        }
+        let is_real = |result: &ItemStack| result.network_id != 0 && result.count > 0;
+        if consumed != claimed || crafted.results.is_empty() || !crafted.results.iter().all(is_real)
+        {
+            return None;
+        }
+        for (location, count) in claimed {
+            let slot = self.get(location).clone()?;
+            *self.get_mut(location) = shrink(slot, count);
+        }
+        self.has_crafted = true;
+        if let [result] = crafted.results.as_slice() {
+            return self.make(result.clone());
+        }
+        self.results = crafted.results.into_iter().map(Some).collect();
+        Some(())
+    }
+
+    fn claims(&self, is_auto: bool, next: &[StackAction]) -> Option<BTreeMap<Location, u8>> {
+        let mut claims: BTreeMap<Location, u8> = BTreeMap::new();
+        for action in next {
+            let StackAction::Consume { count, source } = *action else {
+                continue;
+            };
+            let location = self.locate(source)?;
+            let is_usable = match location {
+                Location::Grid(_) => true,
+                Location::Slot(_) => is_auto,
+                _ => false,
+            };
+            let claimed = claims.entry(location).or_default();
+            *claimed = claimed.checked_add(count)?;
+            let held = self.get(location).as_ref()?.item.count;
+            if !is_usable || count == 0 || held < u16::from(*claimed) {
+                return None;
+            }
+        }
+        (!claims.is_empty()).then_some(claims)
+    }
+
+    fn make(&mut self, item: ItemStack) -> Option<()> {
+        if self.contents.created.is_some() {
+            return None;
+        }
+        let id = self.next_id(Location::Created);
+        self.contents.created = Some(Slot { item, id });
+        Some(())
+    }
+
+    fn has_taken_results(&self) -> bool {
+        !self.has_crafted
+            || (self.contents.created.is_none() && self.results.iter().all(Option::is_none))
     }
 
     fn craft_creative(&mut self, creative_id: u32) -> Option<()> {
@@ -767,8 +951,10 @@ impl Transaction<'_> {
             return None;
         }
         let moved = self.get(from).clone()?;
-        let available = u8::try_from(moved.item.count).ok()?;
-        if available < count || !self.fits(to, &moved.item, count) {
+        let available = moved.item.count;
+        let is_too_many =
+            from == Location::Created && count > self.stack_sizes.max(moved.item.network_id);
+        if available < u16::from(count) || is_too_many || !self.fits(to, &moved.item, count) {
             return None;
         }
         let merged = match self.get(to).clone() {
@@ -786,7 +972,7 @@ impl Transaction<'_> {
                 existing
             }
             None => {
-                let whole = available == count && from != Location::Created;
+                let whole = available == u16::from(count) && from != Location::Created;
                 let id = if whole && from.is_container() == to.is_container() {
                     moved.id
                 } else {
@@ -835,7 +1021,7 @@ impl Transaction<'_> {
     fn remove(&mut self, count: u8, source: SlotRef) -> Option<ItemStack> {
         let from = self.locate(source)?;
         let slot = self.get(from).clone()?;
-        if count == 0 || u8::try_from(slot.item.count).ok()? < count {
+        if count == 0 || slot.item.count < u16::from(count) {
             return None;
         }
         let removed = ItemStack {
@@ -856,14 +1042,16 @@ impl Transaction<'_> {
             Location::Offhand => {
                 self.equipment.slot(item.network_id) == Some(EquipmentSlot::Offhand)
             }
-            Location::Slot(_) | Location::Cursor | Location::Created | Location::Container(_) => {
-                true
-            }
+            Location::Slot(_)
+            | Location::Cursor
+            | Location::Grid(_)
+            | Location::Created
+            | Location::Container(_) => true,
         }
     }
 
     fn locate(&self, reference: SlotRef) -> Option<Location> {
-        let location = location_of(&reference)?;
+        let location = location_of(&reference, self.station)?;
         let last_request = match location {
             Location::Container(index) => {
                 if index >= self.beside.slots.len() || self.beside.reserved.contains(&index) {
@@ -892,6 +1080,7 @@ impl Transaction<'_> {
             Location::Armour(index) => &self.contents.armour[index],
             Location::Offhand => &self.contents.offhand,
             Location::Cursor => &self.contents.cursor,
+            Location::Grid(index) => &self.contents.grid[index],
             Location::Created => &self.contents.created,
             Location::Container(index) => &self.beside.slots[index],
         }
@@ -903,6 +1092,7 @@ impl Transaction<'_> {
             Location::Armour(index) => &mut self.contents.armour[index],
             Location::Offhand => &mut self.contents.offhand,
             Location::Cursor => &mut self.contents.cursor,
+            Location::Grid(index) => &mut self.contents.grid[index],
             Location::Created => &mut self.contents.created,
             Location::Container(index) => &mut self.beside.slots[index],
         }
@@ -932,7 +1122,7 @@ impl Transaction<'_> {
     fn report(&self) -> Vec<ContainerSlots> {
         let mut containers: Vec<ContainerSlots> = Vec::new();
         for reference in &self.touched {
-            let Some(location) = location_of(reference) else {
+            let Some(location) = location_of(reference, self.station) else {
                 continue;
             };
             let info = match self.get(location) {
@@ -963,7 +1153,7 @@ impl Transaction<'_> {
     }
 }
 
-fn location_of(reference: &SlotRef) -> Option<Location> {
+fn location_of(reference: &SlotRef, station: Option<Station>) -> Option<Location> {
     let index = usize::from(reference.slot);
     match reference.container {
         CONTAINER_HOTBAR if reference.slot < HOTBAR_SLOTS => Some(Location::Slot(index)),
@@ -978,6 +1168,15 @@ fn location_of(reference: &SlotRef) -> Option<Location> {
         CONTAINER_ARMOUR if index < ARMOUR_SLOTS => Some(Location::Armour(index)),
         CONTAINER_OFFHAND if reference.slot <= OFFHAND_PROTOCOL_SLOT => Some(Location::Offhand),
         CONTAINER_CURSOR if index == 0 => Some(Location::Cursor),
+        CONTAINER_CRAFTING_INPUT => {
+            let station = station?;
+            let first = match station {
+                Station::CraftingTable => LARGE_GRID_START,
+                _ => SMALL_GRID_START,
+            };
+            let index = index.checked_sub(first)?;
+            (index < station.grid_slots()).then_some(Location::Grid(index))
+        }
         CONTAINER_CREATED_OUTPUT if reference.slot == CREATED_OUTPUT_SLOT => {
             Some(Location::Created)
         }

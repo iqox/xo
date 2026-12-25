@@ -291,7 +291,12 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         block_states = catalog.blocks.len(),
         "catalog loaded"
     );
-    let opener = Arc::new(WorldOpener::new(catalog, modules, &config)?);
+    let opener = Arc::new(WorldOpener::new(
+        catalog,
+        setup.take_recipes(),
+        modules,
+        &config,
+    )?);
     let mut main_world = opener.open_main()?;
     main_world.level.limit_copies(config.max_copies);
     let halls = Halls::new(setup.take_halls());

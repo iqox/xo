@@ -9,8 +9,8 @@ use xo_config::{ConfigError, WorldName};
 use xo_player::{
     AccountKey, Caller, DataAnswer, DataRequest, Dispatch, HallDoors, HallError, HallEvent, Ledger,
     Level, LevelEvent, LevelSettings, LoadedPlayer, Modules, OpenHall, Order, PlaySession,
-    PlayerId, PlayerProfile, PlayerRecord, Report, ServerRequest, Setup, SetupError, UnsavedPlayer,
-    answer_requests, vanilla_commands,
+    PlayerId, PlayerProfile, PlayerRecord, RecipeBook, Report, ServerRequest, Setup, SetupError,
+    UnsavedPlayer, answer_requests, vanilla_commands,
 };
 use xo_protocol::{
     Disconnect, GameMode, GamePacket, PackResponse, RequestChunkRadius, ResourcePackClientResponse,
@@ -63,6 +63,7 @@ pub struct TestServer {
     catalog: SpawnCatalog,
     game_mode: GameMode,
     pub(crate) input_tick: u64,
+    pub(crate) last_request: i32,
     pub(crate) sent: BTreeMap<PlayerId, Vec<GamePacket>>,
     kicked: BTreeMap<PlayerId, Disconnect>,
     last_id: PlayerId,
@@ -97,7 +98,7 @@ impl TestServer {
         let setup = modules.prepare()?;
         setup.complete(&mut catalog)?;
         let mut server = Self::with_catalog(game_mode, flat_world(&catalog), catalog)?;
-        server.open(setup);
+        server.open(setup)?;
         modules.install_in(&mut server.level)?;
         Ok(server)
     }
@@ -114,6 +115,7 @@ impl TestServer {
             catalog,
             game_mode,
             input_tick: 0,
+            last_request: 1,
             sent: BTreeMap::new(),
             kicked: BTreeMap::new(),
             last_id: 0,
@@ -136,11 +138,15 @@ impl TestServer {
     }
 
     pub fn prepare(&mut self, modules: &Modules) -> Result<(), SetupError> {
-        self.open(modules.prepare()?);
-        Ok(())
+        self.open(modules.prepare()?)
     }
 
-    fn open(&mut self, mut setup: Setup) {
+    fn open(&mut self, mut setup: Setup) -> Result<(), SetupError> {
+        let recipes = Arc::new(RecipeBook::new(setup.take_recipes(), &self.catalog)?);
+        self.level.teach(Arc::clone(&recipes));
+        for level in self.worlds.values_mut() {
+            level.teach(Arc::clone(&recipes));
+        }
         if let Some(ledger) = setup.take_ledger() {
             self.ledger = ledger;
         }
@@ -159,6 +165,7 @@ impl TestServer {
         }
         let halls = plans.into_iter().map(|plan| plan.open(copies.clone()));
         self.halls = halls.collect();
+        Ok(())
     }
 
     pub fn stop_halls(&mut self) {
@@ -215,6 +222,7 @@ impl TestServer {
         let world = flat_world(&self.catalog);
         let level = level_of(world, &self.catalog, game_mode, NOON, SPAWN)?;
         let mut level = level.named(name.clone());
+        level.teach(Arc::clone(self.level.recipes()));
         prepare(&mut level)?;
         self.level.introduce(&mut level);
         self.worlds.insert(name.clone(), level);
@@ -271,6 +279,7 @@ impl TestServer {
         let level = level_of(world, &self.catalog, *game_mode, time, spawn)
             .map_err(|error| error.to_string())?;
         let mut level = level.named(copy.clone());
+        level.teach(Arc::clone(self.level.recipes()));
         let installed = modules.install_in(&mut level);
         installed.map_err(|error| error.to_string())?;
         self.level.introduce(&mut level);

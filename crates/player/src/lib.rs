@@ -42,6 +42,7 @@ mod particle;
 mod placement;
 mod projectile;
 mod puppet;
+mod recipe;
 mod record;
 mod replay;
 mod replay_skin;
@@ -52,6 +53,7 @@ mod screen;
 mod session;
 mod setup;
 mod sign;
+mod station;
 mod stored_item;
 mod structure;
 mod support;
@@ -113,7 +115,7 @@ pub use health::{
 pub use hit::{PUSH, REACH};
 pub use interaction::{STONE_BUTTON_TICKS, UsedBlock, WOODEN_BUTTON_TICKS, used_block};
 pub use inventory::{
-    ARMOUR_SLOTS, CREATED_OUTPUT_SLOT, HOTBAR_SLOTS, INVENTORY_SLOTS, InventoryItems,
+    ARMOUR_SLOTS, CREATED_OUTPUT_SLOT, GRID_SLOTS, HOTBAR_SLOTS, INVENTORY_SLOTS, InventoryItems,
     OFFHAND_PROTOCOL_SLOT, PlayerInventory,
 };
 pub use level::{
@@ -144,6 +146,9 @@ pub use projectile::{
     PROJECTILE_LIFE_TICKS, Projectile, Struck,
 };
 pub use puppet::{FIRST_PUPPET_ID, MAX_PUPPET_DELAY, MAX_PUPPETS, Puppet, PuppetError, Steering};
+pub use recipe::{
+    Ingredient, KnownIngredient, KnownRecipe, Product, Recipe, RecipeBook, RecipeError,
+};
 pub use record::{AccountKey, Home, PlayerRecord, RECORD_VERSION, RecordError};
 pub use replay::{
     MAX_REPLAY_BYTES, MAX_REPLAY_SPEED, MAX_REPLAY_TICKS, MAX_REPLAYS, Replay, ReplayError,
@@ -160,6 +165,7 @@ pub use session::{
 };
 pub use setup::{Setup, SetupError};
 pub use sign::{MAX_SIGN_CHARACTERS, sign_block};
+pub use station::{Craft, Crafted, Station};
 pub use structure::{
     MAX_STRUCTURE_BYTES, MAX_STRUCTURE_PALETTE, Mirror, Structure, StructureError,
 };
