@@ -204,6 +204,32 @@ fn settled(&mut self, level: &mut Control<'_, Self>, changed: &[[i32; 3]]) {
     for position in changed {
         if level.terrain().name_at(*position) == Some("minecraft:frosted_ice") {
             level.schedule(*position, 40);
+## One place for the whole server
+
+A module is made once for each world. When something belongs to all of them, such as parties or a queue that players join from several lobbies, put it in a hall: it is made once, lives on its own thread, and only reads the messages that the worlds send it. This is a whole queue:
+
+```rust
+#[derive(Default)]
+struct Queue(Vec<PlayerId>);
+
+impl Hall for Queue {
+    type Message = PlayerId;
+
+    fn heard(&mut self, hall: &mut HallControl<'_, Self>, _: &WorldName, id: PlayerId) {
+        if !self.0.contains(&id) {
+            self.0.push(id);
+        }
+        if self.0.len() >= 2 {
+            let arena = hall.open_copy("arena");
+            for id in self.0.drain(..2) {
+                hall.send_player(id, &arena);
+            }
+        }
+    }
+
+    fn moved(&mut self, _: &mut HallControl<'_, Self>, id: PlayerId, world: Option<&WorldName>) {
+        if world.is_none() {
+            self.0.retain(|waiting| *waiting != id);
         }
     }
 }
@@ -213,6 +239,21 @@ fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
         && let Some(water) = level.block("water")
     {
         let _ = level.set_block(position, water);
+impl Module for Lobby {
+    type Player = ();
+
+    fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+        setup.hall(Queue::default)
+    }
+
+    fn run(&mut self, level: &mut Control<'_, Self>, caller: Caller, _: &Call) -> Result<Vec<Reply>, Reply> {
+        let Caller::Player(id) = caller else {
+            return Err(Reply::failed("Only players can play"));
+        };
+        match level.tell_hall::<Queue>(id) {
+            Ok(()) => Ok(vec![Reply::done("Looking for a match")]),
+            Err(_) => Err(Reply::failed("Try again in a moment")),
+        }
     }
 }
 ```
@@ -245,6 +286,13 @@ fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
 `random_blocks` picks a few random places in each loaded part of the world and returns those that hold a wanted block, 4,096 at most. Make the set once, in `started`, with `blocks_named`. `block_property` and `with_block_property` read and change a number of a block, such as the `growth` of wheat, and `roll` gives a random number from 0 to 1.
 
 The examples `gravity` (sand, gravel, and concrete powder) and `plants` (crops, nether wart, sugar cane, and cactus) are complete modules made with this.
+- A hall can `open_copy`, `close_world`, `send_player`, `tell` a player, `notify` the worlds, which hear it in `heard` with `note.from` equal to `main`, wait with `after` and `every`, and `read`, `change`, and `top` the saved data.
+- `moved` tells each time a player enters a world, and `None` when they leave the server. `not_sent` tells that a player you sent did not arrive, for example because the world refused them, and `copy_failed` that a copy was not opened. Players are sent one by one: count who arrived before starting.
+- Messages from one world arrive in order. Up to 4096 can wait; then `tell_hall` returns `HallError::Full` with your message. The game never waits for a hall, so a hall can take its time.
+- If a hall panics, it loses what it knew: a new one gets `started` with `Start::AfterFailure`, and then `moved` for everybody who is connected. At most three times in a minute; the fourth one saves and stops the server.
+- `stopping` runs when the server closes and the worlds are already closed. What it changes in the data is saved, but it has only five seconds.
+
+A queue inside one module does not need a hall: keep it in the main world, as the notes above do. In `xo-testing`, `TestServer::prepare` opens the halls of your modules, and they work at the end of each tick.
 
 ## Asking and showing
 

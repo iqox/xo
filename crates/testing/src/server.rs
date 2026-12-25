@@ -1,13 +1,16 @@
+use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, LazyLock};
 
 use thiserror::Error;
 use xo_command::CommandSetError;
 use xo_config::{ConfigError, WorldName};
 use xo_player::{
-    AccountKey, Caller, Dispatch, Ledger, Level, LevelEvent, LevelSettings, LoadedPlayer, Modules,
-    Order, PlaySession, PlayerId, PlayerProfile, PlayerRecord, Report, ServerRequest,
-    UnsavedPlayer, answer_requests, vanilla_commands,
+    AccountKey, Caller, DataAnswer, DataRequest, Dispatch, HallDoors, HallError, HallEvent, Ledger,
+    Level, LevelEvent, LevelSettings, LoadedPlayer, Modules, OpenHall, Order, PlaySession,
+    PlayerId, PlayerProfile, PlayerRecord, Report, ServerRequest, SetupError, UnsavedPlayer,
+    answer_requests, vanilla_commands,
 };
 use xo_protocol::{
     Disconnect, GameMode, GamePacket, PackResponse, RequestChunkRadius, ResourcePackClientResponse,
@@ -67,11 +70,16 @@ pub struct TestServer {
     ending: Vec<WorldName>,
     ledger: Box<dyn Ledger>,
     changes: u128,
+    ticks: u64,
+    halls: Vec<OpenHall>,
+    to_halls: Sender<(usize, HallEvent)>,
+    hall_events: Receiver<(usize, HallEvent)>,
 }
 
 impl TestServer {
     pub fn new(game_mode: GameMode) -> Result<Self, TestError> {
         let level = flat_level(game_mode, NOON, SPAWN)?;
+        let (to_halls, hall_events) = channel();
         Ok(Self {
             level,
             game_mode,
@@ -90,7 +98,66 @@ impl TestServer {
             ending: Vec::new(),
             ledger: Box::new(MemoryLedger::new()),
             changes: 0,
+            ticks: 0,
+            halls: Vec::new(),
+            to_halls,
+            hall_events,
         })
+    }
+
+    pub fn prepare(&mut self, modules: &Modules) -> Result<(), SetupError> {
+        let mut setup = modules.prepare()?;
+        if let Some(ledger) = setup.take_ledger() {
+            self.ledger = ledger;
+        }
+        let plans = setup.take_halls();
+        let kinds: Vec<TypeId> = plans.iter().map(|plan| plan.kind).collect();
+        let to_halls = self.to_halls.clone();
+        let doors = HallDoors::new(move |kind| {
+            let number = kinds.iter().position(|known| *known == kind);
+            let number = number.ok_or(HallError::Unknown(()))?;
+            let to_halls = to_halls.clone();
+            Ok(Box::new(move |event| drop(to_halls.send((number, event)))))
+        });
+        let copies = self.level.open_halls(doors);
+        for level in self.worlds.values_mut() {
+            self.level.introduce(level);
+        }
+        let halls = plans.into_iter().map(|plan| plan.open(copies.clone()));
+        self.halls = halls.collect();
+        Ok(())
+    }
+
+    pub fn stop_halls(&mut self) {
+        self.run_halls();
+        self.halls.iter_mut().for_each(OpenHall::stop);
+        self.serve_halls();
+        self.halls.clear();
+    }
+
+    fn run_halls(&mut self) {
+        for hall in &mut self.halls {
+            hall.pass_time(self.ticks);
+        }
+        while let Ok((number, event)) = self.hall_events.try_recv() {
+            if let Some(hall) = self.halls.get_mut(number) {
+                hall.hear(event);
+            }
+        }
+        self.serve_halls();
+    }
+
+    fn serve_halls(&mut self) {
+        let mut orders = Vec::new();
+        for (number, hall) in self.halls.iter_mut().enumerate() {
+            let requests = hall.take_data_requests();
+            let answers = answer_all(self.ledger.as_mut(), &mut self.changes, requests);
+            hall.answer_data_requests(answers);
+            orders.extend(hall.take_orders().into_iter().map(|order| (number, order)));
+        }
+        for (number, order) in orders {
+            self.change(|level, out| level.follow_hall(number, order, out));
+        }
     }
 
     pub fn keep_data_in(&mut self, ledger: impl Ledger) {
@@ -297,6 +364,8 @@ impl TestServer {
         for name in &names {
             self.change_in(Some(name), |level, out| level.tick(out));
         }
+        self.ticks += 1;
+        self.run_halls();
     }
 
     pub fn ticks(&mut self, count: u32) {
@@ -381,12 +450,8 @@ impl TestServer {
             if requests.is_empty() {
                 continue;
             }
-            let (ids, requests): (Vec<u64>, _) = requests.into_iter().unzip();
-            let (answers, _) = answer_requests(self.ledger.as_mut(), requests, || {
-                self.changes += 1;
-                self.changes.to_le_bytes()
-            });
-            level.answer_data_requests(ids.into_iter().zip(answers).collect(), &mut out);
+            let answers = answer_all(self.ledger.as_mut(), &mut self.changes, requests);
+            level.answer_data_requests(answers, &mut out);
         }
         let reports = level.take_reports();
         for (id, event) in out {
@@ -417,6 +482,13 @@ impl TestServer {
                         self.ending.push(world.clone());
                     }
                     self.order(&world, order);
+                }
+                Dispatch::ToHalls(hall, news) => {
+                    let halls = 0..self.halls.len();
+                    for number in halls.filter(|number| hall.is_none_or(|hall| hall == *number)) {
+                        let event = HallEvent::Told(news.clone());
+                        let _ = self.to_halls.send((number, event));
+                    }
                 }
                 Dispatch::Copy(copy) => self.copying.push(copy),
                 Dispatch::Ask(caller, request) => self.requests.push((caller, request)),
@@ -476,6 +548,19 @@ impl TestServer {
     pub fn store(&mut self, account: AccountKey, record: PlayerRecord) {
         self.stored.insert(account, record);
     }
+}
+
+fn answer_all(
+    ledger: &mut dyn Ledger,
+    changes: &mut u128,
+    requests: Vec<(u64, DataRequest)>,
+) -> Vec<(u64, DataAnswer)> {
+    let (ids, requests): (Vec<u64>, _) = requests.into_iter().unzip();
+    let (answers, _) = answer_requests(ledger, requests, || {
+        *changes += 1;
+        changes.to_le_bytes()
+    });
+    ids.into_iter().zip(answers).collect()
 }
 
 fn flat_level(game_mode: GameMode, time: i64, spawn: [f32; 3]) -> Result<Level, TestError> {

@@ -47,6 +47,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Health, armour, fall damage, and combat between players, for the modules that turn it on
 - Eating and drinking, projectiles, explosions, floating texts, and the weather, for the modules that use them
 - Modules in Rust that change the rules, react to what players do, and add commands, timers, protected zones, menus, forms, scoreboards, and players controlled by code
+- Coins, records, and top lists that modules save apart from the worlds, and halls: parts of a module that live once for the whole server
 - Saving the world and the players every 30 seconds and on shutdown
 - Backups of every world while the server runs
 - A log file for each day, and `status` with the memory in use and the speed of each world
