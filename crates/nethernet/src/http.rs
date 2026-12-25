@@ -1,10 +1,13 @@
 use serde::Serialize;
 
+use crate::discovery::{LAN_CONNECTION_TYPE, SERVER_DATA_VERSION};
+
 pub const MAX_HEADER_BYTES: usize = 8 * 1024;
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 pub const TLS_HANDSHAKE_RECORD: u8 = 0x16;
 
 const HEADER_TERMINATOR: &[u8] = b"\r\n\r\n";
+const NETHERNET_LAYER: u8 = 2;
 const JOIN_PATH: &str = "/v1/join";
 const JOIN_PREFIX: &str = "/v1/join/";
 
@@ -19,12 +22,39 @@ pub struct ServerStatus {
     pub max_players: u32,
     #[serde(rename = "gameType")]
     pub game_type: u8,
+    #[serde(rename = "selfSignedAuth")]
+    pub accepts_self_signed: bool,
+    pub nonce: String,
+}
+
+#[derive(Serialize)]
+struct StatusDocument<'a> {
+    #[serde(rename = "dataVersion")]
+    data_version: u8,
+    #[serde(flatten)]
+    status: &'a ServerStatus,
+    editor: bool,
+    hardcore: bool,
+    #[serde(rename = "onlineAuth")]
+    accepts_online: bool,
+    #[serde(rename = "transportLayer")]
+    transport_layer: u8,
+    connection: i32,
 }
 
 impl ServerStatus {
     #[must_use]
     pub fn to_json(&self) -> Vec<u8> {
-        serde_json::to_vec(self).unwrap_or_default()
+        let document = StatusDocument {
+            data_version: SERVER_DATA_VERSION,
+            status: self,
+            editor: false,
+            hardcore: false,
+            accepts_online: true,
+            transport_layer: NETHERNET_LAYER,
+            connection: LAN_CONNECTION_TYPE,
+        };
+        serde_json::to_vec(&document).unwrap_or_default()
     }
 }
 

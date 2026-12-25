@@ -114,6 +114,8 @@ async fn start_server_with(
         players: 0,
         max_players: 20,
         game_type: 0,
+        accepts_self_signed: false,
+        nonce: "deadbeef".to_owned(),
     });
     let (accept, accepted) = mpsc::channel(4);
     tokio::spawn(serve(

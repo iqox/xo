@@ -55,6 +55,8 @@ fn status(players: u32) -> ServerStatus {
         players,
         max_players: 20,
         game_type: 0,
+        accepts_self_signed: false,
+        nonce: "deadbeef".to_owned(),
     }
 }
 
@@ -163,7 +165,7 @@ fn status_serializes_with_client_field_names_and_responses_are_framed() {
     let json = String::from_utf8(status(3).to_json()).unwrap();
     assert_eq!(
         json,
-        r#"{"name":"xo","protocol":2259,"version":"1.26.70","level":"world","players":3,"maxPlayers":20,"gameType":0}"#
+        r#"{"dataVersion":7,"name":"xo","protocol":2259,"version":"1.26.70","level":"world","players":3,"maxPlayers":20,"gameType":0,"selfSignedAuth":false,"nonce":"deadbeef","editor":false,"hardcore":false,"onlineAuth":true,"transportLayer":2,"connection":4}"#
     );
 
     let response = String::from_utf8(encode_response(404, "text/plain", b"no")).unwrap();
@@ -194,7 +196,7 @@ async fn listener_answers_status_offers_and_garbage() {
 
     let reply = exchange(addr, b"GET /v1/join HTTP/1.1\r\nHost: xo\r\n\r\n").await;
     assert!(reply.starts_with("HTTP/1.1 200 OK\r\n"));
-    assert!(reply.ends_with(r#""players":0,"maxPlayers":20,"gameType":0}"#));
+    assert!(reply.ends_with(r#""players":0,"maxPlayers":20,"gameType":0,"selfSignedAuth":false,"nonce":"deadbeef","editor":false,"hardcore":false,"onlineAuth":true,"transportLayer":2,"connection":4}"#));
 
     publisher.send_replace(status(7));
     let reply = exchange(addr, b"GET /v1/join HTTP/1.1\r\nHost: xo\r\n\r\n").await;

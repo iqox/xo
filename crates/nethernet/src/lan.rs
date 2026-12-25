@@ -16,7 +16,7 @@ use crate::discovery::{
     ServerData, Signal, SignalKind,
 };
 use crate::edge::{
-    MAX_SIGNALING_CONNECTIONS, SIGNALING_TIMEOUT, Shared, Signaling, SlotRequest, negotiate,
+    MAX_SIGNALING_CONNECTIONS, Route, SIGNALING_TIMEOUT, Shared, Signaling, SlotRequest, negotiate,
 };
 use crate::http::ServerStatus;
 use crate::peer::{PeerSlots, network_of, release};
@@ -29,7 +29,6 @@ const SOCKET_RETRY_DELAY: Duration = Duration::from_millis(10);
 pub struct LanConfig {
     pub network_id: u64,
     pub discovery_nonce: u64,
-    pub server_nonce: String,
 }
 
 pub struct LanSockets {
@@ -99,14 +98,9 @@ where
     V: OidcTokenVerifier + Send + Sync + 'static,
 {
     let mut status = signaling.status.clone();
-    let require_identity = signaling.require_identity;
     let max_connections_per_ip = signaling.max_connections_per_ip;
     let mut discovery = Discovery::new(config.network_id, config.discovery_nonce, Instant::now());
-    let initial = build_server_data(
-        &status.borrow_and_update(),
-        require_identity,
-        &config.server_nonce,
-    );
+    let initial = build_server_data(&status.borrow_and_update());
     if let Err(err) = discovery.set_server_data(Some(&initial)) {
         tracing::warn!(%err, "failed to encode initial lan server data");
     }
@@ -175,11 +169,7 @@ where
             }
             changed = status.changed(), if status_open => {
                 if changed.is_ok() {
-                    let updated = build_server_data(
-                        &status.borrow_and_update(),
-                        require_identity,
-                        &config.server_nonce,
-                    );
+                    let updated = build_server_data(&status.borrow_and_update());
                     if let Err(err) = discovery.set_server_data(Some(&updated)) {
                         tracing::warn!(%err, "failed to encode updated lan server data");
                     }
@@ -237,9 +227,20 @@ where
                             let shared = Arc::clone(&shared);
                             negotiations.spawn(async move {
                                 let local_ip = local_ip_for(from).unwrap_or(from.ip());
+                                let route = if is_on_this_network(from.ip()) {
+                                    Route::Lan
+                                } else {
+                                    Route::Internet
+                                };
                                 let result = timeout(
                                     SIGNALING_TIMEOUT,
-                                    negotiate(signal.data.as_bytes(), local_ip, from, &shared),
+                                    negotiate(
+                                        signal.data.as_bytes(),
+                                        local_ip,
+                                        from,
+                                        route,
+                                        &shared,
+                                    ),
                                 )
                                 .await;
                                 let reply = match result {
@@ -267,11 +268,7 @@ where
     }
 }
 
-fn build_server_data(
-    status: &ServerStatus,
-    require_identity: bool,
-    server_nonce: &str,
-) -> ServerData {
+fn build_server_data(status: &ServerStatus) -> ServerData {
     ServerData {
         server_name: status.name.clone(),
         protocol: i32::try_from(status.protocol).unwrap_or(i32::MAX),
@@ -283,9 +280,16 @@ fn build_server_data(
         editor_world: false,
         hardcore: false,
         accepts_online_auth: true,
-        accepts_self_signed_auth: !require_identity,
-        nonce: server_nonce.to_owned(),
+        accepts_self_signed_auth: status.accepts_self_signed,
+        nonce: status.nonce.clone(),
         connection_type: LAN_CONNECTION_TYPE,
+    }
+}
+
+fn is_on_this_network(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
     }
 }
 

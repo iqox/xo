@@ -97,8 +97,24 @@ fn login_packet(
     token: &str,
     protocol: i32,
 ) -> HandshakePacket {
+    login_packet_with(
+        client,
+        authentication_type,
+        token,
+        protocol,
+        r#"{"DeviceOS":7}"#,
+    )
+}
+
+fn login_packet_with(
+    client: &[u8; 48],
+    authentication_type: u8,
+    token: &str,
+    protocol: i32,
+    client_data: &str,
+) -> HandshakePacket {
     let chain = format!(r#"{{"AuthenticationType":{authentication_type},"Token":"{token}"}}"#);
-    let client_data = es384(client, r#"{"DeviceOS":7}"#);
+    let client_data = es384(client, client_data);
     let mut request = Vec::new();
     for section in [chain.as_str(), client_data.as_str()] {
         request.extend_from_slice(&i32::try_from(section.len()).unwrap().to_le_bytes());
@@ -387,6 +403,28 @@ fn unencrypted_login_succeeds_without_a_server_handshake() {
     );
     step(&mut bound, request_settings(PROTOCOL_VERSION)).unwrap();
     assert_success(&step(&mut bound, xbox_login(&client)).unwrap());
+}
+
+#[test]
+fn a_login_without_the_nonce_of_the_server_is_rejected() {
+    let client = scalar(7);
+    let token = rs256(&claims(&client, r#","xid":"2535400000000000""#));
+    let with_data = |data: &str| {
+        let sequence = nethernet_sequence().with_expected_nonce("c0ffee".to_owned());
+        let mut sequence = Exchange::new(sequence);
+        step(&mut sequence, request_settings(PROTOCOL_VERSION)).unwrap();
+        let login = login_packet_with(&client, 0, &token, PROTOCOL_VERSION, data);
+        step(&mut sequence, login).unwrap()
+    };
+    assert_success(&with_data(r#"{"Nonce":"c0ffee"}"#));
+    for data in [
+        r#"{"Nonce":"other"}"#,
+        r#"{"DeviceOS":7}"#,
+        r#"{"Nonce":1}"#,
+    ] {
+        let refused = LoginAction::Reject(LoginRejection::NonceMismatch);
+        assert_eq!(with_data(data)[1], refused, "{data}");
+    }
 }
 
 #[test]

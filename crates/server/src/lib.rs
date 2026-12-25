@@ -339,6 +339,8 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         players: 0,
         max_players,
         game_type: u8::try_from(config.game_mode.to_wire()).unwrap_or(0),
+        accepts_self_signed: !config.require_xbox_auth,
+        nonce: random_nonce()?,
     });
     let identity_scalar = load_identity_key(Path::new(IDENTITY_KEY_PATH))?;
     let server_identity =
@@ -581,28 +583,20 @@ fn random_salt() -> Result<[u8; 16], io::Error> {
     Ok(salt)
 }
 
+fn random_nonce() -> Result<String, io::Error> {
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 fn random_lan_config() -> Result<LanConfig, io::Error> {
     let mut id_bytes = [0_u8; 8];
     getrandom::fill(&mut id_bytes).map_err(io::Error::other)?;
     let mut nonce_bytes = [0_u8; 8];
     getrandom::fill(&mut nonce_bytes).map_err(io::Error::other)?;
-    let mut server_nonce_bytes = [0_u8; 16];
-    getrandom::fill(&mut server_nonce_bytes).map_err(io::Error::other)?;
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut server_nonce = String::with_capacity(server_nonce_bytes.len() * 2);
-    for byte in server_nonce_bytes {
-        if let (Some(&hi), Some(&lo)) = (
-            HEX.get(usize::from(byte >> 4)),
-            HEX.get(usize::from(byte & 0x0f)),
-        ) {
-            server_nonce.push(char::from(hi));
-            server_nonce.push(char::from(lo));
-        }
-    }
     Ok(LanConfig {
         network_id: u64::from_le_bytes(id_bytes).max(1),
         discovery_nonce: u64::from_le_bytes(nonce_bytes),
-        server_nonce,
     })
 }
 
@@ -760,8 +754,12 @@ async fn run_login(
                 server_scalar,
                 salt,
             );
-            match connection.identity() {
+            let sequence = match connection.identity() {
                 Some(identity) => sequence.with_transport_key(identity.client_public_key.clone()),
+                None => sequence,
+            };
+            match connection.expected_nonce() {
+                Some(nonce) => sequence.with_expected_nonce(nonce.to_owned()),
                 None => sequence,
             }
         }

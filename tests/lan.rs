@@ -627,6 +627,8 @@ async fn lan_edge_binds_reusable_port_answers_status_and_negotiates_offer() {
         players: 0,
         max_players: 20,
         game_type: 1,
+        accepts_self_signed: false,
+        nonce: "deadbeef".to_owned(),
     });
     let (accept, _accepted) = mpsc::channel(4);
     let task = tokio::spawn(serve_lan(
@@ -635,7 +637,7 @@ async fn lan_edge_binds_reusable_port_answers_status_and_negotiates_offer() {
             status: status_rx,
             verifier: Arc::new(LoginVerifier::new(FakeOidc).unwrap()),
             identity: Arc::new(ServerIdentity::new(&scalar, "self").unwrap()),
-            require_identity: false,
+            require_identity: true,
             max_connections_per_ip: 4,
             public_address: None,
             peer_ports: None,
@@ -644,7 +646,6 @@ async fn lan_edge_binds_reusable_port_answers_status_and_negotiates_offer() {
         LanConfig {
             network_id: 777,
             discovery_nonce: 888,
-            server_nonce: "deadbeef".to_owned(),
         },
     ));
 
@@ -668,7 +669,7 @@ async fn lan_edge_binds_reusable_port_answers_status_and_negotiates_offer() {
     assert_eq!(data.server_name, "xo-lan");
     assert_eq!(data.player_count, 0);
     assert_eq!(data.max_player_count, 20);
-    assert!(data.accepts_self_signed_auth);
+    assert!(!data.accepts_self_signed_auth);
     assert_eq!(data.nonce, "deadbeef");
     assert_eq!(data.connection_type, LAN_CONNECTION_TYPE);
 

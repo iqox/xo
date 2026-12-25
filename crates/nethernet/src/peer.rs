@@ -24,6 +24,7 @@ pub struct PeerClosed;
 pub struct NetherNetConnection {
     peer: SocketAddr,
     identity: Option<ClientIdentity>,
+    expected_nonce: Option<String>,
     inbound: mpsc::Receiver<Bytes>,
     outbound: mpsc::Sender<Bytes>,
     latency: watch::Receiver<Option<Duration>>,
@@ -39,6 +40,11 @@ impl NetherNetConnection {
     #[must_use]
     pub const fn identity(&self) -> Option<&ClientIdentity> {
         self.identity.as_ref()
+    }
+
+    #[must_use]
+    pub fn expected_nonce(&self) -> Option<&str> {
+        self.expected_nonce.as_deref()
     }
 
     #[must_use]
@@ -66,6 +72,7 @@ pub(crate) struct PeerLink {
     pub session: PeerSession,
     pub peer: SocketAddr,
     pub identity: Option<ClientIdentity>,
+    pub expected_nonce: Option<String>,
     pub accept: mpsc::Sender<NetherNetConnection>,
     pub slot: PeerSlot,
 }
@@ -144,6 +151,7 @@ pub(crate) async fn drive(link: PeerLink) {
         mut session,
         peer,
         mut identity,
+        mut expected_nonce,
         accept,
         slot: _slot,
     } = link;
@@ -170,6 +178,7 @@ pub(crate) async fn drive(link: PeerLink) {
                     let connection = NetherNetConnection {
                         peer,
                         identity: identity.take(),
+                        expected_nonce: expected_nonce.take(),
                         inbound: inbound_rx,
                         outbound: outbound_tx,
                         latency: latency.subscribe(),

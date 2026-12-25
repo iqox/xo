@@ -54,6 +54,12 @@ impl<V> Clone for Signaling<V> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Route {
+    Internet,
+    Lan,
+}
+
 pub(crate) struct SlotRequest {
     pub(crate) ip: IpAddr,
     pub(crate) grant: oneshot::Sender<PeerSlot>,
@@ -154,7 +160,7 @@ where
                     Ok(local) => local.ip().to_canonical(),
                     Err(_) => return,
                 };
-                match negotiate(&sdp, local_ip, peer, shared).await {
+                match negotiate(&sdp, local_ip, peer, Route::Internet, shared).await {
                     Ok(answer) => encode_response(200, CONTENT_SDP, answer.as_bytes()),
                     Err(status) => encode_response(status, CONTENT_TEXT, b""),
                 }
@@ -171,6 +177,7 @@ pub(crate) async fn negotiate<V>(
     sdp: &[u8],
     local_ip: IpAddr,
     peer: SocketAddr,
+    route: Route,
     shared: &Shared<V>,
 ) -> Result<String, u16>
 where
@@ -180,8 +187,13 @@ where
     tracing::info!(%peer, bytes = sdp.len(), "nethernet offer received");
     let offer = parse_offer(sdp).map_err(|err| refuse(peer, 400, "invalid offer", err))?;
     let now = unix_now();
+    let mut expected_nonce = None;
     let identity = match verify_client_assertion(&offer, &signaling.verifier, now) {
         Ok(identity) => Some(identity),
+        Err(_) if offer.identity.is_none() && route == Route::Lan => {
+            expected_nonce = Some(signaling.status.borrow().nonce.clone());
+            None
+        }
         Err(_) if offer.identity.is_none() && !signaling.require_identity => None,
         Err(err) => return Err(refuse(peer, 403, "identity rejected", err)),
     };
@@ -220,6 +232,7 @@ where
         session,
         peer,
         identity,
+        expected_nonce,
         accept: signaling.accept.clone(),
         slot,
     }));

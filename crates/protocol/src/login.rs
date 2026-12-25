@@ -1,3 +1,5 @@
+use serde::Deserialize;
+
 use crate::auth::{
     AuthError, LoginVerifier, OidcTokenVerifier, VerifiedLogin, server_handshake_jwt,
 };
@@ -28,6 +30,7 @@ pub enum LoginRejection {
     Unauthenticated,
     Auth(AuthError),
     TransportKeyMismatch,
+    NonceMismatch,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +40,12 @@ pub enum LoginAction {
     EnableEncryption([u8; ENCRYPTION_KEY_LEN]),
     Authenticated(VerifiedLogin),
     Reject(LoginRejection),
+}
+
+#[derive(Default, Deserialize)]
+struct ClientNonce {
+    #[serde(rename = "Nonce", default)]
+    nonce: String,
 }
 
 enum Stage {
@@ -53,6 +62,7 @@ pub struct LoginSequence {
     server_scalar: [u8; 48],
     salt: [u8; 16],
     transport_key: Option<Vec<u8>>,
+    expected_nonce: Option<String>,
 }
 
 impl LoginSequence {
@@ -64,12 +74,19 @@ impl LoginSequence {
             server_scalar,
             salt,
             transport_key: None,
+            expected_nonce: None,
         }
     }
 
     #[must_use]
     pub fn with_transport_key(mut self, client_public_key: Vec<u8>) -> Self {
         self.transport_key = Some(client_public_key);
+        self
+    }
+
+    #[must_use]
+    pub fn with_expected_nonce(mut self, nonce: String) -> Self {
+        self.expected_nonce = Some(nonce);
         self
     }
 
@@ -185,6 +202,18 @@ impl LoginSequence {
                 out,
             );
             return Ok(());
+        }
+        if let Some(expected) = &self.expected_nonce {
+            let sent: ClientNonce =
+                serde_json::from_slice(&verified.client_data).unwrap_or_default();
+            if sent.nonce != *expected {
+                reject_with_disconnect(
+                    MESSAGE_AUTHENTICATION_FAILED,
+                    LoginRejection::NonceMismatch,
+                    out,
+                );
+                return Ok(());
+            }
         }
         if !self.settings.encryption {
             complete(verified, out);
