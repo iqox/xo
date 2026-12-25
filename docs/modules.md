@@ -352,6 +352,24 @@ fn used(&mut self, level: &mut Control<'_, Self>, id: PlayerId, position: [i32; 
 
 A module that turns the part off can call `open_frames` in `started` to have the same frames back.
 
+### Paintings
+
+The part `paintings` picks one of the largest paintings that fit the wall, as the game does. A module can hang the one it wants:
+
+```rust
+fn said(&mut self, level: &mut Control<'_, Self>, _: PlayerId, line: &ChatLine) {
+    let mut motives = MOTIVES.into_iter();
+    if let Some(motive) = motives.find(|motive| motive.name == line.message) {
+        level.hang([10, 66, 4], 3, motive);
+    }
+}
+```
+
+- The position is a place in front of the wall, and the face is where the painting looks: 2 north, 3 south, 4 west, and 5 east. `painting_at` tells the places it would cover, or `None` if it does not fit.
+- `hang` returns `None` in a place that is not loaded (see `keep_loaded`), without a whole wall behind, with something in the way, or with 64 paintings in the chunk. Otherwise it returns the number that `touched` gives when a player clicks or hits the painting. The number changes after a restart.
+- `take_down` removes one. A painting also falls, as an item, when its wall breaks or a block is placed in it. They are saved with the world.
+- `applied` tells that a player used an item on a block that does nothing by itself.
+
 ## Stations and recipes
 
 The recipes of the game are already in the server. The recipes of a module are given once, in `prepare`, and every client learns them when it joins. With the part `crafting` on, that is all: it checks and spends what they ask for. `may_craft` is for rules of your own, and it is asked first:
@@ -851,7 +869,7 @@ The generator `terrain` of the server has mountains, seas, forests, deserts, and
 
 ## Parts of the server
 
-Combat, projectiles, hunger, experience, crafting, furnaces, enchanting, anvils, liquids, gravity, plants, beds, and item frames come with xo, made with the same API as your module. The owner turns them off in [`xo.toml`](settings.md). A module that has its own turns one off in `prepare`:
+Combat, projectiles, hunger, experience, crafting, furnaces, enchanting, anvils, liquids, gravity, plants, beds, item frames, and paintings come with xo, made with the same API as your module. The owner turns them off in [`xo.toml`](settings.md). A module that has its own turns one off in `prepare`:
 
 ```rust
 fn prepare(setup: &mut Setup) -> Result<(), SetupError> {

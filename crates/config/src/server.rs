@@ -62,6 +62,7 @@ pub struct GameplayConfig {
     pub plants: bool,
     pub beds: bool,
     pub frames: bool,
+    pub paintings: bool,
 }
 
 impl Default for GameplayConfig {
@@ -80,6 +81,7 @@ impl Default for GameplayConfig {
             plants: true,
             beds: true,
             frames: true,
+            paintings: true,
         }
     }
 }

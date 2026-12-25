@@ -138,7 +138,7 @@ impl Direction {
         }
     }
 
-    fn quarter(self) -> i32 {
+    pub(crate) fn quarter(self) -> i32 {
         match self {
             Self::South => 0,
             Self::West => 1,
@@ -157,7 +157,7 @@ impl Direction {
         }
     }
 
-    fn step(self) -> (i32, i32) {
+    pub(crate) fn step(self) -> (i32, i32) {
         match self {
             Self::North => (0, -1),
             Self::South => (0, 1),

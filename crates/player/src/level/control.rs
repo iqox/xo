@@ -41,6 +41,7 @@ use crate::hunger::Hunger;
 use crate::inventory::ItemPlace;
 use crate::module::{DataHandler, Decision, Module};
 use crate::note::Note;
+use crate::painting::Motive;
 use crate::particle::{Particle, is_valid_name};
 use crate::placement::other_half_of_bed;
 use crate::projectile::{Aim, Projectile, first_aimed_at};
@@ -258,6 +259,14 @@ impl<M: Module> Control<'_, M> {
 
     pub fn drop_block_hardening(&mut self, position: [i32; 3], hardened: u32) -> Option<u64> {
         self.level.drop_block(position, Some(hardened))
+    }
+
+    pub fn hang(&mut self, position: [i32; 3], face: u8, motive: Motive) -> Option<u64> {
+        self.level.hang(position, face, motive)
+    }
+
+    pub fn take_down(&mut self, painting: u64, drops: bool) -> bool {
+        self.level.take_down(painting, drops)
     }
 
     pub fn open_frames(&mut self) {

@@ -3,6 +3,7 @@ use xo_binary::Writer;
 use crate::error::ProtocolError;
 
 pub const WORLD_EVENT_FRAME_FILLED: i32 = 1040;
+pub const WORLD_EVENT_FRAME_BROKEN: i32 = 1041;
 pub const WORLD_EVENT_FRAME_EMPTIED: i32 = 1043;
 pub const WORLD_EVENT_FRAME_TURNED: i32 = 1044;
 pub const WORLD_EVENT_DESTROY_BLOCK: i32 = 2001;

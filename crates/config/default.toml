@@ -77,6 +77,8 @@ plants = true
 beds = true
 # Item frames and glow item frames show an item, turn it, and give it back.
 frames = true
+# Paintings hang on walls and break when hit.
+paintings = true
 
 [view]
 # Greatest distance, in chunks, that a player can see, from 4 to 12.

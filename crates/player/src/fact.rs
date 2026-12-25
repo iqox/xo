@@ -44,6 +44,7 @@ pub(crate) enum Fact {
     Opened([i32; 3]),
     Closed([i32; 3]),
     Used([i32; 3]),
+    Applied(Click),
     WroteSign([i32; 3]),
     Answered(u32, Option<String>),
     MenuClicked(u32, usize),

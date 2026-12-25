@@ -38,6 +38,7 @@ use crate::map_picture::{MapPictures, SeenMaps};
 use crate::mining::without_damage;
 use crate::module::{Author, Decision, InstalledModules, Module};
 use crate::options::ModuleOptions;
+use crate::painting::Paintings;
 use crate::projectile::{Projectiles, Target};
 use crate::puppet::Strings;
 use crate::recipe::RecipeBook;
@@ -71,6 +72,7 @@ mod copies;
 mod data;
 mod gate;
 mod halls;
+mod hang;
 mod harm;
 mod maps;
 mod operator;
@@ -367,6 +369,7 @@ pub struct Level {
     projectiles: Projectiles,
     falling: FallingBlocks,
     displays: Displays,
+    paintings: Paintings,
     upgrades: Arc<BlockUpgrades>,
     catalog: SpawnCatalog,
     settings: LevelSettings,
@@ -517,8 +520,10 @@ impl Level {
     #[must_use]
     pub fn new(world: World, catalog: SpawnCatalog, settings: LevelSettings) -> Self {
         let mut dropped = DroppedItems::new(catalog.clone());
+        let mut paintings = Paintings::default();
         for chunk in world.positions() {
             dropped.load(&world, chunk);
+            paintings.load(&world, chunk);
         }
         Self {
             world,
@@ -527,6 +532,7 @@ impl Level {
             projectiles: Projectiles::new(),
             falling: FallingBlocks::default(),
             displays: Displays::new(),
+            paintings,
             upgrades: Arc::default(),
             catalog,
             settings,
@@ -923,6 +929,7 @@ impl Level {
         self.failed_columns.remove(&position);
         self.world.load(position, column);
         self.dropped.load(&self.world, position);
+        self.paintings.load(&self.world, position);
         self.schedule.wake(position, self.ticks);
         self.stir_column(position);
         self.connect_old_blocks(position);
@@ -1565,6 +1572,7 @@ impl Level {
             self.with_modules(out, |modules, level, out| modules.ticked(level, out));
         }
         self.tend_beds(out);
+        self.tend_paintings();
         self.move_puppets(out);
         self.pass_harm(out);
         self.tick_replays();
@@ -1614,6 +1622,10 @@ impl Level {
         self.tick_projectiles(&mut views);
         self.tick_falling(&mut views);
         self.show_displays(&relocated, &mut views);
+        if self.paintings.has_changed() || !relocated.is_empty() {
+            let gone = self.paintings.take_gone();
+            show_moving(&mut self.members, &gone, self.paintings.all(), &mut views);
+        }
         self.show_gestures(&mut views);
         for id in relocated {
             self.refresh_visibility(id, &mut views);
@@ -1883,6 +1895,7 @@ impl Level {
 
     fn record_change(&mut self, position: [i32; 3], author: Option<PlayerId>) {
         self.dropped.wake(position);
+        self.paintings.stir(position);
         self.settling.add(position);
         self.replays.note_block(position);
         self.projectiles.release_at(position);
@@ -1979,6 +1992,7 @@ impl Level {
             .store_chunks(&mut self.world, |chunk| !used.contains(&chunk));
         self.world.unload_unused(&used);
         self.dropped.forget_unloaded(&self.world);
+        self.paintings.forget_unloaded(&self.world);
         self.failed_columns
             .retain(|position| used.contains(position));
         let world = &self.world;

@@ -126,6 +126,14 @@ pub struct SetActorData {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct AddPainting {
+    pub runtime_id: u64,
+    pub position: [f32; 3],
+    pub direction: i32,
+    pub motive: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct AddActor {
     pub runtime_id: u64,
     pub kind: String,
@@ -209,6 +217,18 @@ pub(crate) fn write_set_actor_data(
     writer.write_var_u32(0);
     writer.write_var_u32(0);
     writer.write_var_u64(data.tick);
+    Ok(())
+}
+
+pub(crate) fn write_add_painting(
+    writer: &mut Writer<'_>,
+    painting: &AddPainting,
+) -> Result<(), ProtocolError> {
+    writer.write_var_i64(i64::try_from(painting.runtime_id).unwrap_or(i64::MAX));
+    writer.write_var_u64(painting.runtime_id);
+    write_vec3(writer, painting.position);
+    writer.write_var_i32(painting.direction);
+    writer.write_str(&painting.motive)?;
     Ok(())
 }
 

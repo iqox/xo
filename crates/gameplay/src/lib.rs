@@ -12,6 +12,7 @@ pub mod furnaces;
 pub mod gravity;
 pub mod hunger;
 pub mod liquids;
+pub mod paintings;
 pub mod plants;
 pub mod projectiles;
 pub mod terrain;
@@ -46,6 +47,7 @@ pub fn with_features(
             Feature::Plants => unless_brought(after, &modules, plants::module),
             Feature::Beds => unless_brought(after, &modules, beds::module),
             Feature::Frames => unless_brought(after, &modules, frames::module),
+            Feature::Paintings => unless_brought(after, &modules, paintings::module),
         };
     }
     after.prepare_in(setup)?;

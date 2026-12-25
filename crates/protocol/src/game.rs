@@ -6,10 +6,10 @@ use xo_binary::{Reader, Writer};
 use xo_nbt::{NbtEncoding, NbtTag};
 
 use crate::actor::{
-    ActorEvent, AddActor, AddItemActor, SetActorData, SetActorMotion, TakeItemActor,
+    ActorEvent, AddActor, AddItemActor, AddPainting, SetActorData, SetActorMotion, TakeItemActor,
     UpdateAbilities, UpdateAttributes, write_ability_data, write_actor_event, write_add_actor,
-    write_add_item_actor, write_set_actor_data, write_set_actor_motion, write_take_item_actor,
-    write_update_attributes,
+    write_add_item_actor, write_add_painting, write_set_actor_data, write_set_actor_motion,
+    write_take_item_actor, write_update_attributes,
 };
 use crate::biome::{BiomeDefinition, write_biome_definitions};
 use crate::camera::{
@@ -79,6 +79,7 @@ pub const ID_SET_TIME: u16 = 10;
 pub const ID_START_GAME: u16 = 11;
 pub const ID_ADD_PLAYER: u16 = 12;
 pub const ID_ADD_ACTOR: u16 = 13;
+pub const ID_ADD_PAINTING: u16 = 22;
 pub const ID_REMOVE_ACTOR: u16 = 14;
 pub const ID_ADD_ITEM_ACTOR: u16 = 15;
 pub const ID_TAKE_ITEM_ACTOR: u16 = 17;
@@ -355,6 +356,7 @@ pub enum GamePacket {
     MoveActorAbsolute(MoveActorAbsolute),
     RemoveActor(RemoveActor),
     AddActor(Box<AddActor>),
+    AddPainting(AddPainting),
     AddItemActor(Box<AddItemActor>),
     TakeItemActor(TakeItemActor),
     ActorEvent(ActorEvent),
@@ -450,6 +452,7 @@ impl GamePacket {
             Self::MoveActorAbsolute(_) => ID_MOVE_ACTOR_ABSOLUTE,
             Self::RemoveActor(_) => ID_REMOVE_ACTOR,
             Self::AddActor(_) => ID_ADD_ACTOR,
+            Self::AddPainting(_) => ID_ADD_PAINTING,
             Self::AddItemActor(_) => ID_ADD_ITEM_ACTOR,
             Self::TakeItemActor(_) => ID_TAKE_ITEM_ACTOR,
             Self::ActorEvent(_) => ID_ACTOR_EVENT,
@@ -540,6 +543,7 @@ impl GamePacket {
             Self::AddPlayer(player) => write_add_player(&mut writer, player)?,
             Self::MoveActorAbsolute(movement) => write_move_actor_absolute(&mut writer, movement),
             Self::RemoveActor(remove) => writer.write_var_i64(remove.unique_id),
+            Self::AddPainting(painting) => write_add_painting(&mut writer, painting)?,
             Self::AddActor(actor) => write_add_actor(&mut writer, actor)?,
             Self::AddItemActor(actor) => write_add_item_actor(&mut writer, actor)?,
             Self::TakeItemActor(take) => write_take_item_actor(&mut writer, take),

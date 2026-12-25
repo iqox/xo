@@ -66,6 +66,7 @@ Parts of the game that come with the server. All of them are on. `false` turns o
 | `plants` | Crops, nether wart, sugar cane, and cactus grow |
 | `beds` | Sleeping skips the night and sets where a player appears after dying |
 | `frames` | Item frames and glow item frames show an item, turn it, and give it back |
+| `paintings` | Paintings hang on walls and break when hit |
 
 Levels come from `experience`. Without it, only creative players can use the enchanting table and the anvil, unless a module gives levels.
 

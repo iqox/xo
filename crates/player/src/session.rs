@@ -2966,6 +2966,18 @@ impl PlaySession {
                 0 => self.sign_of(held.network_id, use_item),
                 block => Some(block),
             });
+        if block.is_none()
+            && self.inventory.held().is_some()
+            && !self.is_repeated(use_item)
+            && self.can_edit_blocks()
+            && self.within_reach(use_item.position)
+        {
+            self.last_use = Some((use_item.position, TICKS_BETWEEN_USES));
+            self.facts.push(Fact::Applied(Click {
+                block: Some(use_item.position),
+                face: use_item.face,
+            }));
+        }
         let held_data = self.inventory.held().and_then(|held| held.nbt.as_ref());
         let is_filled = held_data.is_some_and(|data| holds_items(data));
         let is_box =

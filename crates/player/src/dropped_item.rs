@@ -565,6 +565,20 @@ impl DroppedItems {
         }
     }
 
+    pub(crate) fn keep_entity(&mut self, world: &mut World, chunk: [i32; 2], entity: Arc<NbtTag>) {
+        self.other_entities.entry(chunk).or_default().push(entity);
+        self.store(world, chunk);
+    }
+
+    pub(crate) fn drop_entity(&mut self, world: &mut World, chunk: [i32; 2], entity: &Arc<NbtTag>) {
+        if let Some(others) = self.other_entities.get_mut(&chunk)
+            && let Some(index) = others.iter().position(|other| other == entity)
+        {
+            others.remove(index);
+            self.store(world, chunk);
+        }
+    }
+
     pub(crate) fn store_unsaved(&mut self, world: &mut World) {
         for chunk in std::mem::take(&mut self.unsaved) {
             self.store(world, chunk);

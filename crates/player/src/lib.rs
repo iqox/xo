@@ -45,6 +45,7 @@ mod modules;
 mod note;
 mod options;
 mod pace;
+mod painting;
 mod particle;
 mod placement;
 mod projectile;
@@ -150,6 +151,7 @@ pub use modules::Modules;
 pub use note::Note;
 pub use options::{MAX_OPTIONS_NAME_BYTES, ModuleOptions, OptionPlans};
 pub use pace::{ChunkPace, INITIAL_WINDOW_BYTES, MAX_QUEUE_MS, MAX_WINDOW_BYTES, MIN_WINDOW_BYTES};
+pub use painting::{FIRST_PAINTING_ID, MAX_PAINTINGS_PER_CHUNK, MOTIVES, Motive, Painting};
 pub use particle::{MAX_PARTICLE_NAME_BYTES, MAX_PARTICLE_VARIABLES, Particle};
 pub use placement::{
     Placing, REPLACEABLE_BLOCKS, completed_slab, hinged_door, is_replaceable, merged_slab,

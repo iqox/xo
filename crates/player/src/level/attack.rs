@@ -9,8 +9,8 @@ use crate::session::PlaySession;
 
 const CRITICAL_PARTICLES: u16 = 55;
 const MAGIC_PARTICLES: u16 = 15;
-const CREATIVE_REACH: f32 = 5.0;
-const REACH_MARGIN: f32 = 1.0;
+pub(super) const CREATIVE_REACH: f32 = 5.0;
+pub(super) const REACH_MARGIN: f32 = 1.0;
 
 type Events = Vec<(PlayerId, LevelEvent)>;
 
@@ -38,7 +38,7 @@ impl Level {
         }
         member.swung = true;
         member.touched = true;
-        if self.reaches_display(id, target) {
+        if self.reaches_display(id, target) || self.reaches_painting(id, target) {
             let touched = Fact::Touched(target, Touch::Hit);
             return self.facts.push_back(News::Of(id, touched));
         }
@@ -75,7 +75,7 @@ impl Level {
     }
 
     pub(super) fn click_player(&mut self, id: PlayerId, target: PlayerId, hotbar_slot: i32) {
-        let reaches_display = self.reaches_display(id, target);
+        let reaches_display = self.reaches_display(id, target) || self.reaches_painting(id, target);
         let sees = self.sees(id, target);
         let is_near = self
             .player(id)
