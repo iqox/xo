@@ -8,6 +8,7 @@ use xo_player::{
 };
 use xo_protocol::{
     CONTAINER_TYPE_CRAFTING_TABLE, GameMode, GamePacket, ItemStack, Skin, SlotRef, StackAction,
+    StackRequest,
 };
 use xo_testing::{GROUND, SPAWN, TestServer, catalog};
 
@@ -287,6 +288,55 @@ fn the_recipe_book_shares_stacks_between_ingredients() -> TestResult {
     assert_eq!(total(&server, id, "chest"), 2);
     assert_eq!(total(&server, id, "oak_planks"), 0);
     assert_eq!(total(&server, id, "birch_planks"), 0);
+    Ok(())
+}
+
+#[test]
+fn the_recipe_book_spends_one_stack_item_by_item() -> TestResult {
+    let (mut server, id) = at_the_table()?;
+    let table = recipe_for(&server, "crafting_table")?;
+    assert!(server.hold(id, "oak_planks", 5));
+    let slot = server
+        .player(id)
+        .map(|session| session.inventory().held_slot());
+    let first = server.inventory_slot(id, slot.ok_or("gone")?);
+    let request = |server: &TestServer, request_id: i32, stack_ids: &[i32]| {
+        let recipe_id = table;
+        let mut actions = vec![StackAction::CraftRecipeAuto {
+            recipe_id,
+            times: 1,
+        }];
+        actions.extend(stack_ids.iter().map(|&stack_id| StackAction::Consume {
+            count: 1,
+            source: SlotRef { stack_id, ..first },
+        }));
+        actions.push(StackAction::Take {
+            count: 1,
+            source: SlotRef {
+                stack_id: request_id,
+                ..TestServer::created_slot()
+            },
+            destination: server.inventory_slot(id, 25),
+        });
+        StackRequest {
+            id: request_id,
+            actions,
+        }
+    };
+    let known = first.stack_id;
+    for (request_id, stack_ids) in [
+        (-101, [-101, -101, -101, -101]),
+        (-103, [known, -101, -101, -101]),
+        (-105, [known, -105, -105, 0]),
+    ] {
+        let wrong = request(&server, request_id, &stack_ids);
+        assert!(!server.send_request(id, wrong), "{stack_ids:?}");
+        assert_eq!(total(&server, id, "oak_planks"), 5);
+    }
+    let right = request(&server, -107, &[known, -107, -107, -107]);
+    assert!(server.send_request(id, right));
+    assert_eq!(total(&server, id, "crafting_table"), 1);
+    assert_eq!(total(&server, id, "oak_planks"), 1);
     Ok(())
 }
 

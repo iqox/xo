@@ -896,7 +896,11 @@ impl Transaction<'_> {
             let StackAction::Consume { count, source } = *action else {
                 continue;
             };
-            let location = self.locate(source)?;
+            let claimed_before = (source.stack_id == self.request_id)
+                .then(|| location_of(&source, self.station))
+                .flatten()
+                .filter(|location| claims.contains_key(location));
+            let location = claimed_before.or_else(|| self.locate(source))?;
             let is_usable = match location {
                 Location::Grid(_) => true,
                 Location::Slot(_) => is_auto,
