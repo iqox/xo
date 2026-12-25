@@ -461,3 +461,15 @@ fn a_login_sent_before_the_settings_answer_is_refused() {
         Err(ProtocolError::TrailingLoginPackets)
     );
 }
+
+#[test]
+fn an_empty_batch_ends_the_login() {
+    let mut login = sequence(true);
+    step(&mut login, request_settings(PROTOCOL_VERSION)).unwrap();
+    assert_eq!(
+        login.receive(&[0xfe, 0xff]),
+        Err(ProtocolError::EmptyPacket)
+    );
+    let late = login.frame(&[xbox_login(&scalar(3))]);
+    assert!(login.receive(&late).is_err());
+}

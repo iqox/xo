@@ -89,7 +89,8 @@ impl LoginSequence {
         let mut payloads = Vec::new();
         codec.decode(frame, &mut payloads)?;
         let Some((first, rest)) = payloads.split_first() else {
-            return Ok(());
+            self.stage = Stage::Closed;
+            return Err(ProtocolError::EmptyPacket);
         };
         if matches!(self.stage, Stage::AwaitClientHandshake(_)) && !codec.is_encrypted() {
             self.stage = Stage::Closed;
