@@ -36,6 +36,7 @@ use crate::module::{Author, Decision, InstalledModules, Module};
 use crate::projectile::{Projectiles, Target};
 use crate::puppet::Strings;
 use crate::record::{AccountKey, PlayerRecord};
+use crate::schedule::{Schedule, Settling};
 use crate::scores::Scores;
 use crate::session::{
     BlockEffect, MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PlaySession, PlaySettings, Pose,
@@ -53,6 +54,7 @@ use post::Post;
 mod admission;
 mod atlas;
 mod attack;
+mod blocks;
 mod camera;
 mod control;
 mod copies;
@@ -67,6 +69,7 @@ mod travel;
 
 pub use admission::{LISTED_PLAYERS_SHOWN, MAX_RECENT_PLAYERS};
 pub use atlas::{Dispatch, MAX_OTHER_WORLDS, Order, Report, ServerRequest, Stage, Traveller};
+pub use blocks::MAX_CHANGED_BLOCKS;
 pub use control::{Control, EditError, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, PlayerControl};
 pub use copies::{CopyError, EMPTY_COPY_TICKS};
 pub use harm::VOID_DEPTH;
@@ -344,6 +347,9 @@ pub struct Level {
     changes: BTreeMap<[i32; 2], ChunkChanges>,
     effects: Vec<(Option<PlayerId>, BlockEffect)>,
     pressed: BTreeMap<[i32; 3], u64>,
+    schedule: Schedule,
+    settling: Settling,
+    busy_ticks: u64,
     loading: BTreeSet<[i32; 2]>,
     requests: Vec<[i32; 2]>,
     waiting: VecDeque<PlayerId>,
@@ -441,6 +447,9 @@ impl Level {
             changes: BTreeMap::new(),
             effects: Vec::new(),
             pressed: BTreeMap::new(),
+            schedule: Schedule::default(),
+            settling: Settling::default(),
+            busy_ticks: 0,
             loading: BTreeSet::new(),
             requests: Vec::new(),
             waiting: VecDeque::new(),
@@ -754,6 +763,7 @@ impl Level {
         }
         self.world.load(position, column);
         self.dropped.load(&self.world, position);
+        self.schedule.wake(position, self.ticks);
         self.connect_old_blocks(position);
         let waiting: Vec<PlayerId> = self
             .members
@@ -1297,9 +1307,12 @@ impl Level {
         let mut relocated = BTreeSet::new();
         self.ticks += 1;
         self.release_buttons(self.ticks);
-        if !self.modules.is_empty() {
+        if self.modules.is_empty() {
+            self.settling.clear();
+        } else {
             self.collect_facts();
             self.report(out);
+            self.tell_blocks(out);
             self.with_modules(out, |modules, level, out| modules.ticked(level, out));
         }
         self.move_puppets(out);
@@ -1606,6 +1619,7 @@ impl Level {
 
     fn record_change(&mut self, position: [i32; 3], author: Option<PlayerId>) {
         self.dropped.wake(position);
+        self.settling.add(position);
         let changes = self.changes.entry(block_chunk(position));
         let changes = changes.or_insert_with(|| ChunkChanges::Few(BTreeMap::new()));
         match changes {
@@ -1689,6 +1703,7 @@ impl Level {
         used.extend(self.kept.keys().copied());
         used.extend(self.containers.blocks().map(block_chunk));
         used.extend(self.pressed.keys().copied().map(block_chunk));
+        used.extend(self.settling.columns());
         self.dropped.store_unsaved(&mut self.world);
         self.dropped
             .store_chunks(&mut self.world, |chunk| !used.contains(&chunk));

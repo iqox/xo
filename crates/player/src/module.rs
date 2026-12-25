@@ -17,6 +17,7 @@ use crate::level::{Caller, Control, Level, LevelEvent, PlayerId, PlayerProfile};
 use crate::note::Note;
 use crate::projectile::Impact;
 use crate::reply::Reply;
+use crate::schedule::Awaited;
 use crate::session::PlaySession;
 use crate::terrain::Terrain;
 use crate::timer::{Timers, Work};
@@ -251,6 +252,10 @@ pub trait Module: Send + Sized + 'static {
 
     fn edited(&mut self, _level: &mut Control<'_, Self>, _zone: Zone) {}
 
+    fn settled(&mut self, _level: &mut Control<'_, Self>, _changed: &[[i32; 3]]) {}
+
+    fn due(&mut self, _level: &mut Control<'_, Self>, _position: [i32; 3]) {}
+
     fn copy_failed(&mut self, _level: &mut Control<'_, Self>, _copy: &str, _reason: &str) {}
 
     fn projectile_hit(&mut self, _level: &mut Control<'_, Self>, _impact: &Impact) {}
@@ -266,6 +271,8 @@ enum Moment<'a> {
     Ticked,
     Stopping,
     Told(&'a News),
+    Settled(&'a [[i32; 3]]),
+    Due([i32; 3]),
 }
 
 #[derive(Clone, Copy)]
@@ -312,6 +319,7 @@ trait Installed: Send {
 }
 
 struct Installation<M: Module> {
+    owner: usize,
     module: M,
     players: BTreeMap<PlayerId, M::Player>,
     timers: Timers<M>,
@@ -327,6 +335,7 @@ impl<M: Module> Installation<M> {
         work: impl FnOnce(&mut M, &mut Control<'_, M>) -> R,
     ) -> R {
         let control = &mut Control {
+            owner: self.owner,
             level,
             out,
             players: &mut self.players,
@@ -495,6 +504,14 @@ impl<M: Module> Installed for Installation<M> {
                 self.run(level, out, M::ticked);
             }
             Moment::Stopping => self.run(level, out, M::stopping),
+            Moment::Settled(changed) => {
+                self.run(level, out, |module, control| {
+                    module.settled(control, changed);
+                });
+            }
+            Moment::Due(position) => {
+                self.run(level, out, |module, control| module.due(control, position));
+            }
             Moment::Told(News::Of(id, fact)) => self.tell(level, out, *id, fact),
             Moment::Told(News::Edited(zone)) => {
                 level.answers_an_edit = true;
@@ -569,6 +586,7 @@ impl InstalledModules {
             name: type_name::<M>(),
             commands,
             installed: Box::new(Installation {
+                owner: self.entries.len(),
                 module,
                 players: BTreeMap::new(),
                 timers: Timers::new(),
@@ -629,6 +647,22 @@ impl InstalledModules {
 
     pub(crate) fn tell(&mut self, level: &mut Level, out: &mut Events, news: &News) {
         self.live(level, out, Moment::Told(news));
+    }
+
+    pub(crate) fn tell_settled(
+        &mut self,
+        level: &mut Level,
+        out: &mut Events,
+        changed: &[[i32; 3]],
+    ) {
+        self.live(level, out, Moment::Settled(changed));
+    }
+
+    pub(crate) fn tell_due(&mut self, level: &mut Level, out: &mut Events, awaited: Awaited) {
+        if let Some(entry) = self.entries.get_mut(awaited.owner) {
+            let moment = Moment::Due(awaited.position);
+            entry.call((), |installed| installed.live(level, out, moment));
+        }
     }
 
     fn live(&mut self, level: &mut Level, out: &mut Events, moment: Moment<'_>) {

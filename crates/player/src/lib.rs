@@ -36,6 +36,7 @@ mod projectile;
 mod puppet;
 mod record;
 mod reply;
+mod schedule;
 mod scores;
 mod screen;
 mod session;
@@ -89,11 +90,12 @@ pub use inventory::{
 pub use level::{
     COLUMNS_LOADED_AHEAD, Caller, Control, CopyError, Dispatch, EMPTY_COPY_TICKS, EditError,
     JournalEntry, LISTED_PLAYERS_SHOWN, Level, LevelEvent, LevelSettings, LoadedPlayer,
-    MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS,
-    MAX_LOADING_COLUMNS, MAX_LOADING_PLAYERS, MAX_OTHER_WORLDS, MAX_RECENT_PLAYERS, Order,
-    PlayerControl, PlayerId, PlayerProfile, Report, SAVE_INTERVAL_TICKS, SavedPlayer,
-    ServerRequest, Stage, TICKS_PER_SECOND, TIME_INTERVAL_TICKS, Traveller, UNLOAD_INTERVAL_TICKS,
-    UnsavedLevel, UnsavedPlayer, VOID_DEPTH, join_packets, keep_last_movements,
+    MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK, MAX_CHANGED_BLOCKS, MAX_FILLED_BLOCKS,
+    MAX_KEPT_COLUMNS, MAX_LOADING_COLUMNS, MAX_LOADING_PLAYERS, MAX_OTHER_WORLDS,
+    MAX_RECENT_PLAYERS, Order, PlayerControl, PlayerId, PlayerProfile, Report, SAVE_INTERVAL_TICKS,
+    SavedPlayer, ServerRequest, Stage, TICKS_PER_SECOND, TIME_INTERVAL_TICKS, Traveller,
+    UNLOAD_INTERVAL_TICKS, UnsavedLevel, UnsavedPlayer, VOID_DEPTH, join_packets,
+    keep_last_movements,
 };
 pub use mining::{
     MAX_BLOCKS_PER_INPUT, MAX_LATE_INPUTS, MiningConditions, TICKS_BETWEEN_HITS, progress_per_tick,
@@ -113,6 +115,7 @@ pub use projectile::{
 pub use puppet::{FIRST_PUPPET_ID, MAX_PUPPET_DELAY, MAX_PUPPETS, Puppet, PuppetError, Steering};
 pub use record::{AccountKey, Home, PlayerRecord, RECORD_VERSION, RecordError};
 pub use reply::{Phrase, Reply};
+pub use schedule::{BUSY_TICKS, MAX_BLOCKS_PER_TICK, MAX_SCHEDULED_BLOCKS, MAX_SETTLED_BLOCKS};
 pub use screen::{BarColour, BarStyle, BossBar, MAX_SIDEBAR_LINES, Sidebar, Sound, Title};
 pub use session::{
     BlockEffect, INPUTS_BEFORE_ANOTHER_CORRECTION, INTERFACE_SLOTS, LOW_POSE_HEIGHT,

@@ -12,6 +12,7 @@ use xo_protocol::{
 };
 use xo_world::{MAX_Y, MIN_Y, WorldError, column_position};
 
+use super::blocks::MAX_CHANGED_BLOCKS;
 use super::copies::CopyError;
 use super::{
     Caller, Level, LevelEvent, Member, MemberState, NameTag, PlayerId, PlayerProfile, chunk_of,
@@ -62,9 +63,12 @@ pub enum EditError {
     TooManyBlocks(u64),
     #[error("no more than {MAX_KEPT_COLUMNS} columns can be kept loaded")]
     TooManyColumns,
+    #[error("{0} blocks cannot change at once, only {MAX_CHANGED_BLOCKS}")]
+    TooManyChanges(usize),
 }
 
 pub struct Control<'a, M: Module> {
+    pub(crate) owner: usize,
     pub(crate) level: &'a mut Level,
     pub(crate) out: &'a mut Vec<(PlayerId, LevelEvent)>,
     pub(crate) players: &'a mut BTreeMap<PlayerId, M::Player>,
@@ -196,6 +200,14 @@ impl<M: Module> Control<'_, M> {
 
     pub fn fill(&mut self, zone: Zone, block: u32) -> Result<(), EditError> {
         self.level.fill(zone, block)
+    }
+
+    pub fn set_blocks(&mut self, changes: &[([i32; 3], u32)]) -> Result<u32, EditError> {
+        self.level.set_blocks(changes)
+    }
+
+    pub fn schedule(&mut self, position: [i32; 3], ticks: u32) -> bool {
+        self.level.schedule(self.owner, position, ticks)
     }
 
     pub fn keep_loaded(

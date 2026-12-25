@@ -19,6 +19,7 @@ pub enum JournalEntry {
     Ran { name: String, line: String },
     ModuleFailed { name: &'static str },
     CopyFailed { name: WorldName, reason: String },
+    BlocksBusy,
 }
 
 impl Level {

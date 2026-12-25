@@ -755,6 +755,9 @@ impl LevelTask {
                 JournalEntry::CopyFailed { name, reason } => {
                     tracing::warn!(%name, reason, "copy not opened");
                 }
+                JournalEntry::BlocksBusy => {
+                    tracing::warn!(%world, "modules change blocks faster than the world can follow");
+                }
             }
         }
         let has_stopped = self.level.take_stop();

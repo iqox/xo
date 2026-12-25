@@ -138,6 +138,34 @@ fn heard(&mut self, level: &mut Control<'_, Self>, note: &Note) {
 
 The main world is always open and knows everybody, so it is the place for what belongs to the whole server, such as a queue: the others write to it, and only its module keeps the list. There, `level.len()` counts the players of the whole server, `level.whereabouts(id)` tells where a player is, and `level.tell` and `level.send_player` also reach players who are in other worlds.
 
+## Blocks that react
+
+`settled` tells which blocks have changed, whoever changed them: players, commands, explosions, or modules. Each position comes once, on the tick after the change. `schedule` asks for a later look at one position, and `due` is that look:
+
+```rust
+fn settled(&mut self, level: &mut Control<'_, Self>, changed: &[[i32; 3]]) {
+    for position in changed {
+        if level.terrain().name_at(*position) == Some("minecraft:frosted_ice") {
+            level.schedule(*position, 40);
+        }
+    }
+}
+
+fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
+    if level.terrain().name_at(position) == Some("minecraft:frosted_ice")
+        && let Some(water) = level.block("water")
+    {
+        let _ = level.set_block(position, water);
+    }
+}
+```
+
+- Look at the block again in `due`: it can be another one by then. Only the module that asked is told.
+- A position waits once for each module. Asking again counts only if the new time is earlier.
+- A position whose column is not loaded waits until it is. What waits is not saved when the server stops, and a copy of a world starts with nothing waiting.
+- `set_blocks` changes up to 65,536 blocks anywhere, all of them or none, and says how many were different. Use `fill` for a box.
+- Modules hear of at most 4,096 settled and 4,096 due blocks in a tick, and the others wait for the next ones. A world keeps up to 65,536 of each: `schedule` returns `false` when it is full, and changes beyond that are not told. A warning in the log says when the modules cannot follow for five seconds.
+
 ## Asking and showing
 
 Each button carries the code it runs, and each answer has the type of its question:
