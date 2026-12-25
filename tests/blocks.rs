@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 use xo_player::{
     BUSY_TICKS, Control, EditError, JournalEntry, MAX_BLOCKS_PER_TICK, MAX_CHANGED_BLOCKS,
     MAX_FALLING_BLOCKS, MAX_SCHEDULED_BLOCKS, Module, Modules, UNLOAD_INTERVAL_TICKS, Zone,
+    ZoneRules, Zones,
 };
 use xo_protocol::{BlockChange, GameMode, GamePacket, METADATA_VARIANT, MetadataValue};
 use xo_testing::{GROUND, TestServer};
@@ -711,4 +712,113 @@ fn crops_ripen_and_reeds_stop_at_three() {
     let second = |[x, y, z]: &[i32; 3]| *x < 8 && is_reeds([*x, y + 33, *z]);
     assert!(field().iter().filter(|place| second(place)).count() > 20);
     assert!(!field().iter().any(|[x, y, z]| is_reeds([*x, y + 35, *z])));
+}
+
+#[test]
+fn second_layer_changes_drain_and_reject_errors() {
+    let watcher = Watcher::default();
+    let mut server = server_with(&[&watcher]);
+    let slab = named(&server, "oak_slab");
+    let water = named(&server, "water");
+    let air = server.level().world().air();
+    put(&watcher, &mut server, &[(PLACE, "oak_slab")]);
+    server.ticks(2);
+    watcher.settled();
+
+    assert_eq!(
+        watcher.run(&mut server, move |level| level
+            .set_second_layer(PLACE, water)),
+        Ok(())
+    );
+    assert_eq!(server.level().world().block(PLACE), Some(slab));
+    assert_eq!(server.level().world().second_layer(PLACE), Some(water));
+    server.tick();
+    assert_eq!(watcher.settled(), [vec![PLACE]]);
+
+    assert_eq!(
+        watcher.run(&mut server, move |level| level.set_second_layer(PLACE, air)),
+        Ok(())
+    );
+    assert_eq!(server.level().world().block(PLACE), Some(slab));
+    assert_eq!(server.level().world().second_layer(PLACE), Some(air));
+
+    assert_eq!(
+        watcher.run(&mut server, move |level| level.set_second_layer(FAR, water)),
+        Err(WorldError::NotLoaded([250, 250]).into())
+    );
+    assert_eq!(
+        watcher.run(&mut server, move |level| level.set_second_layer(PLACE, 1)),
+        Err(EditError::UnknownBlock(1))
+    );
+}
+
+#[test]
+fn catalog_queries_and_block_drops_match_vanilla() {
+    let watcher = Watcher::default();
+    let mut server = server_with(&[&watcher]);
+    let [stone, slab, torch, wheat, air] = [
+        named(&server, "stone"),
+        named(&server, "oak_slab"),
+        named(&server, "torch"),
+        named(&server, "wheat"),
+        server.level().world().air(),
+    ];
+    let level = server.level();
+    assert!(level.is_full_block(stone));
+    assert!(!level.is_full_block(slab));
+    assert!(!level.is_full_block(torch));
+    assert!(!level.is_full_block(air));
+    assert!(level.has_collision(stone));
+    assert!(level.has_collision(slab));
+    assert!(!level.has_collision(torch));
+    assert!(!level.has_collision(wheat));
+    assert!(!level.has_collision(air));
+
+    let torch_drops = watcher.run(&mut server, move |level| level.block_drops(torch));
+    let torch_names: Vec<_> = torch_drops
+        .iter()
+        .filter_map(|stack| server.level().item_name(stack))
+        .collect();
+    assert_eq!(torch_names, ["minecraft:torch"]);
+
+    let wheat_drops = watcher.run(&mut server, move |level| level.block_drops(wheat));
+    let wheat_names: Vec<_> = wheat_drops
+        .iter()
+        .filter_map(|stack| server.level().item_name(stack))
+        .collect();
+    assert_eq!(wheat_names, ["minecraft:wheat_seeds"]);
+}
+
+#[test]
+fn may_edit_and_player_checks_ask_protected_zones() {
+    let watcher = Watcher::default();
+    let mut server = match TestServer::new(GameMode::Survival) {
+        Ok(server) => server,
+        Err(err) => unreachable!("{err}"),
+    };
+    let protected = Zone::between([2, GROUND, 2], [4, GROUND + 5, 4]);
+    let zones = Zones::default().with(protected, ZoneRules::protected());
+    assert_eq!(server.level_mut().install(zones), Ok(()));
+    assert_eq!(server.level_mut().install(watcher.clone()), Ok(()));
+    server.start();
+    let ana = server.join("Ana");
+    server.ticks(3);
+    let stone = named(&server, "stone");
+    let inside = [3, GROUND + 1, 3];
+    let outside = [6, GROUND + 1, 6];
+
+    let results = watcher.run(&mut server, move |level| {
+        let edit_in = level.may_edit(Zone::between(inside, inside));
+        let edit_out = level.may_edit(Zone::between(outside, outside));
+        let (place_in, break_in, place_out) = match level.player(ana) {
+            Some(mut player) => (
+                player.may_place(inside, stone),
+                player.may_break([3, GROUND, 3]),
+                player.may_place(outside, stone),
+            ),
+            None => (true, true, false),
+        };
+        (edit_in, edit_out, place_in, break_in, place_out)
+    });
+    assert_eq!(results, (false, true, false, false, true));
 }

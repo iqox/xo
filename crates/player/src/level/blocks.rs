@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use xo_protocol::{GamePacket, SpawnCatalog};
+use xo_protocol::{CollisionBox, GamePacket, ItemStack, SpawnCatalog};
 use xo_world::{BlockSet, MAX_Y, MIN_Y, WorldError, column_position};
 
 use super::control::EditError;
@@ -11,9 +11,11 @@ use crate::container::new_block_data;
 use crate::dropped_item::Terrain;
 use crate::fact::News;
 use crate::falling::Landing;
+use crate::module::Decision;
 use crate::placement::{are_halves, integer, is_replaceable, retyped};
 use crate::schedule::{Awaited, BUSY_TICKS, MAX_BLOCKS_PER_TICK};
 use crate::session::{BlockEffect, neighbour};
+use crate::terrain::Terrain as WorldTerrain;
 use crate::zone::Zone;
 
 pub const MAX_CHANGED_BLOCKS: usize = 65_536;
@@ -45,6 +47,23 @@ impl Level {
         }
         *property = changed;
         self.catalog.blocks.hash(&state.name, &states)
+    }
+
+    #[must_use]
+    pub fn is_full_block(&self, block: u32) -> bool {
+        self.catalog.blocks.state(block).is_some()
+            && self.catalog.collision.boxes(block) == [CollisionBox::CUBE]
+    }
+
+    #[must_use]
+    pub fn has_collision(&self, block: u32) -> bool {
+        self.catalog.blocks.state(block).is_some()
+            && !self.catalog.collision.boxes(block).is_empty()
+    }
+
+    #[must_use]
+    pub fn is_supported(&self, position: [i32; 3]) -> bool {
+        self.stands(position)
     }
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -120,6 +139,47 @@ impl Level {
             self.show_containers();
         }
         Ok(changed)
+    }
+
+    pub(super) fn set_second_layer(
+        &mut self,
+        position: [i32; 3],
+        block: u32,
+    ) -> Result<(), EditError> {
+        self.check_position(position)?;
+        if self.catalog.blocks.state(block).is_none() {
+            return Err(EditError::UnknownBlock(block));
+        }
+        let air = self.world.air();
+        if self.world.second_layer(position).unwrap_or(air) == block {
+            return Ok(());
+        }
+        self.world.set_second_layer(position, block)?;
+        self.record_change(position, None);
+        Ok(())
+    }
+
+    pub(super) fn block_drops(&mut self, block: u32) -> Vec<ItemStack> {
+        let Some(state) = self.catalog.blocks.state(block) else {
+            return Vec::new();
+        };
+        let (mining, dropped) = (&self.catalog.mining, &mut self.dropped);
+        drops_of(mining, state, Harvest::default(), &mut || {
+            dropped.next_roll()
+        })
+    }
+
+    pub(super) fn may_edit(&mut self, zone: Zone) -> bool {
+        if self.check_editable(zone).is_err() {
+            return false;
+        }
+        let terrain = WorldTerrain {
+            world: &self.world,
+            palette: &self.catalog.blocks,
+        };
+        let decision = self.modules.may_edit(&terrain, zone);
+        self.note_failures();
+        decision == Decision::Allow
     }
 
     fn check_position(&self, position: [i32; 3]) -> Result<(), WorldError> {

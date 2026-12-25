@@ -391,7 +391,7 @@ pub struct Level {
     access_changed: bool,
     recent: VecDeque<ListedPlayer>,
     stop_requested: bool,
-    modules: InstalledModules,
+    pub(crate) modules: InstalledModules,
     facts: VecDeque<News>,
     post: Post,
     kept: BTreeMap<[i32; 2], usize>,

@@ -1051,7 +1051,8 @@ impl PlaySession {
         })
     }
 
-    pub(crate) fn aim(&self) -> ([f32; 3], [f32; 3]) {
+    #[must_use]
+    pub fn aim(&self) -> ([f32; 3], [f32; 3]) {
         let [x, y, z] = self.position;
         let eyes = [x, y + self.pose.height() * EYE_HEIGHT_RATIO, z];
         let [pitch, yaw, _] = self.rotation.map(f32::to_radians);

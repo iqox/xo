@@ -18,6 +18,7 @@ use super::{
     Caller, Level, LevelEvent, Member, MemberState, NameTag, PlayerId, PlayerProfile, chunk_of,
     compass_packet, push_packets,
 };
+use crate::attempt::{Attempt, BlockBreak, BlockPlacement};
 use crate::blast::{Blast, MAX_BLAST_POWER, blocks_reached, players_reached};
 use crate::chest_menu::{ChestContent, ChestHandler, ChestMenu};
 use crate::combat::{Cause, Combat, Harm};
@@ -35,7 +36,7 @@ use crate::form::{Answers, Confirm, FormHandler, Menu, Questions};
 use crate::furnace::Furnace;
 use crate::hall::{Hall, HallError};
 use crate::inventory::ItemPlace;
-use crate::module::{DataHandler, Module};
+use crate::module::{DataHandler, Decision, Module};
 use crate::note::Note;
 use crate::particle::{Particle, is_valid_name};
 use crate::placement::other_half_of_bed;
@@ -224,6 +225,20 @@ impl<M: Module> Control<'_, M> {
 
     pub fn set_blocks(&mut self, changes: &[([i32; 3], u32)]) -> Result<u32, EditError> {
         self.level.set_blocks(changes)
+    }
+
+    pub fn set_second_layer(&mut self, position: [i32; 3], block: u32) -> Result<(), EditError> {
+        self.level.set_second_layer(position, block)
+    }
+
+    #[must_use]
+    pub fn block_drops(&mut self, block: u32) -> Vec<ItemStack> {
+        self.level.block_drops(block)
+    }
+
+    #[must_use]
+    pub fn may_edit(&mut self, zone: Zone) -> bool {
+        self.level.may_edit(zone)
     }
 
     pub fn random_blocks(&mut self, per_sub_chunk: u8, wanted: &BlockSet) -> Vec<([i32; 3], u32)> {
@@ -1007,6 +1022,47 @@ impl PlayerControl<'_> {
 
     pub fn hold(&mut self, hotbar_slot: u8) -> &mut Self {
         self.change(|session, out| session.hold(hotbar_slot, out))
+    }
+
+    #[must_use]
+    pub fn may_place(&mut self, position: [i32; 3], block: u32) -> bool {
+        if self.session().is_none()
+            || self
+                .level
+                .check_editable(Zone::between(position, position))
+                .is_err()
+            || self.level.catalog.blocks.state(block).is_none()
+        {
+            return false;
+        }
+        let placed = BlockPlacement {
+            position,
+            block,
+            positions: vec![position],
+        };
+        self.level.ask(self.id, Attempt::Place(&placed)) == Decision::Allow
+    }
+
+    #[must_use]
+    pub fn may_break(&mut self, position: [i32; 3]) -> bool {
+        if self.session().is_none()
+            || self
+                .level
+                .check_editable(Zone::between(position, position))
+                .is_err()
+        {
+            return false;
+        }
+        let Some(block) = self.level.world.block(position) else {
+            return false;
+        };
+        let mut broken = BlockBreak {
+            position,
+            block,
+            positions: vec![position],
+            drops: Vec::new(),
+        };
+        self.level.ask(self.id, Attempt::Break(&mut broken)) == Decision::Allow
     }
 
     fn change(&mut self, change: impl FnOnce(&mut PlaySession, &mut Vec<GamePacket>)) -> &mut Self {

@@ -80,9 +80,17 @@ impl Zones {
         positions: &[[i32; 3]],
         allows: impl Fn(&ZoneRules, [i32; 3]) -> bool,
     ) -> Decision {
-        let refusal = positions.iter().find_map(|position| {
-            let rules = self.rules(|zone| zone.contains(*position))?;
-            (!allows(rules, *position)).then_some(rules)
+        self.decide_zone(positions.iter().copied(), allows)
+    }
+
+    fn decide_zone(
+        &self,
+        mut positions: impl Iterator<Item = [i32; 3]>,
+        allows: impl Fn(&ZoneRules, [i32; 3]) -> bool,
+    ) -> Decision {
+        let refusal = positions.find_map(|position| {
+            let rules = self.rules(|zone| zone.contains(position))?;
+            (!allows(rules, position)).then_some(rules)
         });
         refusal.map_or(Decision::Allow, |rules| Decision::refuse(&*rules.refusal))
     }
@@ -131,6 +139,18 @@ impl Module for Zones {
                 && !terrain.is_replaceable(position)
                 && !self.placed.contains(&position);
             rules.placing && !joins_map
+        })
+    }
+
+    fn may_edit(&mut self, terrain: &Terrain<'_>, zone: Zone) -> Decision {
+        self.decide_zone(zone.blocks(), |rules, position| {
+            let protected = !terrain.is_replaceable(position)
+                && match rules.breaking {
+                    Breaking::Always => false,
+                    Breaking::OnlyPlaced => !self.placed.contains(&position),
+                    Breaking::Never => true,
+                };
+            rules.placing && !protected
         })
     }
 

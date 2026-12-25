@@ -267,6 +267,10 @@ pub trait Module: Send + Sized + 'static {
 
     fn wrote_sign(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _position: [i32; 3]) {}
 
+    fn may_edit(&mut self, _terrain: &Terrain<'_>, _zone: Zone) -> Decision {
+        Decision::Allow
+    }
+
     fn edited(&mut self, _level: &mut Control<'_, Self>, _zone: Zone) {}
 
     fn settled(&mut self, _level: &mut Control<'_, Self>, _changed: &[[i32; 3]]) {}
@@ -329,6 +333,7 @@ trait Installed: Send {
         craft: &Craft,
         inputs: &[ItemStack],
     ) -> Option<Crafted>;
+    fn may_edit(&mut self, terrain: &Terrain<'_>, zone: Zone) -> Decision;
     fn judge(
         &mut self,
         victim: Author<'_>,
@@ -530,6 +535,10 @@ impl<M: Module> Installed for Installation<M> {
         self.module.may_craft(player, station, craft, inputs)
     }
 
+    fn may_edit(&mut self, terrain: &Terrain<'_>, zone: Zone) -> Decision {
+        self.module.may_edit(terrain, zone)
+    }
+
     fn judge(
         &mut self,
         victim: Author<'_>,
@@ -609,7 +618,7 @@ impl<M: Module> Installed for Installation<M> {
 struct Entry {
     name: &'static str,
     commands: Vec<&'static str>,
-    installed: Box<dyn Installed>,
+    installed: Option<Box<dyn Installed>>,
     has_failed: bool,
 }
 
@@ -618,7 +627,10 @@ impl Entry {
         if self.has_failed {
             return failed;
         }
-        catch_unwind(AssertUnwindSafe(|| run(self.installed.as_mut()))).unwrap_or_else(|_| {
+        let Some(installed) = self.installed.as_mut() else {
+            return failed;
+        };
+        catch_unwind(AssertUnwindSafe(|| run(installed.as_mut()))).unwrap_or_else(|_| {
             self.has_failed = true;
             failed
         })
@@ -636,7 +648,7 @@ impl InstalledModules {
         self.entries.push(Entry {
             name: type_name::<M>(),
             commands,
-            installed: Box::new(Installation {
+            installed: Some(Box::new(Installation {
                 owner: self.entries.len(),
                 module,
                 players: BTreeMap::new(),
@@ -644,7 +656,7 @@ impl InstalledModules {
                 forms: BTreeMap::new(),
                 chests: BTreeMap::new(),
                 requests: BTreeMap::new(),
-            }),
+            })),
             has_failed: false,
         });
     }
@@ -676,6 +688,10 @@ impl InstalledModules {
         })
     }
 
+    pub(crate) fn may_edit(&mut self, terrain: &Terrain<'_>, zone: Zone) -> Decision {
+        self.first_refusal(|installed| installed.may_edit(terrain, zone))
+    }
+
     pub(crate) fn judge(
         &mut self,
         victim: Author<'_>,
@@ -687,12 +703,44 @@ impl InstalledModules {
 
     fn first_refusal(&mut self, mut ask: impl FnMut(&mut dyn Installed) -> Decision) -> Decision {
         for entry in &mut self.entries {
+            if !entry.has_failed && entry.installed.is_none() {
+                continue;
+            }
             let decision = entry.call(Decision::refuse(""), &mut ask);
             if decision != Decision::Allow {
                 return decision;
             }
         }
         Decision::Allow
+    }
+
+    fn call_with_level<R>(
+        &mut self,
+        index: usize,
+        level: &mut Level,
+        out: &mut Events,
+        failed: R,
+        run: impl FnOnce(&mut dyn Installed, &mut Level, &mut Events) -> R,
+    ) -> R {
+        let Some(entry) = self.entries.get_mut(index) else {
+            return failed;
+        };
+        if entry.has_failed {
+            return failed;
+        }
+        let Some(mut installed) = entry.installed.take() else {
+            return failed;
+        };
+        std::mem::swap(&mut level.modules, self);
+        let result = catch_unwind(AssertUnwindSafe(|| run(installed.as_mut(), level, out)));
+        std::mem::swap(&mut level.modules, self);
+        if let Some(entry) = self.entries.get_mut(index) {
+            entry.installed = Some(installed);
+            if result.is_err() {
+                entry.has_failed = true;
+            }
+        }
+        result.unwrap_or(failed)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -725,10 +773,9 @@ impl InstalledModules {
     }
 
     pub(crate) fn tell_due(&mut self, level: &mut Level, out: &mut Events, awaited: Awaited) {
-        if let Some(entry) = self.entries.get_mut(awaited.owner) {
-            let moment = Moment::Due(awaited.position);
-            entry.call((), |installed| installed.live(level, out, moment));
-        }
+        self.call_with_level(awaited.owner, level, out, (), |installed, level, out| {
+            installed.live(level, out, Moment::Due(awaited.position));
+        });
     }
 
     pub(crate) fn answer(
@@ -738,17 +785,25 @@ impl InstalledModules {
         request: u64,
         answer: DataAnswer,
     ) {
-        let mut entries = self.entries.iter_mut();
-        if let Some(entry) = entries.find(|entry| entry.installed.asked(request)) {
-            entry.call((), |installed| {
-                installed.answer(level, out, request, answer)
+        let mut entries = self.entries.iter();
+        let index = entries.position(|entry| {
+            entry
+                .installed
+                .as_ref()
+                .is_some_and(|installed| installed.asked(request))
+        });
+        if let Some(index) = index {
+            self.call_with_level(index, level, out, (), |installed, level, out| {
+                installed.answer(level, out, request, answer);
             });
         }
     }
 
     fn live(&mut self, level: &mut Level, out: &mut Events, moment: Moment<'_>) {
-        for entry in &mut self.entries {
-            entry.call((), |installed| installed.live(level, out, moment));
+        for index in 0..self.entries.len() {
+            self.call_with_level(index, level, out, (), |installed, level, out| {
+                installed.live(level, out, moment);
+            });
         }
     }
 
@@ -765,9 +820,11 @@ impl InstalledModules {
         call: &Call,
     ) -> Result<Vec<Reply>, Reply> {
         let failed = Err(Reply::failed("The command failed"));
-        let mut entries = self.entries.iter_mut();
-        match entries.find(|entry| entry.commands.contains(&call.command)) {
-            Some(entry) => entry.call(failed, |module| module.obey(level, out, caller, call)),
+        let mut entries = self.entries.iter();
+        match entries.position(|entry| entry.commands.contains(&call.command)) {
+            Some(index) => self.call_with_level(index, level, out, failed, |module, level, out| {
+                module.obey(level, out, caller, call)
+            }),
             None => failed,
         }
     }

@@ -326,6 +326,8 @@ fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
 
 The example `furnaces` is the complete module: the 234 recipes and the fuels of the game. It gives no experience.
 
+The example `liquids` adds flowing water and lava, infinite water sources, waterlogging in the second layer with `set_second_layer`, obsidian, cobblestone, and stone, washing away fragile blocks with `block_drops`, protected-zone checks with `may_edit`, and buckets.
+
 ## Asking and showing
 
 Each button carries the code it runs, and each answer has the type of its question:

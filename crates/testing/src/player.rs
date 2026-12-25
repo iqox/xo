@@ -416,11 +416,15 @@ impl TestServer {
     }
 
     pub fn click_block(&mut self, id: PlayerId, position: [i32; 3]) {
-        self.use_item(id, USE_ITEM_CLICK_BLOCK, position);
+        self.use_item(id, USE_ITEM_CLICK_BLOCK, position, FACE_UP);
+    }
+
+    pub fn click_face(&mut self, id: PlayerId, position: [i32; 3], face: u8) {
+        self.use_item(id, USE_ITEM_CLICK_BLOCK, position, face);
     }
 
     pub fn click_air(&mut self, id: PlayerId) {
-        self.use_item(id, USE_ITEM_CLICK_AIR, [0; 3]);
+        self.use_item(id, USE_ITEM_CLICK_AIR, [0; 3], FACE_UP);
     }
 
     pub fn drop_held(&mut self, id: PlayerId) {
@@ -437,7 +441,7 @@ impl TestServer {
         self.send(id, GamePacket::InventoryTransaction(drop));
     }
 
-    fn use_item(&mut self, id: PlayerId, action: i32, position: [i32; 3]) {
+    fn use_item(&mut self, id: PlayerId, action: i32, position: [i32; 3], face: u8) {
         let Some(session) = self.player(id) else {
             return;
         };
@@ -446,7 +450,7 @@ impl TestServer {
             action,
             trigger: PLAYER_INPUT,
             position,
-            face: FACE_UP,
+            face,
             hotbar_slot: session.inventory().held_slot().into(),
             hand: 0,
             held: held_item(session.inventory().held()),
