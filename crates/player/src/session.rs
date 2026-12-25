@@ -43,7 +43,7 @@ use crate::bed::{BED, Bedroom, bed_data, head_of_bed, lying_on};
 use crate::block_drops::{Harvest, drops_of, picked_item, with_design};
 use crate::chest_menu::ChestContent;
 use crate::chunks::ChunkView;
-use crate::combat::{Cause, resisted};
+use crate::combat::{Cause, POISON, WITHER, resisted};
 use crate::connection::connected_block;
 use crate::consumable::{EARLIEST_TICKS, consumable, is_releasable, needs_hunger};
 use crate::container::{
@@ -107,6 +107,8 @@ pub const MAX_CLICK_DRIFT: f32 = 1.0;
 pub const REMEMBERED_POSITIONS: usize = 10;
 const DAMAGE_PER_ARMOUR_BLOW: f32 = 4.0;
 const HEALED_BY_REGENERATION: f32 = 1.0;
+const HURT_BY_SICKNESS: f32 = 1.0;
+const LEFT_BY_POISON: f32 = 1.0;
 const WINDOW_NOT_OPENED: u8 = 0xff;
 const MAX_WINDOW: u8 = 99;
 const THROW_HEIGHT: f32 = 1.3;
@@ -612,6 +614,24 @@ impl PlaySession {
         effects
             .find(|active| active.effect == effect)
             .map_or(0, |active| active.level)
+    }
+
+    #[must_use]
+    pub fn effect(&self, effect: Effect) -> Option<ActiveEffect> {
+        self.active.get(effect)
+    }
+
+    pub(crate) fn sickness(&self) -> Option<(f32, Cause)> {
+        let (amount, cause) = if self.active.withers_now() {
+            (HURT_BY_SICKNESS, WITHER)
+        } else if self.active.poisons_now() {
+            let spare = self.health.value() - LEFT_BY_POISON;
+            (HURT_BY_SICKNESS.min(spare), POISON)
+        } else {
+            return None;
+        };
+        let amount = amount * self.active.resistance_factor();
+        (amount > 0.0).then_some((amount, cause))
     }
 
     pub(crate) fn shown_effects(&self) -> i64 {

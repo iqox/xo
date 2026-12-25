@@ -14,6 +14,7 @@ pub mod hunger;
 pub mod liquids;
 pub mod paintings;
 pub mod plants;
+mod potions;
 pub mod projectiles;
 pub mod terrain;
 

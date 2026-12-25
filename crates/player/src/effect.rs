@@ -8,6 +8,8 @@ const STRENGTH_PER_LEVEL: f32 = 0.3;
 const WEAKNESS_PER_LEVEL: f32 = 0.2;
 const RESISTANCE_PER_LEVEL: f32 = 0.2;
 const REGENERATION_TICKS: u32 = 50;
+const POISON_TICKS: u32 = 25;
+const WITHER_TICKS: u32 = 40;
 const SHOWN_EFFECTS: usize = 8;
 
 pub const LONGEST_EFFECT_TICKS: u32 = i32::MAX as u32;
@@ -20,30 +22,42 @@ pub enum Effect {
     MiningFatigue = 4,
     Strength = 5,
     JumpBoost = 8,
+    Nausea = 9,
     Regeneration = 10,
     Resistance = 11,
+    FireResistance = 12,
+    WaterBreathing = 13,
     Invisibility = 14,
     Blindness = 15,
     NightVision = 16,
+    Hunger = 17,
     Weakness = 18,
+    Poison = 19,
+    Wither = 20,
     Absorption = 22,
     SlowFalling = 27,
 }
 
 impl Effect {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 20] = [
         Self::Speed,
         Self::Slowness,
         Self::Haste,
         Self::MiningFatigue,
         Self::Strength,
         Self::JumpBoost,
+        Self::Nausea,
         Self::Regeneration,
         Self::Resistance,
+        Self::FireResistance,
+        Self::WaterBreathing,
         Self::Invisibility,
         Self::Blindness,
         Self::NightVision,
+        Self::Hunger,
         Self::Weakness,
+        Self::Poison,
+        Self::Wither,
         Self::Absorption,
         Self::SlowFalling,
     ];
@@ -67,12 +81,18 @@ impl Effect {
             Self::MiningFatigue => "mining_fatigue",
             Self::Strength => "strength",
             Self::JumpBoost => "jump_boost",
+            Self::Nausea => "nausea",
             Self::Regeneration => "regeneration",
             Self::Resistance => "resistance",
+            Self::FireResistance => "fire_resistance",
+            Self::WaterBreathing => "water_breathing",
             Self::Invisibility => "invisibility",
             Self::Blindness => "blindness",
             Self::NightVision => "night_vision",
+            Self::Hunger => "hunger",
             Self::Weakness => "weakness",
+            Self::Poison => "poison",
+            Self::Wither => "wither",
             Self::Absorption => "absorption",
             Self::SlowFalling => "slow_falling",
         }
@@ -141,10 +161,26 @@ impl Effects {
         over.map(|active| active.effect).collect()
     }
 
+    pub(crate) fn get(&self, effect: Effect) -> Option<ActiveEffect> {
+        self.0.get(&effect).copied()
+    }
+
     pub(crate) fn heals_now(&self) -> bool {
-        self.0.get(&Effect::Regeneration).is_some_and(|active| {
+        self.beats(Effect::Regeneration, REGENERATION_TICKS)
+    }
+
+    pub(crate) fn poisons_now(&self) -> bool {
+        self.beats(Effect::Poison, POISON_TICKS)
+    }
+
+    pub(crate) fn withers_now(&self) -> bool {
+        self.beats(Effect::Wither, WITHER_TICKS)
+    }
+
+    fn beats(&self, effect: Effect, ticks: u32) -> bool {
+        self.0.get(&effect).is_some_and(|active| {
             let halvings = u32::from(active.level.saturating_sub(1));
-            let interval = REGENERATION_TICKS.checked_shr(halvings).unwrap_or(0);
+            let interval = ticks.checked_shr(halvings).unwrap_or(0);
             active.ticks.is_multiple_of(interval.max(1))
         })
     }

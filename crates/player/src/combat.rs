@@ -99,6 +99,9 @@ pub enum Cause {
     Other(&'static str),
 }
 
+pub(crate) const POISON: Cause = Cause::Other("poison");
+pub(crate) const WITHER: Cause = Cause::Other("wither");
+
 impl Cause {
     #[must_use]
     pub const fn attacker(self) -> Option<PlayerId> {

@@ -9,7 +9,8 @@ use super::{
     Level, LevelEvent, Member, MemberState, PlayerId, chunk_of, push_packets, remove_actor,
 };
 use crate::attempt::Attempt;
-use crate::combat::{Cause, Damage, Death, Harm};
+use crate::combat::{Cause, Damage, Death, Harm, WITHER};
+use crate::effect::Effect;
 use crate::fact::{Fact, News};
 use crate::module::{Author, Decision};
 
@@ -36,6 +37,21 @@ impl Level {
         }
     }
 
+    fn is_fireproof(&self, id: PlayerId, harm: &Harm) -> bool {
+        let is_fire = matches!(
+            harm,
+            Harm::Given {
+                cause: Cause::Fire,
+                ..
+            } | Harm::Suffered {
+                cause: Cause::Fire,
+                ..
+            }
+        );
+        let session = self.player(id);
+        is_fire && session.is_some_and(|session| session.has_effect(Effect::FireResistance))
+    }
+
     pub(super) fn harm(&mut self, id: PlayerId, harm: Harm, out: &mut Events) -> Option<Damage> {
         let (base, mut damage, is_fresh) = match harm {
             Harm::Death => {
@@ -45,7 +61,7 @@ impl Level {
                 }
                 return None;
             }
-            _ if !self.vulnerable(id) => return None,
+            _ if !self.vulnerable(id) || self.is_fireproof(id, &harm) => return None,
             Harm::Given {
                 amount,
                 cause,
@@ -248,6 +264,7 @@ impl Level {
             Cause::Fire => ("death.attack.onFire", vec![name]),
             Cause::Fall => ("death.fell.accident.generic", vec![name]),
             Cause::Void => ("death.attack.outOfWorld", vec![name]),
+            WITHER => ("death.attack.wither", vec![name]),
             Cause::Projectile(None) | Cause::Other(_) => ("death.attack.generic", vec![name]),
         };
         let line = match &death.message {
@@ -452,6 +469,22 @@ impl Level {
                 is_critical: false,
                 push: None,
             };
+            self.harm(id, harm, out);
+        }
+    }
+
+    pub(super) fn pass_sickness(&mut self, out: &mut Events) {
+        let sick = |(id, member): (&PlayerId, &Member)| {
+            let (amount, cause) = member.session()?.sickness()?;
+            let harm = Harm::Given {
+                amount,
+                cause,
+                weapon: None,
+            };
+            Some((*id, harm))
+        };
+        let sick: Vec<(PlayerId, Harm)> = self.members.iter().filter_map(sick).collect();
+        for (id, harm) in sick {
             self.harm(id, harm, out);
         }
     }

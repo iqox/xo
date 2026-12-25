@@ -1575,6 +1575,7 @@ impl Level {
         self.tend_paintings();
         self.move_puppets(out);
         self.pass_harm(out);
+        self.pass_sickness(out);
         self.tick_replays();
         for (&id, member) in &mut self.members {
             if let MemberState::Playing(session) = &mut member.state {
