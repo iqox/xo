@@ -1,8 +1,14 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use xo_player::{CustomItem, MAX_CUSTOM_ITEMS, Module, Modules, PlayerRecord, Setup, SetupError};
+use xo_nbt::NbtTag;
+use xo_player::{
+    CustomBlock, CustomItem, Harvest, MAX_CUSTOM_BLOCKS, MAX_CUSTOM_ITEMS, MiningConditions,
+    Module, Modules, PlayerRecord, Setup, SetupError, drops_of, progress_per_tick,
+};
 use xo_protocol::{GameMode, SpawnCatalog};
-use xo_testing::{TestServer, catalog};
+use xo_testing::{GROUND, TestServer, catalog};
+use xo_vanilla::network_block_hash;
+use xo_world::{BlockUpgrades, Column, DiskRecord};
 
 const GEM: &str = "ruby:gem";
 
@@ -156,4 +162,204 @@ fn wrong_items_stop_the_start() {
     assert!(setup.item(CustomItem::new("ruby:more")).is_err());
     let mut full = catalog().unwrap().clone();
     assert!(setup.complete(&mut full).is_ok());
+}
+
+const LAMP: &str = "ruby:lamp";
+const LIT: &str = "ruby:lit";
+
+fn example() -> Modules {
+    Modules::default().with(ruby::module)
+}
+
+fn states(lit: i8) -> BTreeMap<String, NbtTag> {
+    BTreeMap::from([(LIT.to_owned(), NbtTag::Byte(lit))])
+}
+
+fn field<'a>(tag: &'a NbtTag, path: &[&str]) -> &'a NbtTag {
+    path.iter().fold(tag, |tag, name| tag.get(name).unwrap())
+}
+
+#[test]
+fn blocks_of_modules_are_added_to_the_whole_catalog() {
+    let game = catalog().unwrap();
+    let catalog = completed(&example());
+    assert_eq!(catalog.blocks.len(), game.blocks.len() + 3);
+    let [dark, lit] = [0, 1].map(|lit| network_block_hash(LAMP, &states(lit)).unwrap());
+    assert_eq!(catalog.blocks.default_state(LAMP), Some(dark));
+    assert_eq!(catalog.blocks.hash(LAMP, &states(1)), Some(lit));
+
+    let added = &catalog.items[game.items.len()..];
+    let added: Vec<_> = added
+        .iter()
+        .map(|item| {
+            let kind = (item.component_based, item.version);
+            (item.name.as_str(), item.runtime_id, kind)
+        })
+        .collect();
+    let expected = [
+        ("ruby:block", 1_000, (false, 2)),
+        ("ruby:gem", 1_001, (true, 1)),
+        (LAMP, 1_002, (false, 2)),
+    ];
+    assert_eq!(added, expected);
+    let created = catalog.creative.items.iter();
+    let lamp = created.map(|created| &created.item);
+    let lamp = lamp.filter(|item| item.network_id == 1_002);
+    let placed: Vec<u32> = lamp
+        .map(|item| item.block_runtime_id.cast_unsigned())
+        .collect();
+    assert_eq!(placed, [dark]);
+
+    let names: Vec<&str> = catalog
+        .custom_blocks
+        .iter()
+        .map(|block| block.name.as_str())
+        .collect();
+    assert_eq!(names, ["ruby:block", LAMP]);
+    let lamp = &catalog.custom_blocks[1].data;
+    let number = field(lamp, &["vanilla_block_data", "block_id"]);
+    assert_eq!(number.as_i32(), Some(10_001));
+    let NbtTag::List(properties) = field(lamp, &["properties"]) else {
+        unreachable!("{lamp:?}")
+    };
+    assert_eq!(field(&properties[0], &["name"]).as_str(), Some(LIT));
+    let values = NbtTag::List(vec![NbtTag::Byte(0), NbtTag::Byte(1)]);
+    assert_eq!(field(&properties[0], &["enum"]), &values);
+    let NbtTag::List(permutations) = field(lamp, &["permutations"]) else {
+        unreachable!("{lamp:?}")
+    };
+    let condition = field(&permutations[0], &["condition"]).as_str();
+    assert_eq!(condition, Some("query.block_state('ruby:lit')"));
+    let light = ["components", "minecraft:light_emission", "emission"];
+    assert_eq!(field(&permutations[0], &light), &NbtTag::Byte(15));
+    assert!(game.custom_blocks.is_empty());
+}
+
+#[test]
+fn a_block_of_a_module_is_placed_switched_and_broken() {
+    let mut server = TestServer::with_modules(GameMode::Survival, &example()).unwrap();
+    let ana = server.join("Ana");
+    assert!(server.hold(ana, LAMP, 1));
+    let floor = [2, GROUND, 0];
+    let lamp = [2, GROUND + 1, 0];
+    server.click_block(ana, floor);
+    assert_eq!(server.block_at(lamp), Some(LAMP));
+    let lit = |server: &TestServer| {
+        let level = server.level();
+        level.block_property(level.world().block(lamp).unwrap(), LIT)
+    };
+    assert_eq!(lit(&server), Some(0));
+    server.click_block(ana, lamp);
+    server.tick();
+    assert_eq!(lit(&server), Some(1));
+}
+
+#[test]
+fn a_block_of_a_module_takes_its_time_with_every_tool_and_drops_itself() {
+    let catalog = completed(&example());
+    let mining = catalog.mining.block(LAMP).unwrap();
+    let item = |name: &str| {
+        let mut items = catalog.items.iter();
+        i32::from(items.find(|item| item.name == name).unwrap().runtime_id)
+    };
+    let pickaxe = catalog.mining.tool(item("minecraft:diamond_pickaxe"));
+    assert!(pickaxe.is_some());
+    for tool in [None, pickaxe] {
+        let progress = progress_per_tick(mining, tool, MiningConditions::default());
+        assert!((progress - 0.1).abs() < 0.000_001, "{progress}");
+    }
+    let state = catalog.blocks.hash(LAMP, &states(1)).unwrap();
+    let state = catalog.blocks.state(state).unwrap();
+    let harvest = Harvest {
+        tool: None,
+        has_silk_touch: false,
+        fortune: 0,
+    };
+    let drops = drops_of(&catalog.mining, state, harvest, &mut || 0.5);
+    assert_eq!(drops.len(), 1);
+    assert_eq!((drops[0].network_id, drops[0].count), (item(LAMP), 1));
+}
+
+fn saved(column: &Column, catalog: &SpawnCatalog) -> Vec<DiskRecord> {
+    column.to_disk([0, 0], &catalog.blocks).unwrap()
+}
+
+fn loaded(records: &[DiskRecord], catalog: &SpawnCatalog) -> Column {
+    let air = catalog.blocks.default_state("minecraft:air").unwrap();
+    let upgrades = BlockUpgrades::decode(xo_vanilla::BLOCK_UPGRADES_NBT).unwrap();
+    let records = records
+        .iter()
+        .filter_map(|record| Some((record.key.as_slice(), record.value.as_deref()?)));
+    let column = Column::from_disk([0, 0], air, &catalog.blocks, &upgrades, records);
+    column.unwrap().unwrap()
+}
+
+#[test]
+fn blocks_wait_in_the_world_while_their_module_is_removed() {
+    let game = catalog().unwrap();
+    let with = completed(&example());
+    let lit = with.blocks.hash(LAMP, &states(1)).unwrap();
+    let stone = game.blocks.default_state("minecraft:stone").unwrap();
+    let unknown = game.blocks.default_state("minecraft:unknown").unwrap();
+    let air = game.blocks.default_state("minecraft:air").unwrap();
+    let mut column = Column::empty(air);
+    column.set([1, 2, 3], lit);
+    let records = saved(&column, &with);
+
+    let mut without = loaded(&records, game);
+    assert_eq!(without.block([1, 2, 3]), unknown);
+    without.set([1, 3, 3], stone);
+    let records = saved(&without, game);
+
+    let again = loaded(&records, &with);
+    assert_eq!(again.block([1, 2, 3]), lit);
+    assert_eq!(again.block([1, 3, 3]), stone);
+}
+
+#[test]
+fn wrong_blocks_stop_the_start() {
+    let lamp = || CustomBlock::new(LAMP);
+    let many = |name: &str| (name.to_owned(), 0..16);
+    let crowded = ["ruby:a", "ruby:b", "ruby:c"].map(many);
+    let crowded = crowded
+        .into_iter()
+        .fold(lamp(), |lamp, (name, values)| lamp.property(&name, values));
+    for wrong in [
+        CustomBlock::new("minecraft:lamp"),
+        lamp().name(""),
+        lamp().texture(""),
+        lamp().light(16),
+        lamp().seconds_to_break(-1.0),
+        lamp().seconds_to_break(f32::NAN),
+        lamp().property("lit", [true]),
+        lamp().property("ruby:l'it", [true]),
+        lamp().property::<bool>(LIT, []),
+        lamp().property(LIT, [true, true]),
+        lamp().property(LIT, 0..),
+        lamp().property(LIT, [true]).property(LIT, [true]),
+        lamp().when(LIT, true, |look| look),
+        lamp().property(LIT, [0, 1]).when(LIT, 2, |look| look),
+        lamp()
+            .property(LIT, [0, 1])
+            .when(LIT, 1, |look| look.light(16)),
+        crowded,
+    ] {
+        assert!(Setup::default().block(wrong.clone()).is_err(), "{wrong:?}");
+    }
+    let mut setup = Setup::default();
+    assert!(setup.block(lamp()).is_ok());
+    assert!(setup.block(lamp()).is_err());
+    assert!(setup.item(CustomItem::new(LAMP)).is_err());
+    let full = |number: usize| {
+        let block = CustomBlock::new(&format!("ruby:b{number}"));
+        block.property("ruby:a", 0..16).property("ruby:b", 0..16)
+    };
+    let accepted = (0..100).take_while(|number| setup.block(full(*number)).is_ok());
+    assert_eq!(accepted.count(), 63);
+    let mut setup = Setup::default();
+    for number in 0..MAX_CUSTOM_BLOCKS {
+        let block = CustomBlock::new(&format!("ruby:b{number}"));
+        assert!(setup.block(block).is_ok());
+    }
+    assert!(setup.block(lamp()).is_err());
 }

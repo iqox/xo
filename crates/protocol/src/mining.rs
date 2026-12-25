@@ -112,6 +112,11 @@ impl MiningTable {
         }
     }
 
+    pub fn set(&mut self, name: &str, mining: BlockMining, drops: Vec<DropCase>) {
+        self.blocks.insert(name.to_owned(), mining);
+        self.drops.insert(name.to_owned(), drops);
+    }
+
     #[must_use]
     pub fn block(&self, name: &str) -> Option<&BlockMining> {
         self.blocks.get(name)

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use bytes::BytesMut;
 use xo_binary::Writer;
-use xo_nbt::{NbtEncoding, NbtTag};
+use xo_nbt::{NbtEncoding, NbtError, NbtTag};
 
 use crate::biome::BiomeDefinition;
 use crate::error::ProtocolError;
@@ -11,6 +11,8 @@ use crate::item_upgrade::ItemUpgrades;
 use crate::mining::MiningTable;
 use crate::pack::PackOffer;
 
+const FNV_OFFSET_BASIS: u32 = 0x811c_9dc5;
+const FNV_PRIME: u32 = 0x0100_0193;
 const USER_DATA_NBT_MARKER: i16 = -1;
 const USER_DATA_NBT_VERSION: u8 = 1;
 
@@ -146,6 +148,13 @@ pub struct SpawnCatalog {
     pub item_upgrades: Arc<ItemUpgrades>,
     pub mining: Arc<MiningTable>,
     pub packs: Arc<PackOffer>,
+    pub custom_blocks: Arc<[BlockEntry]>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockEntry {
+    pub name: String,
+    pub data: NbtTag,
 }
 
 pub const DEFAULT_MAX_STACK_SIZE: u8 = 64;
@@ -263,17 +272,19 @@ impl BlockPalette {
     pub fn new(entries: impl IntoIterator<Item = (u32, BlockState)>) -> Self {
         let mut palette = Self::default();
         for (hash, state) in entries {
-            if palette.states.contains_key(&hash) {
-                continue;
-            }
-            palette
-                .by_name
-                .entry(state.name.clone())
-                .or_default()
-                .push(hash);
-            palette.states.insert(hash, state);
+            palette.insert(hash, state);
         }
         palette
+    }
+
+    pub fn insert(&mut self, hash: u32, state: BlockState) -> bool {
+        if self.states.contains_key(&hash) {
+            return false;
+        }
+        let known = self.by_name.entry(state.name.clone()).or_default();
+        known.push(hash);
+        self.states.insert(hash, state);
+        true
     }
 
     #[must_use]
@@ -318,6 +329,27 @@ impl BlockPalette {
     }
 }
 
+pub fn block_hash(name: &str, states: &BTreeMap<String, NbtTag>) -> Result<u32, NbtError> {
+    let root = NbtTag::Compound(BTreeMap::from([
+        ("name".to_owned(), NbtTag::String(name.to_owned())),
+        ("states".to_owned(), NbtTag::Compound(states.clone())),
+    ]));
+    let mut encoded = BytesMut::new();
+    xo_nbt::encode(
+        &mut Writer::new(&mut encoded),
+        NbtEncoding::LittleEndian,
+        "",
+        &root,
+    )?;
+    Ok(fnv(encoded.iter().copied()))
+}
+
+pub fn fnv(bytes: impl IntoIterator<Item = u8>) -> u32 {
+    bytes.into_iter().fold(FNV_OFFSET_BASIS, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(FNV_PRIME)
+    })
+}
+
 impl Default for SpawnCatalog {
     fn default() -> Self {
         Self {
@@ -333,6 +365,7 @@ impl Default for SpawnCatalog {
             item_upgrades: Arc::default(),
             mining: Arc::default(),
             packs: Arc::default(),
+            custom_blocks: Arc::from(Vec::new()),
         }
     }
 }

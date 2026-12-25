@@ -5,6 +5,7 @@ use xo_pack::Pack;
 use xo_protocol::SpawnCatalog;
 
 use crate::custom::{CustomContent, CustomItem};
+use crate::custom_block::CustomBlock;
 use crate::data::{Ledger, LedgerError};
 use crate::hall::{Hall, HallPlan, MAX_HALLS};
 
@@ -55,6 +56,10 @@ impl Setup {
 
     pub fn item(&mut self, item: CustomItem) -> Result<(), SetupError> {
         self.content.add_item(item)
+    }
+
+    pub fn block(&mut self, block: CustomBlock) -> Result<(), SetupError> {
+        self.content.add_block(block)
     }
 
     pub fn complete(&self, catalog: &mut SpawnCatalog) -> Result<(), SetupError> {

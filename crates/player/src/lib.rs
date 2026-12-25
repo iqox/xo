@@ -14,6 +14,7 @@ mod connection;
 mod consumable;
 mod container;
 mod custom;
+mod custom_block;
 mod data;
 mod display;
 mod dropped_item;
@@ -78,7 +79,8 @@ pub use combat::{ATTACK_DELAY_TICKS, Cause, Combat, Damage, Death};
 pub use commands::{MAX_FILLED_BY_COMMAND, MAX_GIVEN_ITEMS, vanilla_commands};
 pub use connection::connected_block;
 pub use container::{CONTAINER_SLOTS, Containers};
-pub use custom::{CustomItem, MAX_CUSTOM_ITEMS};
+pub use custom::{CustomItem, MAX_CUSTOM_BLOCKS, MAX_CUSTOM_ITEMS, MAX_CUSTOM_STATES};
+pub use custom_block::{BlockLook, BlockValue, CustomBlock, MAX_BLOCK_STATES};
 pub use data::{
     Action, Applied, Change, ChangeAnswer, DataAnswer, DataError, DataOutcome, DataRequest,
     DataValue, Edit, Found, Key, Ledger, LedgerError, MAX_CHANGE_STEPS, MAX_KEY_BYTES,

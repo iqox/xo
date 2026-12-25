@@ -1629,6 +1629,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruby"
+version = "0.0.1"
+dependencies = [
+ "xo-server",
+]
+
+[[package]]
 name = "rustc-hash"
 version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2641,6 +2648,7 @@ dependencies = [
  "p384",
  "plants",
  "redb",
+ "ruby",
  "serde_json",
  "sha2",
  "spleef",

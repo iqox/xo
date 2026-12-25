@@ -507,6 +507,31 @@ fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
 - Up to 1024 items. The names of the game, `minecraft:`, cannot be used.
 - `TestServer::with_modules(GameMode::Creative, &modules)` in `xo-testing` starts a server that has them.
 
+## Blocks of your own
+
+```rust
+fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+    setup.pack(include_bytes!("../ruby.mcpack"))?;
+    setup.require_packs();
+    setup.block(
+        CustomBlock::new("ruby:lamp")
+            .name("Ruby Lamp")
+            .texture("ruby_lamp")
+            .seconds_to_break(0.5)
+            .property("ruby:lit", [false, true])
+            .when("ruby:lit", true, |look| look.light(15).texture("ruby_lamp_lit")),
+    )
+}
+```
+
+- `texture` is a name from `textures/terrain_texture.json` of the pack. Without the pack, players see a block with a missing picture, so a module with blocks should call `require_packs`.
+- A block is a full cube, takes the same time to break with every tool, and drops itself. It is in the creative menu and in `/give`.
+- `property` has up to 16 values, all `true` and `false` or all numbers, and the first one is what players place. `when` changes the light or the picture for one of them. `with_block_property` gives the block with another value: 0 and 1 for `false` and `true`.
+- Up to 1024 blocks, 256 combinations of values in each, and 16,384 in all.
+- **If you remove the module**, its blocks stay saved in the world. Players see them as unknown blocks, and they return with the module. The same happens to a block whose property you rename or take away, so do not change properties that a world already uses.
+
+The [`ruby`](../examples/ruby) example has an item, a block, and a lamp that players switch with a click.
+
 ## Fighting
 
 Nobody can be hurt until a module says so:

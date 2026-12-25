@@ -6,15 +6,14 @@ mod mining;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use bytes::BytesMut;
 use thiserror::Error;
-use xo_binary::{Reader, Writer};
+use xo_binary::Reader;
 use xo_nbt::{NbtEncoding, NbtError, NbtTag};
 use xo_protocol::{
     Armour, ArmourTable, BiomeDefinition, BlockPalette, BlockState, CollisionBox, CollisionShapes,
     CreativeContent, CreativeGroup, CreativeItem, DEFAULT_MAX_STACK_SIZE, EquipmentSlot,
     EquipmentSlots, ItemEntry, ItemRenames, ItemStack, ItemStackSizes, ItemUpgrades, SpawnCatalog,
-    VoxelCells, VoxelShape, VoxelShapes,
+    VoxelCells, VoxelShape, VoxelShapes, block_hash, fnv,
 };
 
 use mining::number;
@@ -41,8 +40,6 @@ pub const UNKNOWN_BLOCK_HASH: u32 = 0xffff_fffe;
 pub const SHIELD: &str = "minecraft:shield";
 
 const ARMOUR_PIECE: &str = "armour";
-const FNV_OFFSET_BASIS: u32 = 0x811c_9dc5;
-const FNV_PRIME: u32 = 0x0100_0193;
 
 pub type BlockStates = BTreeMap<String, NbtTag>;
 
@@ -94,7 +91,7 @@ pub fn load() -> Result<SpawnCatalog, VanillaError> {
         collision: Arc::new(collision),
         item_upgrades: Arc::new(item_upgrades),
         mining: Arc::new(mining),
-        packs: Arc::default(),
+        ..SpawnCatalog::default()
     })
 }
 
@@ -113,24 +110,7 @@ pub fn network_block_hash(name: &str, states: &BlockStates) -> Result<u32, Vanil
             state: state.clone(),
         });
     }
-    let root = NbtTag::Compound(BTreeMap::from([
-        ("name".to_owned(), NbtTag::String(name.to_owned())),
-        ("states".to_owned(), NbtTag::Compound(states.clone())),
-    ]));
-    let mut encoded = BytesMut::new();
-    xo_nbt::encode(
-        &mut Writer::new(&mut encoded),
-        NbtEncoding::LittleEndian,
-        "",
-        &root,
-    )?;
-    Ok(fnv(encoded.iter().copied()))
-}
-
-fn fnv(bytes: impl IntoIterator<Item = u8>) -> u32 {
-    bytes.into_iter().fold(FNV_OFFSET_BASIS, |hash, byte| {
-        (hash ^ u32::from(byte)).wrapping_mul(FNV_PRIME)
-    })
+    Ok(block_hash(name, states)?)
 }
 
 pub fn item_entries(source: &[u8]) -> Result<Vec<ItemEntry>, VanillaError> {

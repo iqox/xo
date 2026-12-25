@@ -51,8 +51,8 @@ use crate::inventory::{
     write_inventory_slot, write_item_stack_response,
 };
 use crate::item::{
-    CreativeContent, ItemEntry, VoxelShapes, write_creative_content, write_item_registry,
-    write_voxel_shapes,
+    BlockEntry, CreativeContent, ItemEntry, VoxelShapes, write_creative_content,
+    write_item_registry, write_len, write_voxel_shapes,
 };
 use crate::map::{MapItemData, read_map_info_request, write_map_item_data};
 use crate::pack::{
@@ -260,6 +260,7 @@ pub struct StartGame {
     pub rewind_history_size: i32,
     pub server_authoritative_block_breaking: bool,
     pub time: i64,
+    pub custom_blocks: Arc<[BlockEntry]>,
     pub multiplayer_correlation_id: String,
     pub server_authoritative_inventory: bool,
     pub game_version: String,
@@ -741,7 +742,11 @@ fn write_start_game(writer: &mut Writer<'_>, start: &StartGame) -> Result<(), Pr
     writer.write_bool(start.server_authoritative_block_breaking);
     writer.write_i64_le(start.time);
     writer.write_var_i32(0);
-    writer.write_var_u32(0);
+    write_len(writer, start.custom_blocks.len())?;
+    for block in start.custom_blocks.iter() {
+        writer.write_str(&block.name)?;
+        xo_nbt::encode(writer, NbtEncoding::NetworkLittleEndian, "", &block.data)?;
+    }
     writer.write_str(&start.multiplayer_correlation_id)?;
     writer.write_bool(start.server_authoritative_inventory);
     writer.write_str(&start.game_version)?;

@@ -82,6 +82,7 @@ fn fixture_start_game() -> StartGame {
         rewind_history_size: 0,
         server_authoritative_block_breaking: false,
         time: 6_000,
+        custom_blocks: Arc::from([]),
         multiplayer_correlation_id: String::new(),
         server_authoritative_inventory: false,
         game_version: "1.26.70".to_owned(),

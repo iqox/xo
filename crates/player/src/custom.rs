@@ -1,19 +1,24 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use xo_nbt::NbtTag;
 use xo_protocol::{
-    CreativeContent, CreativeGroup, CreativeItem, ItemEntry, ItemStack, SpawnCatalog,
+    CreativeContent, CreativeGroup, CreativeItem, ItemEntry, ItemStack, SpawnCatalog, block_hash,
 };
 
+use crate::custom_block::CustomBlock;
 use crate::setup::SetupError;
 
 pub const MAX_CUSTOM_ITEMS: usize = 1_024;
-const MAX_NAME_BYTES: usize = 64;
-const MAX_DISPLAY_NAME_BYTES: usize = 256;
+pub const MAX_CUSTOM_BLOCKS: usize = 1_024;
+pub const MAX_CUSTOM_STATES: usize = 16_384;
+pub(crate) const MAX_NAME_BYTES: usize = 64;
+pub(crate) const MAX_DISPLAY_NAME_BYTES: usize = 256;
 const MAX_STACK: u8 = 64;
 const FIRST_CUSTOM_ID: i16 = 1_000;
 const DATA_DRIVEN: i32 = 1;
+const BLOCK_ITEM: i32 = 2;
+const BLOCKS_TAB: u8 = 1;
 const ITEMS_TAB: u8 = 4;
 const GAME_NAMESPACE: &str = "minecraft";
 
@@ -92,6 +97,7 @@ impl CustomItem {
 #[derive(Debug, Default)]
 pub(crate) struct CustomContent {
     items: BTreeMap<String, CustomItem>,
+    blocks: BTreeMap<String, CustomBlock>,
 }
 
 impl CustomContent {
@@ -105,33 +111,82 @@ impl CustomContent {
         Ok(())
     }
 
+    pub(crate) fn add_block(&mut self, block: CustomBlock) -> Result<(), SetupError> {
+        block.check()?;
+        self.check_new(&block.id)?;
+        if self.blocks.len() == MAX_CUSTOM_BLOCKS {
+            return Err(format!("no more than {MAX_CUSTOM_BLOCKS} blocks can be added").into());
+        }
+        let states = self.blocks.values().chain([&block]);
+        if states.map(CustomBlock::state_count).sum::<usize>() > MAX_CUSTOM_STATES {
+            return Err(format!("the blocks have more than {MAX_CUSTOM_STATES} states").into());
+        }
+        self.blocks.insert(block.id.clone(), block);
+        Ok(())
+    }
+
     fn check_new(&self, id: &str) -> Result<(), SetupError> {
-        if self.items.contains_key(id) {
+        if self.items.contains_key(id) || self.blocks.contains_key(id) {
             return Err(format!("{id} was already added").into());
         }
         Ok(())
     }
 
     pub(crate) fn complete(&self, catalog: &mut SpawnCatalog) -> Result<(), SetupError> {
-        if self.items.is_empty() {
+        let ids: BTreeSet<&str> = self
+            .items
+            .keys()
+            .chain(self.blocks.keys())
+            .map(String::as_str)
+            .collect();
+        if ids.is_empty() {
             return Ok(());
         }
         let highest = catalog.items.iter().map(|item| item.runtime_id).max();
         let first = highest.map_or(FIRST_CUSTOM_ID, |id| {
             id.saturating_add(1).max(FIRST_CUSTOM_ID)
         });
-        let mut entries = Vec::with_capacity(self.items.len());
-        let mut made = Vec::with_capacity(self.items.len());
-        for (item, runtime_id) in self.items.values().zip(first..=i16::MAX) {
-            entries.push(item.entry(runtime_id));
-            made.push(created(runtime_id, 0));
-            Arc::make_mut(&mut catalog.stack_sizes).set(runtime_id.into(), item.max_stack);
-        }
-        if entries.len() < self.items.len() {
+        let numbers: BTreeMap<&str, i16> = ids.iter().copied().zip(first..=i16::MAX).collect();
+        if numbers.len() < ids.len() {
             return Err("there are no numbers left for more items".into());
         }
-        show_in_creative(Arc::make_mut(&mut catalog.creative), ITEMS_TAB, made)?;
+        let number_of = |id: &str| numbers.get(id).copied().unwrap_or_default();
+
+        let mut entries = Vec::with_capacity(ids.len());
+        let mut items = Vec::with_capacity(self.items.len());
+        let stack_sizes = Arc::make_mut(&mut catalog.stack_sizes);
+        for item in self.items.values() {
+            let runtime_id = number_of(&item.id);
+            entries.push(item.entry(runtime_id));
+            items.push(created(runtime_id, 0));
+            stack_sizes.set(runtime_id.into(), item.max_stack);
+        }
+        let mut blocks = Vec::with_capacity(self.blocks.len());
+        let mut described = Vec::with_capacity(self.blocks.len());
+        let palette = Arc::make_mut(&mut catalog.blocks);
+        let mining = Arc::make_mut(&mut catalog.mining);
+        for (block, number) in self.blocks.values().zip(0..) {
+            let mut default = None;
+            for state in block.states() {
+                let hash = block_hash(&state.name, &state.states)?;
+                if !palette.insert(hash, state) {
+                    return Err(format!("{} has the same number as another block", block.id).into());
+                }
+                default.get_or_insert(hash);
+            }
+            let runtime_id = number_of(&block.id);
+            let item = created(runtime_id, default.unwrap_or_default().cast_signed());
+            mining.set(&block.id, block.mining(), CustomBlock::drops(item.clone()));
+            entries.push(block_item(&block.id, runtime_id));
+            described.push(block.entry(number));
+            blocks.push(item);
+        }
+        entries.sort_by_key(|entry| entry.runtime_id);
+        let creative = Arc::make_mut(&mut catalog.creative);
+        show_in_creative(creative, BLOCKS_TAB, blocks)?;
+        show_in_creative(creative, ITEMS_TAB, items)?;
         catalog.items = catalog.items.iter().cloned().chain(entries).collect();
+        catalog.custom_blocks = described.into();
         Ok(())
     }
 }
@@ -150,6 +205,9 @@ fn show_in_creative(
     category: u8,
     items: Vec<ItemStack>,
 ) -> Result<(), SetupError> {
+    if items.is_empty() {
+        return Ok(());
+    }
     let group_index = u32::try_from(creative.groups.len())?;
     let last = creative.items.last().map_or(0, |item| item.network_id);
     creative.groups.push(CreativeGroup {
@@ -168,11 +226,21 @@ fn show_in_creative(
     Ok(())
 }
 
-fn path_of(id: &str) -> &str {
+fn block_item(id: &str, runtime_id: i16) -> ItemEntry {
+    ItemEntry {
+        name: id.to_owned(),
+        runtime_id,
+        component_based: false,
+        version: BLOCK_ITEM,
+        data: compound([]),
+    }
+}
+
+pub(crate) fn path_of(id: &str) -> &str {
     id.split_once(':').map_or(id, |(_, path)| path)
 }
 
-fn check_id(id: &str) -> Result<(), SetupError> {
+pub(crate) fn check_id(id: &str) -> Result<(), SetupError> {
     let is_word = |word: &str| {
         !word.is_empty()
             && word
@@ -193,18 +261,23 @@ fn check_id(id: &str) -> Result<(), SetupError> {
     }
 }
 
-fn check_text(id: &str, what: &str, text: &str, max_bytes: usize) -> Result<(), SetupError> {
+pub(crate) fn check_text(
+    id: &str,
+    what: &str,
+    text: &str,
+    max_bytes: usize,
+) -> Result<(), SetupError> {
     if text.is_empty() || text.len() > max_bytes || text.chars().any(char::is_control) {
         return Err(format!("the {what} of {id} must have 1 to {max_bytes} bytes").into());
     }
     Ok(())
 }
 
-fn text(text: &str) -> NbtTag {
+pub(crate) fn text(text: &str) -> NbtTag {
     NbtTag::String(text.to_owned())
 }
 
-fn compound<const N: usize>(fields: [(&str, NbtTag); N]) -> NbtTag {
+pub(crate) fn compound<const N: usize>(fields: [(&str, NbtTag); N]) -> NbtTag {
     let fields = fields.into_iter();
     NbtTag::Compound(fields.map(|(name, tag)| (name.to_owned(), tag)).collect())
 }

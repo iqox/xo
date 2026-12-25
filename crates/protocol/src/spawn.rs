@@ -254,6 +254,7 @@ impl SpawnSequence {
             rewind_history_size: 0,
             server_authoritative_block_breaking: true,
             time: self.settings.time,
+            custom_blocks: Arc::clone(&self.settings.catalog.custom_blocks),
             multiplayer_correlation_id: String::new(),
             server_authoritative_inventory: true,
             game_version: GAME_VERSION.to_owned(),
