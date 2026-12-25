@@ -29,6 +29,10 @@ impl BlockData {
         self.placed.get(&local(position))
     }
 
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&[i32; 3], &Arc<NbtTag>)> {
+        self.placed.iter()
+    }
+
     pub(crate) fn insert(&mut self, position: [i32; 3], data: NbtTag) -> Option<Arc<NbtTag>> {
         self.placed.insert(local(position), Arc::new(data))
     }

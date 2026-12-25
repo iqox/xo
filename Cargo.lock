@@ -660,6 +660,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "furnaces"
+version = "0.0.1"
+dependencies = [
+ "xo-server",
+]
+
+[[package]]
 name = "futures-channel"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2652,6 +2659,7 @@ dependencies = [
  "crafting",
  "duel",
  "flate2",
+ "furnaces",
  "gravity",
  "p384",
  "plants",

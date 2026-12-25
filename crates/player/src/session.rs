@@ -51,6 +51,7 @@ use crate::dropped_item::{Body, DROPPED_ITEM_SIZE, DroppedItems, Terrain};
 use crate::effect::{ActiveEffect, Effect, Effects, LONGEST_EFFECT_TICKS, effect_packet};
 use crate::fact::{Click, Fact};
 use crate::fall::{Fall, damage, is_held, softness};
+use crate::furnace::Heat;
 use crate::health::{DEFAULT_MAX_HEALTH, Health};
 use crate::hit::Strike;
 use crate::interaction::{is_other_half, opened_like, used_block};
@@ -1539,9 +1540,9 @@ impl PlaySession {
     fn station(&self, world: &World, around: &dyn Surroundings) -> Option<Station> {
         let station = match self.container {
             Some(open) => {
-                let is_there = open.is_table() && self.is_table(world, open.container);
+                let is_there = !open.is_table() || self.is_table(world, open.container);
                 let is_near = is_there && self.within_reach(open.container);
-                is_near.then_some(Station::CraftingTable)
+                open.station.filter(|_| is_near)
             }
             None => self.inventory_open.then_some(Station::Inventory),
         };
@@ -1591,6 +1592,19 @@ impl PlaySession {
         })))
     }
 
+    pub(crate) fn show_heat(
+        &self,
+        container: [i32; 3],
+        heat: Heat,
+        last: Option<Heat>,
+        out: &mut Vec<GamePacket>,
+    ) {
+        if let Some(open) = self.container.filter(|open| open.container == container) {
+            let shown = heat.shown_since(last, open.window).into_iter();
+            out.extend(shown.map(GamePacket::ContainerSetData));
+        }
+    }
+
     fn show_containers(
         &mut self,
         world: &World,
@@ -1615,10 +1629,15 @@ impl PlaySession {
     ) -> bool {
         let position = use_item.position;
         let places_instead = self.pose.sneaking && self.inventory.held().is_some();
-        let is_container = ContainerKind::at(&self.blocks, world, position).is_some();
-        let station = Some(Station::CraftingTable)
-            .filter(|table| around.has_station(*table) && self.is_table(world, position));
-        if (!is_container && station.is_none())
+        let kind = ContainerKind::at(&self.blocks, world, position);
+        let is_table = self.is_table(world, position);
+        let station = match kind {
+            Some(kind) => kind.station(),
+            None => is_table.then_some(Station::CraftingTable),
+        };
+        let is_usable = kind.is_some() || is_table;
+        if !is_usable
+            || station.is_some_and(|station| !around.has_station(station))
             || places_instead
             || self.game_mode == GameMode::Spectator
         {
@@ -1638,9 +1657,9 @@ impl PlaySession {
             return true;
         }
         self.close_container(world, containers, dropped, Some(around), out);
-        let opened = match station {
-            Some(_) => Some(position),
-            None => containers.enter(world, position, self.runtime_id),
+        let opened = match is_table {
+            true => Some(position),
+            false => containers.enter(world, position, self.runtime_id),
         };
         self.show_containers(world, containers, out);
         if let Some(container) = opened {

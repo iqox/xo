@@ -10,6 +10,7 @@ use xo_protocol::{
     StackAction, StackOutcome, StackRequest, StackResponse,
 };
 
+use crate::furnace::RESULT_SLOT;
 use crate::station::{Bench, Craft, NoBench, Station};
 
 pub const INVENTORY_SLOTS: usize = 36;
@@ -1050,6 +1051,7 @@ impl Transaction<'_> {
             Location::Offhand => {
                 self.equipment.slot(item.network_id) == Some(EquipmentSlot::Offhand)
             }
+            Location::Container(RESULT_SLOT) => !self.station.is_some_and(Station::is_furnace),
             Location::Slot(_)
             | Location::Cursor
             | Location::Grid(_)
@@ -1170,7 +1172,9 @@ fn location_of(reference: &SlotRef, station: Option<Station>) -> Option<Location
         {
             Some(Location::Slot(index))
         }
-        CONTAINER_LEVEL_ENTITY | CONTAINER_BARREL | CONTAINER_SHULKER_BOX => {
+        CONTAINER_LEVEL_ENTITY | CONTAINER_BARREL | CONTAINER_SHULKER_BOX
+            if !station.is_some_and(Station::is_furnace) =>
+        {
             Some(Location::Container(index))
         }
         CONTAINER_ARMOUR if index < ARMOUR_SLOTS => Some(Location::Armour(index)),
@@ -1188,7 +1192,10 @@ fn location_of(reference: &SlotRef, station: Option<Station>) -> Option<Location
         CONTAINER_CREATED_OUTPUT if reference.slot == CREATED_OUTPUT_SLOT => {
             Some(Location::Created)
         }
-        _ => None,
+        container => station
+            .and_then(|station| station.furnace_slot(container))
+            .filter(|slot| *slot == index)
+            .map(Location::Container),
     }
 }
 

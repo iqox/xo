@@ -1,11 +1,15 @@
 use std::collections::BTreeMap;
 
 use xo_protocol::{
-    CONTAINER_TYPE_CHEST, CONTAINER_TYPE_CRAFTING_TABLE, CONTAINER_TYPE_INVENTORY, ItemStack,
+    CONTAINER_BLAST_FURNACE_INGREDIENT, CONTAINER_FURNACE_FUEL, CONTAINER_FURNACE_INGREDIENT,
+    CONTAINER_FURNACE_RESULT, CONTAINER_SMOKER_INGREDIENT, CONTAINER_TYPE_BLAST_FURNACE,
+    CONTAINER_TYPE_CRAFTING_TABLE, CONTAINER_TYPE_FURNACE, CONTAINER_TYPE_INVENTORY,
+    CONTAINER_TYPE_SMOKER, ItemStack,
 };
 use xo_world::World;
 
 use crate::attempt::{Attempt, Surroundings};
+use crate::furnace::{FUEL_SLOT, INGREDIENT_SLOT, RESULT_SLOT};
 use crate::inventory::GRID_SLOTS;
 use crate::session::PlaySession;
 
@@ -30,11 +34,32 @@ impl Station {
         }
     }
 
+    pub(crate) const fn is_furnace(self) -> bool {
+        matches!(self, Self::Furnace | Self::BlastFurnace | Self::Smoker)
+    }
+
+    pub(crate) const fn furnace_slot(self, container: u8) -> Option<usize> {
+        match (self, container) {
+            (Self::Furnace, CONTAINER_FURNACE_INGREDIENT)
+            | (Self::BlastFurnace, CONTAINER_BLAST_FURNACE_INGREDIENT)
+            | (Self::Smoker, CONTAINER_SMOKER_INGREDIENT) => Some(INGREDIENT_SLOT),
+            (Self::Furnace | Self::BlastFurnace | Self::Smoker, CONTAINER_FURNACE_FUEL) => {
+                Some(FUEL_SLOT)
+            }
+            (Self::Furnace | Self::BlastFurnace | Self::Smoker, CONTAINER_FURNACE_RESULT) => {
+                Some(RESULT_SLOT)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) const fn window_type(self) -> u8 {
         match self {
             Self::Inventory => CONTAINER_TYPE_INVENTORY,
             Self::CraftingTable => CONTAINER_TYPE_CRAFTING_TABLE,
-            Self::Furnace | Self::BlastFurnace | Self::Smoker => CONTAINER_TYPE_CHEST,
+            Self::Furnace => CONTAINER_TYPE_FURNACE,
+            Self::BlastFurnace => CONTAINER_TYPE_BLAST_FURNACE,
+            Self::Smoker => CONTAINER_TYPE_SMOKER,
         }
     }
 

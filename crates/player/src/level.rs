@@ -24,12 +24,13 @@ use crate::camera::{Camera, camera_presets};
 use crate::chat::{CHAT_BURST, CHAT_PER_SECOND, COMMAND_BURST, COMMANDS_PER_SECOND};
 use crate::combat::{Combat, Harm};
 use crate::connection::connected_block;
-use crate::container::Containers;
+use crate::container::{ContainerKind, Containers};
 use crate::display::{DisplayChange, Displays};
 use crate::dropped_item::{DroppedItems, ItemChange, Terrain as SolidTerrain};
 use crate::fact::{Fact, News};
 use crate::falling::FallingBlocks;
 use crate::form::FormQueue;
+use crate::furnace::{Fires, Furnace, Heat};
 use crate::interaction::{pressed_ticks, released_button};
 use crate::inventory::ARMOUR_SLOTS;
 use crate::map_picture::{MapPictures, SeenMaps};
@@ -413,6 +414,7 @@ pub struct Level {
     pictures: MapPictures,
     recipes: Arc<RecipeBook>,
     stations: OpenStations,
+    fires: Fires,
 }
 
 #[derive(Debug)]
@@ -560,6 +562,7 @@ impl Level {
             pictures: MapPictures::default(),
             recipes: Arc::default(),
             stations: OpenStations::new(),
+            fires: Fires::default(),
         }
     }
 
@@ -771,6 +774,7 @@ impl Level {
         }
         self.members = members;
         self.finish_falls();
+        self.fires.store(&mut self.world, self.ticks);
         self.dropped.store_unsaved(&mut self.world);
         let columns = self.world.unsaved_columns();
         let players: Vec<UnsavedPlayer> = self
@@ -866,6 +870,7 @@ impl Level {
         self.world.load(position, column);
         self.dropped.load(&self.world, position);
         self.schedule.wake(position, self.ticks);
+        self.stir_column(position);
         self.connect_old_blocks(position);
         let waiting: Vec<PlayerId> = self
             .members
@@ -1205,6 +1210,80 @@ impl Level {
         let effects = self.containers.take_effects();
         self.effects
             .extend(effects.into_iter().map(|effect| (None, effect)));
+        for (station, position) in self.containers.take_stirred() {
+            self.stir(station, position);
+        }
+    }
+
+    fn stir(&mut self, station: Station, position: [i32; 3]) {
+        if let Some(owner) = self.stations.get(&station).copied() {
+            self.fires.resume(position);
+            self.schedule(owner, position, 1);
+        }
+    }
+
+    pub(super) fn stir_column(&mut self, column: [i32; 2]) {
+        if !self.stations.keys().any(|station| station.is_furnace()) {
+            return;
+        }
+        let palette = &self.catalog.blocks;
+        let furnaces = self
+            .world
+            .block_data_in(column)
+            .filter_map(|(position, _)| {
+                let kind = ContainerKind::at(palette, &self.world, position)?;
+                Some((kind.station()?, position))
+            });
+        let furnaces: Vec<(Station, [i32; 3])> = furnaces.collect();
+        for (station, position) in furnaces {
+            self.stir(station, position);
+        }
+    }
+
+    #[must_use]
+    pub fn furnace(&self, position: [i32; 3]) -> Option<Furnace> {
+        let furnace = self.containers.furnace(&self.world, position)?;
+        let stored = Heat {
+            burn_left: furnace.burn_left,
+            burn_total: furnace.burn_total,
+            cooked: furnace.cooked,
+        };
+        let (heat, is_cooking) = self.fires.heat(position, stored, self.ticks);
+        Some(Furnace {
+            burn_left: heat.burn_left,
+            burn_total: heat.burn_total,
+            cooked: heat.cooked,
+            is_cooking,
+            ..furnace
+        })
+    }
+
+    fn set_furnace(&mut self, position: [i32; 3], furnace: &Furnace) -> bool {
+        let containers = &mut self.containers;
+        if !containers.set_furnace(&mut self.world, position, furnace) {
+            return false;
+        }
+        self.show_containers();
+        self.fires.put_out(position);
+        if furnace.burn_left > 0 {
+            self.fires.light(position, self.ticks, furnace.is_cooking);
+        }
+        true
+    }
+
+    fn show_heat(&mut self, views: &mut BTreeMap<PlayerId, Vec<GamePacket>>) {
+        let (world, fires, now) = (&self.world, &self.fires, self.ticks);
+        let shown = self.containers.show_heat(|position| {
+            let data = world.block_data(position);
+            let stored = data.map(|data| Heat::read(data)).unwrap_or_default();
+            fires.heat(position, stored, now).0
+        });
+        for (viewer, container, heat, last) in shown {
+            if let Some(session) = self.members.get(&viewer).and_then(Member::session) {
+                let packets = views.entry(viewer).or_default();
+                session.show_heat(container, heat, last, packets);
+            }
+        }
     }
 
     fn receive(&mut self, id: PlayerId, packet: GamePacket, out: &mut Vec<(PlayerId, LevelEvent)>) {
@@ -1472,6 +1551,7 @@ impl Level {
                 views.entry(viewer).or_default().push(packet);
             }
         }
+        self.show_heat(&mut views);
         self.tick_cameras(&mut views, out);
         self.show_players(&mut relocated, &mut views);
         let refused = self.tick_items(&relocated, &mut views);
@@ -1749,6 +1829,9 @@ impl Level {
         self.dropped.wake(position);
         self.settling.add(position);
         self.replays.note_block(position);
+        if self.containers.furnace(&self.world, position).is_none() {
+            self.fires.put_out(position);
+        }
         self.share_block(position, author);
         let block = self.world.block(position);
         match block.and_then(|block| pressed_ticks(&self.catalog.blocks, block)) {
@@ -1827,6 +1910,13 @@ impl Level {
         used.extend(self.settling.columns());
         used.extend(self.falling.columns());
         used.extend(self.replays.columns());
+        let is_used = |position| used.contains(&block_chunk(position));
+        for position in self.fires.pause(&mut self.world, self.ticks, is_used) {
+            let kind = ContainerKind::at(&self.catalog.blocks, &self.world, position);
+            if let Some(station) = kind.and_then(ContainerKind::station) {
+                self.stir(station, position);
+            }
+        }
         self.dropped.store_unsaved(&mut self.world);
         self.dropped
             .store_chunks(&mut self.world, |chunk| !used.contains(&chunk));
@@ -1834,6 +1924,9 @@ impl Level {
         self.dropped.forget_unloaded(&self.world);
         self.failed_columns
             .retain(|position| used.contains(position));
+        let world = &self.world;
+        self.fires
+            .forget(|position| !world.is_loaded(block_chunk(position)));
     }
 
     fn show_players(

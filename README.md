@@ -48,6 +48,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Eating and drinking, projectiles, explosions, floating texts, and the weather, for the modules that use them
 - Modules in Rust that change the rules, react to what players do, and add commands, timers, protected zones, menus, forms, scoreboards, and players controlled by code
 - Crafting by hand and at the crafting table, with the recipes of the game, for the servers that install the example module `crafting`
+- Furnaces, blast furnaces, and smokers, for the servers that install the example module `furnaces`
 - Coins, records, and top lists that modules save apart from the worlds, and halls: parts of a module that live once for the whole server
 - Saving the world and the players every 30 seconds and on shutdown
 - Backups of every world while the server runs
@@ -55,7 +56,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 
 **What does not exist yet**
 
-- Smelting, and hunger or experience that change by themselves
+- Hunger or experience that change by themselves
 - Terrain generation, the Nether, and the End
 - Vehicles, item frames, and other entities
 
@@ -195,7 +196,7 @@ If a module is missing or does not compile, the server does not start, and says 
 
 ### Making Your Own Server
 
-Games are written in Rust as modules. The [guide](docs/modules.md) starts with a small one, and the folder `examples` has complete modules that are installed like any other module: copy `examples/spleef` into `modules`, write `"spleef"` in `modules.toml`, start the server, and type `/spleef`. `examples/duel` shows combat between two players: type `/duel` in both games. `examples/arsenal` has snowballs, pearls, fireballs, and a bow: type `/arsenal`. `examples/ruby` adds an item and two blocks with their own pictures: look for them in the creative menu.
+Games are written in Rust as modules. The [guide](docs/modules.md) starts with a small one, and the folder `examples` has complete modules that are installed like any other module: copy `examples/spleef` into `modules`, write `"spleef"` in `modules.toml`, start the server, and type `/spleef`. `examples/duel` shows combat between two players: type `/duel` in both games. `examples/arsenal` has snowballs, pearls, fireballs, and a bow: type `/arsenal`. `examples/crafting` and `examples/furnaces` turn on the recipes and the furnaces of the game. `examples/ruby` adds an item and two blocks with their own pictures: look for them in the creative menu.
 
 Modules can be tested in milliseconds with simulated players, without opening the game.
 

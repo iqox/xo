@@ -9,11 +9,12 @@ use xo_protocol::{
 };
 use xo_world::{ITEM_TAG_FIELD, World, column_position};
 
+use crate::furnace::{FURNACE_SLOTS, Furnace, Heat};
 use crate::inventory::{ContainerItems, ContainerSlot, PlayerInventory};
 use crate::placement::is_skull;
 use crate::session::{BlockEffect, neighbour};
 use crate::sign::new_sign_data;
-use crate::station::PlayerBench;
+use crate::station::{PlayerBench, Station};
 use crate::stored_item::{
     StoredStack, item_named, read_stored, slot_of, stored_items, with_stored,
 };
@@ -26,6 +27,8 @@ const CUSTOM_NAME: &str = "CustomName";
 const DISPLAY: &str = "display";
 const DISPLAY_NAME: &str = "Name";
 const ITEMS: &str = "Items";
+const LIT: &str = "lit_";
+const NAMESPACE: &str = "minecraft:";
 const OPEN: &str = "open_bit";
 const SKULL_TURN: f32 = 22.5;
 const ID: &str = "id";
@@ -52,6 +55,9 @@ pub(crate) enum ContainerKind {
     Chest,
     Barrel,
     ShulkerBox,
+    Furnace,
+    BlastFurnace,
+    Smoker,
 }
 
 impl ContainerKind {
@@ -60,7 +66,11 @@ impl ContainerKind {
     }
 
     fn named(name: &str) -> Option<Self> {
-        match name.strip_prefix("minecraft:")? {
+        let name = name.strip_prefix("minecraft:")?;
+        match name.strip_prefix(LIT).unwrap_or(name) {
+            "furnace" => Some(Self::Furnace),
+            "blast_furnace" => Some(Self::BlastFurnace),
+            "smoker" => Some(Self::Smoker),
             "barrel" => Some(Self::Barrel),
             "chest" | "trapped_chest" => Some(Self::Chest),
             name if name.ends_with("copper_chest") => Some(Self::Chest),
@@ -78,18 +88,38 @@ impl ContainerKind {
             Self::Chest => "Chest",
             Self::Barrel => "Barrel",
             Self::ShulkerBox => "ShulkerBox",
+            Self::Furnace => "Furnace",
+            Self::BlastFurnace => "BlastFurnace",
+            Self::Smoker => "Smoker",
         }
     }
 
-    const fn sound(self, is_open: bool) -> &'static str {
-        match (self, is_open) {
+    pub(crate) const fn station(self) -> Option<Station> {
+        match self {
+            Self::Chest | Self::Barrel | Self::ShulkerBox => None,
+            Self::Furnace => Some(Station::Furnace),
+            Self::BlastFurnace => Some(Station::BlastFurnace),
+            Self::Smoker => Some(Station::Smoker),
+        }
+    }
+
+    const fn slots(self) -> usize {
+        match self.station() {
+            Some(_) => FURNACE_SLOTS,
+            None => CONTAINER_SLOTS,
+        }
+    }
+
+    const fn sound(self, is_open: bool) -> Option<&'static str> {
+        Some(match (self, is_open) {
             (Self::Chest, true) => SOUND_CHEST_OPEN,
             (Self::Chest, false) => SOUND_CHEST_CLOSE,
             (Self::Barrel, true) => SOUND_BARREL_OPEN,
             (Self::Barrel, false) => SOUND_BARREL_CLOSE,
             (Self::ShulkerBox, true) => SOUND_SHULKER_BOX_OPEN,
             (Self::ShulkerBox, false) => SOUND_SHULKER_BOX_CLOSE,
-        }
+            (Self::Furnace | Self::BlastFurnace | Self::Smoker, _) => return None,
+        })
     }
 }
 
@@ -100,6 +130,7 @@ struct OpenContainer {
     items: ContainerItems,
     viewers: BTreeSet<u64>,
     unseen: BTreeMap<usize, u64>,
+    shown_heat: BTreeMap<u64, Heat>,
 }
 
 #[derive(Debug)]
@@ -108,6 +139,7 @@ pub struct Containers {
     open: BTreeMap<[i32; 3], OpenContainer>,
     changed: Vec<[i32; 3]>,
     effects: Vec<BlockEffect>,
+    stirred: Vec<(Station, [i32; 3])>,
 }
 
 impl Containers {
@@ -118,6 +150,7 @@ impl Containers {
             open: BTreeMap::new(),
             changed: Vec::new(),
             effects: Vec::new(),
+            stirred: Vec::new(),
         }
     }
 
@@ -148,6 +181,7 @@ impl Containers {
                     items: ContainerItems::new(slots),
                     viewers: BTreeSet::new(),
                     unseen: BTreeMap::new(),
+                    shown_heat: BTreeMap::new(),
                 },
             );
         }
@@ -158,6 +192,7 @@ impl Containers {
             let halves = container.halves.clone();
             self.move_lid(world, kind, &halves, true);
         }
+        self.stirred.extend(kind.station().zip(Some(key)));
         Some(key)
     }
 
@@ -165,6 +200,7 @@ impl Containers {
         let Some(container) = self.open.get_mut(&key) else {
             return;
         };
+        container.shown_heat.remove(&viewer);
         if !container.viewers.remove(&viewer) || !container.viewers.is_empty() {
             return;
         }
@@ -281,6 +317,9 @@ impl Containers {
         }
         *inventory = next_inventory;
         container.items = next_items;
+        if !touched.is_empty() {
+            self.stirred.extend(container.kind.station().zip(Some(key)));
+        }
         container
             .unseen
             .extend(touched.into_iter().map(|slot| (slot, viewer)));
@@ -292,9 +331,9 @@ impl Containers {
         world: &World,
         position: [i32; 3],
     ) -> Option<Vec<Option<ItemStack>>> {
-        let (_, halves) = self.layout(world, position)?;
-        let mut items = vec![None; halves.len() * CONTAINER_SLOTS];
-        for (half, slots) in halves.iter().zip(items.chunks_mut(CONTAINER_SLOTS)) {
+        let (kind, halves) = self.layout(world, position)?;
+        let mut items = vec![None; halves.len() * kind.slots()];
+        for (half, slots) in halves.iter().zip(items.chunks_mut(kind.slots())) {
             let data = world.block_data(*half);
             for stored in data.into_iter().flat_map(|data| stored_items(data)) {
                 if let Some(slot) = slot_of(stored).and_then(|slot| slots.get_mut(slot))
@@ -317,7 +356,8 @@ impl Containers {
         let Some((kind, halves)) = self.layout(world, position) else {
             return false;
         };
-        let Some(half) = halves.get(slot / CONTAINER_SLOTS).copied() else {
+        let half = halves.get(slot / CONTAINER_SLOTS).copied();
+        let Some(half) = half.filter(|_| slot % CONTAINER_SLOTS < kind.slots()) else {
             return false;
         };
         let item = item.filter(|item| item.network_id != 0 && item.count > 0);
@@ -346,6 +386,9 @@ impl Containers {
             .is_ok_and(|data| world.set_block_data(half, data).is_ok());
         if is_new && is_written {
             self.changed.push(half);
+        }
+        if is_written {
+            self.stirred.extend(kind.station().zip(Some(half)));
         }
         let key = self.key_of(half).filter(|_| is_written);
         if let Some(container) = key.and_then(|key| self.open.get_mut(&key)) {
@@ -381,6 +424,132 @@ impl Containers {
         updates
     }
 
+    pub(crate) fn furnace(&self, world: &World, position: [i32; 3]) -> Option<Furnace> {
+        let station = ContainerKind::at(&self.catalog.blocks, world, position)?.station()?;
+        let mut slots = [const { None }; FURNACE_SLOTS];
+        let data = world.block_data(position);
+        for stored in data.into_iter().flat_map(|data| stored_items(data)) {
+            let slot = slots.get_mut(slot_of(stored)?)?;
+            match read_stored(stored, &self.catalog) {
+                StoredStack::Known(stack) if slot.is_none() => *slot = Some(stack),
+                StoredStack::Empty => {}
+                _ => return None,
+            }
+        }
+        let heat = data.map(|data| Heat::read(data)).unwrap_or_default();
+        let [ingredient, fuel, result] = slots;
+        Some(Furnace {
+            station,
+            ingredient,
+            fuel,
+            result,
+            burn_left: heat.burn_left,
+            burn_total: heat.burn_total,
+            cooked: heat.cooked,
+            is_cooking: false,
+        })
+    }
+
+    pub(crate) fn set_furnace(
+        &mut self,
+        world: &mut World,
+        position: [i32; 3],
+        furnace: &Furnace,
+    ) -> bool {
+        let Some(before) = self.furnace(world, position) else {
+            return false;
+        };
+        let slots = [&furnace.ingredient, &furnace.fuel, &furnace.result];
+        let is_possible = slots.iter().copied().flatten().all(|stack| {
+            let max = u16::from(self.catalog.stack_sizes.max(stack.network_id));
+            (1..=max).contains(&stack.count)
+        });
+        if before.station != furnace.station || !is_possible {
+            return false;
+        }
+        let Some(kind) = ContainerKind::at(&self.catalog.blocks, world, position) else {
+            return false;
+        };
+        let data = world.block_data(position).map(|data| (**data).clone());
+        let is_new = data.is_none();
+        let mut data = data.unwrap_or_else(|| empty_data(kind.id()));
+        for (slot, stack) in slots.iter().enumerate() {
+            match with_stored(&data, slot, stack.as_ref(), &self.catalog) {
+                Ok(next) => data = next,
+                Err(_) => return false,
+            }
+        }
+        let heat = Heat {
+            burn_left: furnace.burn_left,
+            burn_total: furnace.burn_total,
+            cooked: furnace.cooked,
+        };
+        let Some(data) = heat.write(data) else {
+            return false;
+        };
+        let is_changed = match world.block_data(position) {
+            Some(stored) => **stored != data,
+            None => heat != Heat::default() || slots.iter().any(|stack| stack.is_some()),
+        };
+        if is_changed && world.set_block_data(position, data).is_err() {
+            return false;
+        }
+        let is_shown = is_changed && is_new;
+        if self.show_fire(world, position, furnace.burn_left > 0) || is_shown {
+            self.changed.push(position);
+        }
+        if let Some(container) = self.open.get_mut(&position) {
+            for (slot, stack) in slots.iter().enumerate() {
+                if container.items.stack(slot) != stack.as_ref() {
+                    container.items.put(slot, (*stack).clone());
+                    container.unseen.insert(slot, NO_AUTHOR);
+                }
+            }
+        }
+        true
+    }
+
+    fn show_fire(&self, world: &mut World, position: [i32; 3], is_lit: bool) -> bool {
+        let palette = &self.catalog.blocks;
+        let state = world.block(position).and_then(|block| palette.state(block));
+        let Some((state, name)) =
+            state.and_then(|state| Some((state, state.name.strip_prefix(NAMESPACE)?)))
+        else {
+            return false;
+        };
+        let unlit = name.strip_prefix(LIT).unwrap_or(name);
+        let name = match is_lit {
+            true => format!("{NAMESPACE}{LIT}{unlit}"),
+            false => format!("{NAMESPACE}{unlit}"),
+        };
+        let block = palette.hash(&name, &state.states);
+        name != state.name && block.is_some_and(|block| world.set_state(position, block).is_ok())
+    }
+
+    pub(crate) fn take_stirred(&mut self) -> Vec<(Station, [i32; 3])> {
+        std::mem::take(&mut self.stirred)
+    }
+
+    pub(crate) fn show_heat(
+        &mut self,
+        heat_at: impl Fn([i32; 3]) -> Heat,
+    ) -> Vec<(u64, [i32; 3], Heat, Option<Heat>)> {
+        let mut shown = Vec::new();
+        for (key, container) in &mut self.open {
+            if container.kind.station().is_none() {
+                continue;
+            }
+            let heat = heat_at(*key);
+            for viewer in &container.viewers {
+                let last = container.shown_heat.insert(*viewer, heat);
+                if last != Some(heat) {
+                    shown.push((*viewer, *key, heat, last));
+                }
+            }
+        }
+        shown
+    }
+
     pub(crate) fn take_changed(&mut self) -> Vec<[i32; 3]> {
         std::mem::take(&mut self.changed)
     }
@@ -407,7 +576,10 @@ impl Containers {
     fn is_lid_blocked(&self, world: &World, position: [i32; 3], kind: ContainerKind) -> bool {
         let face = match kind {
             ContainerKind::Chest => FACE_UP,
-            ContainerKind::Barrel => return false,
+            ContainerKind::Barrel
+            | ContainerKind::Furnace
+            | ContainerKind::BlastFurnace
+            | ContainerKind::Smoker => return false,
             ContainerKind::ShulkerBox => {
                 let data = world.block_data(position);
                 let face = data.and_then(|data| data.get(BOX_FACING)?.as_i8());
@@ -441,7 +613,7 @@ impl Containers {
         if data.get(ID).and_then(NbtTag::as_str) != Some(kind.id()) {
             return None;
         }
-        let mut slots = vec![None; CONTAINER_SLOTS];
+        let mut slots = vec![None; kind.slots()];
         for stored in stored_items(data) {
             let Some(slot) = slot_of(stored).and_then(|slot| slots.get_mut(slot)) else {
                 continue;
@@ -467,6 +639,9 @@ impl Containers {
         halves: &[[i32; 3]],
         is_open: bool,
     ) {
+        let Some(sound) = kind.sound(is_open) else {
+            return;
+        };
         let palette = &self.catalog.blocks;
         let mut moved = Vec::new();
         for position in halves {
@@ -494,7 +669,7 @@ impl Containers {
         if let Some(position) = moved.first() {
             self.effects.push(BlockEffect::Used {
                 position: *position,
-                sound: kind.sound(is_open),
+                sound,
                 data: NO_SOUND_DATA,
             });
         }
@@ -614,7 +789,8 @@ pub(crate) fn separate_chest(world: &mut World, position: [i32; 3]) -> bool {
 }
 
 pub(crate) fn new_block_data(name: &str) -> Option<NbtTag> {
-    let kind = ContainerKind::named(name).map(ContainerKind::id);
+    let kind = ContainerKind::named(name).filter(|kind| kind.station().is_none());
+    let kind = kind.map(ContainerKind::id);
     kind.or((name == "minecraft:ender_chest").then_some("EnderChest"))
         .map(empty_data)
         .or_else(|| new_sign_data(name))

@@ -12,7 +12,7 @@ name = "xo"
 path = "main.rs"
 
 [workspace]
-members = ["examples/arsenal", "examples/crafting", "examples/duel", "examples/gravity", "examples/plants", "examples/ruby", "examples/spleef", "crates/auth", "crates/binary", "crates/command", "crates/config", "crates/launcher", "crates/leveldb", "crates/nbt", "crates/nethernet", "crates/pack", "crates/player", "crates/protocol", "crates/raknet", "crates/server", "crates/storage", "crates/testing", "crates/vanilla", "crates/world"]
+members = ["examples/arsenal", "examples/crafting", "examples/duel", "examples/furnaces", "examples/gravity", "examples/plants", "examples/ruby", "examples/spleef", "crates/auth", "crates/binary", "crates/command", "crates/config", "crates/launcher", "crates/leveldb", "crates/nbt", "crates/nethernet", "crates/pack", "crates/player", "crates/protocol", "crates/raknet", "crates/server", "crates/storage", "crates/testing", "crates/vanilla", "crates/world"]
 exclude = ["modules", "target"]
 
 [workspace.package]
@@ -36,6 +36,7 @@ bytes = "1"
 arsenal = { path = "examples/arsenal" }
 crafting = { path = "examples/crafting" }
 duel = { path = "examples/duel" }
+furnaces = { path = "examples/furnaces" }
 gravity = { path = "examples/gravity" }
 ruby = { path = "examples/ruby" }
 plants = { path = "examples/plants" }

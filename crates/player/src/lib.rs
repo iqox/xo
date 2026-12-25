@@ -25,6 +25,7 @@ mod fall;
 mod falling;
 mod firework;
 mod form;
+mod furnace;
 mod hall;
 mod health;
 mod hit;
@@ -105,6 +106,7 @@ pub use firework::{
 pub use form::{
     Answers, BUSY_CLIENT_PATIENCE_TICKS, Confirm, MAX_PENDING_FORMS, Menu, Question, Questions,
 };
+pub use furnace::Furnace;
 pub use hall::{
     Hall, HallControl, HallDoors, HallError, HallEvent, HallNews, HallOrder, HallPlace, HallPlan,
     MAX_HALL_RESTARTS, MAX_HALLS, OpenHall, Start,

@@ -302,6 +302,30 @@ fn may_craft(
 
 The example `crafting` is a complete module made with this: the 2,654 shaped and shapeless recipes of the game, by hand and at the table, in any place of the grid, mirrored, and from the recipe book. It leaves out fireworks and what keeps the data of an item, such as dyed shulker boxes, banner patterns, copies of maps and books, and repairs.
 
+### Furnaces
+
+`Station::Furnace`, `Station::BlastFurnace`, and `Station::Smoker` open those blocks with their three slots. xo keeps the items, counts the ticks, and shows the flames; the module decides what is smelted, and only when something happens:
+
+```rust
+fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
+    let Some(mut furnace) = level.furnace(position) else {
+        return;
+    };
+    if furnace.burn_left == 0 && furnace.fuel.take().is_some() {
+        furnace.burn_left = 200;
+        furnace.burn_total = 200;
+        level.set_furnace(position, furnace);
+    }
+}
+```
+
+- `due` runs one tick after a player or a module changes what is inside, and when the chunk of the furnace is loaded. For the next step the module calls `level.schedule`: a furnace costs nothing in between. Use `settled` for a furnace that was just placed.
+- `furnace.burn_left` falls and, while `is_cooking`, `cooked` grows by themselves. `set_furnace` changes the items and the ticks together, or nothing, and returns `false` if the block is another one or a stack is too large. Call it also when nothing changed: it writes only what is different, and it puts out the flames of a furnace that is cold. The ticks go up to 32,767.
+- Players cannot put items in the result.
+- A furnace works with its window closed while its chunk is in use. With nobody near, it waits, and goes on where it was when somebody returns. What it holds and its progress are saved with the world.
+
+The example `furnaces` is the complete module: the 234 recipes and the fuels of the game. It gives no experience.
+
 ## Asking and showing
 
 Each button carries the code it runs, and each answer has the type of its question:

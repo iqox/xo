@@ -32,6 +32,7 @@ use crate::effect::{ActiveEffect, Effect, LONGEST_EFFECT_TICKS};
 use crate::fact::{Fact, News};
 use crate::firework::Firework;
 use crate::form::{Answers, Confirm, FormHandler, Menu, Questions};
+use crate::furnace::Furnace;
 use crate::hall::{Hall, HallError};
 use crate::inventory::ItemPlace;
 use crate::module::{DataHandler, Module};
@@ -245,6 +246,9 @@ impl<M: Module> Control<'_, M> {
         for station in stations {
             self.level.stations.entry(*station).or_insert(self.owner);
         }
+        for column in self.level.world.positions().collect::<Vec<[i32; 2]>>() {
+            self.level.stir_column(column);
+        }
     }
 
     pub fn schedule(&mut self, position: [i32; 3], ticks: u32) -> bool {
@@ -333,6 +337,15 @@ impl<M: Module> Control<'_, M> {
         let is_put = containers.put(&mut level.world, position, slot, item);
         level.show_containers();
         is_put
+    }
+
+    pub fn set_furnace(&mut self, position: [i32; 3], furnace: Furnace) -> bool {
+        self.level.set_furnace(position, &furnace)
+    }
+
+    #[must_use]
+    pub fn max_stack(&self, item: &ItemStack) -> u16 {
+        self.level.catalog.stack_sizes.max(item.network_id).into()
     }
 
     pub fn write_sign(&mut self, position: [i32; 3], text: &str) -> bool {

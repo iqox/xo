@@ -237,6 +237,17 @@ impl World {
         loaded.column.block_data(position)
     }
 
+    pub fn block_data_in(
+        &self,
+        [x, z]: [i32; 2],
+    ) -> impl Iterator<Item = ([i32; 3], &Arc<NbtTag>)> {
+        let loaded = self.columns.get(&[x, z]).into_iter();
+        let data = loaded.flat_map(|loaded| loaded.column.all_block_data());
+        data.map(move |(&[inner_x, y, inner_z], data)| {
+            ([(x << 4) + inner_x, y, (z << 4) + inner_z], data)
+        })
+    }
+
     pub fn set_block_data(&mut self, position: [i32; 3], data: NbtTag) -> Result<(), WorldError> {
         self.edit(position, |column| column.set_block_data(position, data))
     }
