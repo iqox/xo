@@ -2,6 +2,9 @@ use xo_binary::Writer;
 
 use crate::error::ProtocolError;
 
+pub const WORLD_EVENT_FRAME_FILLED: i32 = 1040;
+pub const WORLD_EVENT_FRAME_EMPTIED: i32 = 1043;
+pub const WORLD_EVENT_FRAME_TURNED: i32 = 1044;
 pub const WORLD_EVENT_DESTROY_BLOCK: i32 = 2001;
 pub const WORLD_EVENT_SPLASH: i32 = 2002;
 pub const WORLD_EVENT_DESTROY_BLOCK_SILENTLY: i32 = 2021;

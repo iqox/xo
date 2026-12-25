@@ -32,6 +32,7 @@ use xo_protocol::{
     StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, ToolKind,
     UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK,
     UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK,
+    WORLD_EVENT_FRAME_EMPTIED, WORLD_EVENT_FRAME_FILLED, WORLD_EVENT_FRAME_TURNED,
     WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS, WORLD_EVENT_STOP_CRACKS,
     WORLD_EVENT_UPDATE_CRACKS, WorldEvent, WorldSound, clamp_chunk_radius,
 };
@@ -54,6 +55,7 @@ use crate::effect::{ActiveEffect, Effect, Effects, LONGEST_EFFECT_TICKS, effect_
 use crate::experience::Experience;
 use crate::fact::{Click, Fact};
 use crate::fall::{Fall, damage, is_held, softness};
+use crate::frame::{framed, framed_stack, is_frame, showing, turned, with_framed};
 use crate::furnace::Heat;
 use crate::health::{DEFAULT_MAX_HEALTH, Health};
 use crate::hit::Strike;
@@ -76,6 +78,7 @@ use crate::screen::{BossBar, Screen, Sidebar};
 use crate::sign::{faces_front, is_sign, is_waxed, sign_block, with_text, written_text};
 use crate::station::{Craftwork, EnchantOffer, MAX_ENCHANT_OFFERS, Offers, PlayerBench, Station};
 use crate::stored_item::item_named;
+use crate::stored_item::write_item;
 use crate::support::holds_bed;
 use crate::support::{attached_block, is_supported};
 
@@ -182,6 +185,10 @@ pub enum BlockEffect {
         block: u32,
         face: u8,
     },
+    Framed {
+        position: [i32; 3],
+        event: i32,
+    },
 }
 
 impl BlockEffect {
@@ -194,6 +201,7 @@ impl BlockEffect {
             | Self::Lid { position, .. }
             | Self::Cracking { position, .. }
             | Self::Mended { position }
+            | Self::Framed { position, .. }
             | Self::Hit { position, .. } => position,
         }
     }
@@ -253,6 +261,11 @@ impl BlockEffect {
             Self::Mended { position } => GamePacket::WorldEvent(WorldEvent {
                 event: WORLD_EVENT_STOP_CRACKS,
                 position: position.map(|axis| axis as f32),
+                data: 0,
+            }),
+            Self::Framed { position, event } => GamePacket::WorldEvent(WorldEvent {
+                event,
+                position: position.map(|axis| axis as f32 + 0.5),
                 data: 0,
             }),
             Self::Hit {
@@ -347,6 +360,8 @@ pub struct PlaySession {
     mining: Arc<MiningTable>,
     digging: Digging,
     fallen: Vec<([i32; 3], u32)>,
+    spilled: Vec<([i32; 3], ItemStack)>,
+    catalog: SpawnCatalog,
     predicted_damage: Option<(u8, i32)>,
     worn: Option<(u8, i32)>,
     facts: Vec<Fact>,
@@ -424,6 +439,8 @@ impl PlaySession {
             mining: Arc::clone(&catalog.mining),
             digging: Digging::new(),
             fallen: Vec::new(),
+            spilled: Vec::new(),
+            catalog: catalog.clone(),
             predicted_damage: None,
             worn: None,
             facts: Vec::new(),
@@ -2003,7 +2020,12 @@ impl PlaySession {
         let item = world.block(position).and_then(|block| {
             let item = picked_item(&self.blocks, &self.mining, self.inventory.creative(), block)?;
             let state = self.blocks.state(block)?;
-            Some(match world.block_data(position) {
+            let data = world.block_data(position);
+            let shown = data.filter(|_| is_frame(&state.name));
+            if let Some(shown) = shown.and_then(|data| framed_stack(data, &self.catalog).ok()?) {
+                return Some(shown);
+            }
+            Some(match data {
                 Some(data) => with_design(&state.name, data, item),
                 None => item,
             })
@@ -2562,6 +2584,7 @@ impl PlaySession {
                 if !self.use_container(world, containers, dropped, around, use_item, out)
                     && !self.use_sign(world, around, use_item, out)
                     && !self.use_bed(world, around, use_item, out)
+                    && !self.use_frame(world, around, use_item, out)
                     && !self.use_block(world, around, use_item, out)
                 {
                     self.place_block(world, around, use_item, out);
@@ -2730,6 +2753,138 @@ impl PlaySession {
             }
         }
         true
+    }
+
+    fn use_frame(
+        &mut self,
+        world: &mut World,
+        around: &mut dyn Surroundings,
+        use_item: &UseItem,
+        out: &mut Vec<GamePacket>,
+    ) -> bool {
+        let position = use_item.position;
+        let places_instead = self.pose.sneaking && self.inventory.held().is_some();
+        let Some(frame) = world
+            .block(position)
+            .filter(|block| self.is_frame(*block) && around.has_frames())
+            .filter(|_| !places_instead && self.game_mode != GameMode::Spectator)
+        else {
+            return false;
+        };
+        let is_new = !self.is_repeated(use_item) && self.within_reach(position);
+        if is_new && self.can_edit_blocks() {
+            self.last_use = Some((position, TICKS_BETWEEN_USES));
+            if around.allows(self, world, Attempt::Use(position))
+                && self.fill_or_turn(world, position, frame).is_some()
+            {
+                self.facts.push(Fact::Used(position));
+            }
+        }
+        for position in [Some(position), neighbour(position, use_item.face)]
+            .into_iter()
+            .flatten()
+        {
+            send_block(world, position, out);
+        }
+        if self.game_mode != GameMode::Creative {
+            self.push_slot(self.inventory.held_slot(), out);
+        }
+        true
+    }
+
+    fn fill_or_turn(&mut self, world: &mut World, position: [i32; 3], frame: u32) -> Option<()> {
+        let data = match world.block_data(position) {
+            Some(data) => NbtTag::clone(data),
+            None => new_block_data(&self.blocks.state(frame)?.name)?,
+        };
+        if framed(&data).is_some() {
+            world.set_block_data(position, turned(&data)?).ok()?;
+            self.tell_framed(position, WORLD_EVENT_FRAME_TURNED);
+            return Some(());
+        }
+        let held = self.inventory.held()?;
+        let single = ItemStack {
+            count: 1,
+            ..held.clone()
+        };
+        let item = write_item(&single, &self.catalog).ok()?;
+        let shown = showing(&self.blocks, frame, Some(&item))?;
+        let filled = with_framed(&data, Some(item))?;
+        world.set_block_data(position, filled).ok()?;
+        if self.game_mode != GameMode::Creative {
+            self.inventory.spend_held();
+        }
+        self.write_block(world, position, shown);
+        self.tell_framed(position, WORLD_EVENT_FRAME_FILLED);
+        Some(())
+    }
+
+    fn tell_framed(&mut self, position: [i32; 3], event: i32) {
+        self.changed.push(position);
+        self.effects.push(BlockEffect::Framed { position, event });
+    }
+
+    fn is_frame(&self, block: u32) -> bool {
+        let state = self.blocks.state(block);
+        state.is_some_and(|state| is_frame(&state.name))
+    }
+
+    fn take_from_frame(
+        &mut self,
+        world: &mut World,
+        dropped: &mut DroppedItems,
+        around: &mut dyn Surroundings,
+        position: [i32; 3],
+        out: &mut Vec<GamePacket>,
+    ) -> bool {
+        let Some(frame) = world
+            .block(position)
+            .filter(|block| self.is_frame(*block) && around.has_frames())
+        else {
+            return false;
+        };
+        let is_just_used = self.last_use.is_some_and(|(last, _)| last == position);
+        let is_filled = world
+            .block_data(position)
+            .is_some_and(|data| framed(data).is_some());
+        if !is_just_used && !is_filled {
+            return false;
+        }
+        if !is_just_used && self.can_edit_blocks() && self.within_reach(position) {
+            self.empty_frame(world, dropped, around, position, frame);
+        }
+        send_block(world, position, out);
+        true
+    }
+
+    fn empty_frame(
+        &mut self,
+        world: &mut World,
+        dropped: &mut DroppedItems,
+        around: &mut dyn Surroundings,
+        position: [i32; 3],
+        frame: u32,
+    ) -> Option<()> {
+        let contents = dropped.contents_to_scatter(world, position)?;
+        let is_free = self.game_mode == GameMode::Creative;
+        let mut taken = BlockBreak {
+            position,
+            block: frame,
+            positions: vec![position],
+            drops: if is_free { Vec::new() } else { contents },
+        };
+        if !around.allows(self, world, Attempt::Break(&mut taken)) {
+            return None;
+        }
+        let emptied = with_framed(world.block_data(position)?, None)?;
+        world.set_block_data(position, emptied).ok()?;
+        if let Some(plain) = showing(&self.blocks, frame, None) {
+            self.write_block(world, position, plain);
+        }
+        self.last_use = Some((position, TICKS_BETWEEN_USES));
+        self.tell_framed(position, WORLD_EVENT_FRAME_EMPTIED);
+        dropped.scatter(position, taken.drops);
+        Some(())
     }
 
     fn use_block(
@@ -3101,6 +3256,9 @@ impl PlaySession {
         face: u8,
         out: &mut Vec<GamePacket>,
     ) {
+        if self.take_from_frame(world, dropped, around, position, out) {
+            return;
+        }
         if self.game_mode != GameMode::Survival {
             self.break_at_once(world, dropped, around, position, out);
             return;
@@ -3227,6 +3385,9 @@ impl PlaySession {
         out: &mut Vec<GamePacket>,
     ) {
         self.swung = true;
+        if self.take_from_frame(world, dropped, around, position, out) {
+            return;
+        }
         if self.game_mode != GameMode::Survival {
             self.break_at_once(world, dropped, around, position, out);
             return;
@@ -3527,6 +3688,9 @@ impl PlaySession {
                 dropped.scatter(position, drops);
             }
         }
+        for (position, stack) in std::mem::take(&mut self.spilled) {
+            dropped.scatter(position, vec![stack]);
+        }
     }
 
     fn set_blocks(
@@ -3575,7 +3739,17 @@ impl PlaySession {
                     let connected = connected_block(&self.blocks, &self.collision, block, &around);
                     self.write_block(world, position, connected)
                 } else {
+                    let data = world.block_data(position);
+                    let framed = data.filter(|_| self.is_frame(block));
+                    let framed = framed.map(|data| framed_stack(data, &self.catalog));
+                    let Ok(framed) = framed.transpose() else {
+                        continue;
+                    };
                     let fallen = self.replace_block(world, position, air);
+                    if fallen.is_some() {
+                        self.spilled
+                            .extend(framed.flatten().map(|stack| (position, stack)));
+                    }
                     let is_whole = !are_halves(&self.blocks, removed, block);
                     self.fallen
                         .extend(fallen.filter(|_| is_whole).map(|block| (position, block)));

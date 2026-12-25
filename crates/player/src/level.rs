@@ -30,6 +30,7 @@ use crate::dropped_item::{DroppedItems, ItemChange, Terrain as SolidTerrain};
 use crate::fact::{Fact, News};
 use crate::falling::FallingBlocks;
 use crate::form::FormQueue;
+use crate::frame::{framed_stack, is_frame};
 use crate::furnace::{Fires, Furnace, Heat};
 use crate::interaction::{pressed_ticks, released_button};
 use crate::inventory::ARMOUR_SLOTS;
@@ -420,6 +421,7 @@ pub struct Level {
     recipes: Arc<RecipeBook>,
     options: ModuleOptions,
     stations: OpenStations,
+    has_frames: bool,
     fires: Fires,
 }
 
@@ -449,6 +451,7 @@ struct Scene<'a> {
     modules: &'a mut InstalledModules,
     recipes: &'a RecipeBook,
     stations: &'a OpenStations,
+    has_frames: bool,
     refusal: Option<String>,
 }
 
@@ -483,6 +486,10 @@ impl Surroundings for Scene<'_> {
                 false
             }
         }
+    }
+
+    fn has_frames(&self) -> bool {
+        self.has_frames
     }
 
     fn has_station(&self, station: Station) -> bool {
@@ -574,6 +581,7 @@ impl Level {
             recipes: Arc::default(),
             options: ModuleOptions::default(),
             stations: OpenStations::new(),
+            has_frames: false,
             fires: Fires::default(),
         }
     }
@@ -736,6 +744,13 @@ impl Level {
     #[must_use]
     pub fn chest_items(&self, position: [i32; 3]) -> Option<Vec<Option<ItemStack>>> {
         self.containers.items(&self.world, position)
+    }
+
+    #[must_use]
+    pub fn framed_item(&self, position: [i32; 3]) -> Option<ItemStack> {
+        let name = self.terrain().name_at(position)?;
+        let data = self.world.block_data(position).filter(|_| is_frame(name))?;
+        framed_stack(data, &self.catalog).ok()?
     }
 
     #[must_use]
@@ -1407,6 +1422,7 @@ impl Level {
                     modules: &mut self.modules,
                     recipes: &self.recipes,
                     stations: &self.stations,
+                    has_frames: self.has_frames,
                     refusal: None,
                 };
                 let outcome = session.handle(

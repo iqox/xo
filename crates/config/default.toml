@@ -75,6 +75,8 @@ gravity = true
 plants = true
 # Beds: sleeping skips the night and sets where a player appears after dying.
 beds = true
+# Item frames and glow item frames show an item, turn it, and give it back.
+frames = true
 
 [view]
 # Greatest distance, in chunks, that a player can see, from 4 to 12.

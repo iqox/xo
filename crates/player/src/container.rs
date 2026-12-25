@@ -10,6 +10,7 @@ use xo_protocol::{
 use xo_world::{ITEM_TAG_FIELD, World, column_position};
 
 use crate::bed::{BED, bed_data};
+use crate::frame::frame_data;
 use crate::furnace::{FURNACE_SLOTS, Furnace, Heat, RESULT_SLOT};
 use crate::inventory::{ContainerItems, ContainerSlot, PlayerInventory};
 use crate::placement::is_skull;
@@ -802,6 +803,7 @@ pub(crate) fn new_block_data(name: &str) -> Option<NbtTag> {
         .or((name == "minecraft:enchanting_table").then_some("EnchantTable"))
         .map(empty_data)
         .or_else(|| new_sign_data(name))
+        .or_else(|| frame_data(name))
         .or_else(|| (name == BED).then(|| bed_data(0)))
         .or_else(|| is_skull(name).then(|| skull_data(0.0)))
 }

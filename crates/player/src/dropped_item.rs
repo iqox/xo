@@ -11,6 +11,7 @@ use xo_protocol::{
 use xo_world::{MIN_Y, World, column_position};
 
 use crate::container::filled_box;
+use crate::frame::{framed_stack, is_frame};
 use crate::inventory::same_item;
 use crate::record::RecordError;
 use crate::stored_item::{StoredStack, known_items, read_stored, write_item};
@@ -393,6 +394,12 @@ impl DroppedItems {
         let boxed = boxed.and_then(|(state, data)| filled_box(&state.name, data, &self.catalog));
         let stacks = match world.block_data(position) {
             _ if boxed.is_some() => boxed.into_iter().collect(),
+            Some(data) if state.is_some_and(|state| is_frame(&state.name)) => {
+                framed_stack(data, &self.catalog)
+                    .ok()?
+                    .into_iter()
+                    .collect()
+            }
             Some(data) => known_items(data, &self.catalog)?,
             None => Vec::new(),
         };

@@ -48,6 +48,10 @@ pub trait Surroundings {
         true
     }
 
+    fn has_frames(&self) -> bool {
+        false
+    }
+
     fn has_station(&self, _station: Station) -> bool {
         false
     }

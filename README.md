@@ -51,6 +51,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Enchanting tables with bookshelves, and anvils that repair, combine, and rename
 - Water and lava that flow, buckets, sand that falls, and crops that grow
 - Beds, where everyone sleeping skips the night and where players appear after dying
+- Item frames and glow item frames
 - Flat land, or mountains, forests, deserts, snow, and seas with `generator = "terrain"`
 - Snowballs, fireballs, explosions, floating texts, and the weather, for the modules that use them
 - Modules in Rust that change the rules, react to what players do, and add commands, timers, protected zones, menus, forms, scoreboards, and players controlled by code
@@ -63,7 +64,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 
 - Experience orbs
 - The Nether and the End
-- Vehicles, item frames, and other entities
+- Vehicles, paintings, and other entities
 
 **What `xo` will not have**
 

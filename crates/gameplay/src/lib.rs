@@ -7,6 +7,7 @@ pub mod combat;
 pub mod crafting;
 pub mod enchanting;
 pub mod experience;
+pub mod frames;
 pub mod furnaces;
 pub mod gravity;
 pub mod hunger;
@@ -44,6 +45,7 @@ pub fn with_features(
             Feature::Gravity => unless_brought(after, &modules, gravity::module),
             Feature::Plants => unless_brought(after, &modules, plants::module),
             Feature::Beds => unless_brought(after, &modules, beds::module),
+            Feature::Frames => unless_brought(after, &modules, frames::module),
         };
     }
     after.prepare_in(setup)?;

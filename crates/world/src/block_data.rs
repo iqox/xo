@@ -13,6 +13,8 @@ const AXES: [&str; 3] = ["x", "y", "z"];
 const HIDDEN_FIELDS: [&str; 4] = ["Items", "LootTable", "LootTableSeed", ITEM_TAG_FIELD];
 const ITEM_HOLDERS_ON_SHOW: [&str; 1] = ["Shelf"];
 pub const ITEM_TAG_FIELD: &str = "xo:tag";
+const FRAMED_ITEM: &str = "Item";
+const ITEM_DETAILS: &str = "tag";
 const DECORATED_POT: &str = "DecoratedPot";
 const POT_ITEM: &str = "item";
 const SIGN_SIDES: [&str; 2] = ["FrontText", "BackText"];
@@ -105,6 +107,11 @@ pub fn visible_block_data(data: &NbtTag) -> NbtTag {
     }
     if id == DECORATED_POT {
         visible.remove(POT_ITEM);
+    }
+    if let Some(NbtTag::Compound(item)) = visible.get_mut(FRAMED_ITEM)
+        && let Some(NbtTag::Compound(details)) = item.get_mut(ITEM_DETAILS)
+    {
+        details.retain(|name, _| !HIDDEN_FIELDS.contains(&name.as_str()));
     }
     for side in SIGN_SIDES {
         if let Some(NbtTag::Compound(text)) = visible.get_mut(side) {

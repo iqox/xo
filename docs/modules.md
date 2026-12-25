@@ -337,6 +337,21 @@ fn used(&mut self, level: &mut Control<'_, Self>, id: PlayerId, position: [i32; 
 - `live_at_bed` makes the player appear beside that bed after dying, also after a restart. If the bed is gone or has no room around it, they appear at the spawn of the world and are told.
 - The night passes after five seconds with everyone in bed, except spectators. The hour stays the same where `set_daylight_cycle(false)` has stopped it, and only the weather clears.
 
+### Item frames
+
+With the part `frames` on, a click puts one held item in an item frame or turns it, and a hit takes it out before the frame itself breaks. `may_use` is asked for the click and `may_break` for the hit, where `drops` holds the item, so the zones of a protected map cover both. `used` tells of each click that changed a frame, and `framed_item` reads what it shows:
+
+```rust
+fn used(&mut self, level: &mut Control<'_, Self>, id: PlayerId, position: [i32; 3]) {
+    if let Some(item) = level.framed_item(position) {
+        let name = level.item_name(&item).unwrap_or_default().to_owned();
+        level.tell(id, format!("This frame shows {name}"));
+    }
+}
+```
+
+A module that turns the part off can call `open_frames` in `started` to have the same frames back.
+
 ## Stations and recipes
 
 The recipes of the game are already in the server. The recipes of a module are given once, in `prepare`, and every client learns them when it joins. With the part `crafting` on, that is all: it checks and spends what they ask for. `may_craft` is for rules of your own, and it is asked first:
@@ -836,7 +851,7 @@ The generator `terrain` of the server has mountains, seas, forests, deserts, and
 
 ## Parts of the server
 
-Combat, projectiles, hunger, experience, crafting, furnaces, enchanting, anvils, liquids, gravity, plants, and beds come with xo, made with the same API as your module. The owner turns them off in [`xo.toml`](settings.md). A module that has its own turns one off in `prepare`:
+Combat, projectiles, hunger, experience, crafting, furnaces, enchanting, anvils, liquids, gravity, plants, beds, and item frames come with xo, made with the same API as your module. The owner turns them off in [`xo.toml`](settings.md). A module that has its own turns one off in `prepare`:
 
 ```rust
 fn prepare(setup: &mut Setup) -> Result<(), SetupError> {

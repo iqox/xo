@@ -49,7 +49,7 @@ fn the_default_file_names_every_option() {
     let options = DEFAULT_FILE
         .lines()
         .filter(|line| !line.starts_with('#') && line.contains(" = "));
-    assert_eq!(options.count(), 30);
+    assert_eq!(options.count(), 31);
 }
 
 #[test]

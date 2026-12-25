@@ -250,6 +250,10 @@ fn need_of(name: &str, states: &BTreeMap<String, NbtTag>) -> Option<(u8, Need)> 
         let facing = u8::try_from(states.get(FACING).and_then(integer)?).ok()?;
         return Some((opposite_face(facing), Need::Whole));
     }
+    if matches!(name, "frame" | "glow_frame") {
+        let facing = u8::try_from(states.get(FACING).and_then(integer)?).ok()?;
+        return Some((opposite_face(facing), Need::Solid));
+    }
     if name == "lever" {
         return Some((lever_side(states)?, Need::Whole));
     }

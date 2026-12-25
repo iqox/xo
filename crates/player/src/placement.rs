@@ -444,6 +444,7 @@ fn facing(name: &str, placing: &Placing) -> Option<u8> {
         return (FACE_UP..=5).contains(&face).then_some(face);
     }
     match name {
+        "frame" | "glow_frame" => (face <= 5).then_some(face),
         "ladder" => placing.wall_side().map(Direction::face),
         "end_rod" => (face <= 5).then(|| sideways_flipped(face)),
         "hopper" => Some(

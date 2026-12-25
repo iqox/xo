@@ -260,6 +260,10 @@ impl<M: Module> Control<'_, M> {
         self.level.drop_block(position, Some(hardened))
     }
 
+    pub fn open_frames(&mut self) {
+        self.level.has_frames = true;
+    }
+
     pub fn open_stations(&mut self, stations: &[Station]) {
         for station in stations {
             self.level.stations.entry(*station).or_insert(self.owner);

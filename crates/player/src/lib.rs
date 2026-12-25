@@ -27,6 +27,7 @@ mod fall;
 mod falling;
 mod firework;
 mod form;
+mod frame;
 mod furnace;
 mod generators;
 mod hall;

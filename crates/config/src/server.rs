@@ -61,6 +61,7 @@ pub struct GameplayConfig {
     pub gravity: bool,
     pub plants: bool,
     pub beds: bool,
+    pub frames: bool,
 }
 
 impl Default for GameplayConfig {
@@ -78,6 +79,7 @@ impl Default for GameplayConfig {
             gravity: true,
             plants: true,
             beds: true,
+            frames: true,
         }
     }
 }
