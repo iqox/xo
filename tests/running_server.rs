@@ -98,10 +98,11 @@ fn a_closed_terminal_saves_the_world() {
 }
 
 #[test]
-fn only_the_owner_reads_the_key_and_the_access_list() {
+fn only_the_owner_reads_the_key_the_access_list_and_the_data() {
     let server = RunningServer::start("private");
     assert_eq!(server.mode("nethernet_identity.key"), 0o600);
     assert_eq!(server.mode("access.toml"), 0o600);
+    assert_eq!(server.mode("data.redb"), 0o600);
 }
 
 #[test]
@@ -119,7 +120,12 @@ fn a_backup_is_made_while_the_server_runs() {
     assert!(told.contains("with 2 worlds"), "{told}");
     let backups = std::fs::read_dir(server.folder.join("backups")).unwrap();
     let backup = backups.map(|entry| entry.unwrap().path()).next().unwrap();
-    for file in ["world.redb", "worlds/arena.redb", "access.toml"] {
+    for file in [
+        "world.redb",
+        "worlds/arena.redb",
+        "data.redb",
+        "access.toml",
+    ] {
         assert!(backup.join(file).is_file(), "{file}");
     }
 }

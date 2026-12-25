@@ -13,6 +13,7 @@ use xo_storage::{Backup, StorageError};
 
 use crate::access::ACCESS_PATH;
 use crate::backup_folder::{BackupFolder, NewBackup, is_inside};
+use crate::ledger::{DATA_PATH, LedgerOrder};
 use crate::level::{Answers, LevelCommand};
 use crate::worlds::WorldOpener;
 use crate::{CONFIG_PATH, logs, parse_config, private_file, status};
@@ -31,6 +32,7 @@ pub(crate) type Request = (Option<Caller>, ServerRequest);
 pub(crate) struct Upkeep {
     pub(crate) level: mpsc::WeakSender<LevelCommand>,
     pub(crate) opener: Arc<WorldOpener>,
+    pub(crate) ledger: mpsc::WeakSender<LedgerOrder>,
     pub(crate) settings: watch::Sender<ServerConfig>,
     pub(crate) is_closing: watch::Receiver<bool>,
 }
@@ -44,6 +46,7 @@ struct BackupReport {
 struct Copying {
     level: mpsc::WeakSender<LevelCommand>,
     opener: Arc<WorldOpener>,
+    ledger: mpsc::WeakSender<LedgerOrder>,
     is_closing: watch::Receiver<bool>,
     keep: usize,
 }
@@ -80,6 +83,7 @@ impl Upkeep {
                     let copying = Copying {
                         level: self.level.clone(),
                         opener: Arc::clone(&self.opener),
+                        ledger: self.ledger.clone(),
                         is_closing: self.is_closing.clone(),
                         keep: usize::from(self.settings.borrow().backups_kept),
                     };
@@ -143,13 +147,28 @@ impl Copying {
             };
             worlds.push((name, world));
         }
-        let copied = spawn_blocking(move || self.copy(worlds)).await;
+        let data = self.back_up_data().await?;
+        let copied = spawn_blocking(move || self.copy(worlds, data)).await;
         copied.map_err(io::Error::other).flatten()
+    }
+
+    async fn back_up_data(&self) -> Result<Option<Backup>, io::Error> {
+        let closed = || io::Error::other("the data of the modules does not answer");
+        let (taker, data) = oneshot::channel();
+        let ledger = self.ledger.upgrade().ok_or_else(closed)?;
+        ledger
+            .try_send(LedgerOrder::BackUp(taker))
+            .map_err(|_| closed())?;
+        drop(ledger);
+        let data = timeout(SAVE_PATIENCE, data).await;
+        let data = data.map_err(|_| closed())?.map_err(|_| closed())?;
+        data.map_err(io::Error::other)
     }
 
     fn copy(
         &self,
         mut worlds: Vec<(WorldName, Result<Backup, String>)>,
+        data: Option<Backup>,
     ) -> Result<BackupReport, io::Error> {
         for (name, file) in self.opener.files()? {
             let is_open = worlds.iter().any(|(open, _)| *open == name);
@@ -163,9 +182,12 @@ impl Copying {
         if access.try_exists()? {
             files.push(access.to_owned());
         }
+        if data.is_some() {
+            files.push(DATA_PATH.into());
+        }
         let folder = BackupFolder::new(BACKUPS_FOLDER.into());
         let backup = folder.begin(SystemTime::now(), &files)?;
-        let missing = match self.fill(&backup, &worlds) {
+        let missing = match self.fill(&backup, &worlds, data.as_ref()) {
             Ok(missing) => missing,
             Err(err) => {
                 backup.abandon();
@@ -187,6 +209,7 @@ impl Copying {
         &self,
         backup: &NewBackup,
         worlds: &[(WorldName, Result<Backup, String>)],
+        data: Option<&Backup>,
     ) -> Result<Vec<(WorldName, String)>, io::Error> {
         let mut missing = Vec::new();
         for (name, world) in worlds {
@@ -213,6 +236,11 @@ impl Copying {
         }
         if let Some((_, reason)) = missing.iter().find(|(name, _)| name.is_main()) {
             return Err(io::Error::other(format!("the main world: {reason}")));
+        }
+        if let Some(data) = data {
+            let place = backup.place_for(Path::new(DATA_PATH))?;
+            data.write(&place, || *self.is_closing.borrow())
+                .map_err(|err| io::Error::other(format!("the data of the modules: {err}")))?;
         }
         let access = Path::new(ACCESS_PATH);
         if access.try_exists()? {

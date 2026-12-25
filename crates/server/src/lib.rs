@@ -288,6 +288,7 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     let upkeep = Upkeep {
         level: level.downgrade(),
         opener: Arc::clone(&opener),
+        ledger: ledger.orders().downgrade(),
         settings: settings_tx,
         is_closing,
     };

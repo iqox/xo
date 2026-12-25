@@ -42,7 +42,7 @@ In the game, commands start with `/`. In the server window, they do not. `help` 
 | `allowlist add <player>`, `allowlist remove <player>` | Changes the list |
 | `op <player>`, `deop <player>` | Gives or takes the operator permission |
 | `world ...` | See [worlds and copies](worlds.md) |
-| `backup now` | Copies every world into the folder `backups` |
+| `backup now` | Copies every world and the data of the modules into the folder `backups` |
 | `status` | Shows the memory in use, and the players and speed of each world. A healthy world runs at 20 ticks per second |
 | `reload` | Reads `xo.toml` again. The name, the description, the player limit, the backups, and the logs change at once |
 | `stop` | Saves and stops the server |
