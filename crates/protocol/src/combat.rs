@@ -8,6 +8,7 @@ pub const RESPAWN_SEARCHING: u8 = 0;
 pub const RESPAWN_READY: u8 = 1;
 pub const RESPAWN_CLIENT_READY: u8 = 2;
 
+pub const PLAYER_ACTION_STOP_SLEEPING: i32 = 6;
 pub const PLAYER_ACTION_RESPAWN: i32 = 7;
 
 const EFFECT_ADDED: u8 = 1;

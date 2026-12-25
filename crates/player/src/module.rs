@@ -272,6 +272,8 @@ pub trait Module: Send + Sized + 'static {
 
     fn closed(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _position: [i32; 3]) {}
 
+    fn used(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _position: [i32; 3]) {}
+
     fn hurt(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _damage: &Damage) {}
 
     fn died(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _death: &Death) {}
@@ -493,6 +495,7 @@ impl<M: Module> Installation<M> {
             Fact::Crafted(work) => module.crafted(control, id, work),
             Fact::Opened(position) => module.opened(control, id, *position),
             Fact::Closed(position) => module.closed(control, id, *position),
+            Fact::Used(position) => module.used(control, id, *position),
             Fact::WroteSign(position) => module.wrote_sign(control, id, *position),
             Fact::Hurt(damage) => module.hurt(control, id, damage),
             Fact::Died(death) => module.died(control, id, death),

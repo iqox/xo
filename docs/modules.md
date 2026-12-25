@@ -317,6 +317,26 @@ fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
 
 The parts `gravity` (sand, gravel, and concrete powder) and `plants` (crops, nether wart, sugar cane, and cactus) of the server are made with this.
 
+### Beds
+
+The server places and breaks both halves of a bed, and the part `beds` decides who sleeps and when the night passes. `used` tells that a player clicked a bed they may use, so a module can have rules of its own:
+
+```rust
+fn used(&mut self, level: &mut Control<'_, Self>, id: PlayerId, position: [i32; 3]) {
+    let is_free = level.bed(position).is_some_and(|bed| bed.sleeper.is_none());
+    if let Some(mut player) = level.player(id).filter(|_| is_free) {
+        player.live_at_bed(position);
+        player.sleep(position);
+    }
+}
+```
+
+- `bed` gives the `head` and the `foot` of a whole bed, who sleeps in it, and `is_blocked` when something is on top.
+- `sleep` returns `false` if the bed is taken or broken, or if the player is dead, frozen, a spectator, or already in bed. It checks neither the distance nor the hour. `wake` puts the player beside the bed.
+- Players also wake when they are hurt, moved, or their bed breaks. `session().bed()` tells whether someone sleeps.
+- `live_at_bed` makes the player appear beside that bed after dying, also after a restart. If the bed is gone or has no room around it, they appear at the spawn of the world and are told.
+- The night passes after five seconds with everyone in bed, except spectators. The hour stays the same where `set_daylight_cycle(false)` has stopped it, and only the weather clears.
+
 ## Stations and recipes
 
 The recipes of the game are already in the server. The recipes of a module are given once, in `prepare`, and every client learns them when it joins. With the part `crafting` on, that is all: it checks and spends what they ask for. `may_craft` is for rules of your own, and it is asked first:
@@ -816,7 +836,7 @@ The generator `terrain` of the server has mountains, seas, forests, deserts, and
 
 ## Parts of the server
 
-Combat, projectiles, hunger, experience, crafting, furnaces, enchanting, anvils, liquids, gravity, and plants come with xo, made with the same API as your module. The owner turns them off in [`xo.toml`](settings.md). A module that has its own turns one off in `prepare`:
+Combat, projectiles, hunger, experience, crafting, furnaces, enchanting, anvils, liquids, gravity, plants, and beds come with xo, made with the same API as your module. The owner turns them off in [`xo.toml`](settings.md). A module that has its own turns one off in `prepare`:
 
 ```rust
 fn prepare(setup: &mut Setup) -> Result<(), SetupError> {

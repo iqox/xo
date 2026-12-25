@@ -73,6 +73,8 @@ liquids = true
 gravity = true
 # Crops, nether wart, sugar cane, and cactus grow.
 plants = true
+# Beds: sleeping skips the night and sets where a player appears after dying.
+beds = true
 
 [view]
 # Greatest distance, in chunks, that a player can see, from 4 to 12.

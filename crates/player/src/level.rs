@@ -6,13 +6,13 @@ use xo_command::{CommandSet, CommandSetError};
 use xo_config::{AccessList, ListedPlayer, WorldName};
 use xo_protocol::{
     ACTOR_FLAG_ALWAYS_SHOW_NAME, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_GRAVITY,
-    ACTOR_FLAG_SHOW_NAME, ANIMATE_SWING_ARM, ActorMetadata, AddPlayer, Animate, BlockPalette,
-    CollisionBox, DISCONNECT_BAD_PACKET, DISCONNECT_KICKED, DISCONNECT_LOGGED_IN_ELSEWHERE,
-    DISCONNECT_NOT_ALLOWED, DISCONNECT_REASON_NO_REASON, DISCONNECT_SERVER_FULL, Disconnect, Emote,
-    FormAnswer, FormRequest, FormResponse, GameMode, GamePacket, HeldItemUpdate,
-    InventoryTransaction, ItemInstance, ItemStack, METADATA_AIR_SUPPLY, METADATA_ALWAYS_SHOW_NAME,
-    METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_NAME,
-    METADATA_PLAYER_FLAGS, METADATA_TEXT_BELOW_NAME, METADATA_VISIBLE_EFFECTS, METADATA_WIDTH,
+    ACTOR_FLAG_SHOW_NAME, ANIMATE_SWING_ARM, ANIMATE_WAKE_UP, ActorMetadata, AddPlayer, Animate,
+    BlockPalette, CollisionBox, DISCONNECT_BAD_PACKET, DISCONNECT_KICKED,
+    DISCONNECT_LOGGED_IN_ELSEWHERE, DISCONNECT_NOT_ALLOWED, DISCONNECT_REASON_NO_REASON,
+    DISCONNECT_SERVER_FULL, Disconnect, Emote, FormAnswer, FormRequest, FormResponse, GameMode,
+    GamePacket, HeldItemUpdate, InventoryTransaction, ItemInstance, ItemStack, METADATA_AIR_SUPPLY,
+    METADATA_ALWAYS_SHOW_NAME, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
+    METADATA_NAME, METADATA_TEXT_BELOW_NAME, METADATA_VISIBLE_EFFECTS, METADATA_WIDTH,
     MetadataValue, MobArmourEquipment, MoveActorAbsolute, PLAYER_EYE_HEIGHT, PacketBudget,
     PlayerList, PlayerListEntry, RemoveActor, SetActorData, Skin, SpawnAction, SpawnCatalog,
     SpawnSequence, SpawnSettings, TakeItemActor, Text, Transfer,
@@ -45,7 +45,7 @@ use crate::schedule::{Schedule, Settling};
 use crate::scores::Scores;
 use crate::session::{
     BlockEffect, MAX_AIR_SUPPLY, PLAYER_HALF_WIDTH, PlaySession, PlaySettings, Pose,
-    WINDOW_OFFHAND, actor_flags, block_updates, neighbour,
+    WINDOW_OFFHAND, actor_flags, bed_position, block_updates, neighbour, player_flags,
 };
 use crate::sign::shown_text;
 use crate::weather::{FIRST_LIGHTNING_ID, Weather};
@@ -78,6 +78,7 @@ mod paste;
 mod post;
 mod puppets;
 mod replays;
+mod sleep;
 mod speech;
 mod travel;
 
@@ -224,6 +225,7 @@ struct Look {
     pose: Pose,
     shown_effects: i64,
     is_invisible: bool,
+    bed: Option<[i32; 3]>,
 }
 
 impl Look {
@@ -232,6 +234,7 @@ impl Look {
             pose: session.pose(),
             shown_effects: session.shown_effects(),
             is_invisible: session.is_invisible(),
+            bed: session.bed(),
         }
     }
 }
@@ -654,6 +657,11 @@ impl Level {
     #[must_use]
     pub fn time(&self) -> i64 {
         self.settings.time
+    }
+
+    #[must_use]
+    pub fn has_daylight_cycle(&self) -> bool {
+        self.settings.daylight_cycle
     }
 
     #[must_use]
@@ -1540,6 +1548,7 @@ impl Level {
             self.tell_blocks(out);
             self.with_modules(out, |modules, level, out| modules.ticked(level, out));
         }
+        self.tend_beds(out);
         self.move_puppets(out);
         self.pass_harm(out);
         self.tick_replays();
@@ -1987,6 +1996,13 @@ impl Level {
                         runtime_id: id,
                         metadata: player_metadata(member, current.look),
                         tick: 0,
+                    }));
+                }
+                if shown.look.bed.is_some() && current.look.bed.is_none() {
+                    changes.push(GamePacket::Animate(Animate {
+                        action: ANIMATE_WAKE_UP,
+                        runtime_id: id,
+                        data: 0,
                     }));
                 }
                 if !changes.is_empty() {
@@ -2608,7 +2624,7 @@ fn player_metadata(member: &Member, look: Look) -> ActorMetadata {
             MetadataValue::Long(look.shown_effects),
         ),
         (METADATA_AIR_SUPPLY, MetadataValue::Short(MAX_AIR_SUPPLY)),
-        (METADATA_PLAYER_FLAGS, MetadataValue::Byte(0)),
+        player_flags(look.bed),
         (
             METADATA_MAX_AIR_SUPPLY,
             MetadataValue::Short(MAX_AIR_SUPPLY),
@@ -2619,6 +2635,7 @@ fn player_metadata(member: &Member, look: Look) -> ActorMetadata {
         ),
         (METADATA_HEIGHT, MetadataValue::Float(look.pose.height())),
     ]);
+    metadata.0.extend(look.bed.map(bed_position));
     if member.name_tag.has_changed || !below.is_empty() {
         let below = MetadataValue::String(below.clone());
         metadata.0.insert(METADATA_TEXT_BELOW_NAME, below);

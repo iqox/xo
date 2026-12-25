@@ -485,6 +485,10 @@ impl<M: Module> Control<'_, M> {
         self.level.set_time(time, self.out);
     }
 
+    pub fn set_daylight_cycle(&mut self, is_moving: bool) {
+        self.level.settings.daylight_cycle = is_moving;
+    }
+
     pub fn set_weather(&mut self, weather: Weather) {
         self.level.change_weather(weather, self.out);
     }
@@ -929,6 +933,19 @@ impl PlayerControl<'_> {
             self.show(|session, _| session.set_respawn_point(Some(position)));
         }
         self
+    }
+
+    pub fn sleep(&mut self, position: [i32; 3]) -> bool {
+        self.level.lay_down(self.id, position, self.out)
+    }
+
+    pub fn wake(&mut self) -> &mut Self {
+        self.level.wake(self.id, self.out);
+        self
+    }
+
+    pub fn live_at_bed(&mut self, position: [i32; 3]) -> bool {
+        self.level.settle_at_bed(self.id, position)
     }
 
     pub fn respawn(&mut self) -> &mut Self {
@@ -1569,6 +1586,9 @@ impl Level {
             &mut packets,
         );
         session.stop_digging();
+        if mode == GameMode::Spectator {
+            session.get_up(&self.world, &mut packets);
+        }
         session.set_game_mode(mode, &mut packets);
         push_packets(id, packets, out);
         if is_new {

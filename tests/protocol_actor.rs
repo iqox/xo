@@ -10,10 +10,10 @@ use xo_protocol::{
     ACTOR_FLAG_HAS_GRAVITY, ATTRIBUTE_MOVEMENT, AbilityLayer, ActorEvent, ActorMetadata, AddActor,
     AddItemActor, Attribute, BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED,
     COMMAND_PERMISSION_ANY, GamePacket, INPUT_START_FLYING, INPUT_STOP_FLYING, ItemInstance,
-    ItemStack, METADATA_AIR_SUPPLY, METADATA_FIREWORK, METADATA_FLAGS, METADATA_FLAGS_TWO,
-    METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue,
-    PERMISSION_MEMBER, ProtocolError, SetActorData, SetActorMotion, TakeItemActor, UpdateAbilities,
-    UpdateAttributes,
+    ItemStack, METADATA_AIR_SUPPLY, METADATA_BED_POSITION, METADATA_FIREWORK, METADATA_FLAGS,
+    METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS,
+    METADATA_WIDTH, MetadataValue, PERMISSION_MEMBER, ProtocolError, SetActorData, SetActorMotion,
+    TakeItemActor, UpdateAbilities, UpdateAttributes,
 };
 
 fn hex(text: &str) -> Vec<u8> {
@@ -284,4 +284,19 @@ fn encodes_firework_metadata_and_event_like_gophertunnel() {
     let mut out = BytesMut::new();
     assert!(bad.encode(&mut out).is_err());
     assert!(out.is_empty());
+}
+
+#[test]
+fn encodes_the_place_of_a_bed_like_gophertunnel() {
+    let mut metadata = ActorMetadata::default();
+    metadata.0.insert(
+        METADATA_BED_POSITION,
+        MetadataValue::BlockPosition([2, 64, -3]),
+    );
+    let data = GamePacket::SetActorData(SetActorData {
+        runtime_id: 1,
+        metadata,
+        tick: 0,
+    });
+    assert_eq!(encoded(&data), hex("2701011c060604800105000000"));
 }

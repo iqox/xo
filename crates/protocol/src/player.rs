@@ -14,6 +14,7 @@ pub const MOVE_FLAG_ON_GROUND: u8 = 1;
 pub const MOVE_FLAG_TELEPORT: u8 = 2;
 pub const PLAYER_LIST_COLOUR: u32 = 0xffff_ffff;
 pub const ANIMATE_SWING_ARM: u8 = 1;
+pub const ANIMATE_WAKE_UP: u8 = 3;
 pub const ANIMATE_CRITICAL_HIT: u8 = 4;
 pub const ANIMATE_MAGIC_HIT: u8 = 5;
 

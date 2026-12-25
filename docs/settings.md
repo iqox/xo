@@ -64,6 +64,7 @@ Parts of the game that come with the server. All of them are on. `false` turns o
 | `liquids` | Water and lava flow, and buckets work |
 | `gravity` | Sand, gravel, and concrete powder fall |
 | `plants` | Crops, nether wart, sugar cane, and cactus grow |
+| `beds` | Sleeping skips the night and sets where a player appears after dying |
 
 Levels come from `experience`. Without it, only creative players can use the enchanting table and the anvil, unless a module gives levels.
 

@@ -101,6 +101,10 @@ impl<'a> Base<'a> {
     }
 }
 
+pub(crate) fn holds_bed(palette: &BlockPalette, shapes: &CollisionShapes, floor: u32) -> bool {
+    Base::of(palette, shapes, floor).is_none_or(|base| base.is_whole(FACE_UP))
+}
+
 #[must_use]
 pub fn is_supported(
     palette: &BlockPalette,

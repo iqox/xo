@@ -1036,6 +1036,7 @@ fn is_wanted(gameplay: &GameplayConfig, feature: Feature) -> bool {
         Feature::Liquids => gameplay.liquids,
         Feature::Gravity => gameplay.gravity,
         Feature::Plants => gameplay.plants,
+        Feature::Beds => gameplay.beds,
     }
 }
 

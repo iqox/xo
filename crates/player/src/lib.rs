@@ -2,6 +2,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod attempt;
+mod bed;
 mod blast;
 mod block_drops;
 mod camera;
@@ -70,6 +71,7 @@ mod zone;
 mod zones;
 
 pub use attempt::{Attempt, BlockBreak, BlockPlacement, ChatLine, Surroundings};
+pub use bed::Bed;
 pub use blast::{Blast, MAX_BLAST_POWER, Reached};
 pub use block_drops::{Harvest, drops_of, picked_item};
 pub use camera::{

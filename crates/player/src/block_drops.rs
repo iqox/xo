@@ -6,7 +6,8 @@ use xo_protocol::{
     ItemStack, MiningTable, Tool, ToolKind,
 };
 
-const BED: &str = "minecraft:bed";
+use crate::bed::BED;
+
 const BANNERS: [&str; 2] = ["minecraft:standing_banner", "minecraft:wall_banner"];
 const BANNER_DESIGN: [&str; 2] = ["Patterns", "Type"];
 

@@ -2,6 +2,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 pub mod anvils;
+pub mod beds;
 pub mod combat;
 pub mod crafting;
 pub mod enchanting;
@@ -42,6 +43,7 @@ pub fn with_features(
             Feature::Liquids => unless_brought(after, &modules, liquids::module),
             Feature::Gravity => unless_brought(after, &modules, gravity::module),
             Feature::Plants => unless_brought(after, &modules, plants::module),
+            Feature::Beds => unless_brought(after, &modules, beds::module),
         };
     }
     after.prepare_in(setup)?;

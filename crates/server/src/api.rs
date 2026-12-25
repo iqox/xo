@@ -4,11 +4,11 @@ pub use xo_command::{
 pub use xo_config::WorldName;
 pub use xo_gameplay as gameplay;
 pub use xo_player::{
-    AccountKey, Action, Aim, Answers, Applied, BarColour, BarStyle, Blast, BlockBreak, BlockLook,
-    BlockPlacement, BlockValue, BossBar, Breaking, Burst, BurstShape, Caller, CameraView, Cause,
-    Change, ChangeAnswer, ChatLine, ChestMenu, Click, Combat, Confirm, Control, Cooldown,
-    CopyError, Craft, Crafted, Craftwork, CustomBlock, CustomItem, Damage, DataError, DataValue,
-    Death, Decision, Display, Dye, Edit, EditError, Effect, EnchantOffer, Experience,
+    AccountKey, Action, Aim, Answers, Applied, BarColour, BarStyle, Bed, Blast, BlockBreak,
+    BlockLook, BlockPlacement, BlockValue, BossBar, Breaking, Burst, BurstShape, Caller,
+    CameraView, Cause, Change, ChangeAnswer, ChatLine, ChestMenu, Click, Combat, Confirm, Control,
+    Cooldown, CopyError, Craft, Crafted, Craftwork, CustomBlock, CustomItem, Damage, DataError,
+    DataValue, Death, Decision, Display, Dye, Edit, EditError, Effect, EnchantOffer, Experience,
     FIRST_PUPPET_ID, Fade, Feature, Firework, Found, Furnace, GeneratorBlocks, Hall, HallControl,
     HallError, Hunger, INVENTORY_SLOTS, Impact, Ingredient, InputLock, Key, KnownIngredient,
     KnownRecipe, Ledger, LedgerError, Level, MAX_BLAST_POWER, MAX_BLOCK_STATES, MAX_BURST_COLOURS,

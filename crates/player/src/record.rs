@@ -28,6 +28,7 @@ const CURSOR: &str = "Cursor";
 const GRID: &str = "Grid";
 const GAME_MODE: &str = "PlayerGameMode";
 const WORLD: &str = "World";
+const BED: &str = "Bed";
 const HOME: &str = "SpawnPoint";
 const SET_ASIDE: &str = "SetAside";
 const HEALTH: &str = "Health";
@@ -91,6 +92,7 @@ impl AccountKey {
 pub struct Home {
     pub world: WorldName,
     pub position: [f32; 3],
+    pub bed: Option<[i32; 3]>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -141,10 +143,18 @@ impl PlayerRecord {
             let world = self.world.as_ref().filter(|world| !world.is_main());
             let world = world.map(|world| NbtTag::String(world.to_string()));
             let home = self.home.as_ref().map(|home| {
-                compound([
+                let bed = home.bed.unwrap_or_default().map(NbtTag::Int).to_vec();
+                let mut stored = compound([
                     (WORLD, NbtTag::String(home.world.to_string())),
                     (POSITION, floats(home.position)),
-                ])
+                    (BED, NbtTag::List(bed)),
+                ]);
+                if home.bed.is_none()
+                    && let NbtTag::Compound(fields) = &mut stored
+                {
+                    fields.remove(BED);
+                }
+                stored
             });
             let has_grid = items.grid.iter().any(Option::is_some);
             let grid = has_grid.then(|| write_stacks(&items.grid, catalog));
@@ -261,7 +271,16 @@ fn read_home(home: &NbtTag) -> Result<Home, RecordError> {
     Ok(Home {
         world: world.ok_or(RecordError::InvalidField(HOME))?,
         position: read_floats(home, POSITION)?,
+        bed: home.get(BED).map(read_bed).transpose()?,
     })
+}
+
+fn read_bed(stored: &NbtTag) -> Result<[i32; 3], RecordError> {
+    let axes = stored.as_list().and_then(|axes| {
+        let axes: Option<Vec<i32>> = axes.iter().take(4).map(NbtTag::as_i32).collect();
+        axes?.try_into().ok()
+    });
+    axes.ok_or(RecordError::InvalidField(BED))
 }
 
 fn compound<const N: usize>(fields: [(&str, NbtTag); N]) -> NbtTag {

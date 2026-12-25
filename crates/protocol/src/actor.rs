@@ -14,6 +14,8 @@ pub const METADATA_NAME: u32 = 4;
 pub const METADATA_AIR_SUPPLY: u32 = 7;
 pub const METADATA_FIREWORK: u32 = 16;
 pub const METADATA_PLAYER_FLAGS: u32 = 26;
+pub const METADATA_BED_POSITION: u32 = 28;
+pub const PLAYER_FLAG_SLEEPING: u8 = 1 << 1;
 pub const METADATA_SCALE: u32 = 38;
 pub const METADATA_MAX_AIR_SUPPLY: u32 = 42;
 pub const METADATA_WIDTH: u32 = 53;
@@ -82,6 +84,7 @@ const TYPE_INT: u32 = 2;
 const TYPE_FLOAT: u32 = 3;
 const TYPE_STRING: u32 = 4;
 const TYPE_COMPOUND: u32 = 5;
+const TYPE_BLOCK_POSITION: u32 = 6;
 const TYPE_LONG: u32 = 7;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -92,6 +95,7 @@ pub enum MetadataValue {
     Float(f32),
     String(String),
     Compound(NbtTag),
+    BlockPosition([i32; 3]),
     Long(i64),
 }
 
@@ -277,6 +281,7 @@ pub(crate) fn write_metadata(
             MetadataValue::Float(_) => TYPE_FLOAT,
             MetadataValue::String(_) => TYPE_STRING,
             MetadataValue::Compound(_) => TYPE_COMPOUND,
+            MetadataValue::BlockPosition(_) => TYPE_BLOCK_POSITION,
             MetadataValue::Long(_) => TYPE_LONG,
         };
         writer.write_var_u32(kind);
@@ -289,6 +294,11 @@ pub(crate) fn write_metadata(
             MetadataValue::String(value) => writer.write_str(value)?,
             MetadataValue::Compound(value) => {
                 xo_nbt::encode(writer, NbtEncoding::NetworkLittleEndian, "", value)?;
+            }
+            MetadataValue::BlockPosition(value) => {
+                for axis in value {
+                    writer.write_var_i32(*axis);
+                }
             }
             MetadataValue::Long(value) => writer.write_var_i64(*value),
         }

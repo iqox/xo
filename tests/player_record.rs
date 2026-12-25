@@ -50,6 +50,7 @@ fn record() -> PlayerRecord {
         home: WorldName::parse("arena").ok().map(|world| Home {
             world,
             position: [8.5, 70.0, -3.5],
+            bed: Some([-3, 70, 5]),
         }),
     };
     record.items.slots[0] = Some(stack("oak_planks", 13));

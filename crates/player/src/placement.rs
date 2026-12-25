@@ -147,6 +147,16 @@ impl Direction {
         }
     }
 
+    pub(crate) fn from_quarter(quarter: i32) -> Option<Self> {
+        match quarter {
+            0 => Some(Self::South),
+            1 => Some(Self::West),
+            2 => Some(Self::North),
+            3 => Some(Self::East),
+            _ => None,
+        }
+    }
+
     fn step(self) -> (i32, i32) {
         match self {
             Self::North => (0, -1),
@@ -455,6 +465,7 @@ fn facing(name: &str, placing: &Placing) -> Option<u8> {
 fn horizontal_facing(name: &str, placing: &Placing) -> Option<Direction> {
     let to_player = placing.direction().opposite();
     match name {
+        "bed" => Some(placing.direction()),
         "bell" | "grindstone" => Some(placing.wall_side().unwrap_or(to_player)),
         "loom" | "decorated_pot" | "chiseled_bookshelf" | "bee_nest" | "beehive" => Some(to_player),
         _ => None,

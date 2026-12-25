@@ -166,6 +166,7 @@ impl Level {
         let home = Home {
             world: self.atlas.name.clone(),
             position: centre_of(block),
+            bed: None,
         };
         let mut replies = Vec::new();
         for id in targets {

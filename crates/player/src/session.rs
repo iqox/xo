@@ -10,11 +10,11 @@ use xo_protocol::{
     ABILITY_OPERATOR_COMMANDS, ABILITY_TELEPORT, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB,
     ACTOR_FLAG_CRAWLING, ACTOR_FLAG_GLIDING, ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_IMMOBILE,
     ACTOR_FLAG_INVISIBLE, ACTOR_FLAG_ON_FIRE, ACTOR_FLAG_SNEAKING, ACTOR_FLAG_SPRINTING,
-    ACTOR_FLAG_SWIMMING, ACTOR_FLAG_USING_ITEM, ATTRIBUTE_MOVEMENT, AbilityLayer, ActorMetadata,
-    ArmourTable, Attribute, BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED,
-    BLOCK_ACTION_ABORT_BREAK, BLOCK_ACTION_CONTINUE_DESTROY, BLOCK_ACTION_PREDICT_DESTROY,
-    BLOCK_ACTION_START_BREAK, BLOCK_ACTION_STOP_BREAK, BLOCK_EVENT_LID, BlockAction,
-    BlockActorData, BlockEvent, BlockPalette, COMMAND_PERMISSION_ANY,
+    ACTOR_FLAG_SWIMMING, ACTOR_FLAG_USING_ITEM, ANIMATE_WAKE_UP, ATTRIBUTE_MOVEMENT, AbilityLayer,
+    ActorMetadata, Animate, ArmourTable, Attribute, BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED,
+    BASE_WALK_SPEED, BLOCK_ACTION_ABORT_BREAK, BLOCK_ACTION_CONTINUE_DESTROY,
+    BLOCK_ACTION_PREDICT_DESTROY, BLOCK_ACTION_START_BREAK, BLOCK_ACTION_STOP_BREAK,
+    BLOCK_EVENT_LID, BlockAction, BlockActorData, BlockEvent, BlockPalette, COMMAND_PERMISSION_ANY,
     COMMAND_PERMISSION_GAME_DIRECTORS, CONTAINER_TYPE_CHEST, CONTAINER_TYPE_INVENTORY,
     ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose, ContainerOpen, EffectChange,
     EnchantOption, GameMode, GamePacket, HeldItemUpdate, HudElement, INPUT_MISSED_SWING,
@@ -23,12 +23,13 @@ use xo_protocol::{
     INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING,
     INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent, InventorySlot,
     InventoryTransaction, ItemCooldown, ItemDrop, ItemEntry, ItemInstance, ItemStack,
-    METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
-    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MiningTable, MovePlayer,
-    NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER, PERMISSION_OPERATOR,
-    PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius, SOUND_HIT, SOUND_PLACE,
-    SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SetActorMotion, SetHud, SpawnCatalog,
-    StackAction, StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, ToolKind,
+    METADATA_AIR_SUPPLY, METADATA_BED_POSITION, METADATA_FLAGS_TWO, METADATA_HEIGHT,
+    METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue,
+    MiningTable, MovePlayer, NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER,
+    PERMISSION_OPERATOR, PLAYER_ACTION_STOP_SLEEPING, PLAYER_EYE_HEIGHT, PLAYER_FLAG_SLEEPING,
+    PlayerAuthInput, RequestChunkRadius, SOUND_HIT, SOUND_PLACE, SOUND_TOOL_BREAK,
+    SPAWN_CHUNK_RADIUS, SetActorData, SetActorMotion, SetHud, SpawnCatalog, StackAction,
+    StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, ToolKind,
     UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK,
     UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK,
     WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS, WORLD_EVENT_STOP_CRACKS,
@@ -37,6 +38,7 @@ use xo_protocol::{
 use xo_world::{World, column_position, visible_block_data};
 
 use crate::attempt::{Attempt, BlockBreak, BlockPlacement, Surroundings};
+use crate::bed::{BED, Bedroom, bed_data, head_of_bed, lying_on};
 use crate::block_drops::{Harvest, drops_of, picked_item, with_design};
 use crate::chest_menu::ChestContent;
 use crate::chunks::ChunkView;
@@ -64,6 +66,7 @@ use crate::mining::{
     Dig, Digging, MiningConditions, Prediction, Target, blows_of_fighting, blows_of_mining,
     efficiency, has_aqua_affinity, progress_per_tick, vanishes, wear, wear_of_armour, wear_of_tool,
 };
+use crate::placement::Direction;
 use crate::placement::{
     Placing, are_halves, completed_slab, hinged_door, is_door, is_replaceable, is_skull, is_water,
     merged_slab, oriented_block, other_half_of_bed, stacked_snow, upper_half,
@@ -73,6 +76,7 @@ use crate::screen::{BossBar, Screen, Sidebar};
 use crate::sign::{faces_front, is_sign, is_waxed, sign_block, with_text, written_text};
 use crate::station::{Craftwork, EnchantOffer, MAX_ENCHANT_OFFERS, Offers, PlayerBench, Station};
 use crate::stored_item::item_named;
+use crate::support::holds_bed;
 use crate::support::{attached_block, is_supported};
 
 pub const WINDOW_INVENTORY: u32 = 0;
@@ -372,6 +376,8 @@ pub struct PlaySession {
     last_strike: Option<u64>,
     respawn_point: Option<[f32; 3]>,
     home: Option<Home>,
+    bed: Option<[i32; 3]>,
+    returns_to_bed: bool,
     respawn_place: [f32; 3],
     sees_death_screen: bool,
 }
@@ -447,6 +453,8 @@ impl PlaySession {
             last_strike: None,
             respawn_point: None,
             home: None,
+            bed: None,
+            returns_to_bed: false,
             respawn_place: settings.position,
             sees_death_screen: false,
         };
@@ -690,13 +698,61 @@ impl PlaySession {
         self.respawn_point
     }
 
-    pub(crate) fn home_in(&self, world: &WorldName) -> Option<[f32; 3]> {
-        let home = self.home.as_ref().filter(|home| home.world == *world);
-        home.map(|home| home.position)
+    pub(crate) fn home_in(&self, world: &WorldName) -> Option<&Home> {
+        self.home.as_ref().filter(|home| home.world == *world)
     }
 
-    pub(crate) fn settle_at(&mut self, home: Home) {
-        self.home = Some(home);
+    pub(crate) fn settle_at(&mut self, home: impl Into<Option<Home>>) {
+        self.home = home.into();
+    }
+
+    pub(crate) fn return_to_bed(&mut self, returns: bool) {
+        self.returns_to_bed = returns;
+    }
+
+    pub(crate) fn returns_to_bed(&self) -> bool {
+        self.returns_to_bed
+    }
+
+    #[must_use]
+    pub fn bed(&self) -> Option<[i32; 3]> {
+        self.bed
+    }
+
+    pub(crate) fn lie_down(&mut self, head: [i32; 3], out: &mut Vec<GamePacket>) {
+        self.stop_digging();
+        self.using = None;
+        self.position = lying_on(head);
+        self.fall = Fall::from(self.position[1]);
+        self.resync = None;
+        self.trail.clear();
+        self.bed = Some(head);
+        out.push(GamePacket::SetActorData(self.actor_data()));
+    }
+
+    pub(crate) fn get_up(&mut self, world: &World, out: &mut Vec<GamePacket>) {
+        let Some(head) = self.bed else {
+            return;
+        };
+        let bedroom = Bedroom {
+            world,
+            palette: &self.blocks,
+            shapes: &self.collision,
+        };
+        let bed = bedroom.bed(head);
+        let place = bed.and_then(|bed| bedroom.place_beside(bed));
+        self.teleport(place.unwrap_or(self.position), MOVE_MODE_RESET, out);
+    }
+
+    fn leave_bed(&mut self, out: &mut Vec<GamePacket>) {
+        if self.bed.take().is_some() {
+            out.push(GamePacket::SetActorData(self.actor_data()));
+            out.push(GamePacket::Animate(Animate {
+                action: ANIMATE_WAKE_UP,
+                runtime_id: self.runtime_id,
+                data: 0,
+            }));
+        }
     }
 
     pub(crate) fn set_respawn_point(&mut self, position: Option<[f32; 3]>) {
@@ -1391,6 +1447,9 @@ impl PlaySession {
             }
             GamePacket::PlayerAuthInput(input) => {
                 self.on_input(world, containers, dropped, around, *input, out);
+            }
+            GamePacket::PlayerAction(action) if action.action == PLAYER_ACTION_STOP_SLEEPING => {
+                self.get_up(world, out);
             }
             GamePacket::BlockActorData(written) => self.write_sign(world, &written, out),
             GamePacket::RequestChunkRadius(request) => {
@@ -2101,7 +2160,7 @@ impl PlaySession {
         }
         metadata.0.extend([
             (METADATA_AIR_SUPPLY, MetadataValue::Short(MAX_AIR_SUPPLY)),
-            (METADATA_PLAYER_FLAGS, MetadataValue::Byte(0)),
+            player_flags(self.bed),
             (
                 METADATA_MAX_AIR_SUPPLY,
                 MetadataValue::Short(MAX_AIR_SUPPLY),
@@ -2112,6 +2171,7 @@ impl PlaySession {
             ),
             (METADATA_HEIGHT, MetadataValue::Float(self.pose.height())),
         ]);
+        metadata.0.extend(self.bed.map(bed_position));
         SetActorData {
             runtime_id: self.runtime_id,
             metadata,
@@ -2184,6 +2244,7 @@ impl PlaySession {
     }
 
     pub(crate) fn teleport(&mut self, position: [f32; 3], mode: u8, out: &mut Vec<GamePacket>) {
+        self.leave_bed(out);
         self.position = position;
         self.frozen_at = self.frozen_at.map(|_| position);
         self.trail.clear();
@@ -2360,7 +2421,7 @@ impl PlaySession {
     }
 
     fn move_to(&mut self, world: &World, position: [f32; 3], tick: u64, out: &mut Vec<GamePacket>) {
-        if self.awaits_terrain {
+        if self.awaits_terrain || self.bed.is_some() {
             return;
         }
         if let Some(expected) = self.resync {
@@ -2404,7 +2465,7 @@ impl PlaySession {
             || self.flying
             || self.pose.gliding
             || self.is_invulnerable();
-        if self.is_resyncing() && !is_weightless {
+        if self.bed.is_some() || (self.is_resyncing() && !is_weightless) {
             return;
         }
         if is_weightless || is_held(&terrain, self.position) {
@@ -2500,6 +2561,7 @@ impl PlaySession {
                 self.click(use_item);
                 if !self.use_container(world, containers, dropped, around, use_item, out)
                     && !self.use_sign(world, around, use_item, out)
+                    && !self.use_bed(world, around, use_item, out)
                     && !self.use_block(world, around, use_item, out)
                 {
                     self.place_block(world, around, use_item, out);
@@ -2640,6 +2702,36 @@ impl PlaySession {
         self.push_armour(out);
     }
 
+    fn use_bed(
+        &mut self,
+        world: &World,
+        around: &mut dyn Surroundings,
+        use_item: &UseItem,
+        out: &mut Vec<GamePacket>,
+    ) -> bool {
+        let position = use_item.position;
+        let places_instead = self.pose.sneaking && self.inventory.held().is_some();
+        let is_bed = world
+            .block(position)
+            .is_some_and(|block| self.has_name(block, BED));
+        if !is_bed || places_instead || self.game_mode == GameMode::Spectator {
+            return false;
+        }
+        for position in [Some(position), neighbour(position, use_item.face)]
+            .into_iter()
+            .flatten()
+        {
+            send_block(world, position, out);
+        }
+        if !self.is_repeated(use_item) && self.within_reach(position) {
+            self.last_use = Some((position, TICKS_BETWEEN_USES));
+            if around.allows(self, world, Attempt::Use(position)) {
+                self.facts.push(Fact::Used(position));
+            }
+        }
+        true
+    }
+
     fn use_block(
         &mut self,
         world: &mut World,
@@ -2752,6 +2844,13 @@ impl PlaySession {
             {
                 let _ = world.set_block_data(position, box_data(held, use_item.face));
             }
+            if is_placed && self.has_name(block, BED) {
+                let colour = self.inventory.held().map_or(0, |held| held.metadata);
+                for (half, _) in &parts {
+                    let _ = world.set_block_data(*half, bed_data(colour));
+                    send_block(world, *half, out);
+                }
+            }
             if is_placed {
                 self.facts.push(Fact::Placed(placed));
             }
@@ -2770,6 +2869,14 @@ impl PlaySession {
             for half in [target, use_item.position] {
                 if let Some(above) = neighbour(half, FACE_UP) {
                     send_block(world, above, out);
+                }
+            }
+        }
+        if block.is_some_and(|block| self.has_name(block, BED)) {
+            let side = Direction::from_yaw(self.rotation[1]).face();
+            for foot in [target, use_item.position] {
+                if let Some(head) = neighbour(foot, side) {
+                    send_block(world, head, out);
                 }
             }
         }
@@ -2893,7 +3000,25 @@ impl PlaySession {
         let placed = connected_block(&self.blocks, &self.collision, placed, &|side| {
             world.block(neighbour(target, side)?)
         });
-        (placed != existing).then(|| [(target, placed)].into_iter().chain(upper).collect())
+        let head = match head_of_bed(&self.blocks, placed) {
+            Some((side, head)) => {
+                let beside = neighbour(target, side)?;
+                let is_free = is_replaceable(&self.blocks, world.block(beside)?);
+                let has_floor = [target, beside].into_iter().all(|half| {
+                    let floor = neighbour(half, 0).and_then(|below| world.block(below));
+                    floor.is_some_and(|floor| holds_bed(&self.blocks, &self.collision, floor))
+                });
+                if !is_free || !has_floor {
+                    return None;
+                }
+                Some((beside, head))
+            }
+            None => None,
+        };
+        (placed != existing).then(|| {
+            let halves = upper.into_iter().chain(head);
+            [(target, placed)].into_iter().chain(halves).collect()
+        })
     }
 
     fn is_door(&self, block: u32) -> bool {
@@ -2933,6 +3058,7 @@ impl PlaySession {
                     self.stop_digging();
                 }
             }
+            PLAYER_ACTION_STOP_SLEEPING => self.get_up(world, out),
             _ => {}
         }
     }
@@ -3613,6 +3739,15 @@ fn distance_squared(left: [f32; 3], right: [f32; 3]) -> f32 {
         .zip(right)
         .map(|(left, right)| (left - right).powi(2))
         .sum()
+}
+
+pub(crate) fn player_flags(bed: Option<[i32; 3]>) -> (u32, MetadataValue) {
+    let flags = bed.map_or(0, |_| PLAYER_FLAG_SLEEPING);
+    (METADATA_PLAYER_FLAGS, MetadataValue::Byte(flags))
+}
+
+pub(crate) fn bed_position(head: [i32; 3]) -> (u32, MetadataValue) {
+    (METADATA_BED_POSITION, MetadataValue::BlockPosition(head))
 }
 
 pub(crate) fn actor_flags(pose: Pose, is_invisible: bool) -> impl Iterator<Item = u32> {

@@ -108,6 +108,10 @@ impl Level {
         }
         let survives = health.lose(damage.amount);
         let cause = damage.cause;
+        if damage.amount > 0.0 {
+            self.wake(id, out);
+        }
+        let session = self.session_mut(id)?;
         if survives {
             let mut packets = Vec::new();
             if damage.amount > 0.0 {
@@ -187,11 +191,9 @@ impl Level {
             keeps_items: rules.keeps_items,
             respawns_at_once: rules.respawns_at_once,
             drops: session.items_to_lose(),
-            respawn: session
-                .respawn_point()
-                .or_else(|| session.home_in(&self.atlas.name))
-                .unwrap_or(self.settings.position),
+            respawn: self.respawn_of(session),
         };
+        let offered = death.respawn;
         if let Decision::Refuse(reason) = self.ask(id, Attempt::Die(&mut death)) {
             if let Some(session) = self.session_mut(id) {
                 session.vitals_mut().spare();
@@ -204,6 +206,11 @@ impl Level {
         if !super::control::is_inside(death.respawn) {
             death.respawn = self.settings.position;
         }
+        let returns_to_bed = death.respawn == offered && self.sleeps_at_home(id);
+        if let Some(session) = self.session_mut(id) {
+            session.return_to_bed(returns_to_bed);
+        }
+        self.wake(id, out);
         death.keeps_items |= !has_room;
         let respawns_at_once = death.respawns_at_once;
         self.announce_death(id, &death, out);
@@ -378,6 +385,7 @@ impl Level {
         member.shown = None;
         push_packets(id, packets, out);
         self.hide(id, out);
+        self.check_home(id, out);
         self.facts.push_back(News::Of(id, Fact::Respawned));
     }
 

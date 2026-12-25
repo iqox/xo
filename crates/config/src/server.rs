@@ -60,6 +60,7 @@ pub struct GameplayConfig {
     pub liquids: bool,
     pub gravity: bool,
     pub plants: bool,
+    pub beds: bool,
 }
 
 impl Default for GameplayConfig {
@@ -76,6 +77,7 @@ impl Default for GameplayConfig {
             liquids: true,
             gravity: true,
             plants: true,
+            beds: true,
         }
     }
 }
