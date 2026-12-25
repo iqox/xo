@@ -138,6 +138,63 @@ fn heard(&mut self, level: &mut Control<'_, Self>, note: &Note) {
 
 The main world is always open and knows everybody, so it is the place for what belongs to the whole server, such as a queue: the others write to it, and only its module keeps the list. There, `level.len()` counts the players of the whole server, `level.whereabouts(id)` tells where a player is, and `level.tell` and `level.send_player` also reach players who are in other worlds.
 
+## One place for the whole server
+
+A module is made once for each world. When something belongs to all of them, such as parties or a queue that players join from several lobbies, put it in a hall: it is made once, lives on its own thread, and only reads the messages that the worlds send it. This is a whole queue:
+
+```rust
+#[derive(Default)]
+struct Queue(Vec<PlayerId>);
+
+impl Hall for Queue {
+    type Message = PlayerId;
+
+    fn heard(&mut self, hall: &mut HallControl<'_, Self>, _: &WorldName, id: PlayerId) {
+        if !self.0.contains(&id) {
+            self.0.push(id);
+        }
+        if self.0.len() >= 2 {
+            let arena = hall.open_copy("arena");
+            for id in self.0.drain(..2) {
+                hall.send_player(id, &arena);
+            }
+        }
+    }
+
+    fn moved(&mut self, _: &mut HallControl<'_, Self>, id: PlayerId, world: Option<&WorldName>) {
+        if world.is_none() {
+            self.0.retain(|waiting| *waiting != id);
+        }
+    }
+}
+
+impl Module for Lobby {
+    type Player = ();
+
+    fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+        setup.hall(Queue::default)
+    }
+
+    fn run(&mut self, level: &mut Control<'_, Self>, caller: Caller, _: &Call) -> Result<Vec<Reply>, Reply> {
+        let Caller::Player(id) = caller else {
+            return Err(Reply::failed("Only players can play"));
+        };
+        match level.tell_hall::<Queue>(id) {
+            Ok(()) => Ok(vec![Reply::done("Looking for a match")]),
+            Err(_) => Err(Reply::failed("Try again in a moment")),
+        }
+    }
+}
+```
+
+- A hall can `open_copy`, `close_world`, `send_player`, `tell` a player, `notify` the worlds, which hear it in `heard` with `note.from` equal to `main`, wait with `after` and `every`, and `read`, `change`, and `top` the saved data.
+- `moved` tells each time a player enters a world, and `None` when they leave the server. `not_sent` tells that a player you sent did not arrive, for example because the world refused them, and `copy_failed` that a copy was not opened. Players are sent one by one: count who arrived before starting.
+- Messages from one world arrive in order. Up to 4096 can wait; then `tell_hall` returns `HallError::Full` with your message. The game never waits for a hall, so a hall can take its time.
+- If a hall panics, it loses what it knew: a new one gets `started` with `Start::AfterFailure`, and then `moved` for everybody who is connected. At most three times in a minute; the fourth one saves and stops the server.
+- `stopping` runs when the server closes and the worlds are already closed. What it changes in the data is saved, but it has only five seconds.
+
+A queue inside one module does not need a hall: keep it in the main world, as the notes above do. In `xo-testing`, `TestServer::prepare` opens the halls of your modules, and they work at the end of each tick.
+
 ## Blocks that react
 
 `settled` tells which blocks have changed, whoever changed them: players, commands, explosions, or modules. Each position comes once, on the tick after the change. `schedule` asks for a later look at one position, and `due` is that look:

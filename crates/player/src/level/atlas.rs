@@ -6,6 +6,7 @@ use xo_protocol::{CommandRequest, Disconnect, Text};
 
 use super::orders::Events;
 use super::{Caller, Level, LevelEvent, Member, PlayerId, PlayerProfile};
+use crate::hall::HallNews;
 use crate::note::Note;
 use crate::record::PlayerRecord;
 use crate::reply::{Phrase, Reply};
@@ -74,6 +75,7 @@ pub enum Dispatch {
     Open { name: WorldName, is_new: bool },
     Copy(WorldName),
     Ask(Caller, ServerRequest),
+    ToHalls(Option<usize>, HallNews),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -87,6 +89,7 @@ pub enum ServerRequest {
 pub enum Report {
     Returned(Box<Traveller>),
     Left(PlayerId),
+    Arrived(PlayerId),
     Kept(PlayerId, Box<PlayerRecord>),
     Asked(PlayerId, Box<CommandRequest>),
     OpenCopy(WorldName),

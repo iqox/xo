@@ -3,6 +3,7 @@ use xo_protocol::{DISCONNECT_NOT_ALLOWED, Disconnect, GamePacket, PlayerList, Te
 
 use super::atlas::{Order, Report, Stage, Traveller};
 use super::compass_packet;
+use super::copies::Asker;
 use super::orders::Events;
 use super::{Level, LevelEvent, Member, MemberState, PlayerId, push_packets, remove_actor};
 use crate::fact::{Fact, News};
@@ -47,9 +48,10 @@ impl Level {
                 let replies = level.run(super::Caller::Player(id), &request.line, out);
                 level.answer_command(id, *request, replies, out);
             }
-            Report::OpenCopy(copy) => level.order_copy(copy, world.clone()),
+            Report::OpenCopy(copy) => level.order_copy(copy, Asker::World(world.clone())),
             Report::CloseCopy(copy) => level.end_copy(&copy),
             Report::Notified(world, notes) => level.pass_notes(world.as_ref(), notes),
+            Report::Arrived(id) => level.hear_of_arrival(id, world),
             Report::Failed => level.close_world(world),
             Report::Stopped => level.stop_requested = true,
         });
@@ -105,8 +107,11 @@ impl Level {
 
     pub(super) fn depart(&mut self, id: PlayerId, destination: WorldName, out: &mut Events) {
         let is_known = !self.is_main() || self.atlas.open.contains(&destination);
-        if Self::is_puppet(id) || destination == self.atlas.name || !is_known {
+        if Self::is_puppet(id) || destination == self.atlas.name {
             return;
+        }
+        if !is_known {
+            return self.fail_errand(id);
         }
         let member = self.members.get(&id);
         if member.is_some_and(|member| matches!(member.state, MemberState::Spawning { .. })) {
@@ -191,6 +196,7 @@ impl Level {
                 .push(Report::Returned(Box::new(traveller)));
             return;
         }
+        self.start_errand(traveller.id);
         let mut member = self.member(traveller.profile.clone(), Some(traveller.record.clone()));
         let world = traveller.destination.clone();
         member.state = MemberState::Away {
@@ -208,6 +214,7 @@ impl Level {
         if !self.members.get(&id).is_some_and(is_staying) {
             return self.finish_leaving(id, out);
         }
+        self.start_errand(id);
         if self.atlas.open.contains(&traveller.destination) {
             return self.forward(traveller);
         }
@@ -289,6 +296,7 @@ impl Level {
         self.members.insert(id, member);
         self.announce(id, false, out);
         self.facts.push_back(News::Of(id, Fact::Joined));
+        self.note_arrival(id);
     }
 
     pub(super) fn let_in(&mut self, id: PlayerId, member: Member, out: &mut Events) {

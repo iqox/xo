@@ -22,6 +22,7 @@ mod fact;
 mod fall;
 mod falling;
 mod form;
+mod hall;
 mod health;
 mod hit;
 mod interaction;
@@ -88,6 +89,10 @@ pub use falling::{FIRST_FALLING_BLOCK_ID, MAX_FALLING_BLOCKS};
 pub use form::{
     Answers, BUSY_CLIENT_PATIENCE_TICKS, Confirm, MAX_PENDING_FORMS, Menu, Question, Questions,
 };
+pub use hall::{
+    Hall, HallControl, HallDoors, HallError, HallEvent, HallNews, HallOrder, HallPlace, HallPlan,
+    MAX_HALL_RESTARTS, MAX_HALLS, OpenHall, Start,
+};
 pub use health::{
     DEFAULT_MAX_HEALTH, HIGHEST_MAX_HEALTH, KILL_CREDIT_TICKS, RESPAWN_PROTECTION_TICKS,
 };
@@ -98,9 +103,7 @@ pub use inventory::{
     OFFHAND_PROTOCOL_SLOT, PlayerInventory,
 };
 pub use level::{
-    COLUMNS_LOADED_AHEAD, Caller, Control, CopyError, Dispatch, EMPTY_COPY_TICKS, EditError,
-    JournalEntry, LISTED_PLAYERS_SHOWN, Level, LevelEvent, LevelSettings, LoadedPlayer,
-    MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK, MAX_CHANGED_BLOCKS, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, MAX_LOADING_COLUMNS, MAX_LOADING_PLAYERS, MAX_OTHER_WORLDS, MAX_RECENT_PLAYERS, Order, PlayerControl, PlayerId, PlayerProfile, Report, SAVE_INTERVAL_TICKS, SavedPlayer, ServerRequest, Stage, TICKS_PER_SECOND, TIME_INTERVAL_TICKS, Traveller, UNLOAD_INTERVAL_TICKS, UnsavedLevel, UnsavedPlayer, VOID_DEPTH, join_packets, MAX_WAITING_DATA_REQUESTS,
+    COLUMNS_LOADED_AHEAD, Caller, Control, CopyError, Dispatch, EMPTY_COPY_TICKS, EditError, JournalEntry, LISTED_PLAYERS_SHOWN, Level, LevelEvent, LevelSettings, LoadedPlayer, MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK, MAX_CHANGED_BLOCKS, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, MAX_LOADING_COLUMNS, MAX_LOADING_PLAYERS, MAX_OTHER_WORLDS, MAX_RECENT_PLAYERS, Order, PlayerControl, PlayerId, PlayerProfile, Report, SAVE_INTERVAL_TICKS, SavedPlayer, ServerRequest, Stage, TICKS_PER_SECOND, TIME_INTERVAL_TICKS, Traveller, UNLOAD_INTERVAL_TICKS, UnsavedLevel, UnsavedPlayer, VOID_DEPTH, join_packets, MAX_WAITING_DATA_REQUESTS, CopyNumbers,
     keep_last_movements,
 };
 pub use mining::{

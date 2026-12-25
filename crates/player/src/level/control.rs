@@ -31,6 +31,7 @@ use crate::dropped_item::Terrain;
 use crate::effect::{ActiveEffect, Effect, LONGEST_EFFECT_TICKS};
 use crate::fact::{Fact, News};
 use crate::form::{Answers, Confirm, FormHandler, Menu, Questions};
+use crate::hall::{Hall, HallError};
 use crate::inventory::ItemPlace;
 use crate::module::{DataHandler, Module};
 use crate::note::Note;
@@ -458,6 +459,10 @@ impl<M: Module> Control<'_, M> {
     pub fn notify_all(&mut self, message: impl Any + Send + Sync) {
         let note = Note::new(self.level.atlas.name.clone(), message);
         self.level.notify_all(note);
+    }
+
+    pub fn tell_hall<H: Hall>(&mut self, message: H::Message) -> Result<(), HallError<H::Message>> {
+        self.level.tell_hall::<H>(message)
     }
 
     pub fn send_player(&mut self, id: PlayerId, world: &str) -> bool {

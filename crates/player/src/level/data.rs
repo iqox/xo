@@ -37,6 +37,10 @@ impl DataDesk {
         self.refused.push((id, Err(err)));
     }
 
+    pub(crate) fn has_refused(&self) -> bool {
+        !self.refused.is_empty()
+    }
+
     pub(crate) fn take_refused(&mut self) -> Vec<(u64, DataAnswer)> {
         std::mem::take(&mut self.refused)
     }
