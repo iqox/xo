@@ -12,6 +12,8 @@ const ENCHANTMENTS: &str = "ench";
 const ENCHANTMENT_ID: &str = "id";
 const ENCHANTMENT_LEVEL: &str = "lvl";
 const UNBREAKABLE: &str = "Unbreakable";
+const DAMAGE: &str = "Damage";
+const REPAIR_COST: &str = "RepairCost";
 const TAGS: &str = "xo";
 const DYE: &str = "customColor";
 const CHARGED_ITEM: &str = "chargedItem";
@@ -66,6 +68,51 @@ pub enum Enchantment {
 }
 
 impl Enchantment {
+    pub const ALL: [Self; 42] = [
+        Self::Protection,
+        Self::FireProtection,
+        Self::FeatherFalling,
+        Self::BlastProtection,
+        Self::ProjectileProtection,
+        Self::Thorns,
+        Self::Respiration,
+        Self::DepthStrider,
+        Self::AquaAffinity,
+        Self::Sharpness,
+        Self::Smite,
+        Self::BaneOfArthropods,
+        Self::Knockback,
+        Self::FireAspect,
+        Self::Looting,
+        Self::Efficiency,
+        Self::SilkTouch,
+        Self::Unbreaking,
+        Self::Fortune,
+        Self::Power,
+        Self::Punch,
+        Self::Flame,
+        Self::Infinity,
+        Self::LuckOfTheSea,
+        Self::Lure,
+        Self::FrostWalker,
+        Self::Mending,
+        Self::Binding,
+        Self::Vanishing,
+        Self::Impaling,
+        Self::Riptide,
+        Self::Loyalty,
+        Self::Channeling,
+        Self::Multishot,
+        Self::Piercing,
+        Self::QuickCharge,
+        Self::SoulSpeed,
+        Self::SwiftSneak,
+        Self::WindBurst,
+        Self::Density,
+        Self::Breach,
+        Self::Lunge,
+    ];
+
     #[must_use]
     pub const fn id(self) -> i16 {
         self as i16
@@ -118,6 +165,49 @@ impl ItemStack {
             (id == enchantment.id()).then(|| u8::try_from(level).ok())?
         });
         levels.max().unwrap_or(0)
+    }
+
+    #[must_use]
+    pub fn enchantments(&self) -> Vec<(Enchantment, u8)> {
+        let levels = Enchantment::ALL.map(|known| (known, self.enchantment_level(known)));
+        levels.into_iter().filter(|(_, level)| *level > 0).collect()
+    }
+
+    #[must_use]
+    pub fn damage(&self) -> i32 {
+        self.number(DAMAGE)
+    }
+
+    #[must_use]
+    pub fn with_damage(self, damage: i32) -> Self {
+        self.with_number(DAMAGE, damage)
+    }
+
+    #[must_use]
+    pub fn repair_cost(&self) -> i32 {
+        self.number(REPAIR_COST)
+    }
+
+    #[must_use]
+    pub fn with_repair_cost(self, levels: i32) -> Self {
+        self.with_number(REPAIR_COST, levels)
+    }
+
+    #[must_use]
+    pub fn unnamed(self) -> Self {
+        if self.custom_name().is_none() {
+            return self;
+        }
+        self.with_fields(|fields| {
+            let current = fields.get(DISPLAY).and_then(NbtTag::as_compound);
+            let mut display = current.cloned().unwrap_or_default();
+            display.remove(NAME);
+            if display.is_empty() {
+                fields.remove(DISPLAY);
+            } else {
+                fields.insert(DISPLAY.to_owned(), NbtTag::Compound(display));
+            }
+        })
     }
 
     #[must_use]
@@ -178,17 +268,35 @@ impl ItemStack {
     }
 
     #[must_use]
-    pub fn uncharged(mut self) -> Self {
-        let Some(fields) = self.nbt.as_deref().and_then(NbtTag::as_compound) else {
-            return self;
-        };
-        if !fields.contains_key(CHARGED_ITEM) {
+    pub fn uncharged(self) -> Self {
+        self.without(CHARGED_ITEM)
+    }
+
+    fn number(&self, name: &str) -> i32 {
+        let number = self.nbt.as_deref().and_then(|nbt| nbt.get(name)?.as_i32());
+        number.unwrap_or(0).max(0)
+    }
+
+    fn with_number(self, name: &str, number: i32) -> Self {
+        if number <= 0 {
+            return self.without(name);
+        }
+        self.with_fields(|fields| {
+            fields.insert(name.to_owned(), NbtTag::Int(number));
+        })
+    }
+
+    fn without(self, name: &str) -> Self {
+        if self
+            .nbt
+            .as_deref()
+            .is_none_or(|nbt| nbt.get(name).is_none())
+        {
             return self;
         }
-        let mut fields = fields.clone();
-        fields.remove(CHARGED_ITEM);
-        self.nbt = (!fields.is_empty()).then(|| Arc::new(NbtTag::Compound(fields)));
-        self
+        self.with_fields(|fields| {
+            fields.remove(name);
+        })
     }
 
     fn with_section(self, name: &str, change: impl FnOnce(&mut Fields)) -> Self {
@@ -204,7 +312,7 @@ impl ItemStack {
         let current = self.nbt.as_deref().and_then(NbtTag::as_compound);
         let mut fields = current.cloned().unwrap_or_default();
         change(&mut fields);
-        self.nbt = Some(Arc::new(NbtTag::Compound(fields)));
+        self.nbt = (!fields.is_empty()).then(|| Arc::new(NbtTag::Compound(fields)));
         self
     }
 }

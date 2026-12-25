@@ -2,6 +2,7 @@ use xo_binary::{DecodeError, Reader, Writer};
 
 use crate::error::ProtocolError;
 use crate::item::{ItemStack, write_item_stack_body, write_len};
+use crate::item_text::Enchantment;
 
 pub const MAX_STACK_REQUESTS: usize = 64;
 pub const MAX_STACK_ACTIONS: usize = 64;
@@ -15,13 +16,19 @@ pub const CONTAINER_TYPE_INVENTORY: u8 = 0xff;
 pub const CONTAINER_TYPE_CHEST: u8 = 0;
 pub const CONTAINER_TYPE_CRAFTING_TABLE: u8 = 1;
 pub const CONTAINER_TYPE_FURNACE: u8 = 2;
+pub const CONTAINER_TYPE_ENCHANTING_TABLE: u8 = 3;
+pub const CONTAINER_TYPE_ANVIL: u8 = 5;
 pub const CONTAINER_TYPE_BLAST_FURNACE: u8 = 27;
 pub const CONTAINER_TYPE_SMOKER: u8 = 28;
 
+pub const CONTAINER_ANVIL_INPUT: u8 = 0;
+pub const CONTAINER_ANVIL_MATERIAL: u8 = 1;
 pub const CONTAINER_ARMOUR: u8 = 6;
 pub const CONTAINER_LEVEL_ENTITY: u8 = 7;
 pub const CONTAINER_COMBINED_HOTBAR_AND_INVENTORY: u8 = 12;
 pub const CONTAINER_CRAFTING_INPUT: u8 = 13;
+pub const CONTAINER_ENCHANTING_INPUT: u8 = 22;
+pub const CONTAINER_ENCHANTING_MATERIAL: u8 = 23;
 pub const CONTAINER_FURNACE_FUEL: u8 = 24;
 pub const CONTAINER_FURNACE_INGREDIENT: u8 = 25;
 pub const CONTAINER_FURNACE_RESULT: u8 = 26;
@@ -148,7 +155,7 @@ pub struct SlotRef {
     pub stack_id: i32,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StackAction {
     Take {
         count: u8,
@@ -191,6 +198,10 @@ pub enum StackAction {
         recipe_id: u32,
         times: u8,
     },
+    CraftRecipeOptional {
+        recipe_id: u32,
+        name: Option<String>,
+    },
     CraftResultsDeprecated,
     MineBlock {
         hotbar_slot: i32,
@@ -224,6 +235,14 @@ pub struct ContainerSlots {
 pub enum StackOutcome {
     Accepted(Vec<ContainerSlots>),
     Rejected,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EnchantOption {
+    pub id: u32,
+    pub levels: u8,
+    pub enchantments: Vec<(Enchantment, u8)>,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -387,18 +406,31 @@ pub(crate) fn read_stack_request(reader: &mut Reader<'_>) -> Result<StackRequest
     let id = reader.read_var_i32()?;
     let action_count = read_bounded_len(reader, MAX_STACK_ACTIONS)?;
     let mut actions = Vec::with_capacity(action_count);
-    for _ in 0..action_count {
-        actions.push(read_stack_action(reader)?);
+    let mut named = Vec::new();
+    for index in 0..action_count {
+        let (action, text) = read_stack_action(reader)?;
+        named.extend(text.map(|text| (index, text)));
+        actions.push(action);
     }
-    let filter_count = read_bounded_len(reader, MAX_FILTER_STRINGS)?;
-    for _ in 0..filter_count {
-        reader.read_str(MAX_FILTER_STRING_BYTES)?;
+    let text_count = read_bounded_len(reader, MAX_FILTER_STRINGS)?;
+    let mut texts = Vec::with_capacity(text_count);
+    for _ in 0..text_count {
+        texts.push(reader.read_str(MAX_FILTER_STRING_BYTES)?.to_owned());
     }
     reader.read_i32_le()?;
+    for (index, text) in named.into_iter().filter(|_| !texts.is_empty()) {
+        let text = usize::try_from(text).ok().and_then(|text| texts.get(text));
+        match (&mut actions[index], text) {
+            (StackAction::CraftRecipeOptional { name, .. }, Some(text)) => {
+                *name = Some(text.clone());
+            }
+            (action, _) => *action = StackAction::Unsupported(ACTION_CRAFT_RECIPE_OPTIONAL),
+        }
+    }
     Ok(StackRequest { id, actions })
 }
 
-fn read_stack_action(reader: &mut Reader<'_>) -> Result<StackAction, ProtocolError> {
+fn read_stack_action(reader: &mut Reader<'_>) -> Result<(StackAction, Option<i32>), ProtocolError> {
     let variant = reader.read_var_u32()?;
     reader.read_u8()?;
     let id = u8::try_from(variant)
@@ -488,9 +520,11 @@ fn read_stack_action(reader: &mut Reader<'_>) -> Result<StackAction, ProtocolErr
             StackAction::CraftRecipeAuto { recipe_id, times }
         }
         ACTION_CRAFT_RECIPE_OPTIONAL => {
-            reader.read_var_u32()?;
-            reader.read_i32_le()?;
-            StackAction::Unsupported(id)
+            let action = StackAction::CraftRecipeOptional {
+                recipe_id: reader.read_var_u32()?,
+                name: None,
+            };
+            return Ok((action, Some(reader.read_i32_le()?)));
         }
         ACTION_CRAFT_GRINDSTONE => {
             reader.read_i32_le()?;
@@ -505,7 +539,7 @@ fn read_stack_action(reader: &mut Reader<'_>) -> Result<StackAction, ProtocolErr
         }
         _ => return Err(ProtocolError::UnsupportedStackAction(variant)),
     };
-    Ok(action)
+    Ok((action, None))
 }
 
 fn skip_item_descriptor_count(reader: &mut Reader<'_>) -> Result<(), ProtocolError> {
@@ -560,6 +594,27 @@ fn read_slot_ref(reader: &mut Reader<'_>) -> Result<SlotRef, ProtocolError> {
         slot: reader.read_u8()?,
         stack_id: reader.read_i32_le()?,
     })
+}
+
+pub(crate) fn write_enchant_options(
+    writer: &mut Writer<'_>,
+    options: &[EnchantOption],
+) -> Result<(), ProtocolError> {
+    write_len(writer, options.len())?;
+    for option in options {
+        writer.write_u8(option.levels);
+        writer.write_i32_le(0);
+        write_len(writer, option.enchantments.len())?;
+        for (enchantment, level) in &option.enchantments {
+            writer.write_u8(*enchantment as u8);
+            writer.write_u8(*level);
+        }
+        write_len(writer, 0)?;
+        write_len(writer, 0)?;
+        writer.write_str(&option.name)?;
+        writer.write_var_u32(option.id);
+    }
+    Ok(())
 }
 
 pub(crate) fn write_item_stack_response(

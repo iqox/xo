@@ -72,6 +72,7 @@ impl Module for Crafting {
         Some(Crafted {
             consumed,
             results: results.collect(),
+            levels: 0,
         })
     }
 }

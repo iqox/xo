@@ -491,8 +491,9 @@ impl Surroundings for Scene<'_> {
         craft: &Craft,
         inputs: &[ItemStack],
     ) -> Option<Crafted> {
-        let recipe = self.recipes.get(craft.recipe())?;
-        if !recipe.fits(station) {
+        if let Some(id) = craft.recipe()
+            && !self.recipes.get(id)?.fits(station)
+        {
             return None;
         }
         let author = self.author(session);
@@ -697,6 +698,19 @@ impl Level {
         let mut items = self.catalog.items.iter();
         let entry = items.find(|item| i32::from(item.runtime_id) == stack.network_id)?;
         Some(&entry.name)
+    }
+
+    pub fn items(&self) -> impl Iterator<Item = (&str, i32)> {
+        let items = self.catalog.items.iter();
+        items.map(|item| (item.name.as_str(), item.runtime_id.into()))
+    }
+
+    #[must_use]
+    pub fn durability(&self, network_id: i32) -> Option<u16> {
+        let tool = self.catalog.mining.tool(network_id);
+        let piece = self.catalog.armour.piece(network_id);
+        tool.map(|tool| tool.durability)
+            .or(piece.map(|piece| piece.durability))
     }
 
     #[must_use]

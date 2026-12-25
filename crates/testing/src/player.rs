@@ -18,7 +18,6 @@ const FACE_UP: u8 = 1;
 const PREDICTED_SUCCESS: u8 = 1;
 const PLAYER_INPUT: u8 = 1;
 const LONGEST_STEP: f32 = 4.0;
-const SMALL_GRID: u8 = 28;
 const LARGE_GRID: u8 = 32;
 const ANY_WINDOW: u8 = 0xff;
 
@@ -177,16 +176,15 @@ impl TestServer {
         let session = self.player(id);
         let grid = session.map(|session| session.inventory().grid());
         let instance = grid.and_then(|grid| grid.into_iter().nth(cell.into()));
-        let first = match session.is_some_and(PlaySession::is_inventory_open) {
-            true => SMALL_GRID,
-            false => LARGE_GRID,
-        };
-        SlotRef {
+        let station = session.and_then(PlaySession::open_station);
+        let stack_id = instance.map_or(0, |instance| instance.stack_id);
+        let slot = station.and_then(|station| station.grid_slot(cell, stack_id));
+        slot.unwrap_or(SlotRef {
             container: CONTAINER_CRAFTING_INPUT,
             dynamic_id: None,
-            slot: first + cell,
-            stack_id: instance.map_or(0, |instance| instance.stack_id),
-        }
+            slot: LARGE_GRID + cell,
+            stack_id,
+        })
     }
 
     #[must_use]

@@ -49,7 +49,7 @@ use crate::scores::Scores;
 use crate::screen::{BossBar, Sidebar, Sound, Title};
 use crate::session::{PlaySession, neighbour};
 use crate::sign::{MAX_SIGN_CHARACTERS, new_sign_data, with_text};
-use crate::station::Station;
+use crate::station::{EnchantOffer, Station};
 use crate::support::is_supported;
 use crate::timer::{TimerId, Timers, Work};
 use crate::weather::{Weather, lightning};
@@ -878,6 +878,10 @@ impl PlayerControl<'_> {
 
     pub fn set_experience(&mut self, experience: Experience) -> &mut Self {
         self.show(|session, out| session.set_experience(experience, out))
+    }
+
+    pub fn offer_enchantments(&mut self, offers: &[EnchantOffer]) -> &mut Self {
+        self.show(|session, out| session.offer_enchantments(offers, out))
     }
 
     pub fn set_max_health(&mut self, max: f32) -> &mut Self {

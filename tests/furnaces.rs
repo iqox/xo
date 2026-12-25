@@ -301,7 +301,7 @@ fn a_hostile_client_gets_nothing_from_the_slots() -> TestResult {
     };
     let before = furnace(&server)?;
     for action in [swap, backwards, as_chest, wrong_slot, other_block, too_many] {
-        assert!(!server.move_items(id, vec![action]), "{action:?}");
+        assert!(!server.move_items(id, vec![action.clone()]), "{action:?}");
     }
     assert_eq!(furnace(&server)?.result, before.result);
     assert_eq!(furnace(&server)?.ingredient, before.ingredient);
@@ -311,9 +311,9 @@ fn a_hostile_client_gets_nothing_from_the_slots() -> TestResult {
         source: result,
         destination: cursor,
     };
-    assert!(server.move_items(id, vec![take]));
+    assert!(server.move_items(id, vec![take.clone()]));
     for _ in 0..5 {
-        assert!(!server.move_items(id, vec![take]));
+        assert!(!server.move_items(id, vec![take.clone()]));
     }
     assert_eq!(owned(&server, id, "iron_ingot"), 1);
     assert_eq!(

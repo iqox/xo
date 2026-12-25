@@ -3,11 +3,11 @@ use std::sync::Arc;
 
 use xo_protocol::{
     CONTAINER_ARMOUR, CONTAINER_BARREL, CONTAINER_COMBINED_HOTBAR_AND_INVENTORY,
-    CONTAINER_CRAFTING_INPUT, CONTAINER_CREATED_OUTPUT, CONTAINER_CURSOR, CONTAINER_HOTBAR,
-    CONTAINER_INVENTORY, CONTAINER_LEVEL_ENTITY, CONTAINER_OFFHAND, CONTAINER_SHULKER_BOX,
-    ContainerSlots, CreativeContent, DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots,
-    GameMode, ItemDrop, ItemInstance, ItemStack, ItemStackSizes, SlotInfo, SlotRef, SpawnCatalog,
-    StackAction, StackOutcome, StackRequest, StackResponse,
+    CONTAINER_CREATED_OUTPUT, CONTAINER_CURSOR, CONTAINER_HOTBAR, CONTAINER_INVENTORY,
+    CONTAINER_LEVEL_ENTITY, CONTAINER_OFFHAND, CONTAINER_SHULKER_BOX, ContainerSlots,
+    CreativeContent, DEFAULT_MAX_STACK_SIZE, EquipmentSlot, EquipmentSlots, GameMode, ItemDrop,
+    ItemInstance, ItemStack, ItemStackSizes, SlotInfo, SlotRef, SpawnCatalog, StackAction,
+    StackOutcome, StackRequest, StackResponse,
 };
 
 use crate::furnace::RESULT_SLOT;
@@ -18,8 +18,6 @@ pub const HOTBAR_SLOTS: u8 = 9;
 pub const CREATED_OUTPUT_SLOT: u8 = 50;
 pub const ARMOUR_SLOTS: usize = 4;
 pub const GRID_SLOTS: usize = 9;
-pub(crate) const SMALL_GRID_START: usize = 28;
-pub(crate) const LARGE_GRID_START: usize = 32;
 pub const OFFHAND_PROTOCOL_SLOT: u8 = 1;
 const FIRST_CONTAINER_STACK_ID: i32 = 1 << 30;
 
@@ -809,8 +807,20 @@ impl Transaction<'_> {
             }
             StackAction::Consume { source, .. } if self.has_crafted => {
                 let location = location_of(&source, self.station)?;
+                matches!(location, Location::Slot(_) | Location::Grid(_)).then_some(())?;
                 self.touch(source, location);
                 Some(())
+            }
+            StackAction::CraftRecipe { recipe_id, .. }
+                if self.station == Some(Station::EnchantingTable) =>
+            {
+                let laid = self.contents.grid[0].as_ref()?.id;
+                let offer = self.bench.offer(recipe_id, laid)?;
+                self.work(&Craft::Enchant { offer })
+            }
+            StackAction::CraftRecipeOptional { ref name, .. } => {
+                (self.station == Some(Station::Anvil)).then_some(())?;
+                self.work(&Craft::Combine { name: name.clone() })
             }
             StackAction::CraftRecipe { recipe_id, times } => {
                 let id = recipe_id;
@@ -842,6 +852,32 @@ impl Transaction<'_> {
         }
     }
 
+    fn work(&mut self, craft: &Craft) -> Option<()> {
+        let station = self.station?;
+        if self.has_crafted || self.contents.created.is_some() {
+            return None;
+        }
+        let cells = self.contents.grid.iter().take(station.grid_slots());
+        let inputs: Vec<ItemStack> = cells.map(|cell| instance(cell).stack).collect();
+        let crafted = self.bench.craft(craft, &inputs)?;
+        let [result] = crafted.results.as_slice() else {
+            return None;
+        };
+        if result.network_id == 0 || result.count == 0 {
+            return None;
+        }
+        for (cell, count) in crafted.consumed.into_iter().filter(|(_, count)| *count > 0) {
+            let reference = station.grid_slot(u8::try_from(cell).ok()?, 0)?;
+            let location = Location::Grid(cell);
+            let slot = self.get(location).clone()?;
+            (slot.item.count >= u16::from(count)).then_some(())?;
+            *self.get_mut(location) = shrink(slot, count);
+            self.touch(reference, location);
+        }
+        self.has_crafted = true;
+        self.make(result.clone())
+    }
+
     fn craft(&mut self, craft: &Craft, next: &[StackAction]) -> Option<()> {
         let station = self.station?;
         if self.has_crafted || self.contents.created.is_some() || craft.times() == 0 {
@@ -849,20 +885,20 @@ impl Transaction<'_> {
         }
         let claimed = self.claims(matches!(craft, Craft::Auto { .. }), next)?;
         let inputs: Vec<(Location, ItemStack)> = match craft {
-            Craft::Recipe { .. } => (0..station.grid_slots())
-                .map(|index| {
-                    (
-                        Location::Grid(index),
-                        instance(&self.contents.grid[index]).stack,
-                    )
-                })
-                .collect(),
             Craft::Auto { .. } => claimed
                 .iter()
                 .filter_map(|(location, count)| {
                     let stack = self.get(*location).as_ref()?.item.clone();
                     let count = u16::from(*count);
                     Some((*location, ItemStack { count, ..stack }))
+                })
+                .collect(),
+            _ => (0..station.grid_slots())
+                .map(|index| {
+                    (
+                        Location::Grid(index),
+                        instance(&self.contents.grid[index]).stack,
+                    )
                 })
                 .collect(),
         };
@@ -1184,22 +1220,17 @@ fn location_of(reference: &SlotRef, station: Option<Station>) -> Option<Location
         CONTAINER_ARMOUR if index < ARMOUR_SLOTS => Some(Location::Armour(index)),
         CONTAINER_OFFHAND if reference.slot <= OFFHAND_PROTOCOL_SLOT => Some(Location::Offhand),
         CONTAINER_CURSOR if index == 0 => Some(Location::Cursor),
-        CONTAINER_CRAFTING_INPUT => {
-            let station = station?;
-            let first = match station {
-                Station::CraftingTable => LARGE_GRID_START,
-                _ => SMALL_GRID_START,
-            };
-            let index = index.checked_sub(first)?;
-            (index < station.grid_slots()).then_some(Location::Grid(index))
-        }
         CONTAINER_CREATED_OUTPUT if reference.slot == CREATED_OUTPUT_SLOT => {
             Some(Location::Created)
         }
-        container => station
-            .and_then(|station| station.furnace_slot(container))
-            .filter(|slot| *slot == index)
-            .map(Location::Container),
+        container => {
+            let station = station?;
+            let furnace_slot = station.furnace_slot(container);
+            let cell = station.grid_cell(container, reference.slot);
+            cell.map(Location::Grid).or(furnace_slot
+                .filter(|slot| *slot == index)
+                .map(Location::Container))
+        }
     }
 }
 

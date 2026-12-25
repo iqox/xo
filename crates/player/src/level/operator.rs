@@ -8,7 +8,9 @@ use super::control::EditError;
 use super::orders::{Events, NO_TARGET, absolute, short_name};
 use super::{Caller, Level, PlayerId, compass_packet, full_name, push_packets};
 use crate::commands::MAX_FILLED_BY_COMMAND;
-use crate::enchanting::{enchantment_named, fits, highest_level, rivals};
+use crate::enchanting::{
+    enchantment_fits, enchantment_named, enchantment_rivals, highest_enchantment_level,
+};
 use crate::inventory::ItemPlace;
 use crate::record::Home;
 use crate::reply::{Phrase, Reply};
@@ -193,7 +195,7 @@ impl Level {
         };
         let level = u8::try_from(asked)
             .ok()
-            .filter(|level| (1..=highest_level(enchantment)).contains(level))
+            .filter(|level| (1..=highest_enchantment_level(enchantment)).contains(level))
             .ok_or_else(|| Reply::failure(WRONG_LEVEL, [name.into(), asked.to_string()]))?;
         let mut replies = Vec::new();
         for id in targets {
@@ -207,12 +209,13 @@ impl Level {
                 continue;
             };
             let item = self.item_name(&held).unwrap_or_default();
-            if !fits(enchantment, item) {
+            if !enchantment_fits(enchantment, item) {
                 let item = short_name(item).to_owned();
                 replies.push(Reply::failure(CANNOT_ENCHANT, [item]));
                 continue;
             }
-            let rival = rivals(enchantment).find(|(rival, _)| held.enchantment_level(*rival) > 0);
+            let rival = enchantment_rivals(enchantment)
+                .find(|(rival, _)| held.enchantment_level(*rival) > 0);
             if let Some((_, rival)) = rival {
                 let names = [name.to_owned(), rival.to_owned()];
                 replies.push(Reply::failure(CANNOT_COMBINE, names));

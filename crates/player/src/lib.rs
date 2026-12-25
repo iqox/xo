@@ -101,6 +101,7 @@ pub use dropped_item::{
     MAX_DROPPED_ITEMS_PER_CHUNK, SCATTERED_PICKUP_DELAY, THROWN_PICKUP_DELAY,
 };
 pub use effect::{ActiveEffect, Effect, LONGEST_EFFECT_TICKS};
+pub use enchanting::{enchantment_fits, enchantment_rivals, highest_enchantment_level};
 pub use experience::{Experience, HIGHEST_LEVEL};
 pub use fact::Click;
 pub use falling::{FIRST_FALLING_BLOCK_ID, MAX_FALLING_BLOCKS};
@@ -173,7 +174,7 @@ pub use session::{
 };
 pub use setup::{Feature, Setup, SetupError};
 pub use sign::{MAX_SIGN_CHARACTERS, sign_block};
-pub use station::{Craft, Crafted, Station};
+pub use station::{Craft, Crafted, Craftwork, EnchantOffer, MAX_ENCHANT_OFFERS, Station};
 pub use structure::{
     MAX_STRUCTURE_BYTES, MAX_STRUCTURE_PALETTE, Mirror, Structure, StructureError,
 };

@@ -288,6 +288,7 @@ fn may_craft(
     Some(Crafted {
         consumed: vec![(gravel, times)],
         results: results.collect(),
+        levels: 0,
     })
 }
 ```
@@ -301,6 +302,52 @@ fn may_craft(
 - What is left in the grid goes back to the inventory when the player closes it, changes mode, or leaves. If it does not fit it falls to the ground, and it is saved with the player if it cannot fall.
 
 The part `crafting` of the server is made with this: the 2,654 shaped and shapeless recipes of the game, by hand and at the table, in any place of the grid, mirrored, and from the recipe book. It leaves out fireworks and what keeps the data of an item, such as dyed shulker boxes, banner patterns, copies of maps and books, and repairs.
+
+### Enchanting tables and anvils
+
+`Station::EnchantingTable` and `Station::Anvil` open those blocks with two slots: the item, and the lapis lazuli or the material. They need no recipes. The module says what is offered and what comes out:
+
+```rust
+fn started(&mut self, level: &mut Control<'_, Self>) {
+    level.open_stations(&[Station::EnchantingTable]);
+}
+
+fn laid(&mut self, level: &mut Control<'_, Self>, id: PlayerId, _station: Station) {
+    if let Some(mut player) = level.player(id) {
+        player.offer_enchantments(&[EnchantOffer {
+            levels: 5,
+            enchantments: vec![(Enchantment::Unbreaking, 1)],
+            name: "a small gift".to_owned(),
+        }]);
+    }
+}
+
+fn may_craft(
+    &mut self,
+    _player: &mut PlayerView<'_, Self::Player>,
+    _station: Station,
+    craft: &Craft,
+    inputs: &[ItemStack],
+) -> Option<Crafted> {
+    let (Craft::Enchant { offer: 0 }, [item, _]) = (craft, inputs) else {
+        return None;
+    };
+    (item.count == 1).then(|| Crafted {
+        consumed: vec![(0, 1)],
+        results: vec![item.clone().enchanted(Enchantment::Unbreaking, 1)],
+        levels: 5,
+    })
+}
+```
+
+- `laid` runs when a player opens a table or an anvil, and each time what lies in its slots changes. Look at `session().inventory().grid()` for what is there now.
+- `offer_enchantments` shows up to 3 offers. `Craft::Enchant` has the place of the chosen one in that list, and it comes only for an offer that was sent for the item that is still in the slot. `levels` in the offer is only what the client shows: check it in `may_craft`.
+- `Craft::Combine` comes from an anvil. Its `name` is what the player wrote, or `None` if the name stays. It can hold anything: check its length and its characters.
+- `levels` in `Crafted` are the levels it costs. Without enough of them the craft is refused. The items and the levels change together, when the client takes the result, or not at all.
+- `crafted` tells of every craft that was done, at any station, with its results. It is the moment to wear out an anvil.
+- `enchantment_fits`, `enchantment_rivals`, and `highest_enchantment_level` know the rules of the game. `level.items()` gives the name and the number of every item, and `level.durability` how much a tool or a piece of armour lasts.
+
+The parts `enchanting` and `anvils` of the server are made with this. The names and the levels of the enchantments follow the game, but the offers are not the same ones that the official game would give. An anvil in a zone where `may_edit` refuses changes does not wear out.
 
 ### Furnaces
 
@@ -698,7 +745,7 @@ The generator `terrain` of the server has mountains, seas, forests, deserts, and
 
 ## Parts of the server
 
-Combat, projectiles, hunger, experience, crafting, furnaces, liquids, gravity, and plants come with xo, made with the same API as your module. The owner turns them off in [`xo.toml`](settings.md). A module that has its own turns one off in `prepare`:
+Combat, projectiles, hunger, experience, crafting, furnaces, enchanting, anvils, liquids, gravity, and plants come with xo, made with the same API as your module. The owner turns them off in [`xo.toml`](settings.md). A module that has its own turns one off in `prepare`:
 
 ```rust
 fn prepare(setup: &mut Setup) -> Result<(), SetupError> {

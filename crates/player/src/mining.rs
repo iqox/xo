@@ -57,14 +57,6 @@ pub fn progress_per_tick(
     }
 }
 
-pub(crate) fn damage_of(item: &ItemStack) -> i32 {
-    let damage = item
-        .nbt
-        .as_deref()
-        .and_then(|nbt| nbt.get(DAMAGE)?.as_i32());
-    damage.unwrap_or(0).max(0)
-}
-
 pub(crate) const fn blows_of_mining(tool: &Tool) -> u32 {
     match tool.kind {
         ToolKind::Sword | ToolKind::Weapon => 2,
@@ -97,19 +89,13 @@ pub(crate) fn wear(
     let nbt = item.nbt.as_deref();
     let is_unbreakable = nbt.and_then(|nbt| nbt.get("Unbreakable")?.as_i8()) == Some(1);
     let harm = (0..blows).filter(|_| !is_unbreakable && roll() < chance);
-    let damage = damage_of(item).saturating_add(i32::try_from(harm.count()).unwrap_or(0));
-    if damage == damage_of(item) {
+    let damage = item
+        .damage()
+        .saturating_add(i32::try_from(harm.count()).unwrap_or(0));
+    if damage == item.damage() {
         return Some(item.clone());
     }
-    let mut fields = nbt
-        .and_then(NbtTag::as_compound)
-        .cloned()
-        .unwrap_or_default();
-    fields.insert(DAMAGE.to_owned(), NbtTag::Int(damage));
-    (damage < i32::from(durability)).then(|| ItemStack {
-        nbt: Some(Arc::new(NbtTag::Compound(fields))),
-        ..item.clone()
-    })
+    (damage < i32::from(durability)).then(|| item.clone().with_damage(damage))
 }
 
 pub(crate) fn without_damage(item: &mut ItemStack) {

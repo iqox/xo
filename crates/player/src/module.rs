@@ -21,7 +21,7 @@ use crate::reply::Reply;
 use crate::schedule::Awaited;
 use crate::session::PlaySession;
 use crate::setup::{Setup, SetupError};
-use crate::station::{Craft, Crafted, Station};
+use crate::station::{Craft, Crafted, Craftwork, Station};
 use crate::terrain::Terrain;
 use crate::timer::{Timers, Work};
 use crate::zone::Zone;
@@ -262,6 +262,10 @@ pub trait Module: Send + Sized + 'static {
     ) {
     }
 
+    fn laid(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _station: Station) {}
+
+    fn crafted(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _work: &Craftwork) {}
+
     fn opened(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _position: [i32; 3]) {}
 
     fn closed(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _position: [i32; 3]) {}
@@ -482,6 +486,8 @@ impl<M: Module> Installation<M> {
             Fact::Released(stack, ticks) => module.released(control, id, stack, *ticks),
             Fact::PickedUp(stack) => module.picked_up(control, id, stack),
             Fact::Collected(position, stack) => module.collected(control, id, *position, stack),
+            Fact::Laid(station) => module.laid(control, id, *station),
+            Fact::Crafted(work) => module.crafted(control, id, work),
             Fact::Opened(position) => module.opened(control, id, *position),
             Fact::Closed(position) => module.closed(control, id, *position),
             Fact::WroteSign(position) => module.wrote_sign(control, id, *position),

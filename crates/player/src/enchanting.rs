@@ -44,7 +44,7 @@ const EXCLUSIVE: [&[Enchantment]; 8] = [
     &[Riptide, Channeling],
 ];
 
-pub(crate) const NAMES: [&str; 42] = [
+pub(crate) const NAMES: [&str; Enchantment::ALL.len()] = [
     "protection",
     "fire_protection",
     "feather_falling",
@@ -89,57 +89,13 @@ pub(crate) const NAMES: [&str; 42] = [
     "lunge",
 ];
 
-const ALL: [Enchantment; NAMES.len()] = [
-    Protection,
-    FireProtection,
-    FeatherFalling,
-    BlastProtection,
-    ProjectileProtection,
-    Thorns,
-    Respiration,
-    DepthStrider,
-    AquaAffinity,
-    Sharpness,
-    Smite,
-    BaneOfArthropods,
-    Knockback,
-    FireAspect,
-    Looting,
-    Efficiency,
-    SilkTouch,
-    Unbreaking,
-    Fortune,
-    Power,
-    Punch,
-    Flame,
-    Infinity,
-    LuckOfTheSea,
-    Lure,
-    FrostWalker,
-    Mending,
-    Binding,
-    Vanishing,
-    Impaling,
-    Riptide,
-    Loyalty,
-    Channeling,
-    Multishot,
-    Piercing,
-    QuickCharge,
-    SoulSpeed,
-    SwiftSneak,
-    WindBurst,
-    Density,
-    Breach,
-    Lunge,
-];
-
 pub(crate) fn enchantment_named(name: &str) -> Option<Enchantment> {
     let index = NAMES.iter().position(|known| *known == name)?;
-    ALL.get(index).copied()
+    Enchantment::ALL.get(index).copied()
 }
 
-pub(crate) const fn highest_level(enchantment: Enchantment) -> u8 {
+#[must_use]
+pub const fn highest_enchantment_level(enchantment: Enchantment) -> u8 {
     match enchantment {
         Sharpness | Smite | BaneOfArthropods | Efficiency | Power | Impaling | Density => 5,
         Protection | FireProtection | FeatherFalling | BlastProtection | ProjectileProtection
@@ -152,7 +108,8 @@ pub(crate) const fn highest_level(enchantment: Enchantment) -> u8 {
     }
 }
 
-pub(crate) fn fits(enchantment: Enchantment, item: &str) -> bool {
+#[must_use]
+pub fn enchantment_fits(enchantment: Enchantment, item: &str) -> bool {
     let item = item.strip_prefix("minecraft:").unwrap_or(item);
     let is_one_of = |kinds: &[&str]| {
         kinds.iter().any(|kind| {
@@ -188,7 +145,7 @@ pub(crate) fn fits(enchantment: Enchantment, item: &str) -> bool {
     }
 }
 
-pub(crate) fn rivals(
+pub fn enchantment_rivals(
     enchantment: Enchantment,
 ) -> impl Iterator<Item = (Enchantment, &'static str)> {
     let groups = EXCLUSIVE

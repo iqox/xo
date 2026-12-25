@@ -45,10 +45,10 @@ use crate::interface::{
     write_spawn_particle, write_stop_sound, write_toast_request, write_transfer,
 };
 use crate::inventory::{
-    ContainerClose, ContainerOpen, ContainerSetData, Interact, InventoryContent, InventorySlot,
-    MobEquipment, StackRequest, StackResponse, read_container_close, read_interact,
+    ContainerClose, ContainerOpen, ContainerSetData, EnchantOption, Interact, InventoryContent,
+    InventorySlot, MobEquipment, StackRequest, StackResponse, read_container_close, read_interact,
     read_item_stack_request, read_mob_equipment, write_container_close, write_container_open,
-    write_container_set_data, write_inventory_content, write_inventory_slot,
+    write_container_set_data, write_enchant_options, write_inventory_content, write_inventory_slot,
     write_item_stack_response,
 };
 use crate::item::{
@@ -126,6 +126,7 @@ pub const ID_NETWORK_CHUNK_PUBLISHER_UPDATE: u16 = 121;
 pub const ID_WORLD_SOUND: u16 = 123;
 pub const ID_CREATIVE_CONTENT: u16 = 145;
 pub const ID_PLAYER_AUTH_INPUT: u16 = 144;
+pub const ID_PLAYER_ENCHANT_OPTIONS: u16 = 146;
 pub const ID_ITEM_STACK_REQUEST: u16 = 147;
 pub const ID_ITEM_STACK_RESPONSE: u16 = 148;
 pub const ID_ITEM_REGISTRY: u16 = 162;
@@ -337,6 +338,7 @@ pub enum GamePacket {
     ContainerClose(ContainerClose),
     ContainerSetData(ContainerSetData),
     InventoryContent(Box<InventoryContent>),
+    PlayerEnchantOptions(Vec<EnchantOption>),
     ItemStackRequest(Vec<StackRequest>),
     ItemStackResponse(Vec<StackResponse>),
     PlayerAuthInput(Box<PlayerAuthInput>),
@@ -431,6 +433,7 @@ impl GamePacket {
             Self::ContainerClose(_) => ID_CONTAINER_CLOSE,
             Self::ContainerSetData(_) => ID_CONTAINER_SET_DATA,
             Self::InventoryContent(_) => ID_INVENTORY_CONTENT,
+            Self::PlayerEnchantOptions(_) => ID_PLAYER_ENCHANT_OPTIONS,
             Self::ItemStackRequest(_) => ID_ITEM_STACK_REQUEST,
             Self::ItemStackResponse(_) => ID_ITEM_STACK_RESPONSE,
             Self::PlayerAuthInput(_) => ID_PLAYER_AUTH_INPUT,
@@ -524,6 +527,7 @@ impl GamePacket {
             Self::CreativeContent(creative) => write_creative_content(&mut writer, creative)?,
             Self::CraftingData(data) => write_crafting_data(&mut writer, data)?,
             Self::ContainerSetData(data) => write_container_set_data(&mut writer, data),
+            Self::PlayerEnchantOptions(options) => write_enchant_options(&mut writer, options)?,
             Self::ContainerOpen(open) => write_container_open(&mut writer, open),
             Self::UpdateBlock(update) => write_update_block(&mut writer, update),
             Self::UpdateBlockSynced(update) => write_update_block_synced(&mut writer, update),

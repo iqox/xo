@@ -798,6 +798,7 @@ pub(crate) fn new_block_data(name: &str) -> Option<NbtTag> {
     let kind = ContainerKind::named(name).filter(|kind| kind.station().is_none());
     let kind = kind.map(ContainerKind::id);
     kind.or((name == "minecraft:ender_chest").then_some("EnderChest"))
+        .or((name == "minecraft:enchanting_table").then_some("EnchantTable"))
         .map(empty_data)
         .or_else(|| new_sign_data(name))
         .or_else(|| is_skull(name).then(|| skull_data(0.0)))

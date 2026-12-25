@@ -4,8 +4,8 @@ use bytes::BytesMut;
 use xo_binary::Writer;
 use xo_protocol::{
     ContainerClose, ContainerOpen, ContainerSetData, ContainerSlots, CraftingData, CraftingRecipe,
-    GamePacket, HeldItem, Interact, InventoryContent, ItemInstance, ItemStack,
-    MAX_STACK_ACTIONS_PER_PACKET, MAX_STACK_REQUESTS, MobEquipment, ProtocolError,
+    EnchantOption, Enchantment, GamePacket, HeldItem, Interact, InventoryContent, ItemInstance,
+    ItemStack, MAX_STACK_ACTIONS_PER_PACKET, MAX_STACK_REQUESTS, MobEquipment, ProtocolError,
     RecipeIngredient, RecipeShape, SlotInfo, SlotRef, StackAction, StackOutcome, StackRequest,
     StackResponse,
 };
@@ -387,7 +387,10 @@ fn decodes_every_remaining_stack_action_as_unsupported_or_mine_block() {
                 recipe_id: 7,
                 times: 1,
             },
-            StackAction::Unsupported(15),
+            StackAction::CraftRecipeOptional {
+                recipe_id: 9,
+                name: Some("name".to_owned()),
+            },
             StackAction::Unsupported(16),
             StackAction::Unsupported(17),
             StackAction::Unsupported(18),
@@ -425,4 +428,41 @@ fn an_item_with_a_lot_of_data_can_be_held() {
     };
     assert_eq!((equipment.item.network_id, equipment.hotbar_slot), (5, 2));
     assert!(GamePacket::decode(&bytes[..header + 10]).is_err());
+}
+
+#[test]
+fn enchant_options_match_gophertunnel_bytes() {
+    let option = EnchantOption {
+        id: 100_000,
+        levels: 30,
+        enchantments: vec![(Enchantment::Sharpness, 5), (Enchantment::Unbreaking, 3)],
+        name: "ab".to_owned(),
+    };
+    let packet = GamePacket::PlayerEnchantOptions(vec![option]);
+    let expected = "9201011e0000000002090511030000026162a08d06";
+    assert_eq!(encode(&packet), hex(expected));
+    let packet = GamePacket::PlayerEnchantOptions(Vec::new());
+    assert_eq!(encode(&packet), hex("920100"));
+}
+
+#[test]
+fn the_name_of_an_anvil_is_read_with_its_request() {
+    let read = |index: &str, texts: &str| {
+        let bytes = hex(&format!("93010105010d0f07{index}{texts}03000000"));
+        let Ok(GamePacket::ItemStackRequest(requests)) = GamePacket::decode(&bytes) else {
+            unreachable!("{index} {texts}");
+        };
+        requests[0].actions[0].clone()
+    };
+    let named = |name: Option<&str>| StackAction::CraftRecipeOptional {
+        recipe_id: 7,
+        name: name.map(str::to_owned),
+    };
+    assert_eq!(read("00000000", "010456617261"), named(Some("Vara")));
+    assert_eq!(read("01000000", "0201610162"), named(Some("b")));
+    assert_eq!(read("00000000", "00"), named(None));
+    assert_eq!(read("ffffffff", "00"), named(None));
+    for outside in ["ffffffff", "01000000", "ffffff7f"] {
+        assert_eq!(read(outside, "0100"), StackAction::Unsupported(15));
+    }
 }

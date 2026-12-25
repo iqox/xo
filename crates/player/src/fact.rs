@@ -6,6 +6,7 @@ use crate::display::Touch;
 use crate::level::{PlayerId, PlayerProfile};
 use crate::note::Note;
 use crate::projectile::Impact;
+use crate::station::{Craftwork, Station};
 use crate::zone::Zone;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -38,6 +39,8 @@ pub(crate) enum Fact {
     Released(ItemStack, u8),
     PickedUp(ItemStack),
     Collected([i32; 3], ItemStack),
+    Laid(Station),
+    Crafted(Craftwork),
     Opened([i32; 3]),
     Closed([i32; 3]),
     WroteSign([i32; 3]),

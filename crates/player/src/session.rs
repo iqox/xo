@@ -17,21 +17,22 @@ use xo_protocol::{
     BlockActorData, BlockEvent, BlockPalette, COMMAND_PERMISSION_ANY,
     COMMAND_PERMISSION_GAME_DIRECTORS, CONTAINER_TYPE_CHEST, CONTAINER_TYPE_INVENTORY,
     ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose, ContainerOpen, EffectChange,
-    GameMode, GamePacket, HeldItemUpdate, HudElement, INPUT_MISSED_SWING, INPUT_START_CRAWLING,
-    INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_JUMPING, INPUT_START_SNEAKING,
-    INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING, INPUT_STOP_FLYING,
-    INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING,
-    INTERACT_OPEN_INVENTORY, InventoryContent, InventorySlot, InventoryTransaction, ItemCooldown,
-    ItemDrop, ItemEntry, ItemInstance, ItemStack, METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO,
-    METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH,
-    MOVE_MODE_RESET, MetadataValue, MiningTable, MovePlayer, NetworkChunkPublisherUpdate, OpenSign,
-    PERMISSION_MEMBER, PERMISSION_OPERATOR, PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius,
-    SOUND_HIT, SOUND_PLACE, SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SetActorMotion,
-    SetHud, SpawnCatalog, StackAction, StackOutcome, StackRequest, StackResponse,
-    TRIGGER_SIMULATION_TICK, ToolKind, UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK,
-    USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK, UpdateAbilities, UpdateAttributes, UpdateBlock,
-    UseItem, WORLD_EVENT_DESTROY_BLOCK, WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS,
-    WORLD_EVENT_STOP_CRACKS, WORLD_EVENT_UPDATE_CRACKS, WorldEvent, WorldSound, clamp_chunk_radius,
+    EnchantOption, GameMode, GamePacket, HeldItemUpdate, HudElement, INPUT_MISSED_SWING,
+    INPUT_START_CRAWLING, INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_JUMPING,
+    INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING,
+    INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING,
+    INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent, InventorySlot,
+    InventoryTransaction, ItemCooldown, ItemDrop, ItemEntry, ItemInstance, ItemStack,
+    METADATA_AIR_SUPPLY, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
+    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue, MiningTable, MovePlayer,
+    NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER, PERMISSION_OPERATOR,
+    PLAYER_EYE_HEIGHT, PlayerAuthInput, RequestChunkRadius, SOUND_HIT, SOUND_PLACE,
+    SOUND_TOOL_BREAK, SPAWN_CHUNK_RADIUS, SetActorData, SetActorMotion, SetHud, SpawnCatalog,
+    StackAction, StackOutcome, StackRequest, StackResponse, TRIGGER_SIMULATION_TICK, ToolKind,
+    UPDATE_BLOCK_NETWORK, USE_ITEM_BREAK_BLOCK, USE_ITEM_CLICK_AIR, USE_ITEM_CLICK_BLOCK,
+    UpdateAbilities, UpdateAttributes, UpdateBlock, UseItem, WORLD_EVENT_DESTROY_BLOCK,
+    WORLD_EVENT_HIT_BLOCK, WORLD_EVENT_START_CRACKS, WORLD_EVENT_STOP_CRACKS,
+    WORLD_EVENT_UPDATE_CRACKS, WorldEvent, WorldSound, clamp_chunk_radius,
 };
 use xo_world::{World, column_position, visible_block_data};
 
@@ -56,16 +57,12 @@ use crate::health::{DEFAULT_MAX_HEALTH, Health};
 use crate::hit::Strike;
 use crate::hunger::{FULL_FOOD, Hunger};
 use crate::interaction::{is_other_half, opened_like, used_block};
-use crate::inventory::{
-    ARMOUR_SLOTS, GRID_SLOTS, InventoryItems, ItemPlace, LARGE_GRID_START, PlayerInventory,
-    SMALL_GRID_START,
-};
+use crate::inventory::{ARMOUR_SLOTS, GRID_SLOTS, InventoryItems, ItemPlace, PlayerInventory};
 use crate::level::chunk_of;
 use crate::menu_window::{MenuWindow, clicked_slot};
 use crate::mining::{
     Dig, Digging, MiningConditions, Prediction, Target, blows_of_fighting, blows_of_mining,
-    damage_of, efficiency, has_aqua_affinity, progress_per_tick, vanishes, wear, wear_of_armour,
-    wear_of_tool,
+    efficiency, has_aqua_affinity, progress_per_tick, vanishes, wear, wear_of_armour, wear_of_tool,
 };
 use crate::placement::{
     Placing, are_halves, completed_slab, hinged_door, is_door, is_replaceable, is_skull, is_water,
@@ -74,7 +71,7 @@ use crate::placement::{
 use crate::record::{Home, PlayerRecord};
 use crate::screen::{BossBar, Screen, Sidebar};
 use crate::sign::{faces_front, is_sign, is_waxed, sign_block, with_text, written_text};
-use crate::station::{PlayerBench, Station};
+use crate::station::{Craftwork, EnchantOffer, MAX_ENCHANT_OFFERS, Offers, PlayerBench, Station};
 use crate::stored_item::item_named;
 use crate::support::{attached_block, is_supported};
 
@@ -91,7 +88,6 @@ pub const PLAYER_HEIGHT: f32 = 1.8;
 pub const SNEAKING_HEIGHT: f32 = 1.49;
 pub const LOW_POSE_HEIGHT: f32 = 0.6;
 pub const MAX_MOVE_DISTANCE: f32 = 15.0;
-const CRAFTING_TABLE: &str = "minecraft:crafting_table";
 const ELYTRA: &str = "minecraft:elytra";
 pub const MOVE_BLOCKS_PER_TICK: f32 = 6.0;
 pub const MAX_SAVED_MOVE_BLOCKS: f32 = 200.0;
@@ -297,8 +293,8 @@ struct OpenWindow {
 }
 
 impl OpenWindow {
-    fn is_table(&self) -> bool {
-        self.station == Some(Station::CraftingTable)
+    fn bench(&self) -> Option<Station> {
+        self.station.filter(|station| !station.is_furnace())
     }
 
     fn kind(&self) -> u8 {
@@ -333,6 +329,8 @@ pub struct PlaySession {
     inventory_open: bool,
     inventory_outdated: bool,
     container: Option<OpenWindow>,
+    laid: Option<[ItemInstance; GRID_SLOTS]>,
+    offers: Offers,
     last_window: u8,
     chunks: ChunkView,
     chunk_allowance: usize,
@@ -406,6 +404,8 @@ impl PlaySession {
             inventory_open: false,
             inventory_outdated: false,
             container: None,
+            laid: None,
+            offers: Offers::default(),
             last_window: 0,
             chunks: ChunkView::new([0, 0], 0, 0),
             chunk_allowance: usize::MAX,
@@ -1381,8 +1381,8 @@ impl PlaySession {
                 let responses = requests
                     .iter()
                     .map(|request| {
-                        let response =
-                            self.answer_stack_request(world, containers, dropped, around, request);
+                        let response = self
+                            .answer_stack_request(world, containers, dropped, around, request, out);
                         self.check_using();
                         response
                     })
@@ -1414,6 +1414,7 @@ impl PlaySession {
         }
         self.check_using();
         self.scatter_fallen(dropped);
+        self.note_laid();
         let own = self.effects.iter();
         out.extend(own.flat_map(|effect| effect.packets_for_author()));
         PlayOutcome {
@@ -1488,9 +1489,9 @@ impl PlaySession {
         out: &mut Vec<GamePacket>,
     ) {
         let is_lost = self.container.is_some_and(|open| {
-            let is_there = match open.is_table() {
-                true => self.is_table(world, open.container),
-                false => containers.is_viewing(open.container, self.runtime_id),
+            let is_there = match open.bench() {
+                Some(bench) => self.bench_at(world, open.container) == Some(bench),
+                None => containers.is_viewing(open.container, self.runtime_id),
             };
             !is_there || !self.within_reach(open.container)
         });
@@ -1607,7 +1608,8 @@ impl PlaySession {
     fn station(&self, world: &World, around: &dyn Surroundings) -> Option<Station> {
         let station = match self.container {
             Some(open) => {
-                let is_there = !open.is_table() || self.is_table(world, open.container);
+                let bench = open.bench();
+                let is_there = bench.is_none() || self.bench_at(world, open.container) == bench;
                 let is_near = is_there && self.within_reach(open.container);
                 open.station.filter(|_| is_near)
             }
@@ -1616,10 +1618,47 @@ impl PlaySession {
         station.filter(|station| self.menu.is_none() && around.has_station(*station))
     }
 
-    fn is_table(&self, world: &World, position: [i32; 3]) -> bool {
-        let block = world.block(position);
-        let state = block.and_then(|block| self.blocks.state(block));
-        state.is_some_and(|state| state.name == CRAFTING_TABLE)
+    #[must_use]
+    pub fn open_station(&self) -> Option<Station> {
+        let inventory = self.inventory_open.then_some(Station::Inventory);
+        self.container.map_or(inventory, |open| open.station)
+    }
+
+    fn bench_at(&self, world: &World, position: [i32; 3]) -> Option<Station> {
+        Station::of_block(&self.blocks.state(world.block(position)?)?.name)
+    }
+
+    fn note_laid(&mut self) {
+        let bench = self.container.and_then(|open| open.bench());
+        let laid = bench.map(|_| self.inventory.grid());
+        if self.laid != laid {
+            self.laid = laid;
+            self.facts.extend(bench.map(Fact::Laid));
+        }
+    }
+
+    pub(crate) fn offer_enchantments(
+        &mut self,
+        offers: &[EnchantOffer],
+        out: &mut Vec<GamePacket>,
+    ) {
+        if self.open_station() != Some(Station::EnchantingTable) {
+            return;
+        }
+        let offers = &offers[..offers.len().min(MAX_ENCHANT_OFFERS)];
+        let [laid, ..] = self.inventory.grid();
+        self.offers = self.offers.renewed(laid.stack_id, offers.len());
+        let options = self
+            .offers
+            .ids()
+            .zip(offers)
+            .map(|(id, offer)| EnchantOption {
+                id,
+                levels: offer.levels,
+                enchantments: offer.enchantments.clone(),
+                name: offer.name.clone(),
+            });
+        out.push(GamePacket::PlayerEnchantOptions(options.collect()));
     }
 
     pub(crate) fn close_container(
@@ -1697,12 +1736,9 @@ impl PlaySession {
         let position = use_item.position;
         let places_instead = self.pose.sneaking && self.inventory.held().is_some();
         let kind = ContainerKind::at(&self.blocks, world, position);
-        let is_table = self.is_table(world, position);
-        let station = match kind {
-            Some(kind) => kind.station(),
-            None => is_table.then_some(Station::CraftingTable),
-        };
-        let is_usable = kind.is_some() || is_table;
+        let bench = self.bench_at(world, position);
+        let station = kind.map_or(bench, ContainerKind::station);
+        let is_usable = kind.is_some() || bench.is_some();
         if !is_usable
             || station.is_some_and(|station| !around.has_station(station))
             || places_instead
@@ -1724,9 +1760,9 @@ impl PlaySession {
             return true;
         }
         self.close_container(world, containers, dropped, Some(around), out);
-        let opened = match is_table {
-            true => Some(position),
-            false => containers.enter(world, position, self.runtime_id),
+        let opened = match bench {
+            Some(_) => Some(position),
+            None => containers.enter(world, position, self.runtime_id),
         };
         self.show_containers(world, containers, out);
         if let Some(container) = opened {
@@ -1737,6 +1773,7 @@ impl PlaySession {
                 station,
             };
             self.container = Some(open);
+            self.laid = None;
             self.inventory_open = false;
             self.inventory_outdated |= self.inventory.has_grid_items();
             self.facts.push(Fact::Opened(container));
@@ -1746,7 +1783,7 @@ impl PlaySession {
                 position,
                 entity_unique_id: -1,
             }));
-            if !open.is_table() {
+            if open.bench().is_none() {
                 out.push(self.window(u32::from(window), containers.instances(container)));
             }
         }
@@ -1870,19 +1907,17 @@ impl PlaySession {
         }
         let mut interface = vec![ItemInstance::empty(); INTERFACE_SLOTS];
         interface[0] = self.inventory.cursor_instance();
-        let is_table = self.container.is_some_and(|open| open.is_table());
-        let grid = match is_table {
-            true => LARGE_GRID_START..LARGE_GRID_START + GRID_SLOTS,
-            false => SMALL_GRID_START..LARGE_GRID_START,
-        };
-        for (slot, item) in interface[grid].iter_mut().zip(self.inventory.grid()) {
+        let bench = self.container.and_then(|open| open.bench());
+        let bench = bench.unwrap_or(Station::Inventory);
+        let cells = interface.iter_mut().skip(bench.first_grid_slot().into());
+        for (slot, item) in cells.take(bench.grid_slots()).zip(self.inventory.grid()) {
             *slot = item;
         }
         out.push(self.window(WINDOW_INVENTORY, self.inventory.instances()));
         self.push_armour(out);
         out.push(self.window(WINDOW_INTERFACE, interface));
         out.push(self.window(WINDOW_OFFHAND, vec![self.inventory.offhand()]));
-        if let Some(open) = self.container.filter(|open| !open.is_table()) {
+        if let Some(open) = self.container.filter(|open| open.bench().is_none()) {
             let items = containers.instances(open.container);
             out.push(self.window(u32::from(open.window), items));
         }
@@ -1941,6 +1976,7 @@ impl PlaySession {
         dropped: &mut DroppedItems,
         around: &mut dyn Surroundings,
         request: &StackRequest,
+        out: &mut Vec<GamePacket>,
     ) -> StackResponse {
         let rejected = StackResponse {
             request_id: request.id,
@@ -1972,6 +2008,8 @@ impl PlaySession {
                 session: self,
                 around,
                 station,
+                offers: self.offers,
+                work: None,
             };
             let key = self.container.map(|open| open.container);
             let made = key.and_then(|key| Some((key, containers.made(key)?.clone())));
@@ -1994,8 +2032,12 @@ impl PlaySession {
                     }
                 }
             };
+            let work = bench.work.take();
             if response.outcome != StackOutcome::Rejected {
                 self.inventory = next;
+                if let Some(work) = work {
+                    self.finish_work(work, out);
+                }
                 if let Some((key, made)) = made {
                     let left = containers.made(key).map_or(0, |left| left.count);
                     let count = made.count.saturating_sub(left);
@@ -2024,6 +2066,19 @@ impl PlaySession {
             self.throw(world, dropped, stack);
         }
         response
+    }
+
+    fn finish_work(&mut self, work: Craftwork, out: &mut Vec<GamePacket>) {
+        if work.levels > 0 {
+            let left = Experience {
+                level: self.experience.level.saturating_sub(work.levels),
+                ..self.experience
+            };
+            self.set_experience(left, out);
+        }
+        self.inventory_outdated |=
+            matches!(work.station, Station::EnchantingTable | Station::Anvil);
+        self.facts.push(Fact::Crafted(work));
     }
 
     fn actor_data(&self) -> SetActorData {
@@ -2282,7 +2337,8 @@ impl PlaySession {
             self.publish_chunks(out);
         }
         if let Some(request) = input.stack_request {
-            let response = self.answer_stack_request(world, containers, dropped, around, &request);
+            let response =
+                self.answer_stack_request(world, containers, dropped, around, &request, out);
             out.push(GamePacket::ItemStackResponse(vec![response]));
         }
         self.digging.begin_input();
@@ -3216,7 +3272,7 @@ impl PlaySession {
         let Some(tool) = self.mining.tool(held.network_id) else {
             return;
         };
-        let damage = damage_of(held);
+        let damage = held.damage();
         let blows = (blows_of_mining(tool), wear_of_tool(held));
         let worn = wear(held, tool.durability, blows, &mut || dropped.next_roll());
         if worn.is_none() {
@@ -3294,7 +3350,7 @@ impl PlaySession {
             return;
         };
         let held = self.inventory.slot(usize::from(slot));
-        let is_known = held.is_some_and(|held| damage_of(held) == damage);
+        let is_known = held.is_some_and(|held| held.damage() == damage);
         if !is_known {
             self.push_slot(slot, out);
         }

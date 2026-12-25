@@ -111,6 +111,7 @@ impl Module for Workshop {
         Some(Crafted {
             consumed,
             results: results.collect(),
+            levels: 0,
         })
     }
 }
@@ -247,7 +248,7 @@ fn a_client_that_lies_about_what_it_spends_changes_nothing() -> TestResult {
     for consumed in spent {
         server.tick();
         let mut actions = vec![craft(PLANKS, 2)];
-        actions.extend(consumed.iter().copied());
+        actions.extend(consumed.iter().cloned());
         actions.push(take(8, server.cursor_slot(id)));
         assert!(!server.move_items(id, actions), "{consumed:?}");
         assert_eq!(total(&server, id, LOG), 9);
@@ -292,15 +293,25 @@ fn every_result_must_be_taken_and_only_once() -> TestResult {
     let spend = consume(1, server.grid_slot(id, 0));
     let cursor = server.cursor_slot(id);
     let attempts = [
-        vec![craft(PLANKS, 1), spend],
-        vec![craft(PLANKS, 1), spend, take(3, cursor)],
-        vec![craft(PLANKS, 1), spend, take(5, cursor)],
-        vec![craft(PLANKS, 1), take(4, cursor), craft(PLANKS, 1), spend],
-        vec![craft(PLANKS, 1), craft(PLANKS, 1), spend, take(4, cursor)],
-        vec![take(4, cursor), craft(PLANKS, 1), spend],
+        vec![craft(PLANKS, 1), spend.clone()],
+        vec![craft(PLANKS, 1), spend.clone(), take(3, cursor)],
+        vec![craft(PLANKS, 1), spend.clone(), take(5, cursor)],
+        vec![
+            craft(PLANKS, 1),
+            take(4, cursor),
+            craft(PLANKS, 1),
+            spend.clone(),
+        ],
+        vec![
+            craft(PLANKS, 1),
+            craft(PLANKS, 1),
+            spend.clone(),
+            take(4, cursor),
+        ],
+        vec![take(4, cursor), craft(PLANKS, 1), spend.clone()],
         vec![StackAction::Create { results_slot: 0 }, take(4, cursor)],
-        vec![spend],
-        vec![spend, craft(PLANKS, 1), take(4, cursor)],
+        vec![spend.clone()],
+        vec![spend.clone(), craft(PLANKS, 1), take(4, cursor)],
     ];
     for actions in attempts {
         server.tick();
@@ -367,18 +378,24 @@ fn a_recipe_with_leftovers_gives_each_of_them_once() -> TestResult {
     let slot = server.inventory_slot(id, 20);
     let create = |results_slot| StackAction::Create { results_slot };
     let wrong = [
-        vec![craft(CAKE, 1), spend, take(1, cursor)],
-        vec![craft(CAKE, 1), spend, create(0), take(1, cursor)],
-        vec![craft(CAKE, 1), spend, create(0), create(1), take(3, cursor)],
+        vec![craft(CAKE, 1), spend.clone(), take(1, cursor)],
+        vec![craft(CAKE, 1), spend.clone(), create(0), take(1, cursor)],
         vec![
             craft(CAKE, 1),
-            spend,
+            spend.clone(),
+            create(0),
+            create(1),
+            take(3, cursor),
+        ],
+        vec![
+            craft(CAKE, 1),
+            spend.clone(),
             create(1),
             take(3, slot),
             create(1),
             take(3, slot),
         ],
-        vec![craft(CAKE, 1), spend, create(2)],
+        vec![craft(CAKE, 1), spend.clone(), create(2)],
     ];
     for actions in wrong {
         server.tick();
@@ -387,7 +404,7 @@ fn a_recipe_with_leftovers_gives_each_of_them_once() -> TestResult {
     }
     let right = vec![
         craft(CAKE, 1),
-        spend,
+        spend.clone(),
         create(0),
         take(1, cursor),
         create(1),
@@ -429,9 +446,9 @@ fn crafts_from_the_recipe_book_with_what_the_inventory_holds() -> TestResult {
         times: 2,
     };
     let cursor = server.cursor_slot(id);
-    assert!(!server.move_items(id, vec![auto, consume(1, slot), take(8, cursor)]));
-    assert!(!server.move_items(id, vec![auto, consume(6, slot), take(8, cursor)]));
-    assert!(server.move_items(id, vec![auto, consume(2, slot), take(8, cursor)]));
+    assert!(!server.move_items(id, vec![auto.clone(), consume(1, slot), take(8, cursor)]));
+    assert!(!server.move_items(id, vec![auto.clone(), consume(6, slot), take(8, cursor)]));
+    assert!(server.move_items(id, vec![auto.clone(), consume(2, slot), take(8, cursor)]));
     assert_eq!(total(&server, id, LOG), 3);
     assert_eq!(total(&server, id, PLANK), 8);
     Ok(())
