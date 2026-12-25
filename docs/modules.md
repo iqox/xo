@@ -490,6 +490,23 @@ fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
 - `require_packs` keeps out the players who do not accept the packs of the server. Without it they can play without them.
 - The packs of modules go before those in the folder `packs`. Raise the `version` in `manifest.json` when you change a pack.
 
+## Items of your own
+
+Add them in `prepare`, together with the pack that has their pictures:
+
+```rust
+fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+    setup.pack(include_bytes!("../ruby.mcpack"))?;
+    setup.item(CustomItem::new("ruby:gem").name("Ruby").icon("ruby_gem").max_stack(16))
+}
+```
+
+- `icon` is a name from `textures/item_texture.json` of the pack. Without it, xo uses what follows the `:` in the name of the item.
+- The item is in the creative menu and in `/give`, and `level.item("ruby:gem", 3)` makes some.
+- If you remove the module, xo keeps the items that players and chests have, but does not show them. They return with the module.
+- Up to 1024 items. The names of the game, `minecraft:`, cannot be used.
+- `TestServer::with_modules(GameMode::Creative, &modules)` in `xo-testing` starts a server that has them.
+
 ## Fighting
 
 Nobody can be hurt until a module says so:

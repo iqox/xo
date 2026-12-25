@@ -9,7 +9,7 @@ use xo_config::{ConfigError, WorldName};
 use xo_player::{
     AccountKey, Caller, DataAnswer, DataRequest, Dispatch, HallDoors, HallError, HallEvent, Ledger,
     Level, LevelEvent, LevelSettings, LoadedPlayer, Modules, OpenHall, Order, PlaySession,
-    PlayerId, PlayerProfile, PlayerRecord, Report, ServerRequest, SetupError, UnsavedPlayer,
+    PlayerId, PlayerProfile, PlayerRecord, Report, ServerRequest, Setup, SetupError, UnsavedPlayer,
     answer_requests, vanilla_commands,
 };
 use xo_protocol::{
@@ -47,6 +47,8 @@ pub enum TestError {
     Commands(#[from] CommandSetError),
     #[error("the main world already has another game mode")]
     MainGameMode,
+    #[error(transparent)]
+    Setup(#[from] SetupError),
 }
 
 pub fn catalog() -> Result<&'static SpawnCatalog, TestError> {
@@ -58,6 +60,7 @@ type Columns = BTreeMap<[i32; 2], Column>;
 
 pub struct TestServer {
     pub(crate) level: Level,
+    catalog: SpawnCatalog,
     game_mode: GameMode,
     pub(crate) input_tick: u64,
     pub(crate) sent: BTreeMap<PlayerId, Vec<GamePacket>>,
@@ -82,14 +85,33 @@ pub struct TestServer {
 
 impl TestServer {
     pub fn new(game_mode: GameMode) -> Result<Self, TestError> {
-        Self::with_world(game_mode, flat_world()?)
+        Self::with_world(game_mode, flat_world(catalog()?))
     }
 
     pub fn with_world(game_mode: GameMode, world: World) -> Result<Self, TestError> {
-        let level = level_of(world, game_mode, NOON, SPAWN)?;
+        Self::with_catalog(game_mode, world, catalog()?.clone())
+    }
+
+    pub fn with_modules(game_mode: GameMode, modules: &Modules) -> Result<Self, TestError> {
+        let mut catalog = catalog()?.clone();
+        let setup = modules.prepare()?;
+        setup.complete(&mut catalog)?;
+        let mut server = Self::with_catalog(game_mode, flat_world(&catalog), catalog)?;
+        server.open(setup);
+        modules.install_in(&mut server.level)?;
+        Ok(server)
+    }
+
+    fn with_catalog(
+        game_mode: GameMode,
+        world: World,
+        catalog: SpawnCatalog,
+    ) -> Result<Self, TestError> {
+        let level = level_of(world, &catalog, game_mode, NOON, SPAWN)?;
         let (to_halls, hall_events) = channel();
         Ok(Self {
             level,
+            catalog,
             game_mode,
             input_tick: 0,
             sent: BTreeMap::new(),
@@ -114,7 +136,11 @@ impl TestServer {
     }
 
     pub fn prepare(&mut self, modules: &Modules) -> Result<(), SetupError> {
-        let mut setup = modules.prepare()?;
+        self.open(modules.prepare()?);
+        Ok(())
+    }
+
+    fn open(&mut self, mut setup: Setup) {
         if let Some(ledger) = setup.take_ledger() {
             self.ledger = ledger;
         }
@@ -133,7 +159,6 @@ impl TestServer {
         }
         let halls = plans.into_iter().map(|plan| plan.open(copies.clone()));
         self.halls = halls.collect();
-        Ok(())
     }
 
     pub fn stop_halls(&mut self) {
@@ -187,7 +212,9 @@ impl TestServer {
         prepare: impl FnOnce(&mut Level) -> Result<(), CommandSetError>,
     ) -> Result<(), TestError> {
         let name = WorldName::parse(name)?;
-        let mut level = level_of(flat_world()?, game_mode, NOON, SPAWN)?.named(name.clone());
+        let world = flat_world(&self.catalog);
+        let level = level_of(world, &self.catalog, game_mode, NOON, SPAWN)?;
+        let mut level = level.named(name.clone());
         prepare(&mut level)?;
         self.level.introduce(&mut level);
         self.worlds.insert(name.clone(), level);
@@ -241,7 +268,8 @@ impl TestServer {
             original.world().seed(),
             Arc::clone(original.world().generator()),
         );
-        let level = level_of(world, *game_mode, time, spawn).map_err(|error| error.to_string())?;
+        let level = level_of(world, &self.catalog, *game_mode, time, spawn)
+            .map_err(|error| error.to_string())?;
         let mut level = level.named(copy.clone());
         let installed = modules.install_in(&mut level);
         installed.map_err(|error| error.to_string())?;
@@ -402,8 +430,8 @@ impl TestServer {
     }
 
     #[must_use]
-    pub fn block_at(&self, position: [i32; 3]) -> Option<&'static str> {
-        let blocks = &catalog().ok()?.blocks;
+    pub fn block_at(&self, position: [i32; 3]) -> Option<&str> {
+        let blocks = &self.catalog.blocks;
         let state = blocks.state(self.level.world().block(position)?)?;
         Some(&state.name)
     }
@@ -589,21 +617,20 @@ fn answer_all(
     ids.into_iter().zip(answers).collect()
 }
 
-fn flat_world() -> Result<World, TestError> {
-    let catalog = catalog()?;
+fn flat_world(catalog: &SpawnCatalog) -> World {
     let block = |name| catalog.blocks.default_state(name).unwrap_or_default();
     let ground = (MIN_Y..=GROUND).map(|y| if y == GROUND { STONE } else { AIR });
     let layers: Vec<u32> = ground.map(block).collect();
-    Ok(World::flat(block(AIR), &layers))
+    World::flat(block(AIR), &layers)
 }
 
 fn level_of(
     world: World,
+    catalog: &SpawnCatalog,
     game_mode: GameMode,
     time: i64,
     spawn: [f32; 3],
 ) -> Result<Level, TestError> {
-    let catalog = catalog()?;
     let settings = LevelSettings {
         game_mode,
         position: spawn,

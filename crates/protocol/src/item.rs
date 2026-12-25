@@ -229,6 +229,14 @@ impl ItemStackSizes {
         }
     }
 
+    pub fn set(&mut self, network_id: i32, size: u8) {
+        if size == DEFAULT_MAX_STACK_SIZE {
+            self.sizes.remove(&network_id);
+        } else {
+            self.sizes.insert(network_id, size);
+        }
+    }
+
     #[must_use]
     pub fn max(&self, network_id: i32) -> u8 {
         self.sizes

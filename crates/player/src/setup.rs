@@ -2,7 +2,9 @@ use std::error::Error;
 
 use bytes::Bytes;
 use xo_pack::Pack;
+use xo_protocol::SpawnCatalog;
 
+use crate::custom::{CustomContent, CustomItem};
 use crate::data::{Ledger, LedgerError};
 use crate::hall::{Hall, HallPlan, MAX_HALLS};
 
@@ -14,6 +16,7 @@ pub struct Setup {
     halls: Vec<HallPlan>,
     packs: Vec<Pack>,
     are_packs_required: bool,
+    content: CustomContent,
 }
 
 impl Setup {
@@ -48,6 +51,14 @@ impl Setup {
         let pack = pack.map_err(|err| format!("its resource pack was not accepted: {err}"))?;
         self.packs.push(pack);
         Ok(())
+    }
+
+    pub fn item(&mut self, item: CustomItem) -> Result<(), SetupError> {
+        self.content.add_item(item)
+    }
+
+    pub fn complete(&self, catalog: &mut SpawnCatalog) -> Result<(), SetupError> {
+        self.content.complete(catalog)
     }
 
     pub fn require_packs(&mut self) {

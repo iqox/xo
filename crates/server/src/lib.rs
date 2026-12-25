@@ -283,12 +283,13 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     let server_scalar = random_server_scalar()?;
     let mut catalog = xo_vanilla::load().map_err(io::Error::other)?;
     catalog.packs = Arc::clone(packs.offer());
+    setup.complete(&mut catalog).map_err(io::Error::other)?;
     tracing::info!(
         items = catalog.items.len(),
         creative = catalog.creative.items.len(),
         shapes = catalog.voxel_shapes.shapes.len(),
         block_states = catalog.blocks.len(),
-        "vanilla catalog loaded"
+        "catalog loaded"
     );
     let opener = Arc::new(WorldOpener::new(catalog, modules, &config)?);
     let mut main_world = opener.open_main()?;

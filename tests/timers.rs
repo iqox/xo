@@ -136,7 +136,9 @@ fn a_far_zone_is_loaded_kept_and_released() {
     assert_eq!(take(&log), expected);
     server.ticks(3);
     assert_eq!(take(&log), ["Ok(())"]);
-    let far = |server: &TestServer| server.block_at(FAR);
+    fn far(server: &TestServer) -> Option<&str> {
+        server.block_at(FAR)
+    }
     server.ticks(UNLOAD_INTERVAL_TICKS as u32 * 2);
     assert_eq!(far(&server), Some("minecraft:gold_block"));
     server.say(ana, "release");
