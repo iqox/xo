@@ -23,6 +23,7 @@ struct DecodeBudget {
     start_remaining: usize,
     tags_read: usize,
     max_tags: usize,
+    max_items: usize,
     max_bytes: usize,
 }
 
@@ -32,6 +33,7 @@ impl DecodeBudget {
             start_remaining: reader.remaining(),
             tags_read: 0,
             max_tags: MAX_NBT_TOTAL_TAGS,
+            max_items: MAX_NBT_LIST_LEN,
             max_bytes: MAX_NBT_TOTAL_BYTES,
         }
     }
@@ -39,6 +41,7 @@ impl DecodeBudget {
     const fn stored(reader: &Reader<'_>) -> Self {
         Self {
             max_tags: MAX_STORED_NBT_TOTAL_TAGS,
+            max_items: MAX_STORED_NBT_TOTAL_TAGS,
             max_bytes: MAX_STORED_NBT_TOTAL_BYTES,
             ..Self::new(reader)
         }
@@ -280,16 +283,21 @@ fn read_list(
         return Err(NbtError::DepthLimitExceeded { max: MAX_NBT_DEPTH });
     }
     let elem_tag = reader.read_u8()?;
-    let len = read_length(reader, encoding, MAX_NBT_LIST_LEN)?;
+    let len = read_length(reader, encoding, budget.max_items)?;
+    if elem_tag > TAG_LONG_ARRAY {
+        return Err(NbtError::UnknownTag(elem_tag));
+    }
     if len == 0 {
-        if elem_tag > TAG_LONG_ARRAY {
-            return Err(NbtError::UnknownTag(elem_tag));
-        }
         budget.check_bytes(reader)?;
         return Ok(NbtTag::List(Vec::new()));
     }
     if elem_tag == TAG_END {
         return Err(NbtError::InvalidListElementTag);
+    }
+    if budget.tags_read.saturating_add(len) > budget.max_tags {
+        return Err(NbtError::TotalTagsLimitExceeded {
+            max: budget.max_tags,
+        });
     }
     budget.check_additional_bytes(reader, len)?;
     let mut items = Vec::with_capacity(len.min(MAX_RESERVED_ITEMS));
@@ -399,8 +407,18 @@ fn write_list(
             return Err(NbtError::ListTypeMismatch { expected, got });
         }
     }
+    let max = match encoding {
+        NbtEncoding::LittleEndian => MAX_STORED_NBT_TOTAL_TAGS,
+        NbtEncoding::NetworkLittleEndian => MAX_NBT_LIST_LEN,
+    };
+    if items.len() > max {
+        return Err(NbtError::CollectionLimitExceeded {
+            max,
+            got: items.len(),
+        });
+    }
     writer.write_u8(expected);
-    write_length(writer, encoding, items.len(), MAX_NBT_LIST_LEN)?;
+    write_length(writer, encoding, items.len(), max)?;
     for item in items {
         write_payload(writer, encoding, item, depth + 1)?;
     }

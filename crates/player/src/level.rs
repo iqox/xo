@@ -17,7 +17,7 @@ use xo_protocol::{
     PlayerList, PlayerListEntry, RemoveActor, SetActorData, Skin, SpawnAction, SpawnCatalog,
     SpawnSequence, SpawnSettings, TakeItemActor, Text, Transfer,
 };
-use xo_world::{Column, MIN_Y, SavedColumn, UnsavedColumn, World};
+use xo_world::{BlockUpgrades, Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 
 use crate::attempt::{Attempt, Surroundings};
 use crate::camera::{Camera, camera_presets};
@@ -69,6 +69,7 @@ mod harm;
 mod maps;
 mod operator;
 mod orders;
+mod paste;
 mod post;
 mod puppets;
 mod speech;
@@ -352,6 +353,7 @@ pub struct Level {
     projectiles: Projectiles,
     falling: FallingBlocks,
     displays: Displays,
+    upgrades: Arc<BlockUpgrades>,
     catalog: SpawnCatalog,
     settings: LevelSettings,
     members: BTreeMap<PlayerId, Member>,
@@ -387,6 +389,7 @@ pub struct Level {
     last_form: u32,
     next_lightning_id: u64,
     pub(crate) answers_an_edit: bool,
+    pasted_this_tick: usize,
     weather: Weather,
     combat: Option<Combat>,
     scores: Scores,
@@ -463,6 +466,7 @@ impl Level {
             projectiles: Projectiles::new(),
             falling: FallingBlocks::default(),
             displays: Displays::new(),
+            upgrades: Arc::default(),
             catalog,
             settings,
             members: BTreeMap::new(),
@@ -499,6 +503,7 @@ impl Level {
             weather: Weather::default(),
             next_lightning_id: FIRST_LIGHTNING_ID,
             answers_an_edit: false,
+            pasted_this_tick: 0,
             combat: None,
             scores: Scores::default(),
             harms: Vec::new(),
@@ -511,6 +516,11 @@ impl Level {
             halls: Halls::default(),
             pictures: MapPictures::default(),
         }
+    }
+
+    #[must_use]
+    pub fn with_upgrades(self, upgrades: Arc<BlockUpgrades>) -> Self {
+        Self { upgrades, ..self }
     }
 
     pub fn install<M: Module>(&mut self, module: M) -> Result<(), CommandSetError> {
@@ -1122,7 +1132,7 @@ impl Level {
         }
     }
 
-    fn show_containers(&mut self) {
+    pub(super) fn show_containers(&mut self) {
         for position in self.containers.take_changed() {
             self.record_change(position, None);
         }
@@ -1340,6 +1350,7 @@ impl Level {
         let mut views: BTreeMap<PlayerId, Vec<GamePacket>> = BTreeMap::new();
         let mut relocated = BTreeSet::new();
         self.ticks += 1;
+        self.pasted_this_tick = 0;
         self.release_buttons(self.ticks);
         self.tell_refused_requests(out);
         self.note_departures();

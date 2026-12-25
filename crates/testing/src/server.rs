@@ -17,7 +17,7 @@ use xo_protocol::{
     SetLocalPlayerAsInitialised, Skin, SpawnCatalog,
 };
 use xo_vanilla::VanillaError;
-use xo_world::{Column, MIN_Y, UnsavedColumn, World};
+use xo_world::{BlockUpgrades, Column, MIN_Y, UnsavedColumn, UpgradeError, World};
 
 use crate::ledger::MemoryLedger;
 
@@ -32,11 +32,15 @@ const AIR: &str = "minecraft:air";
 const STONE: &str = "minecraft:stone";
 
 static CATALOG: LazyLock<Result<SpawnCatalog, VanillaError>> = LazyLock::new(xo_vanilla::load);
+static UPGRADES: LazyLock<Result<Arc<BlockUpgrades>, UpgradeError>> =
+    LazyLock::new(|| BlockUpgrades::decode(xo_vanilla::BLOCK_UPGRADES_NBT).map(Arc::new));
 
 #[derive(Debug, Error)]
 pub enum TestError {
     #[error("the game data cannot be read: {0}")]
     Catalog(&'static VanillaError),
+    #[error("the block upgrades cannot be read: {0}")]
+    Upgrades(&'static UpgradeError),
     #[error(transparent)]
     WorldName(#[from] ConfigError),
     #[error("the game commands are not valid: {0}")]
@@ -578,7 +582,8 @@ fn flat_level(game_mode: GameMode, time: i64, spawn: [f32; 3]) -> Result<Level, 
         max_chunk_radius: CHUNK_RADIUS,
         max_players: MAX_PLAYERS,
     };
-    let mut level = Level::new(world, catalog.clone(), settings);
+    let upgrades = Arc::clone(UPGRADES.as_ref().map_err(TestError::Upgrades)?);
+    let mut level = Level::new(world, catalog.clone(), settings).with_upgrades(upgrades);
     level.set_commands(vanilla_commands()?);
     Ok(level)
 }

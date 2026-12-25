@@ -34,7 +34,7 @@ pub(crate) enum WorldStorage {
 
 pub(crate) struct WorldOpener {
     catalog: SpawnCatalog,
-    upgrades: BlockUpgrades,
+    upgrades: Arc<BlockUpgrades>,
     air: u32,
     modules: Modules,
     config: ServerConfig,
@@ -53,7 +53,7 @@ impl WorldOpener {
         Ok(Self {
             air: block_named(&catalog, &upgrades, AIR_BLOCK)?,
             catalog,
-            upgrades,
+            upgrades: Arc::new(upgrades),
             modules,
             config: config.clone(),
             max_chunk_radius: i32::from(config.max_chunk_radius),
@@ -136,7 +136,7 @@ impl WorldOpener {
         }
         let file = path.display();
         let blocks = Arc::clone(&self.catalog.blocks);
-        let upgrades = self.upgrades.clone();
+        let upgrades = BlockUpgrades::clone(&self.upgrades);
         let mut storage = Storage::open_with_cache(path, cache_bytes, self.air, blocks, upgrades)
             .map_err(|err| io::Error::other(format!("cannot open {file}: {err}")))?;
         let level_data = storage.level().map_err(io::Error::other)?;
@@ -199,7 +199,9 @@ impl WorldOpener {
             max_chunk_radius: self.max_chunk_radius,
             max_players: self.max_players,
         };
-        let mut level = Level::new(world, self.catalog.clone(), settings).named(name);
+        let mut level = Level::new(world, self.catalog.clone(), settings)
+            .named(name)
+            .with_upgrades(Arc::clone(&self.upgrades));
         level.set_commands(vanilla_commands().map_err(io::Error::other)?);
         let installed = self.modules.install_in(&mut level);
         installed.map_err(io::Error::other)?;

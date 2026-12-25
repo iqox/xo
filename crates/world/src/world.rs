@@ -202,6 +202,10 @@ impl World {
         self.edit(position, |column| column.set_block_data(position, data))
     }
 
+    pub fn clear_block_data(&mut self, position: [i32; 3]) -> Result<(), WorldError> {
+        self.edit(position, |column| column.clear_block_data(position))
+    }
+
     #[must_use]
     pub fn entities(&self, position: [i32; 2]) -> &[Arc<NbtTag>] {
         self.columns
@@ -215,6 +219,10 @@ impl World {
         entities: Vec<Arc<NbtTag>>,
     ) -> Result<(), WorldError> {
         self.edit_column(position, |column| column.set_entities(entities))
+    }
+
+    pub fn set_second_layer(&mut self, position: [i32; 3], block: u32) -> Result<(), WorldError> {
+        self.edit(position, |column| column.cover(position, block))
     }
 
     pub fn drain(&mut self, position: [i32; 3]) -> Result<(), WorldError> {

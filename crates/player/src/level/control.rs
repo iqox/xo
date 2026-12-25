@@ -1135,6 +1135,17 @@ impl Level {
     }
 
     pub(super) fn check_editable(&self, zone: Zone) -> Result<(), EditError> {
+        self.check_loaded(zone)?;
+        match zone
+            .columns()
+            .find(|column| !self.world.is_editable(*column))
+        {
+            Some(column) => Err(WorldError::Protected(column).into()),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) fn check_loaded(&self, zone: Zone) -> Result<(), EditError> {
         for corner in [zone.min(), zone.max()] {
             if !(MIN_Y..=MAX_Y).contains(&corner[1]) {
                 return Err(WorldError::OutOfBounds(corner).into());
@@ -1144,15 +1155,10 @@ impl Level {
         if volume > MAX_FILLED_BLOCKS {
             return Err(EditError::TooManyBlocks(volume));
         }
-        for column in zone.columns() {
-            if !self.world.is_loaded(column) {
-                return Err(WorldError::NotLoaded(column).into());
-            }
-            if !self.world.is_editable(column) {
-                return Err(WorldError::Protected(column).into());
-            }
+        match zone.columns().find(|column| !self.world.is_loaded(*column)) {
+            Some(column) => Err(WorldError::NotLoaded(column).into()),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     pub(super) fn put_block(
@@ -1164,8 +1170,9 @@ impl Level {
         let chest = partner(&self.catalog.blocks, &self.world, position);
         self.world.drain(position)?;
         self.world.set(position, block)?;
-        if let Some(data) = data {
-            self.world.set_block_data(position, data)?;
+        match data {
+            Some(data) => self.world.set_block_data(position, data)?,
+            None => self.world.clear_block_data(position)?,
         }
         self.record_change(position, None);
         self.containers.forget(&mut self.world, position);
@@ -1311,7 +1318,7 @@ impl Level {
         }
     }
 
-    fn keep(&mut self, zone: Zone) -> Result<(), EditError> {
+    pub(super) fn keep(&mut self, zone: Zone) -> Result<(), EditError> {
         let count = zone.column_count();
         if count > MAX_KEPT_COLUMNS as u64 {
             return Err(EditError::TooManyColumns);
@@ -1328,7 +1335,7 @@ impl Level {
         Ok(())
     }
 
-    fn release(&mut self, zone: Zone) {
+    pub(super) fn release(&mut self, zone: Zone) {
         if zone.column_count() > MAX_KEPT_COLUMNS as u64 {
             return;
         }

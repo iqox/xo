@@ -99,6 +99,14 @@ impl Column {
         true
     }
 
+    pub(crate) fn clear_block_data(&mut self, position: [i32; 3]) -> bool {
+        if self.block_data.remove(position).is_none() {
+            return false;
+        }
+        self.packet = OnceLock::new();
+        true
+    }
+
     #[must_use]
     pub fn entities(&self) -> &[Arc<NbtTag>] {
         &self.entities
@@ -130,6 +138,23 @@ impl Column {
             None
         };
         self.put(position, covered.unwrap_or_else(|| block.into()))
+    }
+
+    pub(crate) fn cover(&mut self, position: [i32; 3], block: u32) -> bool {
+        if block == self.air {
+            return self.drain(position).is_some();
+        }
+        if self.second_layer(position) == Some(block) {
+            return false;
+        }
+        let Some((index, slot)) = locate(position) else {
+            return false;
+        };
+        let layer =
+            self.second_layer[index].get_or_insert_with(|| Arc::new(SubChunk::filled(self.air)));
+        Arc::make_mut(layer).set(slot, block);
+        self.packet = OnceLock::new();
+        true
     }
 
     pub fn drain(&mut self, position: [i32; 3]) -> Option<u32> {

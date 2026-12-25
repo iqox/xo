@@ -646,3 +646,25 @@ fn joined(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
 - Calling `draw_map` again with the same name updates the picture and sends only the changed rectangle to players who hold that map. `erase_map` forgets a picture.
 - Any player holding the map in hand or offhand receives it automatically, and a player carrying the map in their inventory receives it when their game asks for it.
 - A world keeps up to `256` (`MAX_MAP_PICTURES`) pictures and forgets them when the world closes; each player's sent state is forgotten when they leave.
+
+## Copying and pasting buildings
+
+`level.capture(zone)` copies a loaded zone into a `Structure`, keeping blocks, waterlogging, chest contents, and sign text. A `Structure` can be turned in steps of 90 degrees with `turned`, flipped with `mirrored(Mirror::EastWest)` or `Mirror::NorthSouth`, and saved or loaded as `.mcstructure` bytes with `write` and `Structure::read`:
+
+```rust
+fn build(level: &mut Control<'_, Arena>, zone: Zone, corner: [i32; 3]) {
+    if let Ok(building) = level.capture(zone) {
+        let turned = building.turned(1).mirrored(Mirror::EastWest);
+        let _ = level.paste(turned, corner, |_, level, result| {
+            if result.is_err() {
+                level.broadcast("Could not finish pasting");
+            }
+        });
+    }
+}
+```
+
+- `capture` and `paste` need every column in the zone to be loaded and within `MAX_FILLED_BLOCKS` blocks and the world height; `paste` also requires every column to be editable and within `MAX_KEPT_COLUMNS` kept columns. If any check fails, nothing in the world changes and an error is returned at once.
+- Large buildings are pasted across ticks (up to 8,192 blocks per tick), keeping the zone loaded until the callback runs. If the world closes before that, the building stays half placed.
+- Entities are not copied, and places without a block in a `.mcstructure` file leave what was there.
+- `Structure::read` rejects files larger than `MAX_STRUCTURE_BYTES`, palettes larger than `MAX_STRUCTURE_PALETTE`, or sizes above `MAX_FILLED_BLOCKS` before reserving memory.
