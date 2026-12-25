@@ -57,3 +57,15 @@ keep = 10
 # Days kept in the folder `logs`, one file for each day, from 1 to 1000. 0 writes
 # no files, only the terminal.
 keep = 14
+
+[packs]
+# Resource packs are the .mcpack and .zip files in the folder `packs`.
+# If this is true, a player who does not accept them cannot join.
+required = false
+# Packs in the order they are applied, by file name. The others go after them.
+order = []
+
+# Addresses where players download a pack faster than from this server. The
+# same file must be in the folder `packs`.
+# [packs.urls]
+# "base.mcpack" = "https://example.com/base.mcpack"

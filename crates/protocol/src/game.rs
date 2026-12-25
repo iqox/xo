@@ -55,6 +55,11 @@ use crate::item::{
     write_voxel_shapes,
 };
 use crate::map::{MapItemData, read_map_info_request, write_map_item_data};
+use crate::pack::{
+    ID_RESOURCE_PACK_CHUNK_DATA, ID_RESOURCE_PACK_DATA_INFO, PackOffer, ResourcePackChunkData,
+    ResourcePackDataInfo, write_resource_pack_chunk_data, write_resource_pack_data_info,
+    write_resource_packs_info, write_stacked_packs,
+};
 use crate::player::{
     AddPlayer, Animate, HeldItemUpdate, MobArmourEquipment, MoveActorAbsolute, PlayerList,
     RemoveActor, write_add_player, write_animate, write_held_item_update,
@@ -198,35 +203,21 @@ impl GameMode {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PackResponse {
     Refused,
-    SendPacks,
+    SendPacks(Vec<String>),
     HaveAllPacks,
     Completed,
 }
 
-impl PackResponse {
-    const fn from_wire(raw: u32) -> Result<Self, ProtocolError> {
-        match raw {
-            0 => Ok(Self::Refused),
-            1 => Ok(Self::SendPacks),
-            2 => Ok(Self::HaveAllPacks),
-            3 => Ok(Self::Completed),
-            _ => Err(ProtocolError::UnknownPackResponse(raw)),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct ResourcePacksInfo;
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourcePackStack {
+    pub offer: Arc<PackOffer>,
     pub base_game_version: String,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourcePackClientResponse {
     pub response: PackResponse,
 }
@@ -315,9 +306,11 @@ pub struct RawPacket {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum GamePacket {
-    ResourcePacksInfo(ResourcePacksInfo),
+    ResourcePacksInfo(Arc<PackOffer>),
     ResourcePackStack(ResourcePackStack),
     ResourcePackClientResponse(ResourcePackClientResponse),
+    ResourcePackDataInfo(Box<ResourcePackDataInfo>),
+    ResourcePackChunkData(ResourcePackChunkData),
     JigsawStructureData,
     VoxelShapes(Arc<VoxelShapes>),
     BiomeDefinitionList(Arc<[BiomeDefinition]>),
@@ -408,6 +401,8 @@ impl GamePacket {
             Self::ResourcePacksInfo(_) => ID_RESOURCE_PACKS_INFO,
             Self::ResourcePackStack(_) => ID_RESOURCE_PACK_STACK,
             Self::ResourcePackClientResponse(_) => ID_RESOURCE_PACK_CLIENT_RESPONSE,
+            Self::ResourcePackDataInfo(_) => ID_RESOURCE_PACK_DATA_INFO,
+            Self::ResourcePackChunkData(_) => ID_RESOURCE_PACK_CHUNK_DATA,
             Self::JigsawStructureData => ID_JIGSAW_STRUCTURE_DATA,
             Self::VoxelShapes(_) => ID_VOXEL_SHAPES,
             Self::BiomeDefinitionList(_) => ID_BIOME_DEFINITION_LIST,
@@ -497,8 +492,12 @@ impl GamePacket {
         let mut writer = Writer::new(&mut buf);
         PacketHeader::new(self.packet_id()).encode(&mut writer)?;
         match self {
-            Self::ResourcePacksInfo(_) => write_resource_packs_info(&mut writer)?,
+            Self::ResourcePacksInfo(offer) => write_resource_packs_info(&mut writer, offer)?,
             Self::ResourcePackStack(stack) => write_resource_pack_stack(&mut writer, stack)?,
+            Self::ResourcePackDataInfo(info) => write_resource_pack_data_info(&mut writer, info)?,
+            Self::ResourcePackChunkData(chunk) => {
+                write_resource_pack_chunk_data(&mut writer, chunk)?;
+            }
             Self::JigsawStructureData => write_jigsaw_structure_data(&mut writer)?,
             Self::VoxelShapes(shapes) => write_voxel_shapes(&mut writer, shapes)?,
             Self::BiomeDefinitionList(biomes) => write_biome_definitions(&mut writer, biomes)?,
@@ -654,23 +653,12 @@ impl GamePacket {
     }
 }
 
-fn write_resource_packs_info(writer: &mut Writer<'_>) -> Result<(), ProtocolError> {
-    writer.write_bool(false);
-    writer.write_bool(false);
-    writer.write_bool(false);
-    writer.write_bool(false);
-    writer.write_uuid([0; 16]);
-    writer.write_str("")?;
-    writer.write_var_u32(0);
-    Ok(())
-}
-
 fn write_resource_pack_stack(
     writer: &mut Writer<'_>,
     stack: &ResourcePackStack,
 ) -> Result<(), ProtocolError> {
     writer.write_bool(false);
-    writer.write_var_u32(0);
+    write_stacked_packs(writer, &stack.offer)?;
     writer.write_str(&stack.base_game_version)?;
     writer.write_u32_le(0);
     writer.write_bool(false);
@@ -836,16 +824,25 @@ fn write_level_chunk(writer: &mut Writer<'_>, chunk: &LevelChunk) -> Result<(), 
 fn read_pack_response(
     reader: &mut Reader<'_>,
 ) -> Result<ResourcePackClientResponse, ProtocolError> {
-    let response = PackResponse::from_wire(reader.read_var_u32()?)?;
-    reader.read_str(MAX_PACK_RESPONSE_NAME_BYTES)?;
-    if response == PackResponse::SendPacks {
-        let count = reader.read_var_u32()? as usize;
-        if count > MAX_PACKS_TO_DOWNLOAD {
-            return Err(ProtocolError::TooManyPacks(count));
-        }
-        for _ in 0..count {
-            reader.read_str(MAX_PACK_ID_BYTES)?;
-        }
+    let kind = reader.read_var_u32()?;
+    if kind > 3 {
+        return Err(ProtocolError::UnknownPackResponse(kind));
     }
+    reader.read_str(MAX_PACK_RESPONSE_NAME_BYTES)?;
+    let response = match kind {
+        0 => PackResponse::Refused,
+        1 => PackResponse::SendPacks(read_pack_ids(reader)?),
+        2 => PackResponse::HaveAllPacks,
+        _ => PackResponse::Completed,
+    };
     Ok(ResourcePackClientResponse { response })
+}
+
+fn read_pack_ids(reader: &mut Reader<'_>) -> Result<Vec<String>, ProtocolError> {
+    let count = reader.read_var_u32()? as usize;
+    if count > MAX_PACKS_TO_DOWNLOAD {
+        return Err(ProtocolError::TooManyPacks(count));
+    }
+    let ids = (0..count).map(|_| Ok(reader.read_str(MAX_PACK_ID_BYTES)?.to_owned()));
+    ids.collect()
 }

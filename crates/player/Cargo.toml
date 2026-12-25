@@ -14,5 +14,6 @@ xo-binary = { path = "../binary" }
 xo-command = { path = "../command" }
 xo-config = { path = "../config" }
 xo-nbt = { path = "../nbt" }
+xo-pack = { path = "../pack" }
 xo-protocol = { path = "../protocol" }
 xo-world = { path = "../world" }

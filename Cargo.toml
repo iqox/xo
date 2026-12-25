@@ -12,7 +12,7 @@ name = "xo"
 path = "main.rs"
 
 [workspace]
-members = ["examples/arsenal", "examples/duel", "examples/gravity", "examples/plants", "examples/spleef", "crates/auth", "crates/binary", "crates/command", "crates/config", "crates/launcher", "crates/leveldb", "crates/nbt", "crates/nethernet", "crates/player", "crates/protocol", "crates/raknet", "crates/server", "crates/storage", "crates/testing", "crates/vanilla", "crates/world"]
+members = ["examples/arsenal", "examples/duel", "examples/gravity", "examples/plants", "examples/spleef", "crates/auth", "crates/binary", "crates/command", "crates/config", "crates/launcher", "crates/leveldb", "crates/nbt", "crates/nethernet", "crates/pack", "crates/player", "crates/protocol", "crates/raknet", "crates/server", "crates/storage", "crates/testing", "crates/vanilla", "crates/world"]
 exclude = ["modules", "target"]
 
 [workspace.package]
@@ -45,6 +45,7 @@ xo-config = { path = "crates/config" }
 xo-leveldb = { path = "crates/leveldb" }
 xo-nbt = { path = "crates/nbt" }
 xo-nethernet = { path = "crates/nethernet" }
+xo-pack = { path = "crates/pack" }
 xo-player = { path = "crates/player" }
 xo-protocol = { path = "crates/protocol" }
 xo-raknet = { path = "crates/raknet" }

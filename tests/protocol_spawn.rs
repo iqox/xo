@@ -226,13 +226,13 @@ fn sends_the_nearest_chunks_first() {
 
 #[test]
 fn rejects_refused_and_download_requests() {
-    for response in [PackResponse::Refused, PackResponse::SendPacks] {
+    for response in [PackResponse::Refused, PackResponse::SendPacks(Vec::new())] {
         let mut spawn = SpawnSequence::new(settings(8));
         let mut out = Vec::new();
         spawn.start(&mut out);
         out.clear();
         assert_eq!(
-            spawn.handle(pack(response), &mut out),
+            spawn.handle(pack(response.clone()), &mut out),
             Err(ProtocolError::RejectedPackResponse(response))
         );
         assert!(out.is_empty());

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 
 #[derive(Default, Deserialize)]
@@ -9,6 +11,15 @@ pub(crate) struct Options {
     pub(crate) view: ViewOptions,
     pub(crate) backups: BackupOptions,
     pub(crate) logs: LogOptions,
+    pub(crate) packs: PackOptions,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct PackOptions {
+    pub(crate) required: bool,
+    pub(crate) order: Vec<String>,
+    pub(crate) urls: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]

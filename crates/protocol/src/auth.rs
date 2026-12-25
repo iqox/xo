@@ -485,7 +485,7 @@ fn check_xuid(xuid: &str) -> Result<(), AuthError> {
     }
 }
 
-pub(crate) fn parse_uuid(text: &str) -> Result<[u8; 16], AuthError> {
+pub fn parse_uuid(text: &str) -> Result<[u8; 16], AuthError> {
     if text.len() != 36 {
         return Err(AuthError::InvalidUuid);
     }

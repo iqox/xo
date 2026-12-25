@@ -94,6 +94,7 @@ pub fn load() -> Result<SpawnCatalog, VanillaError> {
         collision: Arc::new(collision),
         item_upgrades: Arc::new(item_upgrades),
         mining: Arc::new(mining),
+        packs: Arc::default(),
     })
 }
 

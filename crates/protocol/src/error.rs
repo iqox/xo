@@ -89,6 +89,8 @@ pub enum ProtocolError {
     RuntimeIdMismatch { expected: u64, actual: u64 },
     #[error("client answered the resource packs with {0:?}")]
     RejectedPackResponse(crate::game::PackResponse),
+    #[error("this server needs its resource packs, accept them to join")]
+    PacksNeeded,
     #[error("resource pack response {0:?} arrived out of order")]
     UnexpectedPackResponse(crate::game::PackResponse),
     #[error("collection of {0} entries does not fit a u32 length")]

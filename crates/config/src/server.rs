@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,13 @@ pub struct WorldConfig {
     pub game_mode: GameMode,
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PacksConfig {
+    pub is_required: bool,
+    pub order: Vec<String>,
+    pub addresses: BTreeMap<String, String>,
+}
+
 pub const WORLDS_FOLDER: &str = "worlds";
 pub const WORLD_EXTENSION: &str = "redb";
 
@@ -51,6 +59,7 @@ pub struct ServerConfig {
     pub backup_minutes: u16,
     pub backups_kept: u16,
     pub logs_kept: u16,
+    pub packs: PacksConfig,
 }
 
 impl ServerConfig {
@@ -88,6 +97,7 @@ impl ServerConfig {
             view,
             backups,
             logs,
+            packs,
         } = toml::from_str(source)?;
         if world.file.is_empty() {
             return Err(ConfigError::NoWorldFile);
@@ -124,6 +134,11 @@ impl ServerConfig {
             backup_minutes: number("backups.interval", backups.interval, &BACKUP_MINUTES)?,
             backups_kept: number("backups.keep", backups.keep, &BACKUPS_KEPT)?,
             logs_kept: number("logs.keep", logs.keep, &LOGS_KEPT)?,
+            packs: PacksConfig {
+                is_required: packs.required,
+                order: packs.order,
+                addresses: packs.urls,
+            },
         })
     }
 }

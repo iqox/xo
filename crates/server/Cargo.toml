@@ -16,6 +16,7 @@ xo-auth = { path = "../auth" }
 xo-command = { path = "../command" }
 xo-config = { path = "../config" }
 xo-nethernet = { path = "../nethernet" }
+xo-pack = { path = "../pack" }
 xo-player = { path = "../player" }
 xo-protocol = { path = "../protocol" }
 xo-raknet = { path = "../raknet" }

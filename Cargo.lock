@@ -2654,6 +2654,7 @@ dependencies = [
  "xo-leveldb",
  "xo-nbt",
  "xo-nethernet",
+ "xo-pack",
  "xo-player",
  "xo-protocol",
  "xo-raknet",
@@ -2757,6 +2758,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "xo-pack"
+version = "0.0.1"
+dependencies = [
+ "bytes",
+ "flate2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "xo-protocol",
+]
+
+[[package]]
 name = "xo-player"
 version = "0.0.1"
 dependencies = [
@@ -2768,6 +2782,7 @@ dependencies = [
  "xo-command",
  "xo-config",
  "xo-nbt",
+ "xo-pack",
  "xo-protocol",
  "xo-world",
 ]
@@ -2818,6 +2833,7 @@ dependencies = [
  "xo-command",
  "xo-config",
  "xo-nethernet",
+ "xo-pack",
  "xo-player",
  "xo-protocol",
  "xo-raknet",
@@ -2846,6 +2862,7 @@ dependencies = [
 name = "xo-testing"
 version = "0.0.1"
 dependencies = [
+ "flate2",
  "serde_json",
  "thiserror",
  "xo-command",

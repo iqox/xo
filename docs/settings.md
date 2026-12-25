@@ -64,6 +64,27 @@ The copies go to the folder `backups`.
 
 There is one file for each day, in UTC. The files hold names and addresses of players: read them before you send them to someone.
 
+## [packs]
+
+Put resource packs, as `.mcpack` or `.zip` files, in a folder named `packs`. Up to 16 packs, 64 MiB each and 256 MiB together. Without packs, players notice nothing.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `required` | `false` | A player who does not accept the packs cannot join |
+| `order` | `[]` | File names in the order they are applied. The others go after them |
+
+Players download from the server at up to 640 KiB per second, so a pack of 10 MiB takes at least 16 seconds. For large packs, give an address:
+
+```toml
+[packs.urls]
+"base.mcpack" = "https://example.com/base.mcpack"
+```
+
+- The same file must also be in the folder `packs`. The files of a pack with an address should be inside a folder of the zip.
+- For an encrypted pack, write its key of 32 characters in `base.mcpack.key`, next to the pack. xo does not encrypt packs.
+- When you change a pack, raise the `version` in its `manifest.json`. Players keep the old one if the version is the same.
+- A damaged pack, or a file that is not a resource pack, stops the start and says why. Folders are not packs: zip them first.
+
 ## Other files
 
 | File | Contents |

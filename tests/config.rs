@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
-use xo_config::{ConfigError, DEFAULT_FILE, MAX_PEER_PORTS, ServerConfig, WorldName};
+use xo_config::{ConfigError, DEFAULT_FILE, MAX_PEER_PORTS, PacksConfig, ServerConfig, WorldName};
 use xo_protocol::GameMode;
 
 fn parse(source: &str) -> ServerConfig {
@@ -46,7 +46,7 @@ fn the_default_file_names_every_option() {
     let options = DEFAULT_FILE
         .lines()
         .filter(|line| !line.starts_with('#') && line.contains(" = "));
-    assert_eq!(options.count(), 16);
+    assert_eq!(options.count(), 18);
 }
 
 #[test]
@@ -74,6 +74,11 @@ fn every_option_can_be_changed() {
         keep = 1000
         [logs]
         keep = 0
+        [packs]
+        required = true
+        order = ["b.zip"]
+        [packs.urls]
+        "b.zip" = "http:\u002f/example.com/b.zip"
         "#,
     );
     let expected = ServerConfig {
@@ -94,6 +99,11 @@ fn every_option_can_be_changed() {
         backup_minutes: 0,
         backups_kept: 1_000,
         logs_kept: 0,
+        packs: PacksConfig {
+            is_required: true,
+            order: vec!["b.zip".to_owned()],
+            addresses: [("b.zip".to_owned(), "http:\x2f/example.com/b.zip".to_owned())].into(),
+        },
     };
     assert_eq!(config, expected);
 }

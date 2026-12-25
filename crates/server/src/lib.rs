@@ -11,6 +11,7 @@ mod import;
 mod ledger;
 mod level;
 mod logs;
+mod packs;
 mod private_file;
 mod shutdown;
 mod stamp;
@@ -32,13 +33,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use bytes::{Bytes, BytesMut};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, sleep, sleep_until, timeout};
 use xo_auth::{OidcKeys, RefresherConfig, spawn_key_refresher};
 use xo_config::{DEFAULT_FILE, ServerConfig};
 use xo_nethernet::{
     DISCOVERY_PORT, LanConfig, MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus,
     Signaling, bind_lan, serve_lan,
 };
+use xo_pack::PackSet;
 use xo_player::{ChunkPace, LevelEvent, Modules, PlayerId, PlayerProfile, keep_last_movements};
 use xo_protocol::{
     BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, BatchCodec, BatchLimits, BatchMode,
@@ -57,10 +59,12 @@ pub use generator::{GeneratorPool, MAX_GENERATOR_THREADS, MAX_PENDING_GENERATION
 pub use halls::{Halls, MAX_WAITING_MESSAGES, OpenHalls};
 pub use ledger::{DATA_PATH, LedgerOrder, LedgerThread};
 pub use logs::{LogFolder, MAX_LOG_BYTES, one_entry, start_logs};
+pub use packs::{MAX_PACKS_FOLDER_FILES, PACKS_FOLDER, read_packs};
 pub use status::{TickSummary, TickTimes, WorldStatus, uptime};
 
 use crate::import::WorldToImport;
 use crate::level::{Events, Hub, LEVEL_COMMANDS, LevelCommand, Route, start_main};
+use crate::packs::Download;
 use crate::upkeep::{Upkeep, WAITING_REQUESTS};
 use crate::worlds::WorldOpener;
 
@@ -135,16 +139,25 @@ impl Link {
     }
 }
 
+#[derive(Clone)]
+struct LoginRules {
+    keys: OidcKeys,
+    server_scalar: [u8; 48],
+    require_xbox_auth: bool,
+}
+
 struct Wire {
     link: Link,
     codec: BatchCodec,
     pace: ChunkPace,
     opened_at: Instant,
     allowed_chunks: watch::Sender<u64>,
+    sent: u64,
 }
 
 impl Wire {
     async fn send_frame(&mut self, frame: Bytes, chunks: usize) -> Result<(), BoxError> {
+        self.sent += 1;
         self.pace.send(frame.len(), chunks, self.now_ms());
         self.allowed_chunks.send_replace(self.pace.allowed());
         self.link.send(frame).await
@@ -247,6 +260,8 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         );
     }
     let mut setup = modules.prepare().map_err(io::Error::other)?;
+    let packs = read_packs(Path::new(PACKS_FOLDER), &config.packs, &mut setup)?;
+    let packs = Arc::new(packs);
     let ledger = LedgerThread::start(Path::new(DATA_PATH), setup.take_ledger())?;
     let max_players = u32::from(config.max_players);
     let max_connections_per_ip = usize::from(config.max_connections_per_address);
@@ -266,7 +281,8 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     let (keys, mut refresher) =
         spawn_key_refresher(RefresherConfig::mojang(GAME_VERSION)).map_err(io::Error::other)?;
     let server_scalar = random_server_scalar()?;
-    let catalog = xo_vanilla::load().map_err(io::Error::other)?;
+    let mut catalog = xo_vanilla::load().map_err(io::Error::other)?;
+    catalog.packs = Arc::clone(packs.offer());
     tracing::info!(
         items = catalog.items.len(),
         creative = catalog.creative.items.len(),
@@ -395,6 +411,11 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     };
     let mut signaling_task = tokio::spawn(xo_nethernet::serve(signaling, nethernet));
 
+    let login_rules = LoginRules {
+        keys,
+        server_scalar,
+        require_xbox_auth: config.require_xbox_auth,
+    };
     let mut sessions = JoinSet::new();
     let mut raknet_open = true;
     let mut nethernet_open = true;
@@ -478,11 +499,10 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         sessions.spawn(serve_connection(
             link,
             next_id,
-            keys.clone(),
-            server_scalar,
+            login_rules.clone(),
             salt,
-            config.require_xbox_auth,
             level.clone(),
+            Arc::clone(&packs),
         ));
     };
     if let Err(err) = &outcome {
@@ -645,11 +665,10 @@ fn login_settings(encryption: bool, require_xbox_auth: bool) -> LoginSettings {
 async fn serve_connection(
     link: Link,
     id: PlayerId,
-    keys: OidcKeys,
-    server_scalar: [u8; 48],
+    rules: LoginRules,
     salt: [u8; 16],
-    require_xbox_auth: bool,
     level: mpsc::Sender<LevelCommand>,
+    packs: Arc<PackSet>,
 ) {
     let peer = link.peer();
     let mode = match &link {
@@ -669,13 +688,10 @@ async fn serve_connection(
         pace: ChunkPace::default(),
         opened_at: Instant::now(),
         allowed_chunks,
+        sent: 0,
     };
 
-    let login = timeout(
-        LOGIN_TIMEOUT,
-        run_login(&mut wire, keys, server_scalar, salt, require_xbox_auth),
-    )
-    .await;
+    let login = timeout(LOGIN_TIMEOUT, run_login(&mut wire, rules, salt)).await;
     match login {
         Ok(Ok(Some(login))) => {
             let name = login.identity.display_name.clone();
@@ -709,7 +725,8 @@ async fn serve_connection(
                 route: route_tx,
             };
             if level.send(join).await.is_ok() {
-                play(&mut wire, id, &level, &route, events, &name).await;
+                let download = Download::new(packs);
+                play(&mut wire, id, &level, &route, events, &name, download).await;
             } else {
                 kick(&mut wire, server_closed()).await;
             }
@@ -738,10 +755,12 @@ async fn serve_connection(
 
 async fn run_login(
     wire: &mut Wire,
-    keys: OidcKeys,
-    server_scalar: [u8; 48],
+    LoginRules {
+        keys,
+        server_scalar,
+        require_xbox_auth,
+    }: LoginRules,
     salt: [u8; 16],
-    require_xbox_auth: bool,
 ) -> Result<Option<VerifiedLogin>, BoxError> {
     let verifier = LoginVerifier::new(keys)?;
     let mut sequence = match &wire.link {
@@ -793,6 +812,7 @@ async fn play(
     route: &watch::Receiver<Route>,
     mut events: mpsc::Receiver<LevelEvent>,
     name: &str,
+    mut download: Download,
 ) {
     let peer = wire.link.peer();
     let mut latency = wire.link.latency();
@@ -839,6 +859,10 @@ async fn play(
                     }
                     next = events.try_recv().ok();
                 }
+                download.see(&outbound);
+                if let Some(deadline) = download.take_new_deadline() {
+                    spawn_deadline.as_mut().reset(deadline);
+                }
                 keep_last_movements(&mut outbound);
                 if let Err(err) = wire.send_game(&outbound).await {
                     tracing::warn!(%peer, %err, "send failed");
@@ -849,6 +873,16 @@ async fn play(
             Ok(()) = delivered.changed() => {
                 let messages = *delivered.borrow_and_update();
                 wire.deliver(messages);
+                download.deliver(messages);
+                if let Some(deadline) = download.take_new_deadline() {
+                    spawn_deadline.as_mut().reset(deadline);
+                }
+            }
+            () = sleep_until(started + download.due_in()), if download.is_waiting() => {
+                if let Err(err) = download.send_next(wire, now_millis()).await {
+                    tracing::warn!(%peer, %err, "send failed");
+                    return;
+                }
             }
             frame = wire.link.recv() => {
                 let Some(frame) = frame else {
@@ -886,6 +920,24 @@ async fn play(
                             return;
                         }
                         Ok(packet) => {
+                            let heard = if spawned {
+                                Ok(Some(packet))
+                            } else {
+                                download.hear(wire, packet).await
+                            };
+                            if let Some(deadline) = download.take_new_deadline() {
+                                spawn_deadline.as_mut().reset(deadline);
+                            }
+                            let packet = match heard {
+                                Ok(Some(packet)) => packet,
+                                Ok(None) => continue,
+                                Err(err) => {
+                                    tracing::warn!(%peer, %err, "resource packs not sent");
+                                    let reason = "wrong request for resource packs";
+                                    kick(wire, Disconnect::new(DISCONNECT_BAD_PACKET, reason)).await;
+                                    return;
+                                }
+                            };
                             if let GamePacket::Raw(raw) = &packet {
                                 if raw.payload.len() > MAX_RAW_PAYLOAD {
                                     tracing::debug!(%peer, id = raw.id, "ignored large packet");

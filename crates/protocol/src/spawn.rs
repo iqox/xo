@@ -3,10 +3,11 @@ use std::sync::Arc;
 use crate::error::ProtocolError;
 use crate::game::{
     ChunkRadiusUpdated, GameMode, GamePacket, NetworkChunkPublisherUpdate, PackResponse,
-    RequestChunkRadius, ResourcePackStack, ResourcePacksInfo, StartGame,
+    RequestChunkRadius, ResourcePackStack, StartGame,
 };
 use crate::handshake::{GAME_VERSION, PlayStatus, PlayStatusKind};
 use crate::item::SpawnCatalog;
+use crate::pack::PackOffer;
 
 pub const DEFAULT_MAX_CHUNK_RADIUS: i32 = 8;
 pub const MAX_CHUNK_RADIUS: i32 = 32;
@@ -83,9 +84,8 @@ impl SpawnSequence {
         if self.state != SpawnState::Idle {
             return;
         }
-        out.push(SpawnAction::Send(GamePacket::ResourcePacksInfo(
-            ResourcePacksInfo,
-        )));
+        let offer = Arc::clone(&self.settings.catalog.packs);
+        out.push(SpawnAction::Send(GamePacket::ResourcePacksInfo(offer)));
         self.state = SpawnState::AwaitPacks;
     }
 
@@ -137,17 +137,20 @@ impl SpawnSequence {
         response: PackResponse,
         out: &mut Vec<SpawnAction>,
     ) -> Result<(), ProtocolError> {
+        let offer = &self.settings.catalog.packs;
         match (self.state, response) {
-            (_, PackResponse::Refused | PackResponse::SendPacks) => {
+            (SpawnState::AwaitPacks, PackResponse::Refused) if !offer.packs.is_empty() => {
+                if offer.is_required {
+                    return Err(ProtocolError::PacksNeeded);
+                }
+                self.send_stack(Arc::default(), out);
+                Ok(())
+            }
+            (_, response @ (PackResponse::Refused | PackResponse::SendPacks(_))) => {
                 Err(ProtocolError::RejectedPackResponse(response))
             }
             (SpawnState::AwaitPacks, PackResponse::HaveAllPacks) => {
-                out.push(SpawnAction::Send(GamePacket::ResourcePackStack(
-                    ResourcePackStack {
-                        base_game_version: GAME_VERSION.to_owned(),
-                    },
-                )));
-                self.state = SpawnState::AwaitStack;
+                self.send_stack(Arc::clone(offer), out);
                 Ok(())
             }
             (SpawnState::AwaitStack, PackResponse::Completed) => {
@@ -164,8 +167,17 @@ impl SpawnSequence {
                 self.state = SpawnState::AwaitRadius;
                 Ok(())
             }
-            _ => Err(ProtocolError::UnexpectedPackResponse(response)),
+            (_, response) => Err(ProtocolError::UnexpectedPackResponse(response)),
         }
+    }
+
+    fn send_stack(&mut self, offer: Arc<PackOffer>, out: &mut Vec<SpawnAction>) {
+        let stack = ResourcePackStack {
+            offer,
+            base_game_version: GAME_VERSION.to_owned(),
+        };
+        out.push(SpawnAction::Send(GamePacket::ResourcePackStack(stack)));
+        self.state = SpawnState::AwaitStack;
     }
 
     fn send_world(&mut self, request: RequestChunkRadius, out: &mut Vec<SpawnAction>) {

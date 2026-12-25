@@ -1,5 +1,8 @@
 use std::error::Error;
 
+use bytes::Bytes;
+use xo_pack::Pack;
+
 use crate::data::{Ledger, LedgerError};
 use crate::hall::{Hall, HallPlan, MAX_HALLS};
 
@@ -9,6 +12,8 @@ pub type SetupError = Box<dyn Error + Send + Sync>;
 pub struct Setup {
     ledger: Option<Box<dyn Ledger>>,
     halls: Vec<HallPlan>,
+    packs: Vec<Pack>,
+    are_packs_required: bool,
 }
 
 impl Setup {
@@ -36,6 +41,26 @@ impl Setup {
         }
         self.halls.push(plan);
         Ok(())
+    }
+
+    pub fn pack(&mut self, archive: &'static [u8]) -> Result<(), SetupError> {
+        let pack = Pack::read(Bytes::from_static(archive));
+        let pack = pack.map_err(|err| format!("its resource pack was not accepted: {err}"))?;
+        self.packs.push(pack);
+        Ok(())
+    }
+
+    pub fn require_packs(&mut self) {
+        self.are_packs_required = true;
+    }
+
+    pub fn take_packs(&mut self) -> Vec<Pack> {
+        std::mem::take(&mut self.packs)
+    }
+
+    #[must_use]
+    pub fn are_packs_required(&self) -> bool {
+        self.are_packs_required
     }
 
     pub fn take_halls(&mut self) -> Vec<HallPlan> {

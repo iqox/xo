@@ -9,6 +9,7 @@ use crate::biome::BiomeDefinition;
 use crate::error::ProtocolError;
 use crate::item_upgrade::ItemUpgrades;
 use crate::mining::MiningTable;
+use crate::pack::PackOffer;
 
 const USER_DATA_NBT_MARKER: i16 = -1;
 const USER_DATA_NBT_VERSION: u8 = 1;
@@ -144,6 +145,7 @@ pub struct SpawnCatalog {
     pub collision: Arc<CollisionShapes>,
     pub item_upgrades: Arc<ItemUpgrades>,
     pub mining: Arc<MiningTable>,
+    pub packs: Arc<PackOffer>,
 }
 
 pub const DEFAULT_MAX_STACK_SIZE: u8 = 64;
@@ -322,6 +324,7 @@ impl Default for SpawnCatalog {
             collision: Arc::default(),
             item_upgrades: Arc::default(),
             mining: Arc::default(),
+            packs: Arc::default(),
         }
     }
 }

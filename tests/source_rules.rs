@@ -17,9 +17,9 @@ const VAGUE_NAMES: [&str; 7] = [
     "Processor",
 ];
 const DECLARATIONS: [&str; 4] = ["struct ", "enum ", "trait ", "type "];
-const PURE_CRATES: [&str; 11] = [
-    "binary", "command", "config", "leveldb", "nbt", "player", "protocol", "storage", "testing",
-    "vanilla", "world",
+const PURE_CRATES: [&str; 12] = [
+    "binary", "command", "config", "leveldb", "nbt", "pack", "player", "protocol", "storage",
+    "testing", "vanilla", "world",
 ];
 const IO_DEPENDENCIES: [&str; 3] = ["tokio", "reqwest", "socket2"];
 

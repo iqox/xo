@@ -475,6 +475,21 @@ A firework carries up to `MAX_FIREWORK_BURSTS` explosions, each with up to `MAX_
 
 `level.show_particle("minecraft:heart_particle", place)` shows a particle of the game to everyone nearby, and `player.show_particle` shows it to one player. `show_effect` on `Control` or `PlayerControl` takes a `Particle` when it needs variables (`Particle::named(...).number(...).vector(...).colour(...)`), a tinted dust/flame/potion/splash effect, or `Particle::broken_block`.
 
+## Resource packs
+
+A module can bring its own resource pack. `prepare` runs once, before any world opens:
+
+```rust
+fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+    setup.pack(include_bytes!("../ruby.mcpack"))?;
+    setup.require_packs();
+    Ok(())
+}
+```
+
+- `require_packs` keeps out the players who do not accept the packs of the server. Without it they can play without them.
+- The packs of modules go before those in the folder `packs`. Raise the `version` in `manifest.json` when you change a pack.
+
 ## Fighting
 
 Nobody can be hurt until a module says so:

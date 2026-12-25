@@ -5,7 +5,7 @@ use xo_protocol::{
     BiomeDefinition, ChunkRadiusUpdated, GameMode, GamePacket, ID_START_GAME, LevelChunk,
     NetworkChunkPublisherUpdate, PackResponse, PlayStatus, PlayStatusKind, ProtocolError,
     RawPacket, RequestChunkRadius, ResourcePackClientResponse, ResourcePackStack,
-    ResourcePacksInfo, SetLocalPlayerAsInitialised, StartGame,
+    SetLocalPlayerAsInitialised, StartGame,
 };
 
 const START_GAME: &str = concat!(
@@ -95,11 +95,12 @@ fn fixture_start_game() -> StartGame {
 fn server_packets_match_gophertunnel_bytes() {
     let cases = [
         (
-            GamePacket::ResourcePacksInfo(ResourcePacksInfo),
+            GamePacket::ResourcePacksInfo(Arc::default()),
             "0600000000000000000000000000000000000000000000",
         ),
         (
             GamePacket::ResourcePackStack(ResourcePackStack {
+                offer: Arc::default(),
                 base_game_version: "1.26.70".to_owned(),
             }),
             "07000007312e32362e3730000000000000",
@@ -218,13 +219,13 @@ fn decodes_client_spawn_packets_from_gophertunnel_bytes() {
 }
 
 #[test]
-fn decodes_send_packs_and_skips_the_pack_list() {
+fn decodes_the_packs_a_client_wants() {
     let bytes = hex("08010b646f776e6c6f6164696e670201610162");
     assert_eq!(
         GamePacket::decode(&bytes),
         Ok(GamePacket::ResourcePackClientResponse(
             ResourcePackClientResponse {
-                response: PackResponse::SendPacks,
+                response: PackResponse::SendPacks(vec!["a".to_owned(), "b".to_owned()]),
             }
         ))
     );

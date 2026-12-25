@@ -26,6 +26,7 @@ mod jwt;
 mod login;
 mod map;
 mod mining;
+mod pack;
 mod player;
 mod skin;
 mod skin_model;
@@ -53,7 +54,7 @@ pub use actor::{
 };
 pub use auth::{
     AuthError, CLOCK_SKEW_SECS, LoginVerifier, MAX_CHAIN_JSON_BYTES, MOJANG_ROOT_PUBLIC_KEY,
-    OIDC_AUDIENCE, OidcTokenVerifier, PlayerIdentity, VerifiedLogin, VerifiedToken,
+    OIDC_AUDIENCE, OidcTokenVerifier, PlayerIdentity, VerifiedLogin, VerifiedToken, parse_uuid,
     server_handshake_jwt,
 };
 pub use batch::{
@@ -121,7 +122,7 @@ pub use game::{
     ID_VOXEL_SHAPES, ID_WORLD_EVENT, ID_WORLD_SOUND, LevelChunk, MAX_PACK_ID_BYTES,
     MAX_PACK_RESPONSE_NAME_BYTES, MAX_PACKS_TO_DOWNLOAD, MAX_SUB_CHUNK_COUNT,
     NetworkChunkPublisherUpdate, PLAINS_BIOME, PackResponse, RawPacket, RequestChunkRadius,
-    ResourcePackClientResponse, ResourcePackStack, ResourcePacksInfo, SUB_CHUNKS_PER_COLUMN,
+    ResourcePackClientResponse, ResourcePackStack, SUB_CHUNKS_PER_COLUMN,
     SetLocalPlayerAsInitialised, StartGame,
 };
 pub use handshake::{
@@ -177,6 +178,11 @@ pub use login::{
 pub use map::{MAP_SIDE, MAX_CLIENT_MAP_PIXELS, MapItemData};
 pub use mining::{
     BlockDrop, BlockMining, DropCase, DropCondition, DropCount, MiningTable, Tool, ToolKind,
+};
+pub use pack::{
+    ID_RESOURCE_PACK_CHUNK_DATA, ID_RESOURCE_PACK_CHUNK_REQUEST, ID_RESOURCE_PACK_DATA_INFO,
+    OfferedPack, PackOffer, ResourcePackChunkData, ResourcePackChunkRequest, ResourcePackDataInfo,
+    uuid_text,
 };
 pub use player::{
     ANIMATE_CRITICAL_HIT, ANIMATE_MAGIC_HIT, ANIMATE_SWING_ARM, AddPlayer, Animate,
