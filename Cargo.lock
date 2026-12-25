@@ -2740,11 +2740,15 @@ dependencies = [
 name = "xo-nethernet"
 version = "0.0.1"
 dependencies = [
+ "aes",
  "base64 0.22.1",
  "bytes",
+ "hmac",
  "p384",
  "serde",
  "serde_json",
+ "sha2",
+ "socket2",
  "str0m",
  "thiserror",
  "tokio",

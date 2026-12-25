@@ -36,14 +36,27 @@ pub struct Signaling<V> {
     pub accept: mpsc::Sender<NetherNetConnection>,
 }
 
-struct SlotRequest {
-    ip: IpAddr,
-    grant: oneshot::Sender<PeerSlot>,
+impl<V> Clone for Signaling<V> {
+    fn clone(&self) -> Self {
+        Self {
+            status: self.status.clone(),
+            verifier: Arc::clone(&self.verifier),
+            identity: Arc::clone(&self.identity),
+            require_identity: self.require_identity,
+            max_connections_per_ip: self.max_connections_per_ip,
+            accept: self.accept.clone(),
+        }
+    }
 }
 
-struct Shared<V> {
-    signaling: Signaling<V>,
-    slots: mpsc::Sender<SlotRequest>,
+pub(crate) struct SlotRequest {
+    pub(crate) ip: IpAddr,
+    pub(crate) grant: oneshot::Sender<PeerSlot>,
+}
+
+pub(crate) struct Shared<V> {
+    pub(crate) signaling: Signaling<V>,
+    pub(crate) slots: mpsc::Sender<SlotRequest>,
 }
 
 pub async fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
@@ -149,7 +162,7 @@ where
     }
 }
 
-async fn negotiate<V>(
+pub(crate) async fn negotiate<V>(
     sdp: &[u8],
     local_ip: IpAddr,
     peer: SocketAddr,

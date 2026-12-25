@@ -19,6 +19,7 @@ pub(crate) struct ServerOptions {
     pub(crate) port: i64,
     pub(crate) max_players: i64,
     pub(crate) xbox_auth: bool,
+    pub(crate) lan: bool,
     pub(crate) max_connections_per_address: i64,
     pub(crate) max_copies: i64,
 }
@@ -31,6 +32,7 @@ impl Default for ServerOptions {
             port: 19_132,
             max_players: 20,
             xbox_auth: true,
+            lan: true,
             max_connections_per_address: 8,
             max_copies: 128,
         }

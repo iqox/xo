@@ -37,6 +37,7 @@ pub struct ServerConfig {
     pub port: u16,
     pub max_players: u16,
     pub require_xbox_auth: bool,
+    pub lan: bool,
     pub max_connections_per_address: u16,
     pub max_copies: u16,
     pub world_file: PathBuf,
@@ -98,6 +99,7 @@ impl ServerConfig {
             port: number("server.port", server.port, &PORTS)?,
             max_players: number("server.max_players", server.max_players, &PLAYERS)?,
             require_xbox_auth: server.xbox_auth,
+            lan: server.lan,
             max_connections_per_address: number(
                 "server.max_connections_per_address",
                 server.max_connections_per_address,

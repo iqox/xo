@@ -34,7 +34,10 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, timeout};
 use xo_auth::{OidcKeys, RefresherConfig, spawn_key_refresher};
 use xo_config::{DEFAULT_FILE, ServerConfig};
-use xo_nethernet::{MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus, Signaling};
+use xo_nethernet::{
+    DISCOVERY_PORT, LanConfig, MAX_PEERS, NetherNetConnection, ServerIdentity, ServerStatus,
+    Signaling, bind_lan, serve_lan,
+};
 use xo_player::{ChunkPace, LevelEvent, Modules, PlayerId, PlayerProfile, keep_last_movements};
 use xo_protocol::{
     BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, BatchCodec, BatchLimits, BatchMode,
@@ -340,17 +343,40 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     let (nethernet_tx, mut nethernet_rx) = mpsc::channel(MAX_PEERS);
     let signaling = xo_nethernet::bind(bind_addr).await?;
     tracing::info!(addr = %signaling.local_addr()?, "nethernet signaling listening");
-    let mut signaling_task = tokio::spawn(xo_nethernet::serve(
-        signaling,
-        Signaling {
-            status,
-            verifier: Arc::new(verifier),
-            identity: Arc::new(server_identity),
-            require_identity: config.require_xbox_auth,
-            max_connections_per_ip,
-            accept: nethernet_tx,
-        },
-    ));
+    let lan_sockets = if config.lan {
+        match bind_lan().await {
+            Ok(sockets) => {
+                tracing::info!(addr = %sockets.local_addr(), "nethernet lan discovery listening");
+                Some(sockets)
+            }
+            Err(err) => {
+                tracing::warn!(%err, port = DISCOVERY_PORT, "nethernet lan discovery unavailable, continuing without it");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let nethernet = Signaling {
+        status,
+        verifier: Arc::new(verifier),
+        identity: Arc::new(server_identity),
+        require_identity: config.require_xbox_auth,
+        max_connections_per_ip,
+        accept: nethernet_tx,
+    };
+    let mut lan_task = match lan_sockets {
+        Some(sockets) => {
+            let lan_config = random_lan_config()?;
+            Some(tokio::spawn(serve_lan(
+                sockets,
+                nethernet.clone(),
+                lan_config,
+            )))
+        }
+        None => None,
+    };
+    let mut signaling_task = tokio::spawn(xo_nethernet::serve(signaling, nethernet));
 
     let mut sessions = JoinSet::new();
     let mut raknet_open = true;
@@ -374,6 +400,16 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
             ended = &mut signaling_task, if nethernet_open => {
                 tracing::error!(?ended, "nethernet signaling stopped, accepting raknet players only");
                 nethernet_open = false;
+                continue;
+            }
+            ended = async {
+                match &mut lan_task {
+                    Some(task) => task.await,
+                    None => std::future::pending().await,
+                }
+            }, if lan_task.is_some() => {
+                tracing::error!(?ended, "nethernet lan discovery stopped");
+                lan_task = None;
                 continue;
             }
             ended = &mut refresher, if refreshing => {
@@ -437,6 +473,9 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     }
 
     signaling_task.abort();
+    if let Some(task) = lan_task {
+        task.abort();
+    }
     closing.send_replace(true);
     let _ = level.send(LevelCommand::Close).await;
     if !level_task.is_terminated() {
@@ -525,6 +564,31 @@ fn random_salt() -> Result<[u8; 16], io::Error> {
     let mut salt = [0_u8; 16];
     getrandom::fill(&mut salt).map_err(io::Error::other)?;
     Ok(salt)
+}
+
+fn random_lan_config() -> Result<LanConfig, io::Error> {
+    let mut id_bytes = [0_u8; 8];
+    getrandom::fill(&mut id_bytes).map_err(io::Error::other)?;
+    let mut nonce_bytes = [0_u8; 8];
+    getrandom::fill(&mut nonce_bytes).map_err(io::Error::other)?;
+    let mut server_nonce_bytes = [0_u8; 16];
+    getrandom::fill(&mut server_nonce_bytes).map_err(io::Error::other)?;
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut server_nonce = String::with_capacity(server_nonce_bytes.len() * 2);
+    for byte in server_nonce_bytes {
+        if let (Some(&hi), Some(&lo)) = (
+            HEX.get(usize::from(byte >> 4)),
+            HEX.get(usize::from(byte & 0x0f)),
+        ) {
+            server_nonce.push(char::from(hi));
+            server_nonce.push(char::from(lo));
+        }
+    }
+    Ok(LanConfig {
+        network_id: u64::from_le_bytes(id_bytes).max(1),
+        discovery_nonce: u64::from_le_bytes(nonce_bytes),
+        server_nonce,
+    })
 }
 
 fn load_identity_key(path: &Path) -> Result<[u8; 48], io::Error> {

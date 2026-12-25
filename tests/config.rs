@@ -24,6 +24,7 @@ fn the_default_file_holds_the_default_values() {
     assert_eq!(config.name, "A xo server");
     assert_eq!((config.port, config.max_players), (19_132, 20));
     assert!(config.require_xbox_auth);
+    assert!(config.lan);
     assert_eq!(config.max_connections_per_address, 8);
     assert_eq!(config.max_copies, 128);
     assert_eq!(config.world_file, Path::new("world.redb"));
@@ -42,7 +43,7 @@ fn the_default_file_names_every_option() {
     let options = DEFAULT_FILE
         .lines()
         .filter(|line| !line.starts_with('#') && line.contains(" = "));
-    assert_eq!(options.count(), 13);
+    assert_eq!(options.count(), 14);
 }
 
 #[test]
@@ -55,6 +56,7 @@ fn every_option_can_be_changed() {
         port = 65535
         max_players = 256
         xbox_auth = false
+        lan = false
         max_connections_per_address = 1
         max_copies = 0
         [world]
@@ -76,6 +78,7 @@ fn every_option_can_be_changed() {
         max_players: 256,
         worlds: Vec::new(),
         require_xbox_auth: false,
+        lan: false,
         max_connections_per_address: 1,
         max_copies: 0,
         world_file: "worlds/ana.redb".into(),

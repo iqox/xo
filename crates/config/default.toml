@@ -12,6 +12,8 @@ port = 19132
 max_players = 20
 # Require an Xbox account. If this is false, anyone can join under any name.
 xbox_auth = true
+# Announce the server in the LAN list on UDP port 7551.
+lan = true
 # Connections allowed from one IP address, from 1 to 256.
 # Raise it if players reach the server through a proxy.
 max_connections_per_address = 8

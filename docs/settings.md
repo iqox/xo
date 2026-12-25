@@ -15,6 +15,7 @@ Stop the server, edit the file, and start it again. If an option is misspelled o
 | `port` | `19132` | Port, used for TCP and UDP |
 | `max_players` | `20` | Players at the same time, 1 to 256 |
 | `xbox_auth` | `true` | Only players with an Xbox account can join |
+| `lan` | `true` | Show the server in the LAN list on UDP port 7551 |
 | `max_connections_per_address` | `8` | Connections from one IP address, 1 to 256 |
 | `max_copies` | `128` | Temporary world copies at the same time, 0 to 512 |
 
