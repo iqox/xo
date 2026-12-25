@@ -5,6 +5,7 @@ mod access;
 pub mod api;
 mod backup_folder;
 mod console;
+mod generator;
 mod halls;
 mod import;
 mod ledger;
@@ -52,6 +53,7 @@ use xo_protocol::{
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
 
 pub use backup_folder::{BackupFolder, NewBackup};
+pub use generator::{GeneratorPool, MAX_GENERATOR_THREADS, MAX_PENDING_GENERATIONS};
 pub use halls::{Halls, MAX_WAITING_MESSAGES, OpenHalls};
 pub use ledger::{DATA_PATH, LedgerOrder, LedgerThread};
 pub use logs::{LogFolder, MAX_LOG_BYTES, one_entry, start_logs};
@@ -302,11 +304,13 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     };
     let upkeep_task = tokio::spawn(upkeep.run(requests));
     let (hall_orders_tx, hall_orders) = mpsc::channel(HALL_ORDERS);
+    let generators = GeneratorPool::start()?;
     let hub = Hub {
         mailboxes: halls.mailboxes(),
         hall_orders,
         opener,
         ledger: ledger.orders(),
+        generators,
         requests: requests_tx,
         commands: level.clone(),
         online: online_tx,

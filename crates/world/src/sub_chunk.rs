@@ -29,13 +29,13 @@ impl From<u32> for PlacedBlock {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct PaletteEntry {
     placed: PlacedBlock,
     uses: usize,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SubChunk {
     width: u32,
     palette: Vec<PaletteEntry>,
@@ -121,15 +121,31 @@ impl SubChunk {
     }
 
     pub(crate) fn write(&self, writer: &mut Writer<'_>) {
-        writer.write_u8((u8::try_from(self.width).unwrap_or(0) << 1) | NETWORK_FLAG);
+        self.write_entries(writer, NETWORK_FLAG, Writer::write_var_i32);
+    }
+
+    pub(crate) fn write_biomes_disk(&self, writer: &mut Writer<'_>) {
+        self.write_entries(writer, 0, Writer::write_i32_le);
+    }
+
+    fn write_entries<'a>(
+        &self,
+        writer: &mut Writer<'a>,
+        flag: u8,
+        write_int: fn(&mut Writer<'a>, i32),
+    ) {
+        writer.write_u8((u8::try_from(self.width).unwrap_or(0) << 1) | flag);
         for word in &self.words {
             writer.write_u32_le(*word);
         }
         if self.width != 0 {
-            writer.write_var_i32(i32::try_from(self.palette.len()).unwrap_or(i32::MAX));
+            write_int(
+                writer,
+                i32::try_from(self.palette.len()).unwrap_or(i32::MAX),
+            );
         }
         for entry in &self.palette {
-            writer.write_var_i32(entry.placed.block.cast_signed());
+            write_int(writer, entry.placed.block.cast_signed());
         }
     }
 

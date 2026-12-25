@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::sync::Arc;
 
 use xo_nbt::NbtTag;
@@ -6,6 +7,7 @@ use xo_protocol::LevelChunk;
 
 use crate::block_set::BlockSet;
 use crate::column::Column;
+use crate::generator::{FlatGenerator, Generator};
 
 pub const MIN_Y: i32 = -64;
 pub const MAX_Y: i32 = 319;
@@ -50,32 +52,54 @@ impl UnsavedColumn {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct World {
     air: u32,
-    generated: Column,
+    seed: u64,
+    generator: Arc<dyn Generator>,
     columns: BTreeMap<[i32; 2], LoadedColumn>,
+}
+
+impl fmt::Debug for World {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("World")
+            .field("air", &self.air)
+            .field("seed", &self.seed)
+            .field("columns", &self.columns)
+            .finish_non_exhaustive()
+    }
 }
 
 impl World {
     #[must_use]
-    pub fn flat(air: u32, layers: &[u32]) -> Self {
-        let mut generated = Column::empty(air);
-        for (y, block) in (MIN_Y..=MAX_Y).zip(layers) {
-            for local in 0..256 {
-                generated.set([local >> 4, y, local & 15], *block);
-            }
-        }
+    pub fn new(air: u32, seed: u64, generator: Arc<dyn Generator>) -> Self {
         Self {
             air,
-            generated: generated.encoded(),
+            seed,
+            generator,
             columns: BTreeMap::new(),
         }
     }
 
     #[must_use]
+    pub fn flat(air: u32, layers: &[u32]) -> Self {
+        Self::new(air, 0, Arc::new(FlatGenerator::new(air, layers)))
+    }
+
+    #[must_use]
     pub fn air(&self) -> u32 {
         self.air
+    }
+
+    #[must_use]
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    #[must_use]
+    pub fn generator(&self) -> &Arc<dyn Generator> {
+        &self.generator
     }
 
     #[must_use]
@@ -179,6 +203,16 @@ impl World {
         loaded.column.second_layer(position)
     }
 
+    #[must_use]
+    pub fn biome(&self, position: [i32; 3]) -> Option<u32> {
+        let loaded = self.columns.get(&column_position(position))?;
+        Some(loaded.column.biome(position))
+    }
+
+    pub fn set_biome(&mut self, position: [i32; 3], biome: u32) -> Result<(), WorldError> {
+        self.edit(position, |column| column.set_biome(position, biome))
+    }
+
     pub fn take_unconnected(&mut self, [x, z]: [i32; 2]) -> Vec<[i32; 3]> {
         self.columns
             .get_mut(&[x, z])
@@ -269,11 +303,8 @@ impl World {
     }
 
     #[must_use]
-    pub fn generate(&self, [x, z]: [i32; 2]) -> Column {
-        if x.checked_mul(16).is_none() || z.checked_mul(16).is_none() {
-            return Column::empty(self.air);
-        }
-        self.generated.clone()
+    pub fn generate(&self, position: [i32; 2]) -> Column {
+        self.generator.column(self.seed, position)
     }
 }
 

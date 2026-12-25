@@ -7,7 +7,7 @@ use xo_config::{ServerConfig, WORLD_EXTENSION, WORLDS_FOLDER, WorldConfig, World
 use xo_player::{Level, LevelSettings, MAX_OTHER_WORLDS, Modules, vanilla_commands};
 use xo_protocol::SpawnCatalog;
 use xo_storage::{CACHE_BYTES, LevelData, Snapshot, Storage, StorageError};
-use xo_world::{BlockUpgrades, Column, MAX_Y, MIN_Y, World};
+use xo_world::{BlockUpgrades, Column, FlatGenerator, Generator, MAX_Y, MIN_Y, World};
 
 use crate::storage::Loan;
 
@@ -143,7 +143,7 @@ impl WorldOpener {
         let time = storage.time().map_err(io::Error::other)?;
         let spawn = storage.spawn().map_err(io::Error::other)?;
         let load = |position| storage.load(position);
-        let level = self.level_from(name, level_data, (time, spawn), load)?;
+        let level = self.level_from(name, level_data, (time, spawn), None, load)?;
         tracing::info!(world = %level.name(), path = %file, "world opened");
         let storage = WorldStorage::File(storage);
         Ok(OpenWorld { level, storage })
@@ -156,11 +156,19 @@ impl WorldOpener {
             snapshot,
             time,
             spawn,
+            seed,
+            generator,
         }: Loan,
     ) -> Result<OpenWorld, io::Error> {
         let level_data = snapshot.level().cloned();
         let load = |position| snapshot.load(position);
-        let level = self.level_from(name, level_data, (Some(time), spawn), load)?;
+        let level = self.level_from(
+            name,
+            level_data,
+            (Some(time), spawn),
+            Some((seed, generator)),
+            load,
+        )?;
         tracing::info!(world = %level.name(), "copy opened");
         let storage = WorldStorage::Copy(snapshot);
         Ok(OpenWorld { level, storage })
@@ -171,6 +179,7 @@ impl WorldOpener {
         name: WorldName,
         level_data: Option<LevelData>,
         (time, spawn): (Option<i64>, Option<[i32; 3]>),
+        source: Option<(u64, Arc<dyn Generator>)>,
         load: impl FnOnce([i32; 2]) -> Result<Option<Column>, StorageError>,
     ) -> Result<Level, io::Error> {
         let level_data = level_data.unwrap_or_else(|| LevelData {
@@ -181,12 +190,17 @@ impl WorldOpener {
             daylight_cycle: true,
         });
         let time = time.unwrap_or(level_data.time);
-        let layers = level_data
-            .layers
-            .iter()
-            .map(|name| block_named(&self.catalog, &self.upgrades, name))
-            .collect::<Result<Vec<u32>, io::Error>>()?;
-        let world = World::flat(self.air, &layers);
+        let world = match source {
+            Some((seed, generator)) => World::new(self.air, seed, generator),
+            None => {
+                let layers = level_data
+                    .layers
+                    .iter()
+                    .map(|name| block_named(&self.catalog, &self.upgrades, name))
+                    .collect::<Result<Vec<u32>, io::Error>>()?;
+                World::new(self.air, 0, Arc::new(FlatGenerator::new(self.air, &layers)))
+            }
+        };
         let spawn = spawn_position(load, &world, spawn.unwrap_or(level_data.spawn));
         let template = name.template().unwrap_or_else(|| name.clone());
         let configured = self.configured(&template);
@@ -257,9 +271,13 @@ fn spawn_position(
         y
     } else {
         let position = [x >> 4, z >> 4];
-        let column = load(position)
-            .unwrap_or_default()
-            .unwrap_or_else(|| world.generate(position));
+        let column = load(position).unwrap_or_default().unwrap_or_else(|| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| world.generate(position)))
+                .unwrap_or_else(|_| {
+                    tracing::error!(?position, "generator panicked at spawn, using empty column");
+                    Column::empty(world.air())
+                })
+        });
         column
             .highest_block(x, z)
             .map_or(MAX_Y, |highest| highest + 1)

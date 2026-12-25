@@ -95,6 +95,7 @@ pub const MAX_BLOCK_UPDATES_PER_CHUNK: usize = 512;
 pub const MAX_BLOCK_EFFECTS_PER_TICK: usize = 64;
 pub const MAX_LOADING_COLUMNS: usize = 512;
 pub const MAX_LOADING_PLAYERS: usize = 64;
+const MAX_FAILED_COLUMNS: usize = 4_096;
 pub const COLUMNS_LOADED_AHEAD: usize = 64;
 const WATCH_INTERVAL_TICKS: u64 = 2;
 pub const UNLOAD_INTERVAL_TICKS: u64 = 200;
@@ -303,14 +304,14 @@ impl Member {
         }
     }
 
-    fn missing_columns(&self, world: &World) -> Vec<[i32; 2]> {
+    fn missing_columns(&self, world: &World, failed: &BTreeSet<[i32; 2]>) -> Vec<[i32; 2]> {
         match &self.state {
             MemberState::Loading | MemberState::Away { .. } => Vec::new(),
             MemberState::Spawning { actions, .. } => {
-                missing(world, actions.iter().filter_map(chunk_to_send))
+                missing(world, failed, actions.iter().filter_map(chunk_to_send))
             }
             MemberState::Playing(session) => {
-                missing(world, session.chunks().pending().iter().copied())
+                missing(world, failed, session.chunks().pending().iter().copied())
             }
         }
     }
@@ -368,6 +369,7 @@ pub struct Level {
     settling: Settling,
     busy_ticks: u64,
     loading: BTreeSet<[i32; 2]>,
+    failed_columns: BTreeSet<[i32; 2]>,
     requests: Vec<[i32; 2]>,
     waiting: VecDeque<PlayerId>,
     loading_players: usize,
@@ -482,6 +484,7 @@ impl Level {
             settling: Settling::default(),
             busy_ticks: 0,
             loading: BTreeSet::new(),
+            failed_columns: BTreeSet::new(),
             requests: Vec::new(),
             waiting: VecDeque::new(),
             loading_players: 0,
@@ -663,6 +666,15 @@ impl Level {
         std::mem::take(&mut self.requests)
     }
 
+    pub fn fail_column(&mut self, position: [i32; 2]) {
+        if !self.loading.remove(&position) {
+            return;
+        }
+        if self.failed_columns.len() < MAX_FAILED_COLUMNS {
+            self.failed_columns.insert(position);
+        }
+    }
+
     pub fn take_player_requests(&mut self) -> Vec<(PlayerId, AccountKey)> {
         let mut requests = Vec::new();
         while self.loading_players < MAX_LOADING_PLAYERS {
@@ -804,6 +816,7 @@ impl Level {
         if !self.loading.remove(&position) {
             return;
         }
+        self.failed_columns.remove(&position);
         self.world.load(position, column);
         self.dropped.load(&self.world, position);
         self.schedule.wake(position, self.ticks);
@@ -1728,11 +1741,14 @@ impl Level {
     }
 
     fn request_columns(&mut self, member: &Member) {
-        self.request_all(member.missing_columns(&self.world));
+        self.request_all(member.missing_columns(&self.world, &self.failed_columns));
     }
 
     fn request_all(&mut self, missing: impl IntoIterator<Item = [i32; 2]>) {
         for position in missing {
+            if self.failed_columns.contains(&position) {
+                continue;
+            }
             if self.loading.len() >= MAX_LOADING_COLUMNS {
                 return;
             }
@@ -1758,6 +1774,8 @@ impl Level {
             .store_chunks(&mut self.world, |chunk| !used.contains(&chunk));
         self.world.unload_unused(&used);
         self.dropped.forget_unloaded(&self.world);
+        self.failed_columns
+            .retain(|position| used.contains(position));
     }
 
     fn show_players(
@@ -2169,10 +2187,14 @@ fn chunk_to_send(action: &SpawnAction) -> Option<[i32; 2]> {
     }
 }
 
-fn missing(world: &World, columns: impl Iterator<Item = [i32; 2]>) -> Vec<[i32; 2]> {
+fn missing(
+    world: &World,
+    failed: &BTreeSet<[i32; 2]>,
+    columns: impl Iterator<Item = [i32; 2]>,
+) -> Vec<[i32; 2]> {
     columns
+        .filter(|position| !world.is_loaded(*position) && !failed.contains(position))
         .take(COLUMNS_LOADED_AHEAD)
-        .filter(|position| !world.is_loaded(*position))
         .collect()
 }
 

@@ -16,7 +16,9 @@ use xo_player::{
 };
 use xo_protocol::GamePacket;
 use xo_storage::{Backup, StorageError};
+use xo_world::Generator;
 
+use crate::generator::GeneratorPool;
 use crate::halls::Mailbox;
 use crate::ledger::{LedgerOrder, ask_ledger};
 use crate::server_closed;
@@ -130,6 +132,7 @@ pub(crate) struct Hub {
     pub(crate) hall_orders: mpsc::Receiver<(usize, HallOrder)>,
     pub(crate) opener: Arc<WorldOpener>,
     pub(crate) ledger: mpsc::Sender<LedgerOrder>,
+    pub(crate) generators: GeneratorPool,
     pub(crate) requests: mpsc::Sender<Request>,
     pub(crate) commands: mpsc::Sender<LevelCommand>,
     pub(crate) online: watch::Sender<u32>,
@@ -184,7 +187,9 @@ pub(crate) fn start_main(
     commands: mpsc::Receiver<LevelCommand>,
 ) -> Result<oneshot::Receiver<()>, io::Error> {
     let OpenWorld { level, storage } = main;
-    let link = start_storage(storage, &hub.opener)?;
+    let seed = level.world().seed();
+    let generator = Arc::clone(level.world().generator());
+    let link = start_storage(storage, seed, generator, &hub.opener, &hub.generators)?;
     let ledger = hub.ledger.clone();
     let role = MainRole {
         hub,
@@ -200,17 +205,34 @@ pub(crate) fn start_main(
     run_apart(task, commands, orders, link.replies, link.thread)
 }
 
-fn start_storage(storage: WorldStorage, opener: &WorldOpener) -> Result<StorageLink, io::Error> {
+fn start_storage(
+    storage: WorldStorage,
+    seed: u64,
+    generator: Arc<dyn Generator>,
+    opener: &WorldOpener,
+    generators: &GeneratorPool,
+) -> Result<StorageLink, io::Error> {
     let (requests, received) = mpsc::channel(STORAGE_REQUESTS);
     let (answers, replies) = mpsc::channel(STORAGE_REQUESTS);
     let catalog = opener.catalog().clone();
+    let generators = generators.clone();
     let thread = std::thread::Builder::new()
         .name("storage".to_owned())
         .spawn(move || match storage {
             WorldStorage::File(mut storage) => {
-                run_storage(&mut storage, &catalog, received, &answers);
+                run_storage(
+                    &mut storage,
+                    &catalog,
+                    seed,
+                    &generator,
+                    &generators,
+                    received,
+                    &answers,
+                );
             }
-            WorldStorage::Copy(snapshot) => run_copy(&snapshot, received, &answers),
+            WorldStorage::Copy(snapshot) => {
+                run_copy(&snapshot, seed, &generator, &generators, received, &answers);
+            }
         })?;
     Ok(StorageLink {
         requests,
@@ -254,7 +276,9 @@ impl Drop for ClosingStorage {
 fn start_other(world: OpenWorld, hub: &Hub) -> Result<OtherWorld, io::Error> {
     let OpenWorld { level, storage } = world;
     let name = level.name().clone();
-    let link = start_storage(storage, &hub.opener)?;
+    let seed = level.world().seed();
+    let generator = Arc::clone(level.world().generator());
+    let link = start_storage(storage, seed, generator, &hub.opener, &hub.generators)?;
     let (orders, received_orders) = mpsc::channel(WORLD_ORDERS);
     let (commands, received) = mpsc::channel(LEVEL_COMMANDS);
     let main = hub.commands.clone();
@@ -369,14 +393,11 @@ impl LevelTask {
     async fn hear_storage(&mut self, reply: StorageReply) {
         let (level, out) = (&mut self.level, &mut self.out);
         match reply {
-            StorageReply::Loaded(position, column) => {
-                let column =
-                    column.map_or_else(|| level.world().generate(position), |column| *column);
-                level.load(position, column, out);
+            StorageReply::Loaded(position, Some(column)) => {
+                level.load(position, *column, out);
             }
-            StorageReply::Unreadable(position) => {
-                let column = level.world().generate(position).protect();
-                level.load(position, column, out);
+            StorageReply::Loaded(position, None) => {
+                level.fail_column(position);
             }
             StorageReply::PlayerLoaded(id, loaded) => level.load_player(id, loaded, out),
             StorageReply::Saved(columns, players) => level.finish_save(&columns, &players),
@@ -830,8 +851,12 @@ impl LevelTask {
         requests.extend(level.take_unsaved().map(StorageRequest::Save));
         if !level.is_saving() {
             let time = level.time();
+            let seed = level.world().seed();
+            let generator = Arc::clone(level.world().generator());
             let borrowers = self.borrowers.drain(..);
-            requests.extend(borrowers.map(|borrower| StorageRequest::Lend(borrower, time)));
+            requests.extend(borrowers.map(|borrower| {
+                StorageRequest::Lend(borrower, time, seed, Arc::clone(&generator))
+            }));
             requests.extend(self.backup_takers.drain(..).map(StorageRequest::BackUp));
         }
         requests

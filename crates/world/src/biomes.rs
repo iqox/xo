@@ -1,37 +1,31 @@
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use bytes::{Bytes, BytesMut};
 use xo_binary::{Reader, Writer};
 use xo_protocol::{PLAINS_BIOME, SUB_CHUNKS_PER_COLUMN};
 
 use crate::disk::{DiskError, read_storage};
+use crate::sub_chunk::SubChunk;
 
 const HEIGHTMAP_BYTES: usize = 512;
 const REPEAT_PREVIOUS: u8 = 0xff;
-const NETWORK_FLAG: u8 = 1;
 
 static PLAINS: LazyLock<Biomes> = LazyLock::new(|| {
-    let repeated = [REPEAT_PREVIOUS; SUB_CHUNKS_PER_COLUMN - 1];
-    let mut stored = BytesMut::zeroed(HEIGHTMAP_BYTES);
-    let mut writer = Writer::new(&mut stored);
-    writer.write_u8(0);
-    writer.write_i32_le(PLAINS_BIOME);
-    writer.write_slice(&repeated);
-    let mut encoded = BytesMut::new();
-    let mut writer = Writer::new(&mut encoded);
-    writer.write_u8(NETWORK_FLAG);
-    writer.write_var_i32(PLAINS_BIOME);
-    writer.write_slice(&repeated);
-    Biomes {
-        stored: stored.freeze(),
-        encoded: encoded.freeze(),
-    }
+    let sub_chunk = Arc::new(SubChunk::filled(PLAINS_BIOME.cast_unsigned()));
+    let mut biomes = Biomes {
+        heightmap: Bytes::from_static(&[0; HEIGHTMAP_BYTES]),
+        sub_chunks: std::array::from_fn(|_| Arc::clone(&sub_chunk)),
+        stored: None,
+    };
+    biomes.stored = Some(biomes.encode_disk());
+    biomes
 });
 
 #[derive(Clone, Debug)]
 pub(crate) struct Biomes {
-    stored: Bytes,
-    encoded: Bytes,
+    heightmap: Bytes,
+    sub_chunks: [Arc<SubChunk>; SUB_CHUNKS_PER_COLUMN],
+    stored: Option<Bytes>,
 }
 
 impl Biomes {
@@ -41,36 +35,83 @@ impl Biomes {
 
     pub(crate) fn from_disk(bytes: &[u8]) -> Result<Self, DiskError> {
         let mut reader = Reader::new(bytes);
-        reader.skip(HEIGHTMAP_BYTES)?;
-        let mut encoded = BytesMut::new();
-        let mut writer = Writer::new(&mut encoded);
-        for index in 0..SUB_CHUNKS_PER_COLUMN {
+        let mut start = reader.clone();
+        let heightmap = Bytes::copy_from_slice(reader.read_slice(HEIGHTMAP_BYTES)?);
+        let mut sub_chunks: Vec<Arc<SubChunk>> = Vec::with_capacity(SUB_CHUNKS_PER_COLUMN);
+        for _ in 0..SUB_CHUNKS_PER_COLUMN {
             let header = reader.read_u8()?;
             if header == REPEAT_PREVIOUS {
-                if index == 0 {
+                let Some(previous) = sub_chunks.last() else {
                     return Err(DiskError::MissingBiomes);
-                }
-                writer.write_u8(REPEAT_PREVIOUS);
+                };
+                sub_chunks.push(Arc::clone(previous));
                 continue;
             }
-            read_storage(&mut reader, header, |reader| {
+            let sub_chunk = read_storage(&mut reader, header, |reader| {
                 let biome = reader.read_i32_le()?;
                 u32::try_from(biome).map_err(|_| DiskError::InvalidBiome(biome))
-            })?
-            .write(&mut writer);
+            })?;
+            sub_chunks.push(Arc::new(sub_chunk));
         }
-        let read = bytes.len() - reader.remaining();
+        let Ok(sub_chunks) = <[Arc<SubChunk>; SUB_CHUNKS_PER_COLUMN]>::try_from(sub_chunks) else {
+            return Err(DiskError::MissingBiomes);
+        };
+        let stored =
+            Bytes::copy_from_slice(start.read_slice(start.remaining() - reader.remaining())?);
         Ok(Self {
-            stored: Bytes::copy_from_slice(bytes.get(..read).unwrap_or_default()),
-            encoded: encoded.freeze(),
+            heightmap,
+            sub_chunks,
+            stored: Some(stored),
         })
     }
 
-    pub(crate) fn stored(&self) -> Bytes {
-        self.stored.clone()
+    pub(crate) fn get(&self, index: usize, slot: usize) -> u32 {
+        self.sub_chunks
+            .get(index)
+            .map_or_else(|| PLAINS_BIOME.cast_unsigned(), |sub| sub.block(slot))
     }
 
-    pub(crate) fn encoded(&self) -> &[u8] {
-        &self.encoded
+    pub(crate) fn set(&mut self, index: usize, slot: usize, biome: u32) -> bool {
+        let Some(sub_chunk) = self.sub_chunks.get_mut(index) else {
+            return false;
+        };
+        if sub_chunk.block(slot) == biome {
+            return false;
+        }
+        Arc::make_mut(sub_chunk).set(slot, biome);
+        self.stored = None;
+        true
+    }
+
+    pub(crate) fn stored(&self) -> Bytes {
+        self.stored.clone().unwrap_or_else(|| self.encode_disk())
+    }
+
+    fn encode_disk(&self) -> Bytes {
+        let mut bytes = BytesMut::with_capacity(self.heightmap.len() + SUB_CHUNKS_PER_COLUMN * 5);
+        let mut writer = Writer::new(&mut bytes);
+        writer.write_slice(&self.heightmap);
+        self.write_layers(&mut writer, SubChunk::write_biomes_disk);
+        bytes.freeze()
+    }
+
+    pub(crate) fn write(&self, writer: &mut Writer<'_>) {
+        self.write_layers(writer, SubChunk::write);
+    }
+
+    fn write_layers(
+        &self,
+        writer: &mut Writer<'_>,
+        write_sub_chunk: fn(&SubChunk, &mut Writer<'_>),
+    ) {
+        for (index, sub_chunk) in self.sub_chunks.iter().enumerate() {
+            if let Some(previous) = index.checked_sub(1).and_then(|i| self.sub_chunks.get(i))
+                && (Arc::ptr_eq(sub_chunk, previous) || sub_chunk == previous)
+            {
+                writer.write_u8(REPEAT_PREVIOUS);
+                continue;
+            }
+            write_sub_chunk(sub_chunk, writer);
+        }
     }
 }

@@ -4,7 +4,7 @@ use std::sync::{Arc, OnceLock};
 use bytes::BytesMut;
 use xo_binary::Writer;
 use xo_nbt::NbtTag;
-use xo_protocol::{LevelChunk, SUB_CHUNKS_PER_COLUMN};
+use xo_protocol::{LevelChunk, PLAINS_BIOME, SUB_CHUNKS_PER_COLUMN};
 
 use crate::biomes::Biomes;
 use crate::block_data::{BlockData, placed_at, visible_block_data};
@@ -65,6 +65,27 @@ impl Column {
     pub fn second_layer(&self, position: [i32; 3]) -> Option<u32> {
         let (index, slot) = locate(position)?;
         Some(self.second_layer[index].as_ref()?.block(slot))
+    }
+
+    #[must_use]
+    pub fn biome(&self, position: [i32; 3]) -> u32 {
+        locate(position)
+            .map(|(index, slot)| self.biomes.get(index, slot))
+            .unwrap_or_else(|| PLAINS_BIOME.cast_unsigned())
+    }
+
+    pub fn set_biome(&mut self, position: [i32; 3], biome: u32) -> bool {
+        if i32::try_from(biome).is_err() {
+            return false;
+        }
+        let Some((index, slot)) = locate(position) else {
+            return false;
+        };
+        if !self.biomes.set(index, slot, biome) {
+            return false;
+        }
+        self.packet = OnceLock::new();
+        true
     }
 
     #[must_use]
@@ -270,7 +291,7 @@ impl Column {
                 second.write(&mut writer);
             }
         }
-        writer.write_slice(self.biomes.encoded());
+        self.biomes.write(&mut writer);
         writer.write_u8(0);
         self.block_data.write_visible(&mut writer);
         LevelChunk {

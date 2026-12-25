@@ -8,9 +8,10 @@ use xo_player::{
 };
 use xo_protocol::SpawnCatalog;
 use xo_storage::{Backup, MAX_SNAPSHOT_BYTES, Snapshot, Storage, StorageError, StoredPlayer};
-use xo_world::{Column, SavedColumn};
+use xo_world::{Column, Generator, SavedColumn};
 
 use crate::BoxError;
+use crate::generator::GeneratorPool;
 
 pub(crate) const STORAGE_REQUESTS: usize =
     MAX_LOADING_COLUMNS + MAX_LOADING_PLAYERS + MAX_COPIES as usize + 2;
@@ -19,6 +20,8 @@ pub(crate) struct Loan {
     pub(crate) snapshot: Arc<Snapshot>,
     pub(crate) time: i64,
     pub(crate) spawn: Option<[i32; 3]>,
+    pub(crate) seed: u64,
+    pub(crate) generator: Arc<dyn Generator>,
 }
 
 pub(crate) type Borrower = oneshot::Sender<Result<Loan, StorageError>>;
@@ -29,13 +32,12 @@ pub(crate) enum StorageRequest {
     Load([i32; 2]),
     LoadPlayer(PlayerId, AccountKey),
     Save(UnsavedLevel),
-    Lend(Borrower, i64),
+    Lend(Borrower, i64, u64, Arc<dyn Generator>),
     BackUp(BackupTaker),
 }
 
 pub(crate) enum StorageReply {
     Loaded([i32; 2], Option<Box<Column>>),
-    Unreadable([i32; 2]),
     PlayerLoaded(PlayerId, LoadedPlayer),
     Saved(Vec<SavedColumn>, Vec<SavedPlayer>),
     NotSaved,
@@ -44,26 +46,29 @@ pub(crate) enum StorageReply {
 pub(crate) fn run_storage(
     storage: &mut Storage,
     catalog: &SpawnCatalog,
+    seed: u64,
+    generator: &Arc<dyn Generator>,
+    generators: &GeneratorPool,
     mut requests: mpsc::Receiver<StorageRequest>,
     replies: &mpsc::Sender<StorageReply>,
 ) {
     while let Some(request) = requests.blocking_recv() {
         let reply = match request {
-            StorageRequest::Lend(borrower, time) => {
-                let _ = borrower.send(lend(storage, time));
+            StorageRequest::Lend(borrower, time, seed, generator) => {
+                let _ = borrower.send(lend(storage, time, seed, generator));
                 continue;
             }
             StorageRequest::BackUp(taker) => {
                 let _ = taker.send(storage.backup());
                 continue;
             }
-            StorageRequest::Load(position) => match storage.load(position) {
-                Ok(column) => StorageReply::Loaded(position, column.map(Box::new)),
-                Err(err) => {
-                    tracing::error!(?position, %err, "unreadable column, protecting it");
-                    StorageReply::Unreadable(position)
+            StorageRequest::Load(position) => {
+                let loaded = storage.load(position);
+                if !answer_column(position, loaded, seed, generator, generators, replies) {
+                    return;
                 }
-            },
+                continue;
+            }
             StorageRequest::LoadPlayer(id, account) => {
                 let loaded = load_player(storage, catalog, &account).unwrap_or_else(|err| {
                     tracing::error!(id, %err, "unreadable player, keeping the stored data");
@@ -108,16 +113,26 @@ pub(crate) fn run_storage(
     }
 }
 
-fn lend(storage: &mut Storage, time: i64) -> Result<Loan, StorageError> {
+fn lend(
+    storage: &mut Storage,
+    time: i64,
+    seed: u64,
+    generator: Arc<dyn Generator>,
+) -> Result<Loan, StorageError> {
     Ok(Loan {
         snapshot: storage.snapshot(MAX_SNAPSHOT_BYTES)?,
         time,
         spawn: storage.spawn()?,
+        seed,
+        generator,
     })
 }
 
 pub(crate) fn run_copy(
     snapshot: &Snapshot,
+    seed: u64,
+    generator: &Arc<dyn Generator>,
+    generators: &GeneratorPool,
     mut requests: mpsc::Receiver<StorageRequest>,
     replies: &mpsc::Sender<StorageReply>,
 ) {
@@ -125,17 +140,43 @@ pub(crate) fn run_copy(
         let StorageRequest::Load(position) = request else {
             continue;
         };
-        let reply = match snapshot.load(position) {
-            Ok(column) => StorageReply::Loaded(position, column.map(Box::new)),
-            Err(err) => {
-                tracing::error!(?position, %err, "unreadable column, protecting it");
-                StorageReply::Unreadable(position)
-            }
-        };
-        if replies.blocking_send(reply).is_err() {
+        let loaded = snapshot.load(position);
+        if !answer_column(position, loaded, seed, generator, generators, replies) {
             return;
         }
     }
+}
+
+fn answer_column(
+    position: [i32; 2],
+    loaded: Result<Option<Column>, StorageError>,
+    seed: u64,
+    generator: &Arc<dyn Generator>,
+    generators: &GeneratorPool,
+    replies: &mpsc::Sender<StorageReply>,
+) -> bool {
+    let protect = match loaded {
+        Ok(Some(column)) => {
+            return replies
+                .blocking_send(StorageReply::Loaded(position, Some(Box::new(column))))
+                .is_ok();
+        }
+        Ok(None) => false,
+        Err(err) => {
+            tracing::error!(?position, %err, "unreadable column, protecting it");
+            true
+        }
+    };
+    if replies.is_closed() {
+        return false;
+    }
+    generators.generate(
+        position,
+        seed,
+        Arc::clone(generator),
+        protect,
+        replies.clone(),
+    )
 }
 
 fn load_player(

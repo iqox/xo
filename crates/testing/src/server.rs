@@ -82,7 +82,11 @@ pub struct TestServer {
 
 impl TestServer {
     pub fn new(game_mode: GameMode) -> Result<Self, TestError> {
-        let level = flat_level(game_mode, NOON, SPAWN)?;
+        Self::with_world(game_mode, flat_world()?)
+    }
+
+    pub fn with_world(game_mode: GameMode, world: World) -> Result<Self, TestError> {
+        let level = level_of(world, game_mode, NOON, SPAWN)?;
         let (to_halls, hall_events) = channel();
         Ok(Self {
             level,
@@ -183,7 +187,7 @@ impl TestServer {
         prepare: impl FnOnce(&mut Level) -> Result<(), CommandSetError>,
     ) -> Result<(), TestError> {
         let name = WorldName::parse(name)?;
-        let mut level = flat_level(game_mode, NOON, SPAWN)?.named(name.clone());
+        let mut level = level_of(flat_world()?, game_mode, NOON, SPAWN)?.named(name.clone());
         prepare(&mut level)?;
         self.level.introduce(&mut level);
         self.worlds.insert(name.clone(), level);
@@ -232,7 +236,12 @@ impl TestServer {
             .templates
             .get(&template)
             .ok_or("use `add_template` for the worlds that are copied")?;
-        let level = flat_level(*game_mode, time, spawn).map_err(|error| error.to_string())?;
+        let world = World::new(
+            original.world().air(),
+            original.world().seed(),
+            Arc::clone(original.world().generator()),
+        );
+        let level = level_of(world, *game_mode, time, spawn).map_err(|error| error.to_string())?;
         let mut level = level.named(copy.clone());
         let installed = modules.install_in(&mut level);
         installed.map_err(|error| error.to_string())?;
@@ -444,8 +453,21 @@ impl TestServer {
             let columns = level.take_column_requests();
             for position in &columns {
                 let column = stored.and_then(|columns| columns.get(position)).cloned();
-                let column = column.unwrap_or_else(|| level.world().generate(*position));
-                level.load(*position, column, &mut out);
+                let column = match column {
+                    Some(column) => Some(column),
+                    None => match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        level.world().generate(*position)
+                    })) {
+                        Ok(column) => Some(column),
+                        Err(_) => {
+                            level.fail_column(*position);
+                            None
+                        }
+                    },
+                };
+                if let Some(column) = column {
+                    level.load(*position, column, &mut out);
+                }
             }
             let requests = level.take_data_requests();
             if columns.is_empty() && requests.is_empty() {
@@ -567,12 +589,21 @@ fn answer_all(
     ids.into_iter().zip(answers).collect()
 }
 
-fn flat_level(game_mode: GameMode, time: i64, spawn: [f32; 3]) -> Result<Level, TestError> {
+fn flat_world() -> Result<World, TestError> {
     let catalog = catalog()?;
     let block = |name| catalog.blocks.default_state(name).unwrap_or_default();
     let ground = (MIN_Y..=GROUND).map(|y| if y == GROUND { STONE } else { AIR });
     let layers: Vec<u32> = ground.map(block).collect();
-    let world = World::flat(block(AIR), &layers);
+    Ok(World::flat(block(AIR), &layers))
+}
+
+fn level_of(
+    world: World,
+    game_mode: GameMode,
+    time: i64,
+    spawn: [f32; 3],
+) -> Result<Level, TestError> {
+    let catalog = catalog()?;
     let settings = LevelSettings {
         game_mode,
         position: spawn,
