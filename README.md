@@ -50,6 +50,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Crafting by hand and at the crafting table, with the recipes of the game, for the servers that install the example module `crafting`
 - Furnaces, blast furnaces, and smokers, for the servers that install the example module `furnaces`
 - Land made by modules: the example module `terrain` has mountains, forests, deserts, snow, and seas
+- Hunger, healing with food, starvation, and experience, for the servers that install the example modules `hunger` and `experience`
 - Coins, records, and top lists that modules save apart from the worlds, and halls: parts of a module that live once for the whole server
 - Saving the world and the players every 30 seconds and on shutdown
 - Backups of every world while the server runs
@@ -57,7 +58,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 
 **What does not exist yet**
 
-- Hunger or experience that change by themselves
+- Experience orbs
 - The Nether and the End
 - Vehicles, item frames, and other entities
 
@@ -197,7 +198,7 @@ If a module is missing or does not compile, the server does not start, and says 
 
 ### Making Your Own Server
 
-Games are written in Rust as modules. The [guide](docs/modules.md) starts with a small one, and the folder `examples` has complete modules that are installed like any other module: copy `examples/spleef` into `modules`, write `"spleef"` in `modules.toml`, start the server, and type `/spleef`. `examples/duel` shows combat between two players: type `/duel` in both games. `examples/arsenal` has snowballs, pearls, fireballs, and a bow: type `/arsenal`. `examples/crafting` and `examples/furnaces` turn on the recipes and the furnaces of the game. `examples/terrain` makes mountains: write `generator = "terrain"` under `[world]` in `xo.toml` before the first start. `examples/ruby` adds an item and two blocks with their own pictures: look for them in the creative menu.
+Games are written in Rust as modules. The [guide](docs/modules.md) starts with a small one, and the folder `examples` has complete modules that are installed like any other module: copy `examples/spleef` into `modules`, write `"spleef"` in `modules.toml`, start the server, and type `/spleef`. `examples/duel` shows combat between two players: type `/duel` in both games. `examples/arsenal` has snowballs, pearls, fireballs, and a bow: type `/arsenal`. `examples/crafting` and `examples/furnaces` turn on the recipes and the furnaces of the game. `examples/hunger` and `examples/experience` add hunger and levels. `examples/terrain` makes mountains: write `generator = "terrain"` under `[world]` in `xo.toml` before the first start. `examples/ruby` adds an item and two blocks with their own pictures: look for them in the creative menu.
 
 Modules can be tested in milliseconds with simulated players, without opening the game.
 

@@ -412,6 +412,8 @@ fn joined(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
 - With 6 of food or less nobody can sprint, except in creative and spectator mode. The game does this by itself, and xo does not believe a client that says otherwise.
 - xo counts the ticks of every meal, so nobody eats faster than the game allows. `consumed` comes after the item is spent.
 
+Two examples are made with this. `hunger` is the hunger of the game: what each food gives, getting tired by sprinting, swimming, jumping, digging, and fighting, healing with a full bar, and starving. xo tells the clients that the difficulty is easy, so starving stops at 10 of health; `hunger::module().starving_down_to(1.0)` is the normal difficulty and `0.0` the hard one. `experience` gives points for ores and for defeating a player, and takes the levels away from who dies. The points arrive at once, without orbs on the floor. Neither gives the effects of some foods, such as the poison of a spider eye.
+
 Food and drinks do nothing by themselves. The module that hears `consumed` decides what they give:
 
 ```rust

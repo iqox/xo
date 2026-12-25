@@ -12,7 +12,7 @@ name = "xo"
 path = "main.rs"
 
 [workspace]
-members = ["examples/arsenal", "examples/crafting", "examples/duel", "examples/furnaces", "examples/gravity", "examples/liquids", "examples/plants", "examples/projectiles", "examples/ruby", "examples/spleef", "examples/terrain", "crates/auth", "crates/binary", "crates/command", "crates/config", "crates/launcher", "crates/leveldb", "crates/nbt", "crates/nethernet", "crates/pack", "crates/player", "crates/protocol", "crates/raknet", "crates/server", "crates/storage", "crates/testing", "crates/vanilla", "crates/world"]
+members = ["examples/arsenal", "examples/crafting", "examples/duel", "examples/experience", "examples/furnaces", "examples/gravity", "examples/hunger", "examples/liquids", "examples/plants", "examples/projectiles", "examples/ruby", "examples/spleef", "examples/terrain", "crates/auth", "crates/binary", "crates/command", "crates/config", "crates/launcher", "crates/leveldb", "crates/nbt", "crates/nethernet", "crates/pack", "crates/player", "crates/protocol", "crates/raknet", "crates/server", "crates/storage", "crates/testing", "crates/vanilla", "crates/world"]
 exclude = ["modules", "target"]
 
 [workspace.package]
@@ -37,8 +37,10 @@ bytes = "1"
 arsenal = { path = "examples/arsenal" }
 crafting = { path = "examples/crafting" }
 duel = { path = "examples/duel" }
+experience = { path = "examples/experience" }
 furnaces = { path = "examples/furnaces" }
 gravity = { path = "examples/gravity" }
+hunger = { path = "examples/hunger" }
 ruby = { path = "examples/ruby" }
 liquids = { path = "examples/liquids" }
 projectiles = { path = "examples/projectiles" }
