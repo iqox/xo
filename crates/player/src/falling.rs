@@ -18,7 +18,9 @@ const SIZE: f32 = 0.98;
 const GRAVITY: f64 = 0.04;
 const DRAG: f64 = 0.02;
 const FLOOR_MARGIN: f64 = 1e-4;
-const LANDED_TICKS: u8 = 3;
+const TURN_TICK: u8 = 3;
+const REMOVAL_TICK: u8 = 6;
+const CONFIRMATION_TICKS: u8 = 10;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FallingBlock {
@@ -26,7 +28,13 @@ pub(crate) struct FallingBlock {
     hardened: Option<u32>,
     feet: [f64; 3],
     speed: f64,
-    landed_ticks: Option<u8>,
+    landed: Option<Landed>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Landed {
+    landing: Landing,
+    ticks: u8,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +48,7 @@ pub(crate) struct FallingBlocks {
     falling: BTreeMap<u64, FallingBlock>,
     gone: Vec<u64>,
     turned: Vec<UpdateBlockSynced>,
+    unconfirmed: BTreeMap<[i32; 3], u8>,
     started: u64,
 }
 
@@ -65,7 +74,7 @@ impl FallingBlocks {
             hardened,
             feet: feet_at(position),
             speed: 0.0,
-            landed_ticks: None,
+            landed: None,
         };
         self.falling.insert(id, falling);
         self.turn(id, position, air, BlockChange::BecomesActor);
@@ -78,6 +87,29 @@ impl FallingBlocks {
 
     pub(crate) fn has_changed(&self) -> bool {
         !self.falling.is_empty() || !self.gone.is_empty()
+    }
+
+    pub(crate) fn veiled(&self) -> BTreeMap<[i32; 3], (u64, u32)> {
+        let waiting = self.falling.iter().filter_map(|(id, falling)| {
+            let Landed { landing, ticks } = falling.landed?;
+            (ticks < TURN_TICK).then_some((landing.position, (*id, landing.block)))
+        });
+        let turned = self.turned.iter();
+        let turned = turned.map(|turned| {
+            let UpdateBlock {
+                position, block, ..
+            } = turned.update;
+            (position, (turned.actor, block))
+        });
+        turned.chain(waiting).collect()
+    }
+
+    pub(crate) fn take_confirmed(&mut self) -> Vec<[i32; 3]> {
+        for left in self.unconfirmed.values_mut() {
+            *left = left.saturating_sub(1);
+        }
+        let confirmed = self.unconfirmed.extract_if(.., |_, left| *left == 0);
+        confirmed.map(|(position, _)| position).collect()
     }
 
     pub(crate) fn ids(&self) -> Vec<u64> {
@@ -99,10 +131,13 @@ impl FallingBlocks {
 
     pub(crate) fn advance(&mut self, id: u64, terrain: Terrain<'_>) -> Option<Landing> {
         let falling = self.falling.get_mut(&id)?;
-        if let Some(left) = &mut falling.landed_ticks {
-            *left = left.saturating_sub(1);
-            if *left == 0 {
+        if let Some(Landed { landing, ticks }) = &mut falling.landed {
+            *ticks += 1;
+            let (Landing { position, block }, ticks) = (*landing, *ticks);
+            if ticks >= REMOVAL_TICK || terrain.world.block(position) != Some(block) {
                 self.remove(id);
+            } else if ticks == TURN_TICK {
+                self.turn(id, position, block, BlockChange::BecomesBlock);
             }
             return None;
         }
@@ -113,12 +148,11 @@ impl FallingBlocks {
         landing
     }
 
-    pub(crate) fn settle(&mut self, id: u64, Landing { position, block }: Landing) {
+    pub(crate) fn settle(&mut self, id: u64, landing: Landing) {
         if let Some(falling) = self.falling.get_mut(&id) {
-            falling.feet = feet_at(position);
+            falling.feet = feet_at(landing.position);
             falling.speed = 0.0;
-            falling.landed_ticks = Some(LANDED_TICKS);
-            self.turn(id, position, block, BlockChange::BecomesBlock);
+            falling.landed = Some(Landed { landing, ticks: 0 });
         }
     }
 
@@ -133,6 +167,7 @@ impl FallingBlocks {
     }
 
     fn turn(&mut self, actor: u64, position: [i32; 3], block: u32, change: BlockChange) {
+        self.unconfirmed.insert(position, CONFIRMATION_TICKS);
         self.turned.push(UpdateBlockSynced {
             update: UpdateBlock {
                 position,

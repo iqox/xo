@@ -1682,10 +1682,7 @@ impl Level {
         }
     }
 
-    fn record_change(&mut self, position: [i32; 3], author: Option<PlayerId>) {
-        self.dropped.wake(position);
-        self.settling.add(position);
-        self.replays.note_block(position);
+    fn share_block(&mut self, position: [i32; 3], author: Option<PlayerId>) {
         let changes = self.changes.entry(block_chunk(position));
         let changes = changes.or_insert_with(|| ChunkChanges::Few(BTreeMap::new()));
         match changes {
@@ -1698,6 +1695,13 @@ impl Level {
             }
             ChunkChanges::Many(only) => *only = only.filter(|only| Some(*only) == author),
         }
+    }
+
+    fn record_change(&mut self, position: [i32; 3], author: Option<PlayerId>) {
+        self.dropped.wake(position);
+        self.settling.add(position);
+        self.replays.note_block(position);
+        self.share_block(position, author);
         let block = self.world.block(position);
         match block.and_then(|block| pressed_ticks(&self.catalog.blocks, block)) {
             Some(ticks) => {
@@ -1832,6 +1836,18 @@ impl Level {
     }
 
     fn show_blocks(&mut self, views: &mut BTreeMap<PlayerId, Vec<GamePacket>>) {
+        for position in self.falling.take_confirmed() {
+            self.share_block(position, None);
+        }
+        let veiled = self.falling.veiled();
+        for turned in self.falling.take_turned() {
+            for (&viewer, member) in &self.members {
+                if member.visible_things.contains(&turned.actor) {
+                    let view = views.entry(viewer).or_default();
+                    view.push(GamePacket::UpdateBlockSynced(turned));
+                }
+            }
+        }
         for (chunk, changes) in std::mem::take(&mut self.changes) {
             for (&viewer, member) in &self.members {
                 if !member.has_chunk(chunk) {
@@ -1847,7 +1863,9 @@ impl Level {
                         let unseen = positions.iter();
                         let unseen = unseen.filter(|(_, author)| **author != Some(viewer));
                         view.extend(
-                            unseen.flat_map(|(position, _)| block_updates(&self.world, *position)),
+                            unseen
+                                .flat_map(|(position, _)| block_updates(&self.world, *position))
+                                .filter(|packet| !is_veiled(packet, &veiled, member)),
                         );
                     }
                 }
@@ -2155,6 +2173,19 @@ fn show_item_change(
             }
         }
     }
+}
+
+fn is_veiled(
+    packet: &GamePacket,
+    veiled: &BTreeMap<[i32; 3], (u64, u32)>,
+    member: &Member,
+) -> bool {
+    let GamePacket::UpdateBlock(update) = packet else {
+        return false;
+    };
+    veiled.get(&update.position).is_some_and(|(actor, block)| {
+        update.layer == 0 && update.block == *block && member.visible_things.contains(actor)
+    })
 }
 
 fn show_moving<T: Moving>(

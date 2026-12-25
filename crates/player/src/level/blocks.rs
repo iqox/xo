@@ -202,14 +202,6 @@ impl Level {
             self.advance_falls();
             let gone = self.falling.take_gone();
             show_moving(&mut self.members, &gone, self.falling.all(), views);
-            for update in self.falling.take_turned() {
-                for (id, member) in &self.members {
-                    if member.visible_things.contains(&update.actor) {
-                        let view = views.entry(*id).or_default();
-                        view.push(GamePacket::UpdateBlockSynced(update));
-                    }
-                }
-            }
         }
     }
 

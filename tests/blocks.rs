@@ -373,6 +373,41 @@ fn turned(packets: &[GamePacket], id: u64) -> Vec<([i32; 3], u32, BlockChange)> 
     turned.collect()
 }
 
+fn told(packets: &[GamePacket], place: [i32; 3]) -> Vec<u32> {
+    let told = packets.iter().filter_map(|packet| match packet {
+        GamePacket::UpdateBlock(update) if update.position == place && update.layer == 0 => {
+            Some(update.block)
+        }
+        _ => None,
+    });
+    told.collect()
+}
+
+#[test]
+fn a_block_broken_as_it_lands_leaves_nothing_behind() {
+    let watcher = Watcher::default();
+    let mut server = server_with(&[&watcher]);
+    let ana = server.join("Eva");
+    let air = named(&server, "air");
+    put(&watcher, &mut server, &[(above_ground(4), "sand")]);
+    server.ticks(2);
+    let Some(id) = drop(&watcher, &mut server, above_ground(4)) else {
+        unreachable!("the block must fall");
+    };
+    let mut ticks = 0;
+    while server.block_at(above_ground(1)) == Some("minecraft:air") && ticks < 100 {
+        server.tick();
+        ticks += 1;
+    }
+    server.packets(ana);
+    put(&watcher, &mut server, &[(above_ground(1), "air")]);
+    server.ticks(2);
+    let packets = server.packets(ana);
+    assert_eq!(told(&packets, above_ground(1)), [air]);
+    assert_eq!(turned(&packets, id), []);
+    assert!(is_removed(&packets, id));
+}
+
 fn is_removed(packets: &[GamePacket], id: u64) -> bool {
     packets.iter().any(|packet| {
         matches!(packet, GamePacket::RemoveActor(actor) if actor.unique_id == id.cast_signed())
@@ -427,11 +462,18 @@ fn a_dropped_block_falls_and_lands_where_everyone_sees_it() {
     assert!((20..30).contains(&ticks), "{ticks}");
     assert_eq!(server.block_at(above_ground(1)), Some("minecraft:sand"));
     let packets = server.packets(ana);
+    assert_eq!(turned(&packets, id), []);
+    assert!(told(&packets, above_ground(1)).is_empty());
+    server.ticks(3);
+    let packets = server.packets(ana);
     let landed = [(above_ground(1), sand, BlockChange::BecomesBlock)];
     assert_eq!(turned(&packets, id), landed);
+    assert!(told(&packets, above_ground(1)).is_empty());
     assert!(!is_removed(&packets, id));
     server.ticks(3);
     assert!(is_removed(&server.packets(ana), id));
+    server.ticks(10);
+    assert_eq!(told(&server.packets(ana), above_ground(1)), [sand]);
     assert!(watcher.settled().concat().contains(&above_ground(1)));
     assert!(items(&server).is_empty());
 }
