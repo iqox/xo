@@ -1578,6 +1578,12 @@ impl Level {
                 packets.extend(change.has_moved.then(|| shown.movement(display)));
                 packets.extend(change.is_relabelled.then(|| shown.relabel(display)));
                 packets.extend(change.is_dressed.then(|| shown.dress(display, shield)));
+                packets.extend(
+                    change
+                        .is_armed
+                        .then(|| shown.arm(display, shield))
+                        .flatten(),
+                );
             };
             for (display, change) in &changes {
                 show(*display, *change);

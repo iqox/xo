@@ -242,6 +242,8 @@ fn a_match_is_recorded_and_played_again() {
     server.tick();
     let third = server.packets(watcher);
     assert!(has_held(&third, ana, apple));
+    assert!(!is_removed(&third, ana));
+    assert_eq!(shown_as(&third, "Ana"), None);
     assert!(has_hurt(&third, leo));
     server.tick();
     assert!(is_removed(&server.packets(watcher), leo));

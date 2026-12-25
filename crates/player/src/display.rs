@@ -4,10 +4,10 @@ use std::sync::Arc;
 use xo_protocol::{
     ABILITY_ALL, ABILITY_LAYER_BASE, ACTOR_FLAG_ALWAYS_SHOW_NAME, ACTOR_FLAG_BREATHING,
     ACTOR_FLAG_IMMOBILE, ACTOR_FLAG_SHOW_NAME, AbilityLayer, ActorMetadata, AddActor, AddItemActor,
-    AddPlayer, GameMode, GamePacket, ItemInstance, ItemStack, METADATA_ALWAYS_SHOW_NAME,
-    METADATA_HEIGHT, METADATA_NAME, METADATA_SCALE, METADATA_VARIANT, METADATA_WIDTH,
-    MetadataValue, MobArmourEquipment, MoveActorAbsolute, PLAYER_EYE_HEIGHT, PlayerList,
-    PlayerListEntry, SetActorData, Skin, UpdateAbilities,
+    AddPlayer, GameMode, GamePacket, HeldItemUpdate, ItemInstance, ItemStack,
+    METADATA_ALWAYS_SHOW_NAME, METADATA_HEIGHT, METADATA_NAME, METADATA_SCALE, METADATA_VARIANT,
+    METADATA_WIDTH, MetadataValue, MobArmourEquipment, MoveActorAbsolute, PLAYER_EYE_HEIGHT,
+    PlayerList, PlayerListEntry, SetActorData, Skin, UpdateAbilities,
 };
 
 use crate::dropped_item::DROPPED_ITEM_SIZE;
@@ -209,12 +209,7 @@ impl Display {
 
     pub(crate) fn appearance(&self, id: u64, air: u32, shield_runtime_id: i32) -> Vec<GamePacket> {
         if let Look::Character(skin, held) = &self.look {
-            let held = held.as_deref().map(|stack| ItemInstance {
-                stack: stack.clone(),
-                stack_id: 0,
-            });
-            let held = held.unwrap_or_else(ItemInstance::empty);
-            return self.introduce(id, skin, held, shield_runtime_id);
+            return self.introduce(id, skin, in_hand(held.as_deref()), shield_runtime_id);
         }
         vec![self.spawn(id, air, shield_runtime_id)]
     }
@@ -295,6 +290,27 @@ impl Display {
             packets.push(self.dress(id, shield_runtime_id));
         }
         packets
+    }
+
+    pub(crate) fn arm(&self, id: u64, shield_runtime_id: i32) -> Option<GamePacket> {
+        let Look::Character(_, held) = &self.look else {
+            return None;
+        };
+        Some(GamePacket::HeldItemUpdate(Box::new(HeldItemUpdate {
+            runtime_id: id,
+            item: in_hand(held.as_deref()),
+            shield_runtime_id,
+            hotbar_slot: 0,
+            window: 0,
+        })))
+    }
+
+    fn has_other_body(&self, other: &Self) -> bool {
+        let is_same_look = match (&self.look, &other.look) {
+            (Look::Character(skin, _), Look::Character(other, _)) => skin == other,
+            (look, other) => look == other,
+        };
+        !is_same_look || (self.scale, self.viewer) != (other.scale, other.viewer)
     }
 
     pub(crate) fn dress(&self, id: u64, shield_runtime_id: i32) -> GamePacket {
@@ -397,12 +413,20 @@ impl Display {
     }
 }
 
+fn in_hand(held: Option<&ItemStack>) -> ItemInstance {
+    held.map_or_else(ItemInstance::empty, |stack| ItemInstance {
+        stack: stack.clone(),
+        stack_id: 0,
+    })
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct DisplayChange {
     pub(crate) is_new: bool,
     pub(crate) has_moved: bool,
     pub(crate) is_relabelled: bool,
     pub(crate) is_dressed: bool,
+    pub(crate) is_armed: bool,
 }
 
 #[derive(Debug)]
@@ -441,8 +465,8 @@ impl Displays {
             change.has_moved |= (shown.position, shown.rotation) != (next.position, next.rotation);
             change.is_relabelled |= shown.text != next.text;
             change.is_dressed |= shown.armour != next.armour;
-            change.is_new |=
-                (&shown.look, shown.scale, shown.viewer) != (&next.look, next.scale, next.viewer);
+            change.is_armed |= shown.look != next.look;
+            change.is_new |= shown.has_other_body(&next);
             *shown = next;
         }
         true
