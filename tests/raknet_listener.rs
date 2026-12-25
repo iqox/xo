@@ -1,5 +1,5 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::{Bytes, BytesMut};
 use tokio::net::UdpSocket;
@@ -773,5 +773,31 @@ async fn strangers_of_the_same_address_cannot_block_a_connected_peer() {
     client.send_payload(payload.clone()).await;
     let received = timeout(Duration::from_secs(2), conn.recv()).await.unwrap();
     assert_eq!(received, Some(payload));
+    listener.close().await;
+}
+
+#[tokio::test]
+async fn a_flood_of_pings_gets_few_answers() {
+    let config = ListenerConfig::new(sample_advertisement(0));
+    let listener = RakNetListener::bind(loopback(), config).await.unwrap();
+    let client = UdpSocket::bind(loopback()).await.unwrap();
+    let start = Instant::now();
+    for ping_time in 0..100 {
+        let ping = OfflinePacket::UnconnectedPing {
+            ping_time,
+            client_guid: 99,
+        };
+        send_offline_packet(&client, listener.local_addr(), &ping).await;
+    }
+    let mut answers = 0;
+    let mut buf = [0_u8; 2_048];
+    while timeout(Duration::from_millis(200), client.recv_from(&mut buf))
+        .await
+        .is_ok()
+    {
+        answers += 1;
+    }
+    let windows = start.elapsed().as_millis() / 10 + 1;
+    assert!((1..=windows * 4).contains(&answers));
     listener.close().await;
 }

@@ -40,6 +40,7 @@ const ID_UNCONNECTED_PING_OPEN: u8 = 0x02;
 const ID_OPEN_CONNECTION_REQUEST_1: u8 = 0x05;
 const ID_OPEN_CONNECTION_REQUEST_2: u8 = 0x07;
 const MALFORMED_STRIKE_LIMIT: u8 = 8;
+const PINGS_PER_WINDOW: u32 = 4;
 const IPV6_NETWORK_MASK: u128 = u128::MAX << 64;
 
 #[derive(Debug, Clone)]
@@ -340,6 +341,7 @@ struct Driver {
     block_list: BlockList,
     stranger_block_list: BlockList,
     stranger_limiter: RateLimiter,
+    ping_limiter: RateLimiter,
     session_limiter: RateLimiter,
     start: Instant,
     send_buf: BytesMut,
@@ -373,6 +375,7 @@ impl Driver {
             block_list: BlockList::new(),
             stranger_block_list: BlockList::new(),
             stranger_limiter,
+            ping_limiter: RateLimiter::new(PINGS_PER_WINDOW, DEFAULT_GLOBAL_PACKET_LIMIT),
             session_limiter,
             start,
             send_buf: BytesMut::with_capacity(MAX_UDP_PACKET_BYTES),
@@ -470,6 +473,9 @@ impl Driver {
             if packet_id == ID_UNCONNECTED_PING_OPEN
                 && self.sessions.len() >= self.config.max_connections
             {
+                return;
+            }
+            if self.ping_limiter.admit(peer.ip(), now_ms) != Admission::Accept {
                 return;
             }
             if let Ok(OfflinePacket::UnconnectedPing { ping_time, .. }) =
