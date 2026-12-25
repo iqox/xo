@@ -6,11 +6,12 @@ use xo_protocol::{
     ACTOR_FLAG_IMMOBILE, ACTOR_FLAG_SHOW_NAME, AbilityLayer, ActorMetadata, AddActor, AddItemActor,
     AddPlayer, GameMode, GamePacket, ItemInstance, ItemStack, METADATA_ALWAYS_SHOW_NAME,
     METADATA_HEIGHT, METADATA_NAME, METADATA_SCALE, METADATA_VARIANT, METADATA_WIDTH,
-    MetadataValue, MoveActorAbsolute, PLAYER_EYE_HEIGHT, PlayerList, PlayerListEntry, SetActorData,
-    Skin, UpdateAbilities,
+    MetadataValue, MobArmourEquipment, MoveActorAbsolute, PLAYER_EYE_HEIGHT, PlayerList,
+    PlayerListEntry, SetActorData, Skin, UpdateAbilities,
 };
 
 use crate::dropped_item::DROPPED_ITEM_SIZE;
+use crate::inventory::ARMOUR_SLOTS;
 use crate::level::PlayerId;
 use crate::session::{PLAYER_HALF_WIDTH, PLAYER_HEIGHT};
 
@@ -48,6 +49,7 @@ pub struct Display {
     rotation: [f32; 2],
     watched_distance: f32,
     viewer: Option<PlayerId>,
+    armour: [Option<ItemStack>; ARMOUR_SLOTS],
 }
 
 impl Display {
@@ -60,6 +62,7 @@ impl Display {
             rotation: [0.0; 2],
             watched_distance: 0.0,
             viewer: None,
+            armour: [const { None }; ARMOUR_SLOTS],
         }
     }
 
@@ -97,6 +100,14 @@ impl Display {
             rotation: [0.0, yaw],
             ..self
         }
+    }
+
+    pub(crate) fn turned(self, rotation: [f32; 2]) -> Self {
+        Self { rotation, ..self }
+    }
+
+    pub(crate) fn wearing(self, armour: [Option<ItemStack>; ARMOUR_SLOTS]) -> Self {
+        Self { armour, ..self }
     }
 
     #[must_use]
@@ -275,11 +286,30 @@ impl Display {
                 }],
             },
         };
-        vec![
+        let mut packets = vec![
             GamePacket::PlayerList(PlayerList::Add(vec![entry])),
             GamePacket::AddPlayer(Box::new(character)),
             GamePacket::PlayerList(PlayerList::Remove(vec![uuid])),
-        ]
+        ];
+        if self.armour.iter().any(Option::is_some) {
+            packets.push(self.dress(id, shield_runtime_id));
+        }
+        packets
+    }
+
+    pub(crate) fn dress(&self, id: u64, shield_runtime_id: i32) -> GamePacket {
+        let armour = self.armour.each_ref().map(|piece| {
+            let worn = |stack: &ItemStack| ItemInstance {
+                stack: stack.clone(),
+                stack_id: 0,
+            };
+            piece.as_ref().map_or_else(ItemInstance::empty, worn)
+        });
+        GamePacket::MobArmourEquipment(Box::new(MobArmourEquipment {
+            runtime_id: id,
+            armour,
+            shield_runtime_id,
+        }))
     }
 
     fn spawn(&self, id: u64, air: u32, shield_runtime_id: i32) -> GamePacket {
@@ -372,6 +402,7 @@ pub(crate) struct DisplayChange {
     pub(crate) is_new: bool,
     pub(crate) has_moved: bool,
     pub(crate) is_relabelled: bool,
+    pub(crate) is_dressed: bool,
 }
 
 #[derive(Debug)]
@@ -409,6 +440,7 @@ impl Displays {
             let change = self.changes.entry(id).or_default();
             change.has_moved |= (shown.position, shown.rotation) != (next.position, next.rotation);
             change.is_relabelled |= shown.text != next.text;
+            change.is_dressed |= shown.armour != next.armour;
             change.is_new |=
                 (&shown.look, shown.scale, shown.viewer) != (&next.look, next.scale, next.viewer);
             *shown = next;

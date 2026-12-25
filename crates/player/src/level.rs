@@ -54,6 +54,7 @@ use copies::Copies;
 use data::Departed;
 use halls::Halls;
 use post::Post;
+use replays::Replays;
 
 mod admission;
 mod atlas;
@@ -72,18 +73,21 @@ mod orders;
 mod paste;
 mod post;
 mod puppets;
+mod replays;
 mod speech;
 mod travel;
 
 pub use admission::{LISTED_PLAYERS_SHOWN, MAX_RECENT_PLAYERS};
 pub use atlas::{Dispatch, MAX_OTHER_WORLDS, Order, Report, ServerRequest, Stage, Traveller};
 pub use blocks::MAX_CHANGED_BLOCKS;
+pub(crate) use control::is_inside;
 pub use control::{Control, EditError, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, PlayerControl};
 pub use copies::{CopyError, CopyNumbers, EMPTY_COPY_TICKS};
 pub(crate) use data::DataDesk;
 pub use data::MAX_WAITING_DATA_REQUESTS;
 pub use harm::VOID_DEPTH;
 pub use orders::Caller;
+pub use replays::{PlaybackId, RecordingId};
 pub use speech::JournalEntry;
 
 pub const TICKS_PER_SECOND: u32 = 20;
@@ -395,6 +399,7 @@ pub struct Level {
     scores: Scores,
     harms: Vec<(PlayerId, Harm)>,
     puppets: BTreeMap<PlayerId, Strings>,
+    replays: Replays,
     last_puppet: PlayerId,
     atlas: Atlas,
     copies: Copies,
@@ -508,6 +513,7 @@ impl Level {
             scores: Scores::default(),
             harms: Vec::new(),
             puppets: BTreeMap::new(),
+            replays: Replays::default(),
             last_puppet: 0,
             atlas: Atlas::default(),
             copies: Copies::default(),
@@ -1098,6 +1104,7 @@ impl Level {
 
     fn shut(&mut self, reason: Option<&Disconnect>, out: &mut Vec<(PlayerId, LevelEvent)>) {
         self.with_modules(out, |modules, level, out| modules.stopping(level, out));
+        self.end_replays();
         if reason.is_none() {
             let playing: Vec<PlayerId> = self.playing().collect();
             for id in playing {
@@ -1364,6 +1371,7 @@ impl Level {
         }
         self.move_puppets(out);
         self.pass_harm(out);
+        self.tick_replays();
         for (&id, member) in &mut self.members {
             if let MemberState::Playing(session) = &mut member.state {
                 let mut packets = Vec::new();
@@ -1409,6 +1417,7 @@ impl Level {
         self.tick_projectiles(&mut views);
         self.tick_falling(&mut views);
         self.show_displays(&relocated, &mut views);
+        self.show_gestures(&mut views);
         for id in relocated {
             self.refresh_visibility(id, &mut views);
         }
@@ -1555,6 +1564,7 @@ impl Level {
                 }
                 packets.extend(change.has_moved.then(|| shown.movement(display)));
                 packets.extend(change.is_relabelled.then(|| shown.relabel(display)));
+                packets.extend(change.is_dressed.then(|| shown.dress(display, shield)));
             };
             for (display, change) in &changes {
                 show(*display, *change);
@@ -1656,6 +1666,7 @@ impl Level {
     fn record_change(&mut self, position: [i32; 3], author: Option<PlayerId>) {
         self.dropped.wake(position);
         self.settling.add(position);
+        self.replays.note_block(position);
         let changes = self.changes.entry(block_chunk(position));
         let changes = changes.or_insert_with(|| ChunkChanges::Few(BTreeMap::new()));
         match changes {
@@ -1741,6 +1752,7 @@ impl Level {
         used.extend(self.pressed.keys().copied().map(block_chunk));
         used.extend(self.settling.columns());
         used.extend(self.falling.columns());
+        used.extend(self.replays.columns());
         self.dropped.store_unsaved(&mut self.world);
         self.dropped
             .store_chunks(&mut self.world, |chunk| !used.contains(&chunk));

@@ -204,32 +204,6 @@ fn settled(&mut self, level: &mut Control<'_, Self>, changed: &[[i32; 3]]) {
     for position in changed {
         if level.terrain().name_at(*position) == Some("minecraft:frosted_ice") {
             level.schedule(*position, 40);
-## One place for the whole server
-
-A module is made once for each world. When something belongs to all of them, such as parties or a queue that players join from several lobbies, put it in a hall: it is made once, lives on its own thread, and only reads the messages that the worlds send it. This is a whole queue:
-
-```rust
-#[derive(Default)]
-struct Queue(Vec<PlayerId>);
-
-impl Hall for Queue {
-    type Message = PlayerId;
-
-    fn heard(&mut self, hall: &mut HallControl<'_, Self>, _: &WorldName, id: PlayerId) {
-        if !self.0.contains(&id) {
-            self.0.push(id);
-        }
-        if self.0.len() >= 2 {
-            let arena = hall.open_copy("arena");
-            for id in self.0.drain(..2) {
-                hall.send_player(id, &arena);
-            }
-        }
-    }
-
-    fn moved(&mut self, _: &mut HallControl<'_, Self>, id: PlayerId, world: Option<&WorldName>) {
-        if world.is_none() {
-            self.0.retain(|waiting| *waiting != id);
         }
     }
 }
@@ -239,21 +213,6 @@ fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
         && let Some(water) = level.block("water")
     {
         let _ = level.set_block(position, water);
-impl Module for Lobby {
-    type Player = ();
-
-    fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
-        setup.hall(Queue::default)
-    }
-
-    fn run(&mut self, level: &mut Control<'_, Self>, caller: Caller, _: &Call) -> Result<Vec<Reply>, Reply> {
-        let Caller::Player(id) = caller else {
-            return Err(Reply::failed("Only players can play"));
-        };
-        match level.tell_hall::<Queue>(id) {
-            Ok(()) => Ok(vec![Reply::done("Looking for a match")]),
-            Err(_) => Err(Reply::failed("Try again in a moment")),
-        }
     }
 }
 ```
@@ -286,13 +245,6 @@ fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
 `random_blocks` picks a few random places in each loaded part of the world and returns those that hold a wanted block, 4,096 at most. Make the set once, in `started`, with `blocks_named`. `block_property` and `with_block_property` read and change a number of a block, such as the `growth` of wheat, and `roll` gives a random number from 0 to 1.
 
 The examples `gravity` (sand, gravel, and concrete powder) and `plants` (crops, nether wart, sugar cane, and cactus) are complete modules made with this.
-- A hall can `open_copy`, `close_world`, `send_player`, `tell` a player, `notify` the worlds, which hear it in `heard` with `note.from` equal to `main`, wait with `after` and `every`, and `read`, `change`, and `top` the saved data.
-- `moved` tells each time a player enters a world, and `None` when they leave the server. `not_sent` tells that a player you sent did not arrive, for example because the world refused them, and `copy_failed` that a copy was not opened. Players are sent one by one: count who arrived before starting.
-- Messages from one world arrive in order. Up to 4096 can wait; then `tell_hall` returns `HallError::Full` with your message. The game never waits for a hall, so a hall can take its time.
-- If a hall panics, it loses what it knew: a new one gets `started` with `Start::AfterFailure`, and then `moved` for everybody who is connected. At most three times in a minute; the fourth one saves and stops the server.
-- `stopping` runs when the server closes and the worlds are already closed. What it changes in the data is saved, but it has only five seconds.
-
-A queue inside one module does not need a hall: keep it in the main world, as the notes above do. In `xo-testing`, `TestServer::prepare` opens the halls of your modules, and they work at the end of each tick.
 
 ## Asking and showing
 
@@ -668,3 +620,29 @@ fn build(level: &mut Control<'_, Arena>, zone: Zone, corner: [i32; 3]) {
 - Large buildings are pasted across ticks (up to 8,192 blocks per tick), keeping the zone loaded until the callback runs. If the world closes before that, the building stays half placed.
 - Entities are not copied, and places without a block in a `.mcstructure` file leave what was there.
 - `Structure::read` rejects files larger than `MAX_STRUCTURE_BYTES`, palettes larger than `MAX_STRUCTURE_PALETTE`, or sizes above `MAX_FILLED_BLOCKS` before reserving memory.
+
+## Replays
+
+A module can record what happens inside a `Zone`, keep it as bytes, and play it again later:
+
+```rust
+fn record_match(level: &mut Control<'_, Arena>, zone: Zone) {
+    let Ok(recording) = level.start_recording(zone, seconds(60), 512 * 1024) else {
+        return;
+    };
+    level.after(seconds(10), move |_, level| {
+        let replay = level.stop_recording(recording);
+        let bytes = replay.and_then(|replay| replay.to_bytes().ok());
+        let replay = bytes.and_then(|bytes| Replay::from_bytes(&bytes).ok());
+        if let Some(replay) = replay {
+            let _ = level.play_replay(replay);
+        }
+    });
+}
+```
+
+- A recording keeps who is in the zone, how they move, what they hold and wear, their swings and their wounds, and the blocks that change. It does not keep spectators, dropped items, projectiles, chat, or what is inside chests.
+- It stops by itself at the ticks or the bytes you gave. `is_recording` tells you, and `stop_recording` still gives you what was recorded.
+- `play_replay` shows the players as characters that nobody can hit. Use `set_replay_speed` (0 pauses it, 16 is the fastest), `jump_replay`, and `stop_replay`; `replay_tick` tells where it is, and `None` means that it ended.
+- **A replay changes the real blocks of the zone.** They come back when it ends, when you stop it, or when the world closes, but not if the server is killed in the middle. Play it in a copy of the world when that matters, and keep players from building there meanwhile.
+- `from_bytes` checks everything, so the bytes can come from a file. Blocks and items are kept by number: play a replay with the same version of the game that recorded it.

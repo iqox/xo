@@ -131,6 +131,9 @@ impl Level {
                 self.show_to_viewers(id, &GamePacket::ActorEvent(wounded), out);
             }
         }
+        if is_fresh {
+            self.replays.note_hurt(id);
+        }
         self.facts
             .push_back(News::Of(id, Fact::Hurt(damage.clone())));
         if !survives {

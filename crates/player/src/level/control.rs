@@ -1477,6 +1477,6 @@ impl Level {
     }
 }
 
-pub(super) fn is_inside([x, y, z]: [f32; 3]) -> bool {
+pub(crate) fn is_inside([x, y, z]: [f32; 3]) -> bool {
     x.abs() <= FARTHEST && z.abs() <= FARTHEST && (MIN_Y as f32..=HIGHEST).contains(&y)
 }

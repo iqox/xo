@@ -169,6 +169,11 @@ impl World {
     }
 
     #[must_use]
+    pub fn column(&self, position: [i32; 2]) -> Option<&Column> {
+        self.columns.get(&position).map(|loaded| &loaded.column)
+    }
+
+    #[must_use]
     pub fn second_layer(&self, position: [i32; 3]) -> Option<u32> {
         let loaded = self.columns.get(&column_position(position))?;
         loaded.column.second_layer(position)
