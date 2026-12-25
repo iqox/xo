@@ -63,6 +63,10 @@ experience = true
 crafting = true
 # Furnaces, blast furnaces, and smokers cook.
 furnaces = true
+# The enchanting table offers enchantments for levels and lapis lazuli.
+enchanting = true
+# Anvils repair, combine, and rename, and they wear out.
+anvils = true
 # Water and lava flow, and buckets work.
 liquids = true
 # Sand, gravel, and concrete powder fall.

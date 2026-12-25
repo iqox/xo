@@ -246,6 +246,12 @@ impl Sharing {
     }
 }
 
+pub(crate) fn items_tagged(tag: &str) -> impl Iterator<Item = &'static str> {
+    let mut lines = TAGS.lines().map(|line| line.split(' '));
+    let line = lines.find_map(|mut words| (words.next() == Some(tag)).then_some(words));
+    line.into_iter().flatten()
+}
+
 fn read_recipe(line: &str) -> Option<Recipe> {
     let (needed, made) = line.split_once(" > ")?;
     let mut words = needed.split(' ');

@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+pub mod anvils;
 pub mod combat;
 pub mod crafting;
+pub mod enchanting;
 pub mod experience;
 pub mod furnaces;
 pub mod gravity;
@@ -35,6 +37,8 @@ pub fn with_features(
             Feature::Experience => unless_brought(after, &modules, experience::module),
             Feature::Crafting => unless_brought(after, &modules, crafting::module),
             Feature::Furnaces => unless_brought(after, &modules, furnaces::module),
+            Feature::Enchanting => unless_brought(after, &modules, enchanting::module),
+            Feature::Anvils => unless_brought(after, &modules, anvils::module),
             Feature::Liquids => unless_brought(after, &modules, liquids::module),
             Feature::Gravity => unless_brought(after, &modules, gravity::module),
             Feature::Plants => unless_brought(after, &modules, plants::module),

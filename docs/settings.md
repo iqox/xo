@@ -59,9 +59,13 @@ Parts of the game that come with the server. All of them are on. `false` turns o
 | `experience` | Ores, furnaces, and beaten players give experience |
 | `crafting` | Recipes of the game, by hand and at the crafting table |
 | `furnaces` | Furnaces, blast furnaces, and smokers cook |
+| `enchanting` | The enchanting table offers enchantments for levels and lapis lazuli |
+| `anvils` | Anvils repair, combine, and rename, and they wear out |
 | `liquids` | Water and lava flow, and buckets work |
 | `gravity` | Sand, gravel, and concrete powder fall |
 | `plants` | Crops, nether wart, sugar cane, and cactus grow |
+
+Levels come from `experience`. Without it, only creative players can use the enchanting table and the anvil, unless a module gives levels.
 
 ## [view]
 

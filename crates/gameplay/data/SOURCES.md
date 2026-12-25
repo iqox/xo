@@ -13,3 +13,5 @@ A line of `recipes.txt` is the name, the priority, the size (`any` when the orde
 `experience.txt` (SHA-256 `d85e6456d6a4f7de162dee65b5484268a19d307b8e171ddf7e27616f4356d624`) lists the points that each smelted item gives, from the values in the Go code of the same commit of Dragonfly. Dragonfly does not smelt green dye, leaf litter, popped chorus fruit, resin bricks, or smooth basalt: they have 0.1 here, the usual value of the others.
 
 A line of `smelting.txt` is the block, the name, the ingredient, `>`, and the result with its count; `=` gives the number of an item that has several. The hashes are of the files with Unix line endings.
+
+The power each enchantment needs, its rarity, how easily each material is enchanted, and the way the enchanting table and the anvil count levels, in `src/enchanting.rs` and `src/anvils.rs`, were compared with the Go code of the same commit of Dragonfly, distributed under the MIT License, included as `LICENSE-dragonfly`.

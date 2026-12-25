@@ -48,6 +48,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Hunger, healing with food, starvation, and experience
 - Bows, crossbows, tridents, pearls, and splash potions
 - Crafting by hand and at the crafting table, furnaces, blast furnaces, and smokers, with the recipes of the game
+- Enchanting tables with bookshelves, and anvils that repair, combine, and rename
 - Water and lava that flow, buckets, sand that falls, and crops that grow
 - Flat land, or mountains, forests, deserts, snow, and seas with `generator = "terrain"`
 - Snowballs, fireballs, explosions, floating texts, and the weather, for the modules that use them

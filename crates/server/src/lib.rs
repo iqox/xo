@@ -1019,6 +1019,8 @@ fn is_wanted(gameplay: &GameplayConfig, feature: Feature) -> bool {
         Feature::Experience => gameplay.experience,
         Feature::Crafting => gameplay.crafting,
         Feature::Furnaces => gameplay.furnaces,
+        Feature::Enchanting => gameplay.enchanting,
+        Feature::Anvils => gameplay.anvils,
         Feature::Liquids => gameplay.liquids,
         Feature::Gravity => gameplay.gravity,
         Feature::Plants => gameplay.plants,
