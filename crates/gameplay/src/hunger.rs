@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use xo_player::{
-    BlockBreak, Cause, Control, Damage, Death, Decision, Hunger, Level, Module, PlaySession,
-    PlayerId, PlayerView,
+    BlockBreak, Cause, Control, Damage, Death, Decision, Effect, Hunger, Level, Module,
+    PlaySession, PlayerId, PlayerView,
 };
 use xo_protocol::{GameMode, ItemStack};
 
@@ -13,6 +13,7 @@ const SWUM_BLOCK: f32 = 0.01;
 const JUMP: f32 = 0.05;
 const SPRINTING_JUMP: f32 = 0.2;
 const BLOW: f32 = 0.1;
+const EFFECT_TICK: f32 = 0.005;
 const BROKEN_BLOCK: f32 = 0.005;
 const LONGEST_STEP: f32 = 10.0;
 
@@ -161,6 +162,11 @@ impl Module for Appetite {
     fn ticked(&mut self, level: &mut Control<'_, Self>) {
         for id in level.players() {
             if !Level::is_puppet(id) {
+                let effect = Level::player(level, id)
+                    .map_or(0, |session| session.effect_level(Effect::Hunger));
+                if effect > 0 {
+                    Self::exhaust(level, id, f32::from(effect) * EFFECT_TICK);
+                }
                 self.pass_tick(level, id);
             }
         }

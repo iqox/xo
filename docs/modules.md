@@ -583,17 +583,16 @@ fn joined(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
 - With 6 of food or less nobody can sprint, except in creative and spectator mode. The game does this by itself, and xo does not believe a client that says otherwise.
 - xo counts the ticks of every meal, so nobody eats faster than the game allows. `consumed` comes after the item is spent.
 
-Two parts of the server are made with this. `hunger` is the hunger of the game: what each food gives, getting tired by sprinting, swimming, jumping, digging, and fighting, healing with a full bar, and starving. xo tells the clients that the difficulty is easy, so starving stops at 10 of health; `hunger::module().starving_down_to(1.0)` is the normal difficulty and `0.0` the hard one. `experience` gives points for ores and for defeating a player, and takes the levels away from who dies. The points arrive at once, without orbs on the floor. Neither gives the effects of some foods, such as the poison of a spider eye.
+Two parts of the server are made with this. `hunger` is the hunger of the game: what each food gives, getting tired by sprinting, swimming, jumping, digging, and fighting, healing with a full bar, and starving. xo tells the clients that the difficulty is easy, so starving stops at 10 of health; `hunger::module().starving_down_to(1.0)` is the normal difficulty and `0.0` the hard one. `experience` gives points for ores and for defeating a player, and takes the levels away from who dies. The points arrive at once, without orbs on the floor.
 
-Food feeds, but golden apples and drinks have no other effect yet. The module that hears `consumed` decides what they give:
+The part `meals` gives the effects: golden apples, potions, suspicious stew, honey, milk, the chorus fruit that takes you elsewhere, and the foods that make you ill. A weaker effect never replaces a stronger one of the same kind. To change what one gives, or to give effects to another food, listen to `consumed`:
 
 ```rust
 fn consumed(&mut self, level: &mut Control<'_, Self>, id: PlayerId, stack: &ItemStack) {
-    if level.item_name(stack) == Some("minecraft:golden_apple")
+    if level.item_name(stack) == Some("minecraft:cookie")
         && let Some(mut player) = level.player(id)
     {
-        player.add_effect(Effect::Regeneration, 2, seconds(5));
-        player.add_effect(Effect::Absorption, 1, seconds(120));
+        player.add_effect(Effect::Speed, 2, seconds(10));
     }
 }
 ```
@@ -869,7 +868,7 @@ The generator `terrain` of the server has mountains, seas, forests, deserts, and
 
 ## Parts of the server
 
-Combat, projectiles, hunger, experience, crafting, furnaces, enchanting, anvils, liquids, gravity, plants, beds, item frames, and paintings come with xo, made with the same API as your module. The owner turns them off in [`xo.toml`](settings.md). A module that has its own turns one off in `prepare`:
+Combat, projectiles, hunger, meals, experience, crafting, furnaces, enchanting, anvils, liquids, gravity, plants, beds, item frames, and paintings come with xo, made with the same API as your module. The owner turns them off in [`xo.toml`](settings.md). A module that has its own turns one off in `prepare`:
 
 ```rust
 fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
@@ -921,7 +920,7 @@ fn died(&mut self, level: &mut Control<'_, Self>, id: PlayerId, death: &Death) {
 }
 ```
 
-`PlayerControl` also hurts, heals, pushes, protects, and gives effects: `player.add_effect(Effect::Speed, 2, seconds(30))`. The [`duel`](../examples/duel) example is a fight between two players with a kit and a countdown, played in [its tests](../tests/duel.rs).
+`PlayerControl` also hurts, heals, pushes, protects, and gives effects: `player.add_effect(Effect::Speed, 2, seconds(30))`. Poison takes health down to 1 and wither can kill; they arrive as `Cause::Other("poison")` and `Cause::Other("wither")`. Fire does nothing to a player with `Effect::FireResistance`, and `session().effect(...)` tells what is left of an effect. The [`duel`](../examples/duel) example is a fight between two players with a kit and a countdown, played in [its tests](../tests/duel.rs).
 
 `damage.cause` says what hurts: `Attack`, `Projectile`, `Explosion`, `Fire`, `Fall`, `Void`, or `Other`, and `damage.weapon` is the item it was done with, if there is one. `died` gets the same two in `death`. An item tells its enchantments, so a module can give a meaning to those that do nothing by themselves:
 

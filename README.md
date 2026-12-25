@@ -46,6 +46,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Day and night, with the same time for everyone
 - Health, armour, fall damage, and combat between players
 - Hunger, healing with food, starvation, and experience
+- Effects, such as poison and regeneration, from golden apples, potions, milk, and bad food
 - Bows, crossbows, tridents, pearls, and splash potions
 - Crafting by hand and at the crafting table, furnaces, blast furnaces, and smokers, with the recipes of the game
 - Enchanting tables with bookshelves, and anvils that repair, combine, and rename

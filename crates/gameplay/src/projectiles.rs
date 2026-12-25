@@ -763,7 +763,7 @@ fn strike_arrow(level: &mut Control<'_, Projectiles>, impact: &Impact, arrow: Ar
         let spec = potion_spec(potion_id);
         apply_action(
             &mut player,
-            impact.thrower,
+            Cause::Projectile(impact.thrower),
             spec.action,
             1.0 / TIPPED_DIVISOR,
         );
@@ -829,7 +829,12 @@ fn splash(level: &mut Control<'_, Projectiles>, impact: &Impact, metadata: u32) 
             continue;
         }
         if let Some(mut player) = level.player(id) {
-            apply_action(&mut player, impact.thrower, spec.action, scale);
+            apply_action(
+                &mut player,
+                Cause::Projectile(impact.thrower),
+                spec.action,
+                scale,
+            );
         }
     }
 }

@@ -1,4 +1,4 @@
-use xo_player::{Cause, Effect, PlayerControl, PlayerId};
+use xo_player::{Cause, Effect, PlayerControl};
 
 const WATER_COLOUR: [u8; 3] = [56, 93, 198];
 const NIGHT_VISION_COLOUR: [u8; 3] = [31, 31, 161];
@@ -204,7 +204,7 @@ pub(crate) const fn potion_spec(id: u32) -> PotionSpec {
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub(crate) fn apply_action(
     player: &mut PlayerControl<'_>,
-    thrower: Option<PlayerId>,
+    cause: Cause,
     action: Option<PotionAction>,
     scale: f32,
 ) {
@@ -221,7 +221,7 @@ pub(crate) fn apply_action(
             player.heal(amount * scale);
         }
         Some(PotionAction::Harm(amount)) => {
-            player.hurt(amount * scale, Cause::Projectile(thrower));
+            player.hurt(amount * scale, cause);
         }
         None => {}
     }
