@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use xo_nbt::NbtTag;
 use xo_protocol::{Enchantment, ItemStack};
 
@@ -61,4 +64,51 @@ fn an_unbreakable_item_keeps_its_other_data() {
     let tool = item().named("Drill").unbreakable();
     assert_eq!(tool.custom_name(), Some("Drill"));
     assert_eq!(field(&tool, &["Unbreakable"]), Some(&NbtTag::Byte(1)));
+}
+
+fn with_enchantments(list: NbtTag) -> ItemStack {
+    let fields = BTreeMap::from([("ench".to_owned(), list)]);
+    ItemStack {
+        nbt: Some(Arc::new(NbtTag::Compound(fields))),
+        ..item()
+    }
+}
+
+fn entry(id: NbtTag, level: NbtTag) -> NbtTag {
+    let fields = [("id", id), ("lvl", level)];
+    NbtTag::Compound(fields.map(|(name, tag)| (name.to_owned(), tag)).into())
+}
+
+#[test]
+fn an_item_tells_the_level_of_an_enchantment() {
+    let sword = item()
+        .enchanted(Enchantment::Sharpness, 5)
+        .enchanted(Enchantment::Unbreaking, 255);
+    assert_eq!(sword.enchantment_level(Enchantment::Sharpness), 5);
+    assert_eq!(sword.enchantment_level(Enchantment::Unbreaking), 255);
+    assert_eq!(sword.enchantment_level(Enchantment::Smite), 0);
+    assert_eq!(item().enchantment_level(Enchantment::Sharpness), 0);
+}
+
+#[test]
+fn strange_enchantments_count_as_none() {
+    let level = |list| with_enchantments(list).enchantment_level(Enchantment::Sharpness);
+    let id = || NbtTag::Short(Enchantment::Sharpness.id());
+    for strange in [
+        NbtTag::Int(9),
+        NbtTag::List(Vec::new()),
+        NbtTag::List(vec![id()]),
+        NbtTag::List(vec![entry(id(), NbtTag::Short(-1))]),
+        NbtTag::List(vec![entry(id(), NbtTag::Short(256))]),
+        NbtTag::List(vec![entry(id(), NbtTag::String("5".to_owned()))]),
+        NbtTag::List(vec![entry(NbtTag::Int(9), NbtTag::Short(5))]),
+    ] {
+        assert_eq!(level(strange.clone()), 0, "{strange:?}");
+    }
+    let twice = NbtTag::List(vec![
+        entry(id(), NbtTag::Short(2)),
+        entry(id(), NbtTag::Short(4)),
+        entry(id(), NbtTag::Short(3)),
+    ]);
+    assert_eq!(level(twice), 4);
 }

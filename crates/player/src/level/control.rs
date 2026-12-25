@@ -656,7 +656,21 @@ impl PlayerControl<'_> {
     }
 
     pub fn hurt(&mut self, amount: f32, cause: Cause) -> &mut Self {
-        self.harm(Harm::Given { amount, cause })
+        self.hurt_with(amount, cause, None)
+    }
+
+    pub fn hurt_with(
+        &mut self,
+        amount: f32,
+        cause: Cause,
+        weapon: impl Into<Option<ItemStack>>,
+    ) -> &mut Self {
+        let weapon = weapon.into();
+        self.harm(Harm::Given {
+            amount,
+            cause,
+            weapon,
+        })
     }
 
     pub fn kill(&mut self) -> &mut Self {

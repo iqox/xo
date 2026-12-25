@@ -52,10 +52,12 @@ impl Level {
             return;
         }
         let strike = attacker.strike();
+        let weapon = attacker.inventory().held().cloned();
         let harm = Harm::Suffered {
             base: strike.base,
             power: strike.power(),
             cause: Cause::Attack(id),
+            weapon,
             is_critical: strike.is_critical,
             push: Some(push_away(
                 attacker,

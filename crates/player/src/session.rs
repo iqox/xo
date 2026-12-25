@@ -644,12 +644,13 @@ impl PlaySession {
         }
     }
 
-    pub(crate) fn resist(&self, amount: f32, cause: Cause) -> f32 {
+    #[must_use]
+    pub fn resist(&self, amount: f32, cause: Cause) -> f32 {
         let armour = self.inventory.armour();
         let pieces = armour.iter().map(|piece| &piece.stack);
         let resistance = match cause {
-            Cause::Attack(_) | Cause::Fall => self.active.resistance_factor(),
             Cause::Void | Cause::Other(_) => 1.0,
+            _ => self.active.resistance_factor(),
         };
         resisted(amount, cause, pieces, &self.armour) * resistance
     }

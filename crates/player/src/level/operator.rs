@@ -10,7 +10,6 @@ use super::{Caller, Level, PlayerId, compass_packet, full_name, push_packets};
 use crate::commands::MAX_FILLED_BY_COMMAND;
 use crate::enchanting::{enchantment_named, fits, highest_level, rivals};
 use crate::inventory::ItemPlace;
-use crate::mining::enchantment_level;
 use crate::record::Home;
 use crate::reply::{Phrase, Reply};
 use crate::screen::Sound;
@@ -213,8 +212,7 @@ impl Level {
                 replies.push(Reply::failure(CANNOT_ENCHANT, [item]));
                 continue;
             }
-            let rival =
-                rivals(enchantment).find(|(rival, _)| enchantment_level(&held, rival.id()) > 0);
+            let rival = rivals(enchantment).find(|(rival, _)| held.enchantment_level(*rival) > 0);
             if let Some((_, rival)) = rival {
                 let names = [name.to_owned(), rival.to_owned()];
                 replies.push(Reply::failure(CANNOT_COMBINE, names));

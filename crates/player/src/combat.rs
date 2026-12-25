@@ -1,15 +1,15 @@
-use xo_protocol::{ArmourTable, ItemStack};
+use xo_protocol::{ArmourTable, Enchantment, ItemStack};
 
 use crate::hit::{PUSH, REACH};
 use crate::level::PlayerId;
-use crate::mining::enchantment_level;
 
 pub const ATTACK_DELAY_TICKS: u64 = 10;
 
-const PROTECTION: i16 = 0;
-const FEATHER_FALLING: i16 = 2;
 const PROTECTION_WEIGHT: f32 = 0.75;
+const FIRE_PROTECTION_WEIGHT: f32 = 1.25;
 const FEATHER_FALLING_WEIGHT: f32 = 2.5;
+const BLAST_PROTECTION_WEIGHT: f32 = 1.5;
+const PROJECTILE_PROTECTION_WEIGHT: f32 = 1.5;
 const PROTECTION_LIMIT: f32 = 25.0;
 const AVERAGE_PROTECTION: f32 = 0.75;
 const MOST_POINTS: f32 = 20.0;
@@ -91,6 +91,9 @@ impl Combat {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Cause {
     Attack(PlayerId),
+    Projectile(Option<PlayerId>),
+    Explosion(Option<PlayerId>),
+    Fire,
     Fall,
     Void,
     Other(&'static str),
@@ -101,7 +104,8 @@ impl Cause {
     pub const fn attacker(self) -> Option<PlayerId> {
         match self {
             Self::Attack(attacker) => Some(attacker),
-            Self::Fall | Self::Void | Self::Other(_) => None,
+            Self::Projectile(attacker) | Self::Explosion(attacker) => attacker,
+            Self::Fire | Self::Fall | Self::Void | Self::Other(_) => None,
         }
     }
 }
@@ -110,6 +114,7 @@ impl Cause {
 pub struct Damage {
     pub amount: f32,
     pub cause: Cause,
+    pub weapon: Option<ItemStack>,
     pub is_critical: bool,
     pub push: Option<[f32; 3]>,
     pub immunity: u64,
@@ -118,6 +123,7 @@ pub struct Damage {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Death {
     pub cause: Cause,
+    pub weapon: Option<ItemStack>,
     pub killer: Option<PlayerId>,
     pub message: Option<String>,
     pub keeps_items: bool,
@@ -126,16 +132,18 @@ pub struct Death {
     pub respawn: [f32; 3],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Harm {
     Given {
         amount: f32,
         cause: Cause,
+        weapon: Option<ItemStack>,
     },
     Suffered {
         base: f32,
         power: f32,
         cause: Cause,
+        weapon: Option<ItemStack>,
         is_critical: bool,
         push: Option<[f32; 3]>,
     },
@@ -148,14 +156,18 @@ pub(crate) fn resisted<'a>(
     armour: impl Iterator<Item = &'a ItemStack>,
     table: &ArmourTable,
 ) -> f32 {
-    let weights: &[(i16, f32)] = match cause {
-        Cause::Attack(_) => &[(PROTECTION, PROTECTION_WEIGHT)],
-        Cause::Fall => &[
-            (PROTECTION, PROTECTION_WEIGHT),
-            (FEATHER_FALLING, FEATHER_FALLING_WEIGHT),
-        ],
+    let special = match cause {
+        Cause::Attack(_) => None,
+        Cause::Projectile(_) => Some((
+            Enchantment::ProjectileProtection,
+            PROJECTILE_PROTECTION_WEIGHT,
+        )),
+        Cause::Explosion(_) => Some((Enchantment::BlastProtection, BLAST_PROTECTION_WEIGHT)),
+        Cause::Fire => Some((Enchantment::FireProtection, FIRE_PROTECTION_WEIGHT)),
+        Cause::Fall => Some((Enchantment::FeatherFalling, FEATHER_FALLING_WEIGHT)),
         Cause::Void | Cause::Other(_) => return amount,
     };
+    let weights = [(Enchantment::Protection, PROTECTION_WEIGHT)];
     let mut points = 0.0;
     let mut protection = 0.0;
     for piece in armour {
@@ -163,15 +175,17 @@ pub(crate) fn resisted<'a>(
             continue;
         };
         points += f32::from(numbers.defence);
-        for (enchantment, weight) in weights {
-            let level = f32::from(enchantment_level(piece, *enchantment));
+        for (enchantment, weight) in weights.into_iter().chain(special) {
+            let level = f32::from(piece.enchantment_level(enchantment));
             if level > 0.0 {
                 protection += ((6.0 + level * level) * weight / 3.0).floor();
             }
         }
     }
     let points = match cause {
-        Cause::Attack(_) => f32::min(points, MOST_POINTS),
+        Cause::Attack(_) | Cause::Projectile(_) | Cause::Explosion(_) => {
+            f32::min(points, MOST_POINTS)
+        }
         _ => 0.0,
     };
     let protection = (protection.min(PROTECTION_LIMIT) * AVERAGE_PROTECTION).ceil();

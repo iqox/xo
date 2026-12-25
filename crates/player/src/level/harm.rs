@@ -1,7 +1,7 @@
 use xo_protocol::{
-    ACTOR_EVENT_DEATH, ACTOR_EVENT_HURT, ActorEvent, DeathInfo, GamePacket, PLAYER_ACTION_RESPAWN,
-    RESPAWN_CLIENT_READY, RESPAWN_READY, RESPAWN_SEARCHING, Respawn, SOUND_BIG_FALL,
-    SOUND_SMALL_FALL, SetActorMotion, Text, WorldSound,
+    ACTOR_EVENT_DEATH, ACTOR_EVENT_HURT, ActorEvent, DeathInfo, GamePacket, ItemStack,
+    PLAYER_ACTION_RESPAWN, RESPAWN_CLIENT_READY, RESPAWN_READY, RESPAWN_SEARCHING, Respawn,
+    SOUND_BIG_FALL, SOUND_SMALL_FALL, SetActorMotion, Text, WorldSound,
 };
 use xo_world::MIN_Y;
 
@@ -41,15 +41,20 @@ impl Level {
             Harm::Death => {
                 let is_alive = self.player(id).is_some_and(|session| session.is_alive());
                 if is_alive {
-                    self.end_life(id, Cause::Other(""), out);
+                    self.end_life(id, Cause::Other(""), None, out);
                 }
                 return None;
             }
             _ if !self.vulnerable(id) => return None,
-            Harm::Given { amount, cause } => {
+            Harm::Given {
+                amount,
+                cause,
+                weapon,
+            } => {
                 let damage = Damage {
                     amount,
                     cause,
+                    weapon,
                     is_critical: false,
                     push: None,
                     immunity: 0,
@@ -60,6 +65,7 @@ impl Level {
                 base,
                 power,
                 cause,
+                weapon,
                 is_critical,
                 push,
             } => {
@@ -68,6 +74,7 @@ impl Level {
                 let damage = Damage {
                     amount: session.resist(power - opening.already_dealt, cause),
                     cause,
+                    weapon,
                     is_critical,
                     push: push.filter(|_| opening.is_fresh),
                     immunity: self.combat.map_or(0, |combat| combat.delay),
@@ -127,7 +134,7 @@ impl Level {
         self.facts
             .push_back(News::Of(id, Fact::Hurt(damage.clone())));
         if !survives {
-            self.end_life(id, cause, out);
+            self.end_life(id, cause, damage.weapon.clone(), out);
         }
         Some(damage)
     }
@@ -155,7 +162,13 @@ impl Level {
         decision
     }
 
-    fn end_life(&mut self, id: PlayerId, cause: Cause, out: &mut Events) {
+    fn end_life(
+        &mut self,
+        id: PlayerId,
+        cause: Cause,
+        weapon: Option<ItemStack>,
+        out: &mut Events,
+    ) {
         let now = self.ticks;
         let rules = self.combat.unwrap_or_default();
         let Some(session) = self.player(id) else {
@@ -165,6 +178,7 @@ impl Level {
         let culprit = cause.attacker().or_else(|| session.vitals().culprit(now));
         let mut death = Death {
             cause,
+            weapon,
             killer: culprit.filter(|killer| *killer != id && self.player(*killer).is_some()),
             message: None,
             keeps_items: rules.keeps_items,
@@ -212,9 +226,19 @@ impl Level {
                 let killer = self.shown_name(killer);
                 ("death.attack.player", vec![name, killer])
             }
+            Cause::Projectile(Some(shooter)) => {
+                let shooter = self.shown_name(shooter);
+                ("death.attack.arrow", vec![name, shooter])
+            }
+            Cause::Explosion(Some(bomber)) => {
+                let bomber = self.shown_name(bomber);
+                ("death.attack.explosion.player", vec![name, bomber])
+            }
+            Cause::Explosion(None) => ("death.attack.explosion", vec![name]),
+            Cause::Fire => ("death.attack.onFire", vec![name]),
             Cause::Fall => ("death.fell.accident.generic", vec![name]),
             Cause::Void => ("death.attack.outOfWorld", vec![name]),
-            Cause::Other(_) => ("death.attack.generic", vec![name]),
+            Cause::Projectile(None) | Cause::Other(_) => ("death.attack.generic", vec![name]),
         };
         let line = match &death.message {
             Some(message) if message.is_empty() => None,
@@ -366,6 +390,7 @@ impl Level {
             base: damage,
             power: damage,
             cause: Cause::Fall,
+            weapon: None,
             is_critical: false,
             push: None,
         };
@@ -412,6 +437,7 @@ impl Level {
                 base: VOID_DAMAGE,
                 power: VOID_DAMAGE,
                 cause: Cause::Void,
+                weapon: None,
                 is_critical: false,
                 push: None,
             };

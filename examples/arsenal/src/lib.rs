@@ -152,9 +152,7 @@ fn burst(level: &mut Control<'_, Arsenal>, impact: &Impact) {
     let blast = level.explode(impact.position, FIREBALL_POWER, |_, name| {
         name.ends_with("_wool")
     });
-    let cause = impact
-        .thrower
-        .map_or(Cause::Other("explosion"), Cause::Attack);
+    let cause = Cause::Explosion(impact.thrower);
     for hit in blast.into_iter().flat_map(|blast| blast.reached) {
         if let Some(mut player) = level.player(hit.id) {
             player.hurt(hit.damage / 4.0, cause).push([
@@ -178,7 +176,7 @@ fn strike(level: &mut Control<'_, Arsenal>, impact: &Impact, is_arrow: bool) {
     } else {
         0.0
     };
-    let cause = impact.thrower.map_or(Cause::Other("arrow"), Cause::Attack);
+    let cause = Cause::Projectile(impact.thrower);
     if let Some(mut player) = level.player(id) {
         if damage > 0.0 {
             player.hurt(damage, cause);

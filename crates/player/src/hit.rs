@@ -1,13 +1,10 @@
-use xo_protocol::{ItemStack, MiningTable};
+use xo_protocol::{Enchantment, ItemStack, MiningTable};
 
-use crate::mining::enchantment_level;
 use crate::session::PlaySession;
 
 pub const PUSH: f32 = 0.4;
 pub const REACH: f32 = 3.0;
 
-const SHARPNESS: i16 = 9;
-const KNOCKBACK: i16 = 12;
 const BARE_HAND_DAMAGE: f32 = 1.0;
 const CRITICAL_FACTOR: f32 = 1.5;
 const PUSH_PER_LEVEL: f32 = 0.5;
@@ -29,8 +26,8 @@ impl Strike {
         is_critical: bool,
     ) -> Self {
         let tool = held.and_then(|held| tools.tool(held.network_id));
-        let level = |enchantment| held.map_or(0, |held| enchantment_level(held, enchantment));
-        let sharpness = level(SHARPNESS);
+        let level = |enchantment| held.map_or(0, |held| held.enchantment_level(enchantment));
+        let sharpness = level(Enchantment::Sharpness);
         Self {
             base: tool.map_or(BARE_HAND_DAMAGE, |tool| f32::from(tool.damage)),
             bonus: if sharpness > 0 {
@@ -40,7 +37,7 @@ impl Strike {
             },
             strength,
             is_critical,
-            knockback_level: level(KNOCKBACK),
+            knockback_level: level(Enchantment::Knockback),
         }
     }
 

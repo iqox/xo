@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use xo_nbt::NbtTag;
-use xo_protocol::{BlockMining, ItemStack, Tool, ToolKind};
+use xo_protocol::{BlockMining, Enchantment, ItemStack, Tool, ToolKind};
 
 use crate::record::DAMAGE;
 
@@ -9,10 +9,6 @@ pub const MAX_LATE_INPUTS: u32 = 40;
 pub const TICKS_BETWEEN_HITS: u32 = 5;
 pub const MAX_BLOCKS_PER_INPUT: u32 = 2;
 
-const EFFICIENCY: i16 = 15;
-const UNBREAKING: i16 = 17;
-const AQUA_AFFINITY: i16 = 8;
-const VANISHING: i16 = 28;
 const ALWAYS_WORN: f64 = 0.6;
 const MIN_PREDICTED_PROGRESS: f64 = 0.5;
 const ROUNDING: f64 = 1e-6;
@@ -85,7 +81,7 @@ pub(crate) const fn blows_of_fighting(tool: &Tool) -> u32 {
 }
 
 pub(crate) fn wear_of_tool(item: &ItemStack) -> f64 {
-    1.0 / (f64::from(enchantment_level(item, UNBREAKING)) + 1.0)
+    1.0 / (f64::from(item.enchantment_level(Enchantment::Unbreaking)) + 1.0)
 }
 
 pub(crate) fn wear_of_armour(item: &ItemStack) -> f64 {
@@ -126,29 +122,15 @@ pub(crate) fn without_damage(item: &mut ItemStack) {
 }
 
 pub(crate) fn efficiency(held: Option<&ItemStack>) -> u8 {
-    held.map_or(0, |item| enchantment_level(item, EFFICIENCY))
+    held.map_or(0, |item| item.enchantment_level(Enchantment::Efficiency))
 }
 
 pub(crate) fn has_aqua_affinity(helmet: &ItemStack) -> bool {
-    enchantment_level(helmet, AQUA_AFFINITY) > 0
+    helmet.enchantment_level(Enchantment::AquaAffinity) > 0
 }
 
 pub(crate) fn vanishes(item: &ItemStack) -> bool {
-    enchantment_level(item, VANISHING) > 0
-}
-
-pub(crate) fn enchantment_level(item: &ItemStack, id: i16) -> u8 {
-    let enchantments = item
-        .nbt
-        .as_deref()
-        .and_then(|nbt| nbt.get("ench")?.as_list());
-    enchantments
-        .into_iter()
-        .flatten()
-        .filter(|enchantment| enchantment.get("id").and_then(|id| id.as_i16()) == Some(id))
-        .filter_map(|enchantment| u8::try_from(enchantment.get("lvl")?.as_i16()?).ok())
-        .max()
-        .unwrap_or(0)
+    item.enchantment_level(Enchantment::Vanishing) > 0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

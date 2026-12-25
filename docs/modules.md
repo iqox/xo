@@ -343,6 +343,25 @@ fn died(&mut self, level: &mut Control<'_, Self>, id: PlayerId, death: &Death) {
 
 `PlayerControl` also hurts, heals, pushes, protects, and gives effects: `player.add_effect(Effect::Speed, 2, seconds(30))`. The [`duel`](../examples/duel) example is a fight between two players with a kit and a countdown, played in [its tests](../tests/duel.rs).
 
+`damage.cause` says what hurts: `Attack`, `Projectile`, `Explosion`, `Fire`, `Fall`, `Void`, or `Other`, and `damage.weapon` is the item it was done with, if there is one. `died` gets the same two in `death`. An item tells its enchantments, so a module can give a meaning to those that do nothing by themselves:
+
+```rust
+fn hurt(&mut self, level: &mut Control<'_, Self>, id: PlayerId, damage: &Damage) {
+    let weapon = damage.weapon.as_ref();
+    let burns = weapon.is_some_and(|item| item.enchantment_level(Enchantment::FireAspect) > 0);
+    if let Some(mut player) = level.player(id).filter(|_| burns) {
+        player.set_burning(true);
+        level.after(seconds(4), move |_, level| {
+            if let Some(mut player) = level.player(id) {
+                player.set_burning(false);
+            }
+        });
+    }
+}
+```
+
+`player.hurt(4.0, Cause::Fire)` takes exactly 4 points, whatever the player wears, and `hurt_with` also says with which item. To let the armour, its enchantments, and the Resistance effect count, ask first with `session.resist(4.0, Cause::Fire)` and hurt with the answer. Each protection works against its own cause.
+
 `level.set_weather(Weather::Rain)` makes it rain in this world, `Thunder` brings a storm, and `Clear` stops both. `level.show_lightning(position)` drops a bolt that hurts nobody and makes no noise: add `Sound::new("ambient.weather.thunder")` if you want it.
 
 `player.aims_at(50.0)` tells what is in front of the eyes of a player within 50 blocks: another player or a block, where, and how far. It is enough for a wand or a gun.
@@ -355,7 +374,7 @@ fn projectile_hit(&mut self, level: &mut Control<'_, Self>, impact: &Impact) {
         && let Some(mut player) = level.player(id)
     {
         let [x, _, z] = impact.velocity;
-        player.hurt(1.0, Cause::Attack(thrower)).push([x * 0.3, 0.4, z * 0.3]);
+        player.hurt(1.0, Cause::Projectile(Some(thrower))).push([x * 0.3, 0.4, z * 0.3]);
     }
 }
 ```
@@ -381,7 +400,7 @@ fn released(&mut self, level: &mut Control<'_, Self>, id: PlayerId, _: &ItemStac
 let blast = level.explode(impact.position, 2.0, |_, name| name.ends_with("_wool"));
 for hit in blast.into_iter().flat_map(|blast| blast.reached) {
     if let Some(mut player) = level.player(hit.id) {
-        player.hurt(hit.damage, Cause::Other("explosion")).push(hit.push);
+        player.hurt(hit.damage, Cause::Explosion(impact.thrower)).push(hit.push);
     }
 }
 ```

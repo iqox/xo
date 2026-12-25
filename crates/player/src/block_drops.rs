@@ -2,14 +2,10 @@ use std::sync::Arc;
 
 use xo_nbt::NbtTag;
 use xo_protocol::{
-    BlockDrop, BlockPalette, BlockState, CreativeContent, DropCondition, DropCount, ItemStack,
-    MiningTable, Tool, ToolKind,
+    BlockDrop, BlockPalette, BlockState, CreativeContent, DropCondition, DropCount, Enchantment,
+    ItemStack, MiningTable, Tool, ToolKind,
 };
 
-use crate::mining::enchantment_level;
-
-const SILK_TOUCH: i16 = 16;
-const FORTUNE: i16 = 18;
 const BED: &str = "minecraft:bed";
 const BANNERS: [&str; 2] = ["minecraft:standing_banner", "minecraft:wall_banner"];
 const BANNER_DESIGN: [&str; 2] = ["Patterns", "Type"];
@@ -24,11 +20,11 @@ pub struct Harvest {
 impl Harvest {
     #[must_use]
     pub fn with(held: Option<&ItemStack>, tool: Option<&Tool>) -> Self {
-        let level = |id| held.map_or(0, |item| enchantment_level(item, id));
+        let level = |enchantment| held.map_or(0, |item| item.enchantment_level(enchantment));
         Self {
             tool: tool.map(|tool| tool.kind),
-            has_silk_touch: level(SILK_TOUCH) > 0,
-            fortune: level(FORTUNE),
+            has_silk_touch: level(Enchantment::SilkTouch) > 0,
+            fortune: level(Enchantment::Fortune),
         }
     }
 }

@@ -103,6 +103,20 @@ impl ItemStack {
     }
 
     #[must_use]
+    pub fn enchantment_level(&self, enchantment: Enchantment) -> u8 {
+        let enchantments = self
+            .nbt
+            .as_deref()
+            .and_then(|nbt| nbt.get(ENCHANTMENTS)?.as_list());
+        let levels = enchantments.into_iter().flatten().filter_map(|entry| {
+            let id = entry.get(ENCHANTMENT_ID)?.as_i16()?;
+            let level = entry.get(ENCHANTMENT_LEVEL)?.as_i16()?;
+            (id == enchantment.id()).then(|| u8::try_from(level).ok())?
+        });
+        levels.max().unwrap_or(0)
+    }
+
+    #[must_use]
     pub fn unbreakable(self) -> Self {
         self.with_fields(|fields| {
             fields.insert(UNBREAKABLE.to_owned(), NbtTag::Byte(1));

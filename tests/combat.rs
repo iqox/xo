@@ -1,8 +1,8 @@
 use xo_player::{
-    Combat, Control, Damage, Decision, InventoryItems, Module, PlayerId, PlayerView, Zone,
-    ZoneRules, Zones,
+    Cause, Combat, Control, Damage, Death, Decision, InventoryItems, Module, PlayerId, PlayerView,
+    Zone, ZoneRules, Zones,
 };
-use xo_protocol::{ACTOR_EVENT_HURT, Enchantment, GameMode, GamePacket, ItemStack};
+use xo_protocol::{ACTOR_EVENT_HURT, Enchantment, GameMode, GamePacket, ItemStack, Text};
 use xo_testing::{GROUND, SPAWN, TestServer};
 
 const NEAR: [f32; 3] = [2.5, 64.0, 0.5];
@@ -402,4 +402,170 @@ fn a_module_reads_both_players_and_changes_the_hit() {
     server.tick();
     server.attack(ana, luis);
     assert!(is_near(lost(&server, luis), 16.5));
+}
+
+fn armoured(enchantment: Enchantment) -> (TestServer, PlayerId) {
+    let (mut server, _, luis) = duel(Combat::default());
+    let mut items = InventoryItems::default();
+    items.armour[1] = Some(item(&server, "diamond_chestplate").enchanted(enchantment, 4));
+    dress(&mut server, luis, items);
+    (server, luis)
+}
+
+fn left_of_ten(enchantment: Enchantment, cause: Cause) -> f32 {
+    let (server, luis) = armoured(enchantment);
+    let session = server.player(luis);
+    session.map_or(-1.0, |session| session.resist(10.0, cause))
+}
+
+#[test]
+fn each_protection_resists_its_own_kind_of_harm() {
+    use Enchantment::{BlastProtection, FireProtection, ProjectileProtection, Protection};
+    let armour = 1.0 - 8.0 * 0.04;
+    let special = |points: f32| 1.0 - points * 0.04;
+    for (enchantment, cause, expected) in [
+        (Protection, Cause::Attack(1), 10.0 * armour * special(4.0)),
+        (ProjectileProtection, Cause::Attack(1), 10.0 * armour),
+        (
+            Protection,
+            Cause::Projectile(None),
+            10.0 * armour * special(4.0),
+        ),
+        (
+            ProjectileProtection,
+            Cause::Projectile(Some(1)),
+            10.0 * armour * special(9.0),
+        ),
+        (
+            BlastProtection,
+            Cause::Explosion(None),
+            10.0 * armour * special(9.0),
+        ),
+        (ProjectileProtection, Cause::Explosion(None), 10.0 * armour),
+        (FireProtection, Cause::Fire, 10.0 * special(7.0)),
+        (BlastProtection, Cause::Fire, 10.0),
+        (Protection, Cause::Void, 10.0),
+        (Protection, Cause::Other("magic"), 10.0),
+    ] {
+        let left = left_of_ten(enchantment, cause);
+        assert!(
+            is_near(left, expected),
+            "{enchantment:?} {cause:?} {left} {expected}"
+        );
+    }
+}
+
+struct Coroner;
+
+impl Module for Coroner {
+    type Player = ();
+
+    fn started(&mut self, level: &mut Control<'_, Self>) {
+        level.set_combat(Combat::default());
+    }
+
+    fn may_hurt(
+        &mut self,
+        _: &mut PlayerView<'_, ()>,
+        attacker: Option<&mut PlayerView<'_, ()>>,
+        damage: &mut Damage,
+    ) -> Decision {
+        let weapon = damage.weapon.as_ref();
+        let sharpness = weapon.map(|weapon| weapon.enchantment_level(Enchantment::Sharpness));
+        if sharpness == Some(5) && attacker.is_some() {
+            damage.amount = 40.0;
+        }
+        Decision::Allow
+    }
+
+    fn died(&mut self, level: &mut Control<'_, Self>, _: PlayerId, death: &Death) {
+        let weapon = death.weapon.as_ref();
+        let weapon = weapon
+            .and_then(|weapon| weapon.custom_name())
+            .unwrap_or("nothing");
+        level.broadcast(format!("{:?} with {weapon}", death.cause));
+    }
+}
+
+fn murder() -> (TestServer, PlayerId, PlayerId) {
+    let mut server = match TestServer::new(GameMode::Survival) {
+        Ok(server) => server,
+        Err(err) => unreachable!("{err}"),
+    };
+    assert_eq!(server.level_mut().install(Coroner), Ok(()));
+    server.start();
+    let ana = server.join("Ana");
+    let luis = server.join("Luis");
+    server.walk_to(luis, NEAR);
+    server.ticks(3);
+    server.packets(luis);
+    (server, ana, luis)
+}
+
+#[test]
+fn a_module_reads_the_weapon_that_hurt_and_killed() {
+    let (mut server, ana, luis) = murder();
+    let sword = item(&server, "stone_sword").named("Fang");
+    arm(&mut server, ana, sword.enchanted(Enchantment::Sharpness, 5));
+    server.attack(ana, luis);
+    server.ticks(2);
+    let told = server.messages(luis);
+    let expected = format!("Attack({ana}) with Fang");
+    assert!(told.contains(&expected), "{told:?}");
+}
+
+struct Harmful(PlayerId, Cause, Option<ItemStack>);
+
+impl Module for Harmful {
+    type Player = ();
+
+    fn started(&mut self, level: &mut Control<'_, Self>) {
+        if let Some(mut player) = level.player(self.0) {
+            player.hurt_with(30.0, self.1, self.2.take());
+        }
+    }
+}
+
+#[test]
+fn each_cause_has_its_own_words_and_credits_who_did_it() {
+    for (cause, weapon, key, words) in [
+        (
+            Cause::Projectile(Some(1)),
+            Some("Bow"),
+            "death.attack.arrow",
+            2,
+        ),
+        (Cause::Projectile(None), None, "death.attack.generic", 1),
+        (
+            Cause::Explosion(Some(1)),
+            None,
+            "death.attack.explosion.player",
+            2,
+        ),
+        (Cause::Explosion(None), None, "death.attack.explosion", 1),
+        (Cause::Fire, None, "death.attack.onFire", 1),
+    ] {
+        let (mut server, ana, luis) = murder();
+        let cause = match cause {
+            Cause::Projectile(Some(_)) => Cause::Projectile(Some(ana)),
+            Cause::Explosion(Some(_)) => Cause::Explosion(Some(ana)),
+            cause => cause,
+        };
+        let item = weapon.map(|name| item(&server, "bow").named(name));
+        let harmful = Harmful(luis, cause, item);
+        assert_eq!(server.level_mut().install(harmful), Ok(()));
+        server.start();
+        server.ticks(2);
+        let packets = server.packets(luis);
+        let died = packets.iter().find_map(|packet| match packet {
+            GamePacket::Text(Text::Translation { key, parameters }) => {
+                key.starts_with("death").then_some((*key, parameters.len()))
+            }
+            _ => None,
+        });
+        assert_eq!(died, Some((key, words)));
+        let told = format!("{cause:?} with {}", weapon.unwrap_or("nothing"));
+        assert!(packets.contains(&GamePacket::Text(Text::System(told))));
+        assert_eq!(cause.attacker().is_some(), words == 2);
+    }
 }
