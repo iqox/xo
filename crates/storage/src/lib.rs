@@ -4,6 +4,7 @@
 mod backup;
 mod database_file;
 mod import;
+mod ledger;
 mod level_data;
 mod snapshot;
 
@@ -19,6 +20,7 @@ use database_file::{DatabaseFile, Tables};
 pub use backup::Backup;
 pub use database_file::put_in_place;
 pub use import::{ImportError, ImportReport, import};
+pub use ledger::DataFile;
 pub use level_data::{LevelData, LevelDataError, MAX_LEVEL_DATA_BYTES};
 pub use snapshot::{MAX_SNAPSHOT_BYTES, Snapshot};
 

@@ -10,7 +10,9 @@ redb = "4.6"
 serde_json = "1"
 thiserror = "2"
 xo-binary = { path = "../binary" }
+xo-config = { path = "../config" }
 xo-leveldb = { path = "../leveldb" }
 xo-nbt = { path = "../nbt" }
+xo-player = { path = "../player" }
 xo-protocol = { path = "../protocol" }
 xo-world = { path = "../world" }
