@@ -203,6 +203,25 @@ fn wrong_numbers_and_too_many_projectiles_are_refused() {
 }
 
 #[test]
+fn a_projectile_leaving_the_top_of_a_block_does_not_hit_it() {
+    let [x, y, z] = SPAWN;
+    let mut field = field(move |level, _, _| {
+        let place = [x + 3.0, y, z];
+        let ball = Projectile::snowball();
+        assert!(level.launch(ball, None, place, [0.0, 0.5, 0.0]).is_some());
+    });
+    field.server.ticks(5);
+    assert!(field.impacts.try_recv().is_err());
+    field.server.ticks(60);
+    let landed = field.impacts.try_recv().map(|impact| impact.struck);
+    let ground = Struck::Block {
+        position: [x + 3.0, y - 1.0, z].map(|axis| axis.floor() as i32),
+        face: 1,
+    };
+    assert_eq!(landed, Ok(ground));
+}
+
+#[test]
 fn a_module_knows_what_a_player_aims_at() {
     let [x, y, z] = SPAWN;
     let (sender, aims) = channel();

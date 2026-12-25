@@ -417,5 +417,5 @@ fn entry(body: Body, start: [f64; 3], step: [f64; 3]) -> Option<(f64, u8)> {
         }
         leaves = leaves.min(low.max(high));
     }
-    (enters <= leaves).then_some((enters, face))
+    (enters <= leaves && leaves > 0.0).then_some((enters, face))
 }
