@@ -5,6 +5,7 @@ mod access;
 pub mod api;
 mod backup_folder;
 mod console;
+mod halls;
 mod import;
 mod ledger;
 mod level;
@@ -48,6 +49,7 @@ use xo_protocol::{
 use xo_raknet::{Connection, ListenerConfig, RakNetListener, ServerAdvertisement};
 
 pub use backup_folder::{BackupFolder, NewBackup};
+pub use halls::{Halls, MAX_WAITING_MESSAGES, OpenHalls};
 pub use ledger::{DATA_PATH, LedgerOrder, LedgerThread};
 pub use logs::{LogFolder, MAX_LOG_BYTES, one_entry, start_logs};
 pub use status::{TickSummary, TickTimes, WorldStatus, uptime};
@@ -68,6 +70,7 @@ const PACKETS_PER_BATCH: usize = 256;
 const CHUNKS_PER_BATCH: usize = 8;
 const BATCH_BYTES: usize = 1024 * 1024;
 const PLAYER_EVENTS: usize = 256;
+const HALL_ORDERS: usize = 256;
 const CONFIG_PATH: &str = "xo.toml";
 const LOGS_FOLDER: &str = "logs";
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
@@ -269,6 +272,8 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     let opener = Arc::new(WorldOpener::new(catalog, modules, &config)?);
     let mut main_world = opener.open_main()?;
     main_world.level.limit_copies(config.max_copies);
+    let halls = Halls::new(setup.take_halls());
+    let copy_numbers = main_world.level.open_halls(halls.doors());
     let other_worlds = opener.open_known()?;
     if config.require_xbox_auth {
         if access_list.operators.is_empty() {
@@ -293,7 +298,10 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         is_closing,
     };
     let upkeep_task = tokio::spawn(upkeep.run(requests));
+    let (hall_orders_tx, hall_orders) = mpsc::channel(HALL_ORDERS);
     let hub = Hub {
+        mailboxes: halls.mailboxes(),
+        hall_orders,
         opener,
         ledger: ledger.orders(),
         requests: requests_tx,
@@ -304,6 +312,8 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         open_worlds,
     };
     let mut level_task = start_main(main_world, other_worlds, hub, level_commands)?;
+    let halls = halls.start(&copy_numbers, &ledger.orders(), &hall_orders_tx)?;
+    drop(hall_orders_tx);
     console::read_console(level.downgrade())?;
     let mut next_id: PlayerId = 0;
 
@@ -459,6 +469,7 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     if timeout(UPKEEP_GRACE, upkeep_task).await.is_err() {
         tracing::error!("closing before the backup stopped");
     }
+    halls.close().await;
     ledger.close().await;
     refresher.abort();
     listener.close().await;

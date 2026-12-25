@@ -3,12 +3,13 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::time::Duration;
 
+use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
 use xo_config::MAX_COPIES;
 use xo_player::{
-    DataAnswer, DataError, DataRequest, Ledger, MAX_OTHER_WORLDS, MAX_WAITING_DATA_REQUESTS,
-    answer_requests,
+    DataAnswer, DataError, DataRequest, Ledger, MAX_HALLS, MAX_OTHER_WORLDS,
+    MAX_WAITING_DATA_REQUESTS, answer_requests,
 };
 use xo_storage::{Backup, DataFile, StorageError};
 
@@ -16,7 +17,7 @@ use crate::private_file;
 
 pub const DATA_PATH: &str = "data.redb";
 const BATCH: usize = 256;
-const WORLDS: usize = 1 + MAX_OTHER_WORLDS + MAX_COPIES as usize;
+const ASKERS: usize = 1 + MAX_OTHER_WORLDS + MAX_COPIES as usize + MAX_HALLS;
 const CLOSING_GRACE: Duration = Duration::from_secs(5);
 
 pub enum LedgerOrder {
@@ -26,6 +27,23 @@ pub enum LedgerOrder {
         answers: mpsc::Sender<(u64, DataAnswer)>,
     },
     BackUp(oneshot::Sender<Result<Option<Backup>, StorageError>>),
+}
+
+pub(crate) fn ask_ledger(
+    ledger: &mpsc::Sender<LedgerOrder>,
+    id: u64,
+    request: DataRequest,
+    answers: &mpsc::Sender<(u64, DataAnswer)>,
+) -> Result<(), DataError> {
+    let order = LedgerOrder::Answer {
+        id,
+        request,
+        answers: answers.clone(),
+    };
+    ledger.try_send(order).map_err(|err| match err {
+        TrySendError::Full(_) => DataError::Busy,
+        TrySendError::Closed(_) => DataError::NotSaved,
+    })
 }
 
 enum Keeper {
@@ -52,7 +70,7 @@ impl LedgerThread {
         };
         let mut run = [0; 8];
         getrandom::fill(&mut run).map_err(io::Error::other)?;
-        let (orders, mut received) = mpsc::channel(WORLDS * MAX_WAITING_DATA_REQUESTS);
+        let (orders, mut received) = mpsc::channel(ASKERS * MAX_WAITING_DATA_REQUESTS);
         let (end, ended) = oneshot::channel();
         std::thread::Builder::new()
             .name("ledger".to_owned())
