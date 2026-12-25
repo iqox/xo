@@ -126,9 +126,15 @@ pub(crate) async fn start(program: &Path) -> Result<ExitCode, LaunchError> {
     Err(file_error(program, failure))
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 pub(crate) async fn start(program: &Path) -> Result<ExitCode, LaunchError> {
+    use tokio::signal::windows;
+
     let in_program = |err| file_error(program, err);
+    let mut interrupted = windows::ctrl_c().map_err(in_program)?;
+    let mut window_closed = windows::ctrl_close().map_err(in_program)?;
+    let mut logged_off = windows::ctrl_logoff().map_err(in_program)?;
+    let mut turned_off = windows::ctrl_shutdown().map_err(in_program)?;
     let mut server = Command::new(program).spawn().map_err(in_program)?;
     loop {
         tokio::select! {
@@ -136,7 +142,10 @@ pub(crate) async fn start(program: &Path) -> Result<ExitCode, LaunchError> {
                 let is_success = status.map_err(in_program)?.success();
                 return Ok(if is_success { ExitCode::SUCCESS } else { ExitCode::FAILURE });
             }
-            interrupted = tokio::signal::ctrl_c() => interrupted.map_err(in_program)?,
+            _ = interrupted.recv() => {}
+            _ = window_closed.recv() => {}
+            _ = logged_off.recv() => {}
+            _ = turned_off.recv() => {}
         }
     }
 }
