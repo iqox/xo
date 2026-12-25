@@ -19,6 +19,7 @@ mod effect;
 mod enchanting;
 mod fact;
 mod fall;
+mod falling;
 mod form;
 mod health;
 mod hit;
@@ -75,6 +76,7 @@ pub use dropped_item::{
 };
 pub use effect::{ActiveEffect, Effect, LONGEST_EFFECT_TICKS};
 pub use fact::Click;
+pub use falling::{FIRST_FALLING_BLOCK_ID, MAX_FALLING_BLOCKS};
 pub use form::{
     Answers, BUSY_CLIENT_PATIENCE_TICKS, Confirm, MAX_PENDING_FORMS, Menu, Question, Questions,
 };

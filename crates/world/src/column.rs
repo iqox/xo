@@ -8,7 +8,8 @@ use xo_protocol::{LevelChunk, SUB_CHUNKS_PER_COLUMN};
 
 use crate::biomes::Biomes;
 use crate::block_data::{BlockData, placed_at, visible_block_data};
-use crate::sub_chunk::{PlacedBlock, SUB_CHUNK_VERSION, SubChunk};
+use crate::block_set::BlockSet;
+use crate::sub_chunk::{BLOCKS_PER_SUB_CHUNK, PlacedBlock, SUB_CHUNK_VERSION, SubChunk};
 use crate::world::{MAX_Y, MIN_Y};
 
 #[derive(Clone, Debug)]
@@ -145,6 +146,34 @@ impl Column {
         Arc::make_mut(layer).set(slot, self.air);
         self.packet = OnceLock::new();
         Some(covered)
+    }
+
+    pub(crate) fn pick_blocks(
+        &self,
+        per_sub_chunk: u8,
+        wanted: &BlockSet,
+        next: &mut dyn FnMut() -> usize,
+    ) -> Vec<([i32; 3], u32)> {
+        let mut picked = Vec::new();
+        for (sub_chunk, base) in self.sub_chunks.iter().zip((MIN_Y..).step_by(16)) {
+            let Some(sub_chunk) = sub_chunk else {
+                continue;
+            };
+            let mut placed = sub_chunk.palette().flatten();
+            if !placed.any(|placed| wanted.contains(placed.block)) {
+                continue;
+            }
+            for _ in 0..per_sub_chunk {
+                let slot = next() % BLOCKS_PER_SUB_CHUNK;
+                let block = sub_chunk.block(slot);
+                let [x, y, z] = [slot >> 8, slot & 15, slot >> 4 & 15]
+                    .map(|axis| i32::try_from(axis).unwrap_or_default());
+                if wanted.contains(block) {
+                    picked.push(([x, base + y, z], block));
+                }
+            }
+        }
+        picked
     }
 
     pub(crate) fn add_unconnected(&mut self, layer: &SubChunk, base: i32, completed: &[bool]) {

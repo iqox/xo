@@ -2,9 +2,9 @@ use std::sync::{Arc, Mutex};
 
 use xo_player::{
     BUSY_TICKS, Control, EditError, JournalEntry, MAX_BLOCKS_PER_TICK, MAX_CHANGED_BLOCKS,
-    MAX_SCHEDULED_BLOCKS, Module, Modules, UNLOAD_INTERVAL_TICKS, Zone,
+    MAX_FALLING_BLOCKS, MAX_SCHEDULED_BLOCKS, Module, Modules, UNLOAD_INTERVAL_TICKS, Zone,
 };
-use xo_protocol::GameMode;
+use xo_protocol::{GameMode, GamePacket, METADATA_VARIANT, MetadataValue};
 use xo_testing::{GROUND, TestServer};
 use xo_world::WorldError;
 
@@ -350,4 +350,303 @@ fn many_blocks_change_together_or_not_at_all() {
         changed,
         Err(EditError::TooManyChanges(MAX_CHANGED_BLOCKS + 1))
     );
+}
+
+fn put(watcher: &Watcher, server: &mut TestServer, blocks: &[([i32; 3], &str)]) {
+    let named = |(place, name): &([i32; 3], &str)| (*place, named(server, name));
+    let changes: Vec<_> = blocks.iter().map(named).collect();
+    let changed = watcher.run(server, move |level| level.set_blocks(&changes));
+    assert!(changed.is_ok(), "{changed:?}");
+}
+
+fn drop(watcher: &Watcher, server: &mut TestServer, position: [i32; 3]) -> Option<u64> {
+    watcher.run(server, move |level| level.drop_block(position))
+}
+
+fn above_ground(height: i32) -> [i32; 3] {
+    [PLACE[0], GROUND + height, PLACE[2]]
+}
+
+fn items(server: &TestServer) -> Vec<(Option<&str>, u16)> {
+    let items = server.level().dropped_items().iter();
+    let names = items.map(|(_, item)| {
+        let stack = item.stack();
+        (server.level().item_name(stack), stack.count)
+    });
+    names.collect()
+}
+
+#[test]
+fn a_dropped_block_falls_and_lands_where_everyone_sees_it() {
+    let watcher = Watcher::default();
+    let mut server = server_with(&[&watcher]);
+    let ana = server.join("Eva");
+    let sand = named(&server, "sand");
+    put(&watcher, &mut server, &[(above_ground(11), "sand")]);
+    server.ticks(2);
+    server.packets(ana);
+    let Some(id) = drop(&watcher, &mut server, above_ground(11)) else {
+        unreachable!("the block must fall");
+    };
+    assert_eq!(server.block_at(above_ground(11)), Some("minecraft:air"));
+    let packets = server.packets(ana);
+    let shown = packets.iter().find_map(|packet| match packet {
+        GamePacket::AddActor(actor) if actor.runtime_id == id => Some(actor),
+        _ => None,
+    });
+    let Some(shown) = shown else {
+        unreachable!("the player must see it fall");
+    };
+    assert_eq!(shown.kind, "minecraft:falling_block");
+    let variant = shown.metadata.0.get(&METADATA_VARIANT);
+    assert_eq!(variant, Some(&MetadataValue::Int(sand.cast_signed())));
+    let mut ticks = 0;
+    while server.block_at(above_ground(1)) == Some("minecraft:air") && ticks < 100 {
+        server.tick();
+        ticks += 1;
+    }
+    assert!((20..30).contains(&ticks), "{ticks}");
+    assert_eq!(server.block_at(above_ground(1)), Some("minecraft:sand"));
+    let removed = server.packets(ana).iter().any(|packet| {
+        matches!(packet, GamePacket::RemoveActor(actor) if actor.unique_id == id.cast_signed())
+    });
+    assert!(removed);
+    server.ticks(2);
+    assert!(watcher.settled().concat().contains(&above_ground(1)));
+    assert!(items(&server).is_empty());
+}
+
+#[test]
+fn a_block_that_falls_on_a_torch_becomes_an_item() {
+    let watcher = Watcher::default();
+    let mut server = server_with(&[&watcher]);
+    let blocks = [(above_ground(1), "torch"), (above_ground(5), "sand")];
+    put(&watcher, &mut server, &blocks);
+    assert!(drop(&watcher, &mut server, above_ground(5)).is_some());
+    server.ticks(40);
+    assert_eq!(server.block_at(above_ground(1)), Some("minecraft:torch"));
+    assert_eq!(items(&server), [(Some("minecraft:sand"), 1)]);
+}
+
+#[test]
+fn what_stood_on_a_dropped_block_comes_loose() {
+    let watcher = Watcher::default();
+    let mut server = server_with(&[&watcher]);
+    let blocks = [(above_ground(5), "sand"), (above_ground(6), "torch")];
+    put(&watcher, &mut server, &blocks);
+    assert!(drop(&watcher, &mut server, above_ground(5)).is_some());
+    assert_eq!(server.block_at(above_ground(6)), Some("minecraft:air"));
+    assert_eq!(items(&server), [(Some("minecraft:torch"), 1)]);
+}
+
+#[test]
+fn a_falling_block_is_never_missing_from_what_is_saved() {
+    let watcher = Watcher::default();
+    let mut server = server_with(&[&watcher]);
+    put(&watcher, &mut server, &[(above_ground(50), "gravel")]);
+    assert!(drop(&watcher, &mut server, above_ground(50)).is_some());
+    server.ticks(3);
+    assert_eq!(server.block_at(above_ground(1)), Some("minecraft:air"));
+    server.save();
+    assert_eq!(server.block_at(above_ground(1)), Some("minecraft:gravel"));
+    server.ticks(100);
+    assert_eq!(server.block_at(above_ground(1)), Some("minecraft:gravel"));
+    assert_eq!(server.block_at(above_ground(2)), Some("minecraft:air"));
+}
+
+#[test]
+fn some_blocks_do_not_fall() {
+    let watcher = Watcher::default();
+    let mut server = server_with(&[&watcher]);
+    let blocks = [(above_ground(5), "chest"), (above_ground(9), "water")];
+    put(&watcher, &mut server, &blocks);
+    for place in [above_ground(5), above_ground(9), above_ground(7), FAR] {
+        assert_eq!(drop(&watcher, &mut server, place), None);
+    }
+    assert_eq!(server.block_at(above_ground(5)), Some("minecraft:chest"));
+
+    let sand = named(&server, "sand");
+    let places = cube(MAX_FALLING_BLOCKS + 1);
+    let changes: Vec<_> = places.iter().map(|place| (*place, sand)).collect();
+    let falling = watcher.run(&mut server, move |level| {
+        assert!(level.set_blocks(&changes).is_ok());
+        let falling = places.iter().filter_map(|place| level.drop_block(*place));
+        falling.count()
+    });
+    assert_eq!(falling, MAX_FALLING_BLOCKS);
+}
+
+#[test]
+fn a_block_that_falls_out_of_the_world_is_gone() {
+    let watcher = Watcher::default();
+    let mut server = server_with(&[&watcher]);
+    let bottom = [PLACE[0], -64, PLACE[2]];
+    put(&watcher, &mut server, &[(bottom, "sand")]);
+    assert!(drop(&watcher, &mut server, bottom).is_some());
+    server.ticks(40);
+    assert_eq!(server.block_at(bottom), Some("minecraft:air"));
+    assert!(items(&server).is_empty());
+}
+
+fn server_of(module: impl Module, watcher: &Watcher) -> TestServer {
+    let mut server = server_with(&[watcher]);
+    assert_eq!(server.level_mut().install(module), Ok(()));
+    server.start();
+    server
+}
+
+#[test]
+fn sand_floats_until_a_module_gives_it_weight() {
+    let watcher = Watcher::default();
+    let mut server = server_with(&[&watcher]);
+    put(&watcher, &mut server, &[(above_ground(5), "sand")]);
+    server.ticks(20);
+    assert_eq!(server.block_at(above_ground(5)), Some("minecraft:sand"));
+}
+
+#[test]
+fn a_pillar_of_sand_comes_down_whole() {
+    let watcher = Watcher::default();
+    let mut server = server_of(gravity::module(), &watcher);
+    let sand = (6..12).map(|height| (above_ground(height), "sand"));
+    let blocks: Vec<_> = [(above_ground(5), "stone")]
+        .into_iter()
+        .chain(sand)
+        .collect();
+    put(&watcher, &mut server, &blocks);
+    server.ticks(20);
+    assert_eq!(server.block_at(above_ground(11)), Some("minecraft:sand"));
+    put(&watcher, &mut server, &[(above_ground(5), "air")]);
+    server.ticks(80);
+    let pillar: Vec<_> = (1..12)
+        .filter(|height| server.block_at(above_ground(*height)) == Some("minecraft:sand"))
+        .collect();
+    assert_eq!(pillar, [1, 2, 3, 4, 5, 6]);
+    assert!(items(&server).is_empty());
+}
+
+#[test]
+fn concrete_powder_hardens_where_it_meets_water() {
+    let watcher = Watcher::default();
+    let mut server = server_of(gravity::module(), &watcher);
+    let water = (1..4).map(|height| (above_ground(height), "water"));
+    let powder = (above_ground(9), "red_concrete_powder");
+    let blocks: Vec<_> = water.chain([powder]).collect();
+    put(&watcher, &mut server, &blocks);
+    server.ticks(60);
+    assert_eq!(
+        server.block_at(above_ground(3)),
+        Some("minecraft:red_concrete")
+    );
+    assert_eq!(server.block_at(above_ground(2)), Some("minecraft:water"));
+    let [x, y, z] = above_ground(1);
+    put(
+        &watcher,
+        &mut server,
+        &[([x + 1, y, z], "blue_concrete_powder")],
+    );
+    server.ticks(5);
+    assert_eq!(
+        server.block_at([x + 1, y, z]),
+        Some("minecraft:blue_concrete")
+    );
+}
+
+fn field() -> Vec<[i32; 3]> {
+    let zone = Zone::between([0, GROUND + 1, 0], [15, GROUND + 1, 15]);
+    zone.blocks().collect()
+}
+
+#[test]
+fn random_blocks_are_only_the_wanted_ones() {
+    let watcher = Watcher::default();
+    let mut server = server_with(&[&watcher]);
+    let picked = watcher.run(&mut server, |level| {
+        let wheat = level.blocks_named(|name| name == "minecraft:wheat");
+        level.random_blocks(255, &wheat)
+    });
+    assert_eq!(picked, []);
+    let wheat = named(&server, "wheat");
+    let changes: Vec<_> = field().into_iter().map(|place| (place, wheat)).collect();
+    let picked = watcher.run(&mut server, move |level| {
+        assert!(level.set_blocks(&changes).is_ok());
+        let wheat = level.blocks_named(|name| name == "minecraft:wheat");
+        (0..20)
+            .flat_map(|_| level.random_blocks(255, &wheat))
+            .collect::<Vec<_>>()
+    });
+    assert!(picked.len() > 100, "{}", picked.len());
+    let field = field();
+    assert!(
+        picked
+            .iter()
+            .all(|(place, block)| *block == wheat && field.contains(place))
+    );
+    let everything = watcher.run(&mut server, |level| {
+        let all = level.blocks_named(|_| true);
+        level.random_blocks(255, &all).len()
+    });
+    assert_eq!(everything, MAX_BLOCKS_PER_TICK);
+}
+
+#[test]
+fn a_block_tells_and_changes_its_properties() {
+    let watcher = Watcher::default();
+    let server = server_with(&[&watcher]);
+    let (level, wheat) = (server.level(), named(&server, "wheat"));
+    let grown = level.with_block_property(wheat, "growth", 7);
+    assert_eq!(level.block_property(wheat, "growth"), Some(0));
+    assert_eq!(
+        grown.and_then(|grown| level.block_property(grown, "growth")),
+        Some(7)
+    );
+    assert_eq!(level.with_block_property(wheat, "growth", 8), None);
+    assert_eq!(level.with_block_property(wheat, "age", 1), None);
+    assert_eq!(level.block_property(1, "growth"), None);
+    let torch = named(&server, "torch");
+    assert_eq!(level.block_property(torch, "torch_facing_direction"), None);
+}
+
+#[test]
+fn crops_ripen_and_reeds_stop_at_three() {
+    let watcher = Watcher::default();
+    let mut server = server_of(plants::module(), &watcher);
+    let [wheat, reeds] = ["wheat", "reeds"].map(|name| named(&server, name));
+    let farmland = named(&server, "farmland");
+    let old = server.level().with_block_property(reeds, "age", 15);
+    let ripe = server.level().with_block_property(wheat, "growth", 7);
+    let (Some(old), Some(ripe)) = (old, ripe) else {
+        unreachable!("the states must exist");
+    };
+    let crops = field().into_iter().flat_map(|[x, y, z]| {
+        let crop = if x < 4 { ripe } else { wheat };
+        [([x, y - 1, z], farmland), ([x, y, z], crop)]
+    });
+    let stalks = field().into_iter().flat_map(|[x, y, z]| {
+        let height = if x < 8 { 1 } else { 3 };
+        (0..height).map(move |level| ([x, y + 32 + level, z], old))
+    });
+    let changes: Vec<_> = crops.chain(stalks).collect();
+    let changed = watcher.run(&mut server, move |level| level.set_blocks(&changes));
+    assert!(changed.is_ok());
+    server.ticks(2_000);
+    let level = server.level();
+    let growth = |[x, y, z]: [i32; 3]| {
+        let block = level.world().block([x, y, z])?;
+        level.block_property(block, "growth")
+    };
+    let grown: Vec<_> = field()
+        .into_iter()
+        .map(|place| (place[0], growth(place)))
+        .collect();
+    assert!(
+        grown
+            .iter()
+            .all(|(x, growth)| *x >= 4 || *growth == Some(7))
+    );
+    assert!(grown.iter().any(|(x, growth)| *x >= 4 && *growth > Some(0)));
+    let is_reeds = |place| server.block_at(place) == Some("minecraft:reeds");
+    let second = |[x, y, z]: &[i32; 3]| *x < 8 && is_reeds([*x, y + 33, *z]);
+    assert!(field().iter().filter(|place| second(place)).count() > 20);
+    assert!(!field().iter().any(|[x, y, z]| is_reeds([*x, y + 35, *z])));
 }

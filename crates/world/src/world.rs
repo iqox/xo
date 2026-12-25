@@ -4,6 +4,7 @@ use std::sync::Arc;
 use xo_nbt::NbtTag;
 use xo_protocol::LevelChunk;
 
+use crate::block_set::BlockSet;
 use crate::column::Column;
 
 pub const MIN_Y: i32 = -64;
@@ -136,6 +137,35 @@ impl World {
     pub fn block(&self, position: [i32; 3]) -> Option<u32> {
         let loaded = self.columns.get(&column_position(position))?;
         Some(loaded.column.block(position))
+    }
+
+    pub fn pick_blocks(
+        &self,
+        per_sub_chunk: u8,
+        wanted: &BlockSet,
+        limit: usize,
+        next: &mut dyn FnMut() -> usize,
+    ) -> Vec<([i32; 3], u32)> {
+        let mut picked = Vec::new();
+        if self.columns.is_empty() || wanted.is_empty() {
+            return picked;
+        }
+        let first = next() % self.columns.len();
+        let columns = self.columns.iter().skip(first);
+        for ([x, z], loaded) in columns.chain(self.columns.iter().take(first)) {
+            if loaded.column.is_protected() {
+                continue;
+            }
+            let found = loaded.column.pick_blocks(per_sub_chunk, wanted, next);
+            let found = found.into_iter().map(|([local_x, y, local_z], block)| {
+                ([x << 4 | local_x, y, z << 4 | local_z], block)
+            });
+            picked.extend(found.take(limit - picked.len()));
+            if picked.len() == limit {
+                break;
+            }
+        }
+        picked
     }
 
     #[must_use]

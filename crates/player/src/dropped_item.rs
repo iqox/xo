@@ -819,6 +819,10 @@ impl Terrain<'_> {
         (position[1] <= surface + CONTACT).then_some(Some(surface))
     }
 
+    pub(crate) fn is_water(&self, position: [i32; 3]) -> bool {
+        self.water_depth(position).is_some()
+    }
+
     fn water_depth(&self, position: [i32; 3]) -> Option<i32> {
         [
             self.world.block(position),

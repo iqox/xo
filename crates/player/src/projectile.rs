@@ -6,7 +6,7 @@ use xo_protocol::{
 };
 
 use crate::dropped_item::{Body, Terrain, block_at, to_wire};
-use crate::level::PlayerId;
+use crate::level::{Moving, PlayerId};
 
 pub const FIRST_PROJECTILE_ID: u64 = 1 << 41;
 pub const MAX_PROJECTILES: usize = 1_024;
@@ -192,8 +192,8 @@ impl Projectiles {
         self.flying.is_empty() && self.gone.is_empty()
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (u64, &Flying)> {
-        self.flying.iter().map(|(id, flying)| (*id, flying))
+    pub(crate) fn all(&self) -> &BTreeMap<u64, Flying> {
+        &self.flying
     }
 
     pub(crate) fn take_gone(&mut self) -> Vec<u64> {
@@ -232,12 +232,12 @@ impl Projectiles {
     }
 }
 
-impl Flying {
-    pub(crate) fn position(&self) -> [f32; 3] {
+impl Moving for Flying {
+    fn position(&self) -> [f32; 3] {
         to_wire(self.position)
     }
 
-    pub(crate) fn appearance(&self, id: u64) -> GamePacket {
+    fn appearance(&self, id: u64) -> GamePacket {
         let mut metadata = ActorMetadata::default();
         metadata.set_flag(ACTOR_FLAG_HAS_COLLISION);
         metadata.set_flag(ACTOR_FLAG_HAS_GRAVITY);
@@ -255,7 +255,7 @@ impl Flying {
         }))
     }
 
-    pub(crate) fn movement(&self, id: u64) -> GamePacket {
+    fn movement(&self, id: u64) -> GamePacket {
         GamePacket::MoveActorAbsolute(MoveActorAbsolute {
             runtime_id: id,
             flags: 0,
@@ -263,7 +263,9 @@ impl Flying {
             rotation: self.rotation(),
         })
     }
+}
 
+impl Flying {
     fn rotation(&self) -> [f32; 3] {
         let [x, y, z] = to_wire(self.velocity);
         let yaw = x.atan2(z).to_degrees();

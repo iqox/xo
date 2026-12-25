@@ -1,15 +1,64 @@
-use xo_world::{MAX_Y, MIN_Y, WorldError, column_position};
+use std::collections::BTreeMap;
+
+use xo_protocol::{GamePacket, SpawnCatalog};
+use xo_world::{BlockSet, MAX_Y, MIN_Y, WorldError, column_position};
 
 use super::control::EditError;
-use super::{JournalEntry, Level, LevelEvent, PlayerId};
+use super::{JournalEntry, Level, LevelEvent, PlayerId, show_moving};
+use crate::blast::Blast;
+use crate::block_drops::{Harvest, drops_of, picked_item};
 use crate::container::new_block_data;
+use crate::dropped_item::Terrain;
 use crate::fact::News;
-use crate::schedule::{Awaited, BUSY_TICKS};
+use crate::falling::Landing;
+use crate::placement::{are_halves, integer, is_replaceable, retyped};
+use crate::schedule::{Awaited, BUSY_TICKS, MAX_BLOCKS_PER_TICK};
+use crate::session::{BlockEffect, neighbour};
 use crate::zone::Zone;
 
 pub const MAX_CHANGED_BLOCKS: usize = 65_536;
 
 impl Level {
+    #[must_use]
+    pub fn blocks_named(&self, is_wanted: impl Fn(&str) -> bool) -> BlockSet {
+        let blocks = &self.catalog.blocks;
+        let is_wanted = |block: &u32| {
+            let state = blocks.state(*block);
+            state.is_some_and(|state| is_wanted(&state.name))
+        };
+        blocks.hashes().filter(is_wanted).collect()
+    }
+
+    #[must_use]
+    pub fn block_property(&self, block: u32, name: &str) -> Option<i32> {
+        integer(self.catalog.blocks.state(block)?.states.get(name)?)
+    }
+
+    #[must_use]
+    pub fn with_block_property(&self, block: u32, name: &str, value: i32) -> Option<u32> {
+        let state = self.catalog.blocks.state(block)?;
+        let mut states = state.states.clone();
+        let property = states.get_mut(name)?;
+        let changed = retyped(property, value);
+        if integer(&changed) != Some(value) {
+            return None;
+        }
+        *property = changed;
+        self.catalog.blocks.hash(&state.name, &states)
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub(super) fn random_blocks(
+        &mut self,
+        per_sub_chunk: u8,
+        wanted: &BlockSet,
+    ) -> Vec<([i32; 3], u32)> {
+        let dropped = &mut self.dropped;
+        let next = &mut || (dropped.next_roll() * f64::from(u32::MAX)) as usize;
+        self.world
+            .pick_blocks(per_sub_chunk, wanted, MAX_BLOCKS_PER_TICK, next)
+    }
+
     pub(super) fn tell_blocks(&mut self, out: &mut Vec<(PlayerId, LevelEvent)>) {
         let due = self.schedule.take_due(self.ticks, &self.world);
         let settled = self.settling.take();
@@ -82,6 +131,121 @@ impl Level {
             Err(WorldError::Protected(column))
         } else {
             Ok(())
+        }
+    }
+
+    pub(super) fn drop_block(&mut self, position: [i32; 3], hardened: Option<u32>) -> Option<u64> {
+        let block = self.world.block(position)?;
+        let hardened_exists =
+            hardened.is_none_or(|hardened| self.catalog.blocks.state(hardened).is_some());
+        if is_replaceable(&self.catalog.blocks, block)
+            || !hardened_exists
+            || !self.falling.has_room()
+            || self.world.block_data(position).is_some()
+        {
+            return None;
+        }
+        self.check_position(position).ok()?;
+        self.world.set(position, self.world.air()).ok()?;
+        self.note_change(position, block);
+        self.falling.start(position, block, hardened)
+    }
+
+    fn note_change(&mut self, position: [i32; 3], previous: u32) {
+        self.record_change(position, None);
+        self.facts
+            .push_back(News::Edited(Zone::between(position, position)));
+        self.collapse(position, previous);
+    }
+
+    fn collapse(&mut self, position: [i32; 3], previous: u32) {
+        let mut origins = vec![(position, previous)];
+        while let Some((origin, removed)) = origins.pop() {
+            for beside in (0..6).filter_map(|face| neighbour(origin, face)) {
+                if self.stands(beside) {
+                    self.reconnect(beside);
+                    continue;
+                }
+                let mut fallen = Blast::default();
+                self.clear(beside, &mut fallen);
+                for (place, block) in &fallen.broken {
+                    self.facts
+                        .push_back(News::Edited(Zone::between(*place, *place)));
+                    if !are_halves(&self.catalog.blocks, removed, *block) {
+                        self.scatter_drops(*place, *block);
+                    }
+                }
+                for (place, stack) in fallen.spilled {
+                    self.dropped.scatter(place, vec![stack]);
+                }
+                origins.extend(fallen.broken);
+            }
+        }
+        self.show_containers();
+    }
+
+    fn scatter_drops(&mut self, position: [i32; 3], block: u32) {
+        let Some(state) = self.catalog.blocks.state(block) else {
+            return;
+        };
+        let (mining, dropped) = (&self.catalog.mining, &mut self.dropped);
+        let harvest = Harvest::default();
+        let drops = drops_of(mining, state, harvest, &mut || dropped.next_roll());
+        if self.dropped.room(&self.world, column_position(position)) >= drops.len() {
+            self.dropped.scatter(position, drops);
+        }
+    }
+
+    pub(super) fn tick_falling(&mut self, views: &mut BTreeMap<PlayerId, Vec<GamePacket>>) {
+        if self.falling.has_changed() {
+            self.advance_falls();
+            let gone = self.falling.take_gone();
+            show_moving(&mut self.members, &gone, self.falling.all(), views);
+        }
+    }
+
+    pub(super) fn finish_falls(&mut self) {
+        while !self.falling.is_empty() {
+            self.advance_falls();
+        }
+    }
+
+    fn advance_falls(&mut self) {
+        for id in self.falling.ids() {
+            let terrain = Terrain {
+                world: &self.world,
+                blocks: &self.catalog.blocks,
+                collision: &self.catalog.collision,
+            };
+            if let Some(landing) = self.falling.advance(id, terrain) {
+                self.land_block(landing);
+            }
+        }
+    }
+
+    fn land_block(&mut self, Landing { position, block }: Landing) {
+        let replaced = self.world.block(position);
+        let replaced = replaced.filter(|block| is_replaceable(&self.catalog.blocks, *block));
+        if let Some(replaced) = replaced
+            && self.check_position(position).is_ok()
+            && self.put_block(position, block, None).is_ok()
+        {
+            self.effects
+                .push((None, BlockEffect::Placed { position, block }));
+            self.note_change(position, replaced);
+            return;
+        }
+        let SpawnCatalog {
+            blocks,
+            mining,
+            creative,
+            ..
+        } = &self.catalog;
+        let item = picked_item(blocks, mining, creative, block);
+        if let Some(item) = item
+            && self.dropped.room(&self.world, column_position(position)) > 0
+        {
+            self.dropped.scatter(position, vec![item]);
         }
     }
 }

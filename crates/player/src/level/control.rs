@@ -10,7 +10,7 @@ use xo_protocol::{
     FormRequest, GameMode, GamePacket, HudElement, ItemStack, MOVE_MODE_RESET, MOVE_MODE_TELEPORT,
     SetTitle, SpawnParticle, StopSound, Text, ToastRequest, Transfer,
 };
-use xo_world::{MAX_Y, MIN_Y, WorldError, column_position};
+use xo_world::{BlockSet, MAX_Y, MIN_Y, WorldError, column_position};
 
 use super::blocks::MAX_CHANGED_BLOCKS;
 use super::copies::CopyError;
@@ -204,6 +204,22 @@ impl<M: Module> Control<'_, M> {
 
     pub fn set_blocks(&mut self, changes: &[([i32; 3], u32)]) -> Result<u32, EditError> {
         self.level.set_blocks(changes)
+    }
+
+    pub fn random_blocks(&mut self, per_sub_chunk: u8, wanted: &BlockSet) -> Vec<([i32; 3], u32)> {
+        self.level.random_blocks(per_sub_chunk, wanted)
+    }
+
+    pub fn roll(&mut self) -> f64 {
+        self.level.dropped.next_roll()
+    }
+
+    pub fn drop_block(&mut self, position: [i32; 3]) -> Option<u64> {
+        self.level.drop_block(position, None)
+    }
+
+    pub fn drop_block_hardening(&mut self, position: [i32; 3], hardened: u32) -> Option<u64> {
+        self.level.drop_block(position, Some(hardened))
     }
 
     pub fn schedule(&mut self, position: [i32; 3], ticks: u32) -> bool {
@@ -1154,7 +1170,7 @@ impl Level {
         Some(blast)
     }
 
-    fn reconnect(&mut self, position: [i32; 3]) {
+    pub(super) fn reconnect(&mut self, position: [i32; 3]) {
         let Some(block) = self.world.block(position) else {
             return;
         };
@@ -1166,7 +1182,7 @@ impl Level {
         }
     }
 
-    fn stands(&self, position: [i32; 3]) -> bool {
+    pub(super) fn stands(&self, position: [i32; 3]) -> bool {
         let around = |side| self.world.block(neighbour(position, side)?);
         self.world.block(position).is_none_or(|block| {
             is_supported(
@@ -1178,7 +1194,7 @@ impl Level {
         })
     }
 
-    fn clear(&mut self, position: [i32; 3], blast: &mut Blast) {
+    pub(super) fn clear(&mut self, position: [i32; 3], blast: &mut Blast) {
         let air = self.world.air();
         let bed = other_half_of_bed(&self.catalog.blocks, &self.world, position);
         let chest = partner(&self.catalog.blocks, &self.world, position);

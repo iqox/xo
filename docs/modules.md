@@ -166,6 +166,29 @@ fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
 - `set_blocks` changes up to 65,536 blocks anywhere, all of them or none, and says how many were different. Use `fill` for a box.
 - Modules hear of at most 4,096 settled and 4,096 due blocks in a tick, and the others wait for the next ones. A world keeps up to 65,536 of each: `schedule` returns `false` when it is full, and changes beyond that are not told. A warning in the log says when the modules cannot follow for five seconds.
 
+### Falling blocks and plants
+
+Nothing falls or grows until a module says so. `drop_block` takes a block out of the world and lets it fall, seen by everyone. It lands as a block where there is room and as an item where there is not:
+
+```rust
+fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
+    let [x, y, z] = position;
+    if level.terrain().name_at(position) == Some("minecraft:sand")
+        && level.terrain().is_replaceable([x, y - 1, z])
+    {
+        level.drop_block(position);
+    }
+}
+```
+
+- It returns `None` for air, liquids, blocks with data such as chests, places that are not loaded, and when 1,024 blocks are already falling in the world.
+- What stood on the block comes loose. `drop_block_hardening` also names the block it becomes if it touches water on its way.
+- Blocks still in the air land at once when the world is saved, so none is lost.
+
+`random_blocks` picks a few random places in each loaded part of the world and returns those that hold a wanted block, 4,096 at most. Make the set once, in `started`, with `blocks_named`. `block_property` and `with_block_property` read and change a number of a block, such as the `growth` of wheat, and `roll` gives a random number from 0 to 1.
+
+The examples `gravity` (sand, gravel, and concrete powder) and `plants` (crops, nether wart, sugar cane, and cactus) are complete modules made with this.
+
 ## Asking and showing
 
 Each button carries the code it runs, and each answer has the type of its question:

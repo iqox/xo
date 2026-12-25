@@ -12,7 +12,7 @@ name = "xo"
 path = "main.rs"
 
 [workspace]
-members = ["examples/arsenal", "examples/duel", "examples/spleef", "crates/auth", "crates/binary", "crates/command", "crates/config", "crates/launcher", "crates/leveldb", "crates/nbt", "crates/nethernet", "crates/player", "crates/protocol", "crates/raknet", "crates/server", "crates/storage", "crates/testing", "crates/vanilla", "crates/world"]
+members = ["examples/arsenal", "examples/duel", "examples/gravity", "examples/plants", "examples/spleef", "crates/auth", "crates/binary", "crates/command", "crates/config", "crates/launcher", "crates/leveldb", "crates/nbt", "crates/nethernet", "crates/player", "crates/protocol", "crates/raknet", "crates/server", "crates/storage", "crates/testing", "crates/vanilla", "crates/world"]
 exclude = ["modules", "target"]
 
 [workspace.package]
@@ -35,6 +35,8 @@ str0m = { version = "0.26", default-features = false, features = ["rust-crypto"]
 bytes = "1"
 arsenal = { path = "examples/arsenal" }
 duel = { path = "examples/duel" }
+gravity = { path = "examples/gravity" }
+plants = { path = "examples/plants" }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time", "io-util"] }
 xo-auth = { path = "crates/auth" }
 xo-binary = { path = "crates/binary" }

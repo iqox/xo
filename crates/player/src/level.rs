@@ -28,6 +28,7 @@ use crate::container::Containers;
 use crate::display::{DisplayChange, Displays};
 use crate::dropped_item::{DroppedItems, ItemChange, Terrain as SolidTerrain};
 use crate::fact::{Fact, News};
+use crate::falling::FallingBlocks;
 use crate::form::FormQueue;
 use crate::interaction::{pressed_ticks, released_button};
 use crate::inventory::ARMOUR_SLOTS;
@@ -340,6 +341,7 @@ pub struct Level {
     containers: Containers,
     dropped: DroppedItems,
     projectiles: Projectiles,
+    falling: FallingBlocks,
     displays: Displays,
     catalog: SpawnCatalog,
     settings: LevelSettings,
@@ -392,6 +394,12 @@ enum ChunkChanges {
     Many(Option<PlayerId>),
 }
 
+pub(crate) trait Moving {
+    fn position(&self) -> [f32; 3];
+    fn appearance(&self, id: u64) -> GamePacket;
+    fn movement(&self, id: u64) -> GamePacket;
+}
+
 struct Scene<'a> {
     id: PlayerId,
     profile: &'a PlayerProfile,
@@ -440,6 +448,7 @@ impl Level {
             containers: Containers::new(catalog.clone()),
             dropped,
             projectiles: Projectiles::new(),
+            falling: FallingBlocks::default(),
             displays: Displays::new(),
             catalog,
             settings,
@@ -670,6 +679,7 @@ impl Level {
             self.keep_record(*id, member);
         }
         self.members = members;
+        self.finish_falls();
         self.dropped.store_unsaved(&mut self.world);
         let columns = self.world.unsaved_columns();
         let players: Vec<UnsavedPlayer> = self
@@ -1360,6 +1370,7 @@ impl Level {
         self.show_players(&mut relocated, &mut views);
         let refused = self.tick_items(&relocated, &mut views);
         self.tick_projectiles(&mut views);
+        self.tick_falling(&mut views);
         self.show_displays(&relocated, &mut views);
         for id in relocated {
             self.refresh_visibility(id, &mut views);
@@ -1545,27 +1556,7 @@ impl Level {
         let impacts = self.projectiles.tick(terrain, &targets, hidden_from);
         self.facts.extend(impacts.into_iter().map(News::Landed));
         let gone = self.projectiles.take_gone();
-        for (&id, member) in &mut self.members {
-            if member.session().is_none() {
-                continue;
-            }
-            let mut packets = Vec::new();
-            for thing in &gone {
-                hide_thing(member, *thing, &mut packets);
-            }
-            for (thing, flying) in self.projectiles.iter() {
-                if !member.has_chunk(chunk_of(flying.position())) {
-                    hide_thing(member, thing, &mut packets);
-                } else if member.visible_things.insert(thing) {
-                    packets.push(flying.appearance(thing));
-                } else {
-                    packets.push(flying.movement(thing));
-                }
-            }
-            if !packets.is_empty() {
-                views.entry(id).or_default().extend(packets);
-            }
-        }
+        show_moving(&mut self.members, &gone, self.projectiles.all(), views);
     }
 
     fn pass_time(&mut self, views: &mut BTreeMap<PlayerId, Vec<GamePacket>>) {
@@ -1704,6 +1695,7 @@ impl Level {
         used.extend(self.containers.blocks().map(block_chunk));
         used.extend(self.pressed.keys().copied().map(block_chunk));
         used.extend(self.settling.columns());
+        used.extend(self.falling.columns());
         self.dropped.store_unsaved(&mut self.world);
         self.dropped
             .store_chunks(&mut self.world, |chunk| !used.contains(&chunk));
@@ -2079,6 +2071,35 @@ fn show_item_change(
                     _ => {}
                 }
             }
+        }
+    }
+}
+
+fn show_moving<T: Moving>(
+    members: &mut BTreeMap<PlayerId, Member>,
+    gone: &[u64],
+    moving: &BTreeMap<u64, T>,
+    views: &mut BTreeMap<PlayerId, Vec<GamePacket>>,
+) {
+    for (&id, member) in members {
+        if member.session().is_none() {
+            continue;
+        }
+        let mut packets = Vec::new();
+        for thing in gone {
+            hide_thing(member, *thing, &mut packets);
+        }
+        for (&thing, moving) in moving {
+            if !member.has_chunk(chunk_of(moving.position())) {
+                hide_thing(member, thing, &mut packets);
+            } else if member.visible_things.insert(thing) {
+                packets.push(moving.appearance(thing));
+            } else {
+                packets.push(moving.movement(thing));
+            }
+        }
+        if !packets.is_empty() {
+            views.entry(id).or_default().extend(packets);
         }
     }
 }
