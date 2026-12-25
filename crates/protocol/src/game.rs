@@ -54,6 +54,7 @@ use crate::item::{
     CreativeContent, ItemEntry, VoxelShapes, write_creative_content, write_item_registry,
     write_voxel_shapes,
 };
+use crate::map::{MapItemData, read_map_info_request, write_map_item_data};
 use crate::player::{
     AddPlayer, Animate, HeldItemUpdate, MobArmourEquipment, MoveActorAbsolute, PlayerList,
     RemoveActor, write_add_player, write_animate, write_held_item_update,
@@ -83,6 +84,8 @@ pub const ID_ANIMATE: u16 = 44;
 pub const ID_BLOCK_ACTOR_DATA: u16 = 56;
 pub const ID_SET_PLAYER_GAME_TYPE: u16 = 62;
 pub const ID_PLAYER_LIST: u16 = 63;
+pub const ID_CLIENTBOUND_MAP_ITEM_DATA: u16 = 67;
+pub const ID_MAP_INFO_REQUEST: u16 = 68;
 pub const ID_AVAILABLE_COMMANDS: u16 = 76;
 pub const ID_COMMAND_REQUEST: u16 = 77;
 pub const ID_COMMAND_OUTPUT: u16 = 79;
@@ -391,6 +394,8 @@ pub enum GamePacket {
     CameraShake(CameraShake),
     InputLocks(u32),
     NetworkStackLatency(NetworkStackLatency),
+    MapItemData(Box<MapItemData>),
+    MapInfoRequest(i64),
     Raw(RawPacket),
 }
 
@@ -478,6 +483,8 @@ impl GamePacket {
             Self::CameraShake(_) => ID_CAMERA_SHAKE,
             Self::InputLocks(_) => ID_INPUT_LOCKS,
             Self::NetworkStackLatency(_) => ID_NETWORK_STACK_LATENCY,
+            Self::MapItemData(_) => ID_CLIENTBOUND_MAP_ITEM_DATA,
+            Self::MapInfoRequest(_) => ID_MAP_INFO_REQUEST,
             Self::Raw(raw) => raw.id,
         }
     }
@@ -568,6 +575,7 @@ impl GamePacket {
             Self::CameraShake(value) => write_camera_shake(&mut writer, value),
             Self::InputLocks(locks) => writer.write_var_u32(*locks),
             Self::NetworkStackLatency(value) => write_network_stack_latency(&mut writer, value),
+            Self::MapItemData(map) => write_map_item_data(&mut writer, map)?,
             Self::Raw(raw) => writer.write_slice(&raw.payload),
             Self::ResourcePackClientResponse(_)
             | Self::RequestChunkRadius(_)
@@ -580,7 +588,8 @@ impl GamePacket {
             | Self::PlayerAction(_)
             | Self::InventoryTransaction(_)
             | Self::CommandRequest(_)
-            | Self::FormResponse(_) => {
+            | Self::FormResponse(_)
+            | Self::MapInfoRequest(_) => {
                 return Err(ProtocolError::UnencodablePacket(self.packet_id()));
             }
         }
@@ -627,6 +636,7 @@ impl GamePacket {
             ID_NETWORK_STACK_LATENCY => {
                 Self::NetworkStackLatency(read_network_stack_latency(&mut reader)?)
             }
+            ID_MAP_INFO_REQUEST => Self::MapInfoRequest(read_map_info_request(&mut reader)?),
             id => {
                 let payload = Bytes::copy_from_slice(reader.read_remaining());
                 Self::Raw(RawPacket { id, payload })
