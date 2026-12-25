@@ -31,6 +31,7 @@ const TABLES: Tables = &[COLUMNS, PLAYERS, OTHER_RECORDS];
 const LEVEL_DATA: &[u8] = b"level.dat";
 const TIME: &[u8] = b"xo:time";
 const SPAWN: &[u8] = b"xo:spawn";
+const LAND: &[u8] = b"xo:land";
 const OWN_RECORDS: &[u8] = b"xo:";
 pub const CACHE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -54,8 +55,17 @@ pub enum StorageError {
     Spawn,
     #[error("the stored time is damaged")]
     Time,
+    #[error("the stored name of the generator is damaged")]
+    Land,
     #[error("the backup was interrupted")]
     Interrupted,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StoredLand {
+    pub generator: String,
+    pub seed: u64,
+    pub version: u32,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -180,6 +190,36 @@ impl Storage {
             ([x, y, z], []) => Ok(Some([*x, *y, *z].map(i32::from_le_bytes))),
             _ => Err(StorageError::Spawn),
         }
+    }
+
+    pub fn land(&mut self) -> Result<Option<StoredLand>, StorageError> {
+        let Some(bytes) = self.read(OTHER_RECORDS, LAND)? else {
+            return Ok(None);
+        };
+        let (seed, rest) = bytes.split_first_chunk().ok_or(StorageError::Land)?;
+        let (version, name) = rest.split_first_chunk().ok_or(StorageError::Land)?;
+        Ok(Some(StoredLand {
+            generator: str::from_utf8(name)
+                .map_err(|_| StorageError::Land)?
+                .to_owned(),
+            seed: u64::from_le_bytes(*seed),
+            version: u32::from_le_bytes(*version),
+        }))
+    }
+
+    pub fn keep_land(&mut self, land: &StoredLand) -> Result<(), StorageError> {
+        let mut bytes = land.seed.to_le_bytes().to_vec();
+        bytes.extend(land.version.to_le_bytes());
+        bytes.extend(land.generator.as_bytes());
+        self.attempt(|database| {
+            let mut transaction = database.begin_write()?;
+            transaction.set_quick_repair(true);
+            transaction
+                .open_table(OTHER_RECORDS)?
+                .insert(LAND, bytes.as_slice())?;
+            Ok(transaction.commit()?)
+        })?;
+        Ok(())
     }
 
     pub fn load_player(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, StorageError> {

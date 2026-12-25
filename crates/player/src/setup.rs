@@ -3,10 +3,12 @@ use std::error::Error;
 use bytes::Bytes;
 use xo_pack::Pack;
 use xo_protocol::SpawnCatalog;
+use xo_world::Generator;
 
 use crate::custom::{CustomContent, CustomItem};
 use crate::custom_block::CustomBlock;
 use crate::data::{Ledger, LedgerError};
+use crate::generators::{GeneratorBlocks, GeneratorPlans};
 use crate::hall::{Hall, HallPlan, MAX_HALLS};
 use crate::recipe::Recipe;
 
@@ -20,6 +22,7 @@ pub struct Setup {
     are_packs_required: bool,
     content: CustomContent,
     recipes: Vec<Recipe>,
+    generators: GeneratorPlans,
 }
 
 impl Setup {
@@ -62,6 +65,18 @@ impl Setup {
 
     pub fn block(&mut self, block: CustomBlock) -> Result<(), SetupError> {
         self.content.add_block(block)
+    }
+
+    pub fn generator<G: Generator>(
+        &mut self,
+        name: &'static str,
+        create: impl FnOnce(&GeneratorBlocks<'_>) -> Result<G, SetupError> + Send + 'static,
+    ) -> Result<(), SetupError> {
+        self.generators.add(name, create)
+    }
+
+    pub fn take_generators(&mut self) -> GeneratorPlans {
+        std::mem::take(&mut self.generators)
     }
 
     pub fn complete(&self, catalog: &mut SpawnCatalog) -> Result<(), SetupError> {

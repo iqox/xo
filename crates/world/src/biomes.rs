@@ -83,6 +83,18 @@ impl Biomes {
         true
     }
 
+    pub(crate) fn paint(&mut self, biomes: &[u32]) {
+        let mut layer = SubChunk::filled(biomes.first().copied().unwrap_or_default());
+        for (first_slot, biome) in (0..).step_by(16).zip(biomes) {
+            for slot in first_slot..first_slot + 16 {
+                layer.set(slot, *biome);
+            }
+        }
+        let layer = Arc::new(layer);
+        self.sub_chunks = std::array::from_fn(|_| Arc::clone(&layer));
+        self.stored = None;
+    }
+
     pub(crate) fn stored(&self) -> Bytes {
         self.stored.clone().unwrap_or_else(|| self.encode_disk())
     }

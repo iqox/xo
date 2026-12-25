@@ -614,6 +614,65 @@ fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
 
 The [`ruby`](../examples/ruby) example has an item, a block, and a lamp that players switch with a click.
 
+## Land of your own
+
+A generator makes the columns of 16 by 16 blocks that nobody has changed. Give it a name in `prepare`:
+
+```rust
+use xo_server::api::*;
+
+struct Islands {
+    air: u32,
+    grass: u32,
+}
+
+impl Generator for Islands {
+    fn column(&self, seed: u64, [x, z]: [i32; 2]) -> Column {
+        let mut column = Column::empty(self.air);
+        let mixed = seed ^ u64::from((x ^ z).unsigned_abs());
+        if mixed.is_multiple_of(3) {
+            for place in 0..256 {
+                column.set([place / 16, 64, place % 16], self.grass);
+            }
+        }
+        column.paint_biomes(|_| 1);
+        column
+    }
+}
+
+struct Sky;
+
+impl Module for Sky {
+    type Player = ();
+
+    fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+        setup.generator("islands", |blocks| {
+            Ok(Islands {
+                air: blocks.air(),
+                grass: blocks.block("grass_block")?,
+            })
+        })
+    }
+}
+
+pub fn module() -> impl Module {
+    Sky
+}
+```
+
+A world uses it when [`xo.toml`](settings.md) says `generator = "islands"`. The same generator works for every world that names it, each with its own `seed`.
+
+- `column` receives the position of the column, not of a block: the block `[17, 64, 3]` is in the column `[1, 0]`, at `[1, 64, 3]`. Heights go from `MIN_Y` to `MAX_Y`.
+- The answer must depend only on the seed and the position. Columns are made in any order, on several threads, and made again after they are unloaded. For something that crosses a border, such as a tree, each column works out the whole tree and keeps its own part.
+- `sin`, `powf`, and similar functions may give other results on another system. Adding, multiplying, dividing, and `floor` do not.
+- `paint_biomes` gives one biome number to each place, at every height, and `set_biome` changes one block. The number decides the colour of the grass and the weather that players see.
+- `spawn` says where new players appear. Without it, they appear on the highest block at `[0, 0]`.
+- Raise the number that `version` returns when the land changes. The server then warns the owners of [worlds that have the old one](worlds.md#the-land-of-a-world).
+- Names have up to 32 lowercase letters, digits, `-`, and `_`. A repeated name, `flat`, or a block that does not exist stops the start.
+- If `column` panics, that column is missing for the players, but the world goes on. The error is in the log.
+
+The [`terrain`](../examples/terrain) example has mountains, seas, forests, deserts, and snow, with trees that cross columns.
+
 ## Fighting
 
 Nobody can be hurt until a module says so:

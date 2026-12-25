@@ -1,7 +1,9 @@
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
-use xo_config::{ConfigError, DEFAULT_FILE, MAX_PEER_PORTS, PacksConfig, ServerConfig, WorldName};
+use xo_config::{
+    ConfigError, DEFAULT_FILE, LandConfig, MAX_PEER_PORTS, PacksConfig, ServerConfig, WorldName,
+};
 use xo_protocol::GameMode;
 
 fn parse(source: &str) -> ServerConfig {
@@ -67,6 +69,8 @@ fn every_option_can_be_changed() {
         [world]
         file = "worlds/ana.redb"
         game_mode = "spectator"
+        generator = "sky"
+        seed = 3
         [view]
         max_chunk_radius = 12
         [backups]
@@ -95,6 +99,10 @@ fn every_option_can_be_changed() {
         max_copies: 0,
         world_file: "worlds/ana.redb".into(),
         game_mode: GameMode::Spectator,
+        land: LandConfig {
+            generator: Some("sky".to_owned()),
+            seed: Some(3),
+        },
         max_chunk_radius: 12,
         backup_minutes: 0,
         backups_kept: 1_000,
@@ -391,4 +399,36 @@ fn a_reload_changes_only_what_can_change_while_players_are_in() {
     assert!(needs_restart);
     assert_eq!(reloaded.public_address, None);
     assert_eq!(reloaded.peer_ports, None);
+}
+
+#[test]
+fn each_world_names_its_own_generator_and_seed() {
+    let config = parse(
+        r#"
+        [world]
+        generator = "terrain"
+        seed = -7
+        [[worlds]]
+        name = "arena"
+        [[worlds]]
+        name = "islands"
+        generator = "sky"
+        seed = 9
+        "#,
+    );
+    let land = |generator: Option<&str>, seed| LandConfig {
+        generator: generator.map(str::to_owned),
+        seed,
+    };
+    assert_eq!(config.land, land(Some("terrain"), Some(-7)));
+    let others: Vec<&LandConfig> = config.worlds.iter().map(|world| &world.land).collect();
+    assert_eq!(others, [&land(None, None), &land(Some("sky"), Some(9))]);
+    assert_eq!(parse("").land, LandConfig::default());
+    for name in ["", "a name of more than thirty-two letters"] {
+        let source = format!("[world]\ngenerator = \"{name}\"");
+        assert!(ServerConfig::parse(&source).is_err());
+    }
+    assert!(ServerConfig::parse("[world]\nseed = \"abc\"").is_err());
+    let (_, needs_restart) = parse("").reload(config);
+    assert!(needs_restart);
 }

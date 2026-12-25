@@ -3,12 +3,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use xo_config::{ServerConfig, WORLD_EXTENSION, WORLDS_FOLDER, WorldConfig, WorldName};
+use xo_config::{LandConfig, ServerConfig, WORLD_EXTENSION, WORLDS_FOLDER, WorldConfig, WorldName};
 use xo_player::{
-    Level, LevelSettings, MAX_OTHER_WORLDS, Modules, Recipe, RecipeBook, vanilla_commands,
+    FLAT_GENERATOR, Generators, Level, LevelSettings, MAX_OTHER_WORLDS, Modules, RecipeBook, Setup,
+    vanilla_commands,
 };
 use xo_protocol::SpawnCatalog;
-use xo_storage::{CACHE_BYTES, LevelData, Snapshot, Storage, StorageError};
+use xo_storage::{CACHE_BYTES, LevelData, Snapshot, Storage, StorageError, StoredLand};
 use xo_world::{BlockUpgrades, Column, FlatGenerator, Generator, MAX_Y, MIN_Y, World};
 
 use crate::storage::Loan;
@@ -38,6 +39,7 @@ pub(crate) struct WorldOpener {
     catalog: SpawnCatalog,
     recipes: Arc<RecipeBook>,
     upgrades: Arc<BlockUpgrades>,
+    generators: Generators,
     air: u32,
     modules: Modules,
     config: ServerConfig,
@@ -48,14 +50,16 @@ pub(crate) struct WorldOpener {
 impl WorldOpener {
     pub(crate) fn new(
         catalog: SpawnCatalog,
-        recipes: Vec<Recipe>,
+        setup: &mut Setup,
         modules: Modules,
         config: &ServerConfig,
     ) -> Result<Self, io::Error> {
-        let recipes = RecipeBook::new(recipes, &catalog).map_err(io::Error::other)?;
+        let recipes = RecipeBook::new(setup.take_recipes(), &catalog).map_err(io::Error::other)?;
         let upgrades =
             BlockUpgrades::decode(xo_vanilla::BLOCK_UPGRADES_NBT).map_err(io::Error::other)?;
+        let generators = setup.take_generators().create(&catalog.blocks);
         Ok(Self {
+            generators: generators.map_err(io::Error::other)?,
             air: block_named(&catalog, &upgrades, AIR_BLOCK)?,
             catalog,
             recipes: Arc::new(recipes),
@@ -148,9 +152,37 @@ impl WorldOpener {
         let level_data = storage.level().map_err(io::Error::other)?;
         let time = storage.time().map_err(io::Error::other)?;
         let spawn = storage.spawn().map_err(io::Error::other)?;
+        let stored = storage.land().map_err(io::Error::other)?;
+        let is_new = time.is_none() && level_data.is_none() && stored.is_none();
+        let known = stored.unwrap_or_else(|| StoredLand {
+            generator: FLAT_GENERATOR.to_owned(),
+            seed: 0,
+            version: 0,
+        });
+        let layers = level_data.as_ref().map(|level| level.layers.as_slice());
+        let (land, generator) = self
+            .land_of(&name, &known, layers)
+            .map_err(|err| io::Error::other(format!("cannot open {file}: {err}")))?;
         let load = |position| storage.load(position);
-        let level = self.level_from(name, level_data, (time, spawn), None, load)?;
-        tracing::info!(world = %level.name(), path = %file, "world opened");
+        let source = (land.seed, generator);
+        let level = self.level_from(name, level_data, (time, spawn), source, load)?;
+        if land != known {
+            if !is_new {
+                tracing::warn!(
+                    world = %level.name(),
+                    before = %described(&known),
+                    now = %described(&land),
+                    "the land changed: places that players changed stay as they are, and the new land around them does not fit"
+                );
+            }
+            storage.keep_land(&land).map_err(io::Error::other)?;
+        }
+        tracing::info!(
+            world = %level.name(),
+            path = %file,
+            land = %described(&land),
+            "world opened"
+        );
         let storage = WorldStorage::File(storage);
         Ok(OpenWorld { level, storage })
     }
@@ -172,7 +204,7 @@ impl WorldOpener {
             name,
             level_data,
             (Some(time), spawn),
-            Some((seed, generator)),
+            (seed, generator),
             load,
         )?;
         tracing::info!(world = %level.name(), "copy opened");
@@ -180,33 +212,59 @@ impl WorldOpener {
         Ok(OpenWorld { level, storage })
     }
 
+    fn land_of(
+        &self,
+        name: &WorldName,
+        known: &StoredLand,
+        layers: Option<&[String]>,
+    ) -> Result<(StoredLand, Arc<dyn Generator>), io::Error> {
+        let LandConfig { generator, seed } = if name.is_main() {
+            self.config.land.clone()
+        } else {
+            let configured = self.configured(name);
+            configured.map_or_else(LandConfig::default, |world| world.land.clone())
+        };
+        let generator_name = generator.unwrap_or_else(|| known.generator.clone());
+        let generator = if generator_name == FLAT_GENERATOR {
+            self.flat(layers)?
+        } else {
+            let found = self.generators.find(&generator_name);
+            found.map_err(io::Error::other)?
+        };
+        let land = StoredLand {
+            generator: generator_name,
+            seed: seed.map_or(known.seed, i64::cast_unsigned),
+            version: generator.version(),
+        };
+        Ok((land, generator))
+    }
+
+    fn flat(&self, layers: Option<&[String]>) -> Result<Arc<dyn Generator>, io::Error> {
+        let named = |name: &str| block_named(&self.catalog, &self.upgrades, name);
+        let layers: Result<Vec<u32>, io::Error> = match layers {
+            Some(layers) => layers.iter().map(|name| named(name)).collect(),
+            None => FLAT_LAYERS.into_iter().map(named).collect(),
+        };
+        Ok(Arc::new(FlatGenerator::new(self.air, &layers?)))
+    }
+
     fn level_from(
         &self,
         name: WorldName,
         level_data: Option<LevelData>,
         (time, spawn): (Option<i64>, Option<[i32; 3]>),
-        source: Option<(u64, Arc<dyn Generator>)>,
+        (seed, generator): (u64, Arc<dyn Generator>),
         load: impl FnOnce([i32; 2]) -> Result<Option<Column>, StorageError>,
     ) -> Result<Level, io::Error> {
         let level_data = level_data.unwrap_or_else(|| LevelData {
             name: "xo".to_owned(),
-            spawn: [0, MIN_Y + FLAT_LAYERS.len() as i32, 0],
-            layers: FLAT_LAYERS.map(str::to_owned).to_vec(),
+            spawn: chosen_spawn(generator.as_ref(), seed),
+            layers: Vec::new(),
             time: NOON,
             daylight_cycle: true,
         });
         let time = time.unwrap_or(level_data.time);
-        let world = match source {
-            Some((seed, generator)) => World::new(self.air, seed, generator),
-            None => {
-                let layers = level_data
-                    .layers
-                    .iter()
-                    .map(|name| block_named(&self.catalog, &self.upgrades, name))
-                    .collect::<Result<Vec<u32>, io::Error>>()?;
-                World::new(self.air, 0, Arc::new(FlatGenerator::new(self.air, &layers)))
-            }
-        };
+        let world = World::new(self.air, seed, generator);
         let spawn = spawn_position(load, &world, spawn.unwrap_or(level_data.spawn));
         let template = name.template().unwrap_or_else(|| name.clone());
         let configured = self.configured(&template);
@@ -228,6 +286,27 @@ impl WorldOpener {
         installed.map_err(io::Error::other)?;
         Ok(level)
     }
+}
+
+fn described(land: &StoredLand) -> String {
+    let StoredLand {
+        generator,
+        seed,
+        version,
+    } = land;
+    let seed = seed.cast_signed();
+    format!("{generator}, seed {seed}, version {version}")
+}
+
+fn chosen_spawn(generator: &dyn Generator, seed: u64) -> [i32; 3] {
+    let chosen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| generator.spawn(seed)));
+    chosen.unwrap_or_else(|_| {
+        tracing::error!(
+            seed,
+            "generator panicked choosing the spawn, using the middle"
+        );
+        [0, MAX_Y + 1, 0]
+    })
 }
 
 fn worlds_in_folder() -> Result<Vec<WorldName>, io::Error> {

@@ -2070,6 +2070,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "terrain"
+version = "0.0.1"
+dependencies = [
+ "xo-server",
+]
+
+[[package]]
 name = "thiserror"
 version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2685,6 +2692,7 @@ dependencies = [
  "sha2",
  "spleef",
  "str0m",
+ "terrain",
  "tokio",
  "xo-auth",
  "xo-binary",

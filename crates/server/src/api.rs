@@ -8,11 +8,11 @@ pub use xo_player::{
     Change, ChangeAnswer, ChatLine, ChestMenu, Click, Combat, Confirm, Control, Cooldown,
     CopyError, Craft, Crafted, CustomBlock, CustomItem, Damage, DataError, DataValue, Death,
     Decision, Display, Dye, Edit, EditError, Effect, FIRST_PUPPET_ID, Fade, Firework, Found,
-    Furnace, Hall, HallControl, HallError, INVENTORY_SLOTS, Impact, Ingredient, InputLock, Key,
-    KnownIngredient, KnownRecipe, Ledger, LedgerError, Level, MAX_BLAST_POWER, MAX_BLOCK_STATES,
-    MAX_BURST_COLOURS, MAX_CHANGE_STEPS, MAX_CHANGED_BLOCKS, MAX_CUSTOM_BLOCKS, MAX_CUSTOM_ITEMS,
-    MAX_CUSTOM_STATES, MAX_DISPLAYS, MAX_FALLING_BLOCKS, MAX_FILLED_BLOCKS, MAX_FIREWORK_BURSTS,
-    MAX_FIREWORK_FLIGHT, MAX_KEPT_COLUMNS, MAX_KEY_BYTES, MAX_MAP_PICTURES,
+    Furnace, GeneratorBlocks, Hall, HallControl, HallError, INVENTORY_SLOTS, Impact, Ingredient,
+    InputLock, Key, KnownIngredient, KnownRecipe, Ledger, LedgerError, Level, MAX_BLAST_POWER,
+    MAX_BLOCK_STATES, MAX_BURST_COLOURS, MAX_CHANGE_STEPS, MAX_CHANGED_BLOCKS, MAX_CUSTOM_BLOCKS,
+    MAX_CUSTOM_ITEMS, MAX_CUSTOM_STATES, MAX_DISPLAYS, MAX_FALLING_BLOCKS, MAX_FILLED_BLOCKS,
+    MAX_FIREWORK_BURSTS, MAX_FIREWORK_FLIGHT, MAX_KEPT_COLUMNS, MAX_KEY_BYTES, MAX_MAP_PICTURES,
     MAX_PARTICLE_NAME_BYTES, MAX_PARTICLE_VARIABLES, MAX_PENDING_FORMS, MAX_PROJECTILE_SPEED,
     MAX_PROJECTILE_STAY_TICKS, MAX_PROJECTILES, MAX_RECORD_BYTES, MAX_REPLAY_BYTES,
     MAX_REPLAY_SPEED, MAX_REPLAY_TICKS, MAX_REPLAYS, MAX_SCHEDULED_BLOCKS, MAX_SIDEBAR_LINES,
@@ -29,4 +29,4 @@ pub use xo_protocol::{
     Easing, Enchantment, GameMode, GamePacket, HudElement, ItemStack, MAP_SIDE, RawPacket,
     ShakeKind, Skin, StackRequest, Text,
 };
-pub use xo_world::BlockSet;
+pub use xo_world::{BlockSet, Column, Generator, MAX_Y, MIN_Y};

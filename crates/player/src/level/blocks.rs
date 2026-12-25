@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use xo_protocol::{CollisionBox, GamePacket, ItemStack, SpawnCatalog};
+use xo_protocol::{BlockPalette, CollisionBox, GamePacket, ItemStack, SpawnCatalog};
 use xo_world::{BlockSet, MAX_Y, MIN_Y, WorldError, column_position};
 
 use super::control::EditError;
@@ -38,15 +38,7 @@ impl Level {
 
     #[must_use]
     pub fn with_block_property(&self, block: u32, name: &str, value: i32) -> Option<u32> {
-        let state = self.catalog.blocks.state(block)?;
-        let mut states = state.states.clone();
-        let property = states.get_mut(name)?;
-        let changed = retyped(property, value);
-        if integer(&changed) != Some(value) {
-            return None;
-        }
-        *property = changed;
-        self.catalog.blocks.hash(&state.name, &states)
+        with_block_property(&self.catalog.blocks, block, name, value)
     }
 
     #[must_use]
@@ -315,4 +307,21 @@ impl Level {
         }
         false
     }
+}
+
+pub(crate) fn with_block_property(
+    palette: &BlockPalette,
+    block: u32,
+    name: &str,
+    value: i32,
+) -> Option<u32> {
+    let state = palette.state(block)?;
+    let mut states = state.states.clone();
+    let property = states.get_mut(name)?;
+    let changed = retyped(property, value);
+    if integer(&changed) != Some(value) {
+        return None;
+    }
+    *property = changed;
+    palette.hash(&state.name, &states)
 }

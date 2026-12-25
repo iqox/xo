@@ -1,6 +1,6 @@
 # Worlds and Copies
 
-The **main world** is called `main`. Its file is `world.redb`, and it also keeps the players. A new world is flat.
+The **main world** is called `main`. Its file is `world.redb`, and it also keeps the players. A new world is flat, unless `xo.toml` names another generator.
 
 ## More worlds
 
@@ -9,7 +9,7 @@ Type these in the game as an operator, or in the server window without `/`.
 | Command | What it does |
 | --- | --- |
 | `/world list` | Shows the open worlds and their players |
-| `/world create <name>` | Makes a flat world in the folder `worlds` |
+| `/world create <name>` | Makes a world in the folder `worlds`, flat unless `xo.toml` says otherwise |
 | `/world tp <name> [player]` | Sends you, or a player, to a world |
 | `/world unload <name>` | Saves and closes a world. Its players go to `main` |
 | `/world load <name>` | Opens a closed world |
@@ -20,9 +20,25 @@ Every world in the folder `worlds` opens when the server starts. It uses the gam
 
 Players keep their items when they change world. When they join again, they return to the world they left.
 
+## The land of a world
+
+A module can bring a generator, which makes the land. This gives the world `arena` the mountains of the example `terrain`:
+
+```toml
+[[worlds]]
+name = "arena"
+generator = "terrain"
+seed = 1234
+```
+
+- The world file remembers the name, the seed, and the version of its generator. If you remove the lines from `xo.toml`, the land stays the same.
+- If the module is gone, the world does not open, so flat land never appears in the middle of the mountains. Install the module again.
+- Only the places that somebody changed are saved. If you write another generator or seed, or the module changes its version, those places stay as they were and everything around them is new, with cliffs at the borders. The server warns you in the log. To undo it, write the old values again.
+- To start again with other land, stop the server and move the world file away.
+
 ## Copies
 
-A copy is a temporary world for one match, for example `arena#3`. A module makes it from the world `arena`, so every match starts with a clean map. A copy lives only in memory: it is never saved.
+A copy is a temporary world for one match, for example `arena#3`. A module makes it from the world `arena`, so every match starts with a clean map. A copy has the generator and the seed of its world, and lives only in memory: it is never saved.
 
 You can visit a copy with `/world tp arena#3` and close it with `/world unload arena#3`. The limit is `max_copies` in `xo.toml`. To make copies in your own game, read [Writing a Module](modules.md).
 

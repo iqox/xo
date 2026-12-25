@@ -88,6 +88,17 @@ impl Column {
         true
     }
 
+    pub fn paint_biomes(&mut self, biome_at: impl Fn([i32; 2]) -> u32) -> bool {
+        let squares = (0..16).flat_map(|x| (0..16).map(move |z| [x, z]));
+        let biomes: Vec<u32> = squares.map(biome_at).collect();
+        if biomes.iter().any(|biome| i32::try_from(*biome).is_err()) {
+            return false;
+        }
+        self.biomes.paint(&biomes);
+        self.packet = OnceLock::new();
+        true
+    }
+
     #[must_use]
     pub fn unknown_blocks(&self) -> BTreeSet<&str> {
         let layers = self.sub_chunks.iter().chain(&self.second_layer).flatten();

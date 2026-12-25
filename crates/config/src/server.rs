@@ -12,6 +12,7 @@ use crate::world_name::WorldName;
 pub const DEFAULT_FILE: &str = include_str!("../default.toml");
 pub const NAME_CHARACTERS: RangeInclusive<usize> = 1..=64;
 pub const DESCRIPTION_CHARACTERS: RangeInclusive<usize> = 0..=64;
+pub const GENERATOR_CHARACTERS: RangeInclusive<usize> = 1..=32;
 pub const PORTS: RangeInclusive<u16> = 1..=u16::MAX;
 pub const MAX_PEER_PORTS: usize = 1_024;
 pub const PLAYERS: RangeInclusive<u16> = 1..=256;
@@ -23,11 +24,18 @@ pub const BACKUPS_KEPT: RangeInclusive<u16> = 1..=1_000;
 pub const LOGS_KEPT: RangeInclusive<u16> = 0..=1_000;
 pub const CHUNK_RADIUS: RangeInclusive<u16> = 4..=12;
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LandConfig {
+    pub generator: Option<String>,
+    pub seed: Option<i64>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorldConfig {
     pub name: WorldName,
     pub file: Option<PathBuf>,
     pub game_mode: GameMode,
+    pub land: LandConfig,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -54,6 +62,7 @@ pub struct ServerConfig {
     pub max_copies: u16,
     pub world_file: PathBuf,
     pub game_mode: GameMode,
+    pub land: LandConfig,
     pub worlds: Vec<WorldConfig>,
     pub max_chunk_radius: u16,
     pub backup_minutes: u16,
@@ -125,6 +134,7 @@ impl ServerConfig {
             max_copies: number("server.max_copies", server.max_copies, &COPIES)?,
             world_file: world.file.into(),
             game_mode: main_mode,
+            land: land(world.generator, world.seed)?,
             worlds: other_worlds(worlds, main_mode)?,
             max_chunk_radius: number(
                 "view.max_chunk_radius",
@@ -163,9 +173,18 @@ fn other_worlds(
             name,
             file: world.file.map(PathBuf::from),
             game_mode: world.game_mode.map_or(Ok(main_mode), game_mode)?,
+            land: land(world.generator, world.seed)?,
         });
     }
     Ok(worlds)
+}
+
+fn land(generator: Option<String>, seed: Option<i64>) -> Result<LandConfig, ConfigError> {
+    let generator = generator.map(|name| text("world.generator", name, &GENERATOR_CHARACTERS));
+    Ok(LandConfig {
+        generator: generator.transpose()?,
+        seed,
+    })
 }
 
 fn number(

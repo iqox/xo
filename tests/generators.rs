@@ -4,10 +4,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use xo_player::{ChatLine, Control, Module, Modules, PlayerId};
+use xo_player::{ChatLine, Control, Module, Modules, PlayerId, Setup, SetupError};
 use xo_protocol::{BlockPalette, GameMode, PLAINS_BIOME};
 use xo_server::{GeneratorPool, MAX_GENERATOR_THREADS, MAX_PENDING_GENERATIONS};
-use xo_storage::Storage;
+use xo_storage::{Storage, StoredLand};
 use xo_testing::{GROUND, SPAWN, TestServer, catalog};
 use xo_world::{
     BlockUpgrades, Column, FlatGenerator, Generator, MAX_Y, MIN_Y, UnsavedColumn, World,
@@ -472,4 +472,106 @@ fn world_copy_keeps_generator_seed_and_saved_edits() {
         server.level().world().block([17, GROUND, 2]),
         Some(expected_distant.block([1, GROUND, 2]))
     );
+}
+
+struct Bringer<const CASE: u8>;
+
+fn floor(setup: &mut Setup, name: &'static str, ground: &'static str) -> Result<(), SetupError> {
+    setup.generator(name, move |blocks| {
+        Ok(FloorGenerator {
+            air: blocks.air(),
+            stone: blocks.block(ground)?,
+            dirt: blocks.block("minecraft:dirt")?,
+            panic_at: None,
+        })
+    })
+}
+
+impl<const CASE: u8> Module for Bringer<CASE> {
+    type Player = ();
+
+    fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+        match CASE {
+            0 => floor(setup, "floor", "stone"),
+            1 => floor(setup, "flat", "stone"),
+            2 => floor(setup, "", "stone"),
+            3 => floor(setup, "My Land", "stone"),
+            _ => floor(setup, "broken", "no_such_block"),
+        }
+    }
+}
+
+#[test]
+fn modules_bring_generators_by_name() {
+    let mut setup = Modules::default().with(|| Bringer::<0>).prepare().unwrap();
+    let generators = setup.take_generators().create(&PALETTE).unwrap();
+    let found = generators.find("floor").unwrap();
+    assert_ne!(
+        found.column(1, [0, 0]).block([0, GROUND, 0]),
+        block("minecraft:air")
+    );
+    let unknown = generators.find("flor").err().unwrap().to_string();
+    assert_eq!(
+        unknown,
+        "no module brings the generator \"flor\", there are only: flat, floor"
+    );
+}
+
+#[test]
+fn repeated_and_wrong_names_stop_the_start() {
+    let refused = |modules: Modules| modules.prepare().err().unwrap().to_string();
+    let twice = Modules::default()
+        .with(|| Bringer::<0>)
+        .with(|| Bringer::<0>);
+    assert!(refused(twice).contains("there is already a generator named \"floor\""));
+    let flat = refused(Modules::default().with(|| Bringer::<1>));
+    assert!(flat.contains("there is already a generator named \"flat\""));
+    for wrong in [
+        Modules::default().with(|| Bringer::<2>),
+        Modules::default().with(|| Bringer::<3>),
+    ] {
+        assert!(refused(wrong).contains("is not a generator name"));
+    }
+}
+
+#[test]
+fn a_generator_that_needs_an_unknown_block_stops_the_start() {
+    let modules = Modules::default().with(|| Bringer::<4>);
+    let mut setup = modules.prepare().unwrap();
+    let refused = setup.take_generators().create(&PALETTE).err().unwrap();
+    assert_eq!(
+        refused.to_string(),
+        "the generator \"broken\" did not start: the block no_such_block does not exist"
+    );
+}
+
+#[test]
+fn a_world_remembers_its_land() {
+    let folder = Folder::new("land");
+    let air = block("minecraft:air");
+    let mut storage = folder.open(air);
+    assert_eq!(storage.land().unwrap(), None);
+    let mut land = StoredLand {
+        generator: "floor".to_owned(),
+        seed: u64::MAX - 4,
+        version: 3,
+    };
+    storage.keep_land(&land).unwrap();
+    land.version = 4;
+    storage.keep_land(&land).unwrap();
+    drop(storage);
+    assert_eq!(folder.open(air).land().unwrap(), Some(land));
+}
+
+#[test]
+fn painted_biomes_fill_the_height_of_the_column() {
+    let mut column = Column::empty(block("minecraft:air"));
+    assert!(column.paint_biomes(|[x, z]| if x < 4 && z > 8 { 3 } else { 12 }));
+    for y in [MIN_Y, 0, 77, MAX_Y] {
+        assert_eq!(column.biome([3, y, 9]), 3);
+        assert_eq!(column.biome([4, y, 9]), 12);
+        assert_eq!(column.biome([3, y, 8]), 12);
+    }
+    assert!(!column.paint_biomes(|_| u32::MAX));
+    assert_eq!(column.biome([3, 0, 9]), 3);
 }

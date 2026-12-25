@@ -83,6 +83,7 @@ mod travel;
 pub use admission::{LISTED_PLAYERS_SHOWN, MAX_RECENT_PLAYERS};
 pub use atlas::{Dispatch, MAX_OTHER_WORLDS, Order, Report, ServerRequest, Stage, Traveller};
 pub use blocks::MAX_CHANGED_BLOCKS;
+pub(crate) use blocks::with_block_property;
 pub(crate) use control::is_inside;
 pub use control::{Control, EditError, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, PlayerControl};
 pub use copies::{CopyError, CopyNumbers, EMPTY_COPY_TICKS};
@@ -2382,7 +2383,7 @@ fn missing(
         .collect()
 }
 
-fn full_name(name: &str) -> String {
+pub(crate) fn full_name(name: &str) -> String {
     if name.contains(':') {
         name.to_owned()
     } else {
