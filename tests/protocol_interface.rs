@@ -106,6 +106,12 @@ fn effects_and_notices_match_gophertunnel() {
     let particle = SpawnParticle {
         name: "minecraft:heart_particle".to_owned(),
         position,
+        variables: None,
+    };
+    let particle_with_vars = SpawnParticle {
+        name: "minecraft:heart_particle".to_owned(),
+        position,
+        variables: Some("[]".to_owned()),
     };
     let transfer = Transfer {
         address: "play.example.com".to_owned(),
@@ -133,6 +139,13 @@ fn effects_and_notices_match_gophertunnel() {
             concat!(
                 "7600010000003f00008042333353c0186d696e6563726166743a68656172",
                 "745f7061727469636c6500"
+            ),
+        ),
+        (
+            GamePacket::SpawnParticle(particle_with_vars),
+            concat!(
+                "7600010000003f00008042333353c0186d696e6563726166743a68656172",
+                "745f7061727469636c6501025b5d"
             ),
         ),
         (

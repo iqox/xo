@@ -1,15 +1,19 @@
+use std::collections::BTreeMap;
+
 use bytes::BytesMut;
+use xo_nbt::NbtTag;
 use xo_protocol::{
     ABILITY_ALL, ABILITY_ATTACK_MOBS, ABILITY_ATTACK_PLAYERS, ABILITY_BUILD,
     ABILITY_DOORS_AND_SWITCHES, ABILITY_INSTANT_BUILD, ABILITY_INVULNERABLE, ABILITY_LAYER_BASE,
-    ABILITY_MAY_FLY, ABILITY_MINE, ABILITY_OPEN_CONTAINERS, ACTOR_EVENT_STACK_SIZE,
-    ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_COLLISION, ACTOR_FLAG_HAS_GRAVITY,
-    ATTRIBUTE_MOVEMENT, AbilityLayer, ActorEvent, ActorMetadata, AddActor, AddItemActor, Attribute,
-    BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED, COMMAND_PERMISSION_ANY, GamePacket,
-    INPUT_START_FLYING, INPUT_STOP_FLYING, ItemInstance, ItemStack, METADATA_AIR_SUPPLY,
-    METADATA_FLAGS, METADATA_FLAGS_TWO, METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY,
-    METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue, PERMISSION_MEMBER, ProtocolError,
-    SetActorData, SetActorMotion, TakeItemActor, UpdateAbilities, UpdateAttributes,
+    ABILITY_MAY_FLY, ABILITY_MINE, ABILITY_OPEN_CONTAINERS, ACTOR_EVENT_FIREWORK,
+    ACTOR_EVENT_STACK_SIZE, ACTOR_FLAG_BREATHING, ACTOR_FLAG_CLIMB, ACTOR_FLAG_HAS_COLLISION,
+    ACTOR_FLAG_HAS_GRAVITY, ATTRIBUTE_MOVEMENT, AbilityLayer, ActorEvent, ActorMetadata, AddActor,
+    AddItemActor, Attribute, BASE_FLY_SPEED, BASE_VERTICAL_FLY_SPEED, BASE_WALK_SPEED,
+    COMMAND_PERMISSION_ANY, GamePacket, INPUT_START_FLYING, INPUT_STOP_FLYING, ItemInstance,
+    ItemStack, METADATA_AIR_SUPPLY, METADATA_FIREWORK, METADATA_FLAGS, METADATA_FLAGS_TWO,
+    METADATA_HEIGHT, METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MetadataValue,
+    PERMISSION_MEMBER, ProtocolError, SetActorData, SetActorMotion, TakeItemActor, UpdateAbilities,
+    UpdateAttributes,
 };
 
 fn hex(text: &str) -> Vec<u8> {
@@ -246,4 +250,38 @@ fn encodes_actors_like_gophertunnel() {
             "000000000000"
         ))
     );
+}
+
+#[test]
+fn encodes_firework_metadata_and_event_like_gophertunnel() {
+    let mut metadata = ActorMetadata::default();
+    metadata.0.insert(
+        METADATA_FIREWORK,
+        MetadataValue::Compound(NbtTag::Compound(BTreeMap::new())),
+    );
+    let data = GamePacket::SetActorData(SetActorData {
+        runtime_id: 1,
+        metadata,
+        tick: 0,
+    });
+    assert_eq!(encoded(&data), hex("2701011005050a0000000000"));
+    let burst = GamePacket::ActorEvent(ActorEvent {
+        runtime_id: 5,
+        event: ACTOR_EVENT_FIREWORK,
+        data: 0,
+    });
+    assert_eq!(encoded(&burst), hex("1b05190000"));
+
+    let mut invalid = ActorMetadata::default();
+    invalid
+        .0
+        .insert(METADATA_FIREWORK, MetadataValue::Compound(NbtTag::Byte(1)));
+    let bad = GamePacket::SetActorData(SetActorData {
+        runtime_id: 1,
+        metadata: invalid,
+        tick: 0,
+    });
+    let mut out = BytesMut::new();
+    assert!(bad.encode(&mut out).is_err());
+    assert!(out.is_empty());
 }

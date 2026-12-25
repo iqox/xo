@@ -504,6 +504,25 @@ Items turn on their own, and nobody can pick them up. `scaled` is for blocks and
 
 A level holds up to 1,024 of these, texts included, and `show_display` gives `None` when there is no room or something in it is not valid. They are not saved: show them again in `started`.
 
+## Fireworks and particles
+
+`launch_firework` sends a rocket up and bursts it at the end of its flight without hurting anyone:
+
+```rust
+fn celebrate(level: &mut Control<'_, Arena>, place: [f32; 3]) {
+    let burst = Burst::new(BurstShape::Star, &[Dye::Red, Dye::Yellow])
+        .fading_to(&[Dye::White])
+        .twinkling()
+        .with_trail();
+    let rocket = Firework::default().flying_for(30).burst(burst);
+    level.launch_firework(rocket, place);
+}
+```
+
+A firework carries up to `MAX_FIREWORK_BURSTS` explosions, each with up to `MAX_BURST_COLOURS` colours and fades, and flies for 1 to `MAX_FIREWORK_FLIGHT` ticks. What does not fit is left out. The rocket bursts earlier when it touches a block, passes through players, and never calls `projectile_hit`; `remove_projectile` takes it away without a burst.
+
+`level.show_particle("minecraft:heart_particle", place)` shows a particle of the game to everyone nearby, and `player.show_particle` shows it to one player. `show_effect` on `Control` or `PlayerControl` takes a `Particle` when it needs variables (`Particle::named(...).number(...).vector(...).colour(...)`), a tinted dust/flame/potion/splash effect, or `Particle::broken_block`.
+
 ## Fighting
 
 Nobody can be hurt until a module says so:

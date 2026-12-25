@@ -130,6 +130,7 @@ pub enum StopSound {
 pub struct SpawnParticle {
     pub name: String,
     pub position: [f32; 3],
+    pub variables: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -357,7 +358,10 @@ pub(crate) fn write_spawn_particle(
         writer.write_f32_le(axis);
     }
     writer.write_str(&particle.name)?;
-    writer.write_bool(false);
+    writer.write_bool(particle.variables.is_some());
+    if let Some(variables) = particle.variables.as_deref() {
+        writer.write_str(variables)?;
+    }
     Ok(())
 }
 

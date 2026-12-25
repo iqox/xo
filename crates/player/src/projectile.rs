@@ -1,12 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use xo_protocol::{
-    ACTOR_FLAG_HAS_COLLISION, ACTOR_FLAG_HAS_GRAVITY, ActorMetadata, AddActor, GamePacket,
-    METADATA_HEIGHT, METADATA_WIDTH, MetadataValue, MoveActorAbsolute,
+    ACTOR_EVENT_FIREWORK, ACTOR_FLAG_HAS_COLLISION, ACTOR_FLAG_HAS_GRAVITY, ActorEvent,
+    ActorMetadata, AddActor, GamePacket, METADATA_FIREWORK, METADATA_HEIGHT, METADATA_WIDTH,
+    MetadataValue, MoveActorAbsolute,
 };
 
 use crate::dropped_item::{Body, Terrain, block_at, to_wire};
+use crate::firework::Firework;
 use crate::level::{Moving, PlayerId};
+use crate::screen::Sound;
 
 pub const FIRST_PROJECTILE_ID: u64 = 1 << 41;
 pub const MAX_PROJECTILES: usize = 1_024;
@@ -20,12 +23,15 @@ const SIZE: f32 = 0.25;
 const DEFAULT_GRAVITY: f32 = 0.03;
 const ARROW_GRAVITY: f32 = 0.05;
 const DEFAULT_DRAG: f32 = 0.01;
+const ROCKET_VOLUME: f32 = 3.0;
+const ROCKET_LIFT: f32 = 0.04;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Projectile {
     kind: String,
     gravity: f32,
     drag: f32,
+    firework: Option<Firework>,
 }
 
 impl Projectile {
@@ -40,6 +46,7 @@ impl Projectile {
             kind,
             gravity: DEFAULT_GRAVITY,
             drag: DEFAULT_DRAG,
+            firework: None,
         }
     }
 
@@ -61,6 +68,15 @@ impl Projectile {
     #[must_use]
     pub fn arrow() -> Self {
         Self::new("arrow").with_gravity(ARROW_GRAVITY)
+    }
+
+    pub(crate) fn rocket(firework: Firework) -> Self {
+        Self {
+            gravity: -ROCKET_LIFT,
+            drag: 0.0,
+            firework: Some(firework),
+            ..Self::new("fireworks_rocket")
+        }
     }
 
     #[must_use]
@@ -127,6 +143,7 @@ pub(crate) struct Flying {
 pub(crate) struct Projectiles {
     flying: BTreeMap<u64, Flying>,
     gone: Vec<u64>,
+    bursts: Vec<(u64, Flying)>,
     next_id: u64,
 }
 
@@ -141,6 +158,7 @@ impl Projectiles {
         Self {
             flying: BTreeMap::new(),
             gone: Vec::new(),
+            bursts: Vec::new(),
             next_id: FIRST_PROJECTILE_ID,
         }
     }
@@ -189,7 +207,7 @@ impl Projectiles {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.flying.is_empty() && self.gone.is_empty()
+        self.flying.is_empty() && self.gone.is_empty() && self.bursts.is_empty()
     }
 
     pub(crate) fn all(&self) -> &BTreeMap<u64, Flying> {
@@ -200,6 +218,10 @@ impl Projectiles {
         std::mem::take(&mut self.gone)
     }
 
+    pub(crate) fn take_bursts(&mut self) -> Vec<(u64, Flying)> {
+        std::mem::take(&mut self.bursts)
+    }
+
     pub(crate) fn tick<'a>(
         &mut self,
         terrain: Terrain<'_>,
@@ -207,12 +229,15 @@ impl Projectiles {
         hidden_from: impl Fn(PlayerId) -> Option<&'a BTreeSet<PlayerId>>,
     ) -> Vec<Impact> {
         let mut impacts = Vec::new();
-        let gone = &mut self.gone;
+        let (gone, bursts) = (&mut self.gone, &mut self.bursts);
         self.flying.retain(|id, flying| {
             let hidden = flying.thrower.and_then(&hidden_from);
             let is_seen = |target: &Target| hidden.is_none_or(|ids| !ids.contains(&target.id));
             let flight = flying.pass_tick(terrain, targets, &is_seen);
-            if let Flight::Struck(struck) = flight {
+            let is_rocket = flying.projectile.firework.is_some();
+            if is_rocket && !matches!(flight, Flight::Going) {
+                bursts.push((*id, flying.clone()));
+            } else if let Flight::Struck(struck) = flight {
                 impacts.push(Impact {
                     id: *id,
                     kind: flying.projectile.kind.clone(),
@@ -232,6 +257,20 @@ impl Projectiles {
     }
 }
 
+impl Flying {
+    pub(crate) fn burst(&self, id: u64) -> Vec<GamePacket> {
+        let firework = self.projectile.firework.iter();
+        let sounds = firework.flat_map(Firework::sounds);
+        let sounds = sounds.map(|name| Sound::new(name).volume(ROCKET_VOLUME).at(self.position()));
+        let burst = GamePacket::ActorEvent(ActorEvent {
+            runtime_id: id,
+            event: ACTOR_EVENT_FIREWORK,
+            data: 0,
+        });
+        [burst].into_iter().chain(sounds).collect()
+    }
+}
+
 impl Moving for Flying {
     fn position(&self) -> [f32; 3] {
         to_wire(self.position)
@@ -239,8 +278,13 @@ impl Moving for Flying {
 
     fn appearance(&self, id: u64) -> GamePacket {
         let mut metadata = ActorMetadata::default();
-        metadata.set_flag(ACTOR_FLAG_HAS_COLLISION);
-        metadata.set_flag(ACTOR_FLAG_HAS_GRAVITY);
+        if let Some(firework) = &self.projectile.firework {
+            let content = MetadataValue::Compound(firework.to_nbt());
+            metadata.0.insert(METADATA_FIREWORK, content);
+        } else {
+            metadata.set_flag(ACTOR_FLAG_HAS_COLLISION);
+            metadata.set_flag(ACTOR_FLAG_HAS_GRAVITY);
+        }
         let sides = [METADATA_WIDTH, METADATA_HEIGHT];
         metadata
             .0
@@ -279,7 +323,8 @@ impl Flying {
         is_seen: &impl Fn(&Target) -> bool,
     ) -> Flight {
         self.age += 1;
-        if self.age > PROJECTILE_LIFE_TICKS {
+        let firework = self.projectile.firework.as_ref();
+        if self.age > firework.map_or(PROJECTILE_LIFE_TICKS, Firework::flight) {
             return Flight::Lost;
         }
         let kept = 1.0 - f64::from(self.projectile.drag);
@@ -323,6 +368,7 @@ impl Flying {
         let thrower = self.thrower.filter(|_| is_near_thrower);
         let players = targets
             .iter()
+            .filter(|_| self.projectile.firework.is_none())
             .filter(|target| Some(target.id) != thrower && is_seen(target))
             .filter_map(|target| {
                 let (part, _) = entry(target.body.grown(PLAYER_MARGIN), start, step)?;

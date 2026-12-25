@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use xo_binary::Writer;
+use xo_nbt::{NbtEncoding, NbtTag};
 
 use crate::error::ProtocolError;
 use crate::inventory::{ItemInstance, write_item_instance};
@@ -10,14 +11,15 @@ use crate::player::write_vec3;
 pub const METADATA_FLAGS: u32 = 0;
 pub const METADATA_VARIANT: u32 = 2;
 pub const METADATA_NAME: u32 = 4;
-pub const METADATA_SCALE: u32 = 38;
-pub const METADATA_TEXT_BELOW_NAME: u32 = 84;
-pub const METADATA_ALWAYS_SHOW_NAME: u32 = 81;
 pub const METADATA_AIR_SUPPLY: u32 = 7;
+pub const METADATA_FIREWORK: u32 = 16;
 pub const METADATA_PLAYER_FLAGS: u32 = 26;
+pub const METADATA_SCALE: u32 = 38;
 pub const METADATA_MAX_AIR_SUPPLY: u32 = 42;
 pub const METADATA_WIDTH: u32 = 53;
 pub const METADATA_HEIGHT: u32 = 54;
+pub const METADATA_ALWAYS_SHOW_NAME: u32 = 81;
+pub const METADATA_TEXT_BELOW_NAME: u32 = 84;
 pub const METADATA_FLAGS_TWO: u32 = 92;
 pub const METADATA_VISIBLE_EFFECTS: u32 = 131;
 
@@ -62,6 +64,7 @@ pub const BASE_WALK_SPEED: f32 = 0.1;
 
 pub const ACTOR_EVENT_HURT: u8 = 2;
 pub const ACTOR_EVENT_DEATH: u8 = 3;
+pub const ACTOR_EVENT_FIREWORK: u8 = 25;
 pub const ACTOR_EVENT_STACK_SIZE: u8 = 69;
 
 pub const ATTRIBUTE_ABSORPTION: &str = "minecraft:absorption";
@@ -76,6 +79,7 @@ const TYPE_SHORT: u32 = 1;
 const TYPE_INT: u32 = 2;
 const TYPE_FLOAT: u32 = 3;
 const TYPE_STRING: u32 = 4;
+const TYPE_COMPOUND: u32 = 5;
 const TYPE_LONG: u32 = 7;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -85,6 +89,7 @@ pub enum MetadataValue {
     Int(i32),
     Float(f32),
     String(String),
+    Compound(NbtTag),
     Long(i64),
 }
 
@@ -269,6 +274,7 @@ pub(crate) fn write_metadata(
             MetadataValue::Int(_) => TYPE_INT,
             MetadataValue::Float(_) => TYPE_FLOAT,
             MetadataValue::String(_) => TYPE_STRING,
+            MetadataValue::Compound(_) => TYPE_COMPOUND,
             MetadataValue::Long(_) => TYPE_LONG,
         };
         writer.write_var_u32(kind);
@@ -279,6 +285,9 @@ pub(crate) fn write_metadata(
             MetadataValue::Int(value) => writer.write_var_i32(*value),
             MetadataValue::Float(value) => writer.write_f32_le(*value),
             MetadataValue::String(value) => writer.write_str(value)?,
+            MetadataValue::Compound(value) => {
+                xo_nbt::encode(writer, NbtEncoding::NetworkLittleEndian, "", value)?;
+            }
             MetadataValue::Long(value) => writer.write_var_i64(*value),
         }
     }

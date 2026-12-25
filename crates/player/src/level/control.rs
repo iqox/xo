@@ -8,7 +8,7 @@ use xo_command::Target;
 use xo_nbt::NbtTag;
 use xo_protocol::{
     FormRequest, GameMode, GamePacket, HudElement, ItemStack, MOVE_MODE_RESET, MOVE_MODE_TELEPORT,
-    SetTitle, SpawnParticle, StopSound, Text, ToastRequest, Transfer,
+    SetTitle, StopSound, Text, ToastRequest, Transfer,
 };
 use xo_world::{BlockSet, MAX_Y, MIN_Y, WorldError, column_position};
 
@@ -30,11 +30,13 @@ use crate::display::Display;
 use crate::dropped_item::Terrain;
 use crate::effect::{ActiveEffect, Effect, LONGEST_EFFECT_TICKS};
 use crate::fact::{Fact, News};
+use crate::firework::Firework;
 use crate::form::{Answers, Confirm, FormHandler, Menu, Questions};
 use crate::hall::{Hall, HallError};
 use crate::inventory::ItemPlace;
 use crate::module::{DataHandler, Module};
 use crate::note::Note;
+use crate::particle::{Particle, is_valid_name};
 use crate::placement::other_half_of_bed;
 use crate::projectile::{Aim, Projectile, first_aimed_at};
 use crate::puppet::{Puppet, PuppetError, Steering};
@@ -53,6 +55,8 @@ pub const MAX_KEPT_COLUMNS: usize = 1_024;
 
 const FARTHEST: f32 = 30_000_000.0;
 const HIGHEST: f32 = 4_096.0;
+const ROCKET_SOUND: &str = "firework.launch";
+const ROCKET_START: [f32; 3] = [0.0, 0.05, 0.0];
 const EXPLOSION_SOUND: &str = "random.explode";
 const EXPLOSION_PARTICLE: &str = "minecraft:huge_explosion_emitter";
 const FIRST_SEED: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -141,8 +145,17 @@ impl<M: Module> Control<'_, M> {
     }
 
     pub fn show_particle(&mut self, name: &str, position: [f32; 3]) {
-        self.level
-            .show_around(position, particle(name, position), self.out);
+        if is_valid_name(name) {
+            self.show_effect(&Particle::named(name), position);
+        }
+    }
+
+    pub fn show_effect(&mut self, particle: &Particle, position: [f32; 3]) {
+        if particle.has_valid_block(&self.level.catalog.blocks)
+            && let Some(packet) = particle.at(position)
+        {
+            self.level.show_around(position, packet, self.out);
+        }
     }
 
     pub fn show_menu(&mut self, id: PlayerId, menu: Menu<M>) -> bool {
@@ -340,6 +353,13 @@ impl<M: Module> Control<'_, M> {
     ) -> Option<u64> {
         let projectiles = &mut self.level.projectiles;
         projectiles.launch(projectile, thrower, position, velocity)
+    }
+
+    pub fn launch_firework(&mut self, firework: Firework, position: [f32; 3]) -> Option<u64> {
+        let rocket = Projectile::rocket(firework);
+        let id = self.launch(rocket, None, position, ROCKET_START)?;
+        self.play_sound(&Sound::new(ROCKET_SOUND), position);
+        Some(id)
     }
 
     pub fn remove_projectile(&mut self, id: u64) -> bool {
@@ -628,7 +648,19 @@ impl PlayerControl<'_> {
     }
 
     pub fn show_particle(&mut self, name: &str, position: [f32; 3]) -> &mut Self {
-        self.send(particle(name, position))
+        if is_valid_name(name) {
+            self.show_effect(&Particle::named(name), position);
+        }
+        self
+    }
+
+    pub fn show_effect(&mut self, particle: &Particle, position: [f32; 3]) -> &mut Self {
+        if particle.has_valid_block(&self.level.catalog.blocks)
+            && let Some(packet) = particle.at(position)
+        {
+            self.send(packet);
+        }
+        self
     }
 
     fn show_text(&mut self, kind: fn(String) -> Text, text: String) -> &mut Self {
@@ -975,13 +1007,6 @@ impl PlayerControl<'_> {
         }
         self
     }
-}
-
-fn particle(name: &str, position: [f32; 3]) -> GamePacket {
-    GamePacket::SpawnParticle(SpawnParticle {
-        name: name.to_owned(),
-        position,
-    })
 }
 
 impl Level {

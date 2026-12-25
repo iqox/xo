@@ -3,10 +3,27 @@ pub use xo_command::{
 };
 pub use xo_config::WorldName;
 pub use xo_player::{
-    Aim, Answers, BarColour, BarStyle, Blast, BlockBreak, BlockPlacement, BossBar, Breaking, Caller, CameraView, Cause, ChatLine, ChestMenu, Click, Combat, Confirm, Control, Cooldown, CopyError, Damage, Death, Decision, Display, EditError, Effect, FIRST_PUPPET_ID, Fade, Impact, InputLock, Level, MAX_BLAST_POWER, MAX_CHANGED_BLOCKS, MAX_DISPLAYS, MAX_FALLING_BLOCKS, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, MAX_PENDING_FORMS, MAX_PROJECTILE_SPEED, MAX_PROJECTILES, MAX_SCHEDULED_BLOCKS, MAX_SIDEBAR_LINES, Menu, Module, Modules, Note, Perspective, PlaySession, PlayerControl, PlayerId, PlayerProfile, PlayerView, Projectile, Puppet, PuppetError, Question, Questions, Reached, Reply, Rows, Scene, Sidebar, Sound, Steering, Struck, Terrain, TimerId, Title, Touch, Weather, Zone, ZoneRules, Zones, seconds, AccountKey, Action, Applied, Change, ChangeAnswer, DataError, DataValue, Edit, Found, Key, Ledger, LedgerError, MAX_CHANGE_STEPS, MAX_KEY_BYTES, MAX_RECORD_BYTES, MAX_WAITING_DATA_REQUESTS, MAX_WORDS_BYTES, Number, NumberedChange, Owner, ReadAnswer, Record, Setup, SetupError, Standing, Step, StoredValue, Words, Hall, HallControl, HallError, Start,
+    AccountKey, Action, Aim, Answers, Applied, BarColour, BarStyle, Blast, BlockBreak,
+    BlockPlacement, BossBar, Breaking, Burst, BurstShape, Caller, CameraView, Cause, Change,
+    ChangeAnswer, ChatLine, ChestMenu, Click, Combat, Confirm, Control, Cooldown, CopyError,
+    Damage, DataError, DataValue, Death, Decision, Display, Dye, Edit, EditError, Effect,
+    FIRST_PUPPET_ID, Fade, Firework, Found, Hall, HallControl, HallError, Impact, InputLock, Key,
+    Ledger, LedgerError, Level, MAX_BLAST_POWER, MAX_BURST_COLOURS, MAX_CHANGE_STEPS,
+    MAX_CHANGED_BLOCKS, MAX_DISPLAYS, MAX_FALLING_BLOCKS, MAX_FILLED_BLOCKS, MAX_FIREWORK_BURSTS,
+    MAX_FIREWORK_FLIGHT, MAX_KEPT_COLUMNS, MAX_KEY_BYTES, MAX_MAP_PICTURES,
+    MAX_PARTICLE_NAME_BYTES, MAX_PARTICLE_VARIABLES, MAX_PENDING_FORMS, MAX_PROJECTILE_SPEED,
+    MAX_PROJECTILES, MAX_RECORD_BYTES, MAX_REPLAY_BYTES, MAX_REPLAY_SPEED, MAX_REPLAY_TICKS,
+    MAX_REPLAYS, MAX_SCHEDULED_BLOCKS, MAX_SIDEBAR_LINES, MAX_STRUCTURE_BYTES,
+    MAX_STRUCTURE_PALETTE, MAX_WAITING_DATA_REQUESTS, MAX_WORDS_BYTES, MapPicture, Menu, Mirror,
+    Module, Modules, Note, Number, NumberedChange, Owner, Particle, Perspective, PlaySession,
+    PlaybackId, PlayerControl, PlayerId, PlayerProfile, PlayerView, Projectile, Puppet,
+    PuppetError, Question, Questions, Reached, ReadAnswer, Record, RecordingId, Replay,
+    ReplayError, Reply, Rows, Scene, Setup, SetupError, Sidebar, Sound, Standing, Start, Steering,
+    Step, StoredValue, Struck, Structure, StructureError, Terrain, TimerId, Title, Touch, Weather,
+    Words, Zone, ZoneRules, Zones, seconds,
 };
 pub use xo_protocol::{
-    Easing, Enchantment, GameMode, GamePacket, HudElement, ItemStack, RawPacket, ShakeKind, Skin,
-    StackRequest, Text,
+    Easing, Enchantment, GameMode, GamePacket, HudElement, ItemStack, MAP_SIDE, RawPacket,
+    ShakeKind, Skin, StackRequest, Text,
 };
 pub use xo_world::BlockSet;

@@ -21,6 +21,7 @@ mod enchanting;
 mod fact;
 mod fall;
 mod falling;
+mod firework;
 mod form;
 mod hall;
 mod health;
@@ -28,16 +29,20 @@ mod hit;
 mod interaction;
 mod inventory;
 mod level;
+mod map_picture;
 mod menu_window;
 mod mining;
 mod module;
 mod modules;
 mod note;
 mod pace;
+mod particle;
 mod placement;
 mod projectile;
 mod puppet;
 mod record;
+mod replay;
+mod replay_skin;
 mod reply;
 mod schedule;
 mod scores;
@@ -46,9 +51,11 @@ mod session;
 mod setup;
 mod sign;
 mod stored_item;
+mod structure;
 mod support;
 mod terrain;
 mod timer;
+mod turning;
 mod weather;
 mod zone;
 mod zones;
@@ -86,6 +93,9 @@ pub use dropped_item::{
 pub use effect::{ActiveEffect, Effect, LONGEST_EFFECT_TICKS};
 pub use fact::Click;
 pub use falling::{FIRST_FALLING_BLOCK_ID, MAX_FALLING_BLOCKS};
+pub use firework::{
+    Burst, BurstShape, Dye, Firework, MAX_BURST_COLOURS, MAX_FIREWORK_BURSTS, MAX_FIREWORK_FLIGHT,
+};
 pub use form::{
     Answers, BUSY_CLIENT_PATIENCE_TICKS, Confirm, MAX_PENDING_FORMS, Menu, Question, Questions,
 };
@@ -103,9 +113,16 @@ pub use inventory::{
     OFFHAND_PROTOCOL_SLOT, PlayerInventory,
 };
 pub use level::{
-    COLUMNS_LOADED_AHEAD, Caller, Control, CopyError, Dispatch, EMPTY_COPY_TICKS, EditError, JournalEntry, LISTED_PLAYERS_SHOWN, Level, LevelEvent, LevelSettings, LoadedPlayer, MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK, MAX_CHANGED_BLOCKS, MAX_FILLED_BLOCKS, MAX_KEPT_COLUMNS, MAX_LOADING_COLUMNS, MAX_LOADING_PLAYERS, MAX_OTHER_WORLDS, MAX_RECENT_PLAYERS, Order, PlayerControl, PlayerId, PlayerProfile, Report, SAVE_INTERVAL_TICKS, SavedPlayer, ServerRequest, Stage, TICKS_PER_SECOND, TIME_INTERVAL_TICKS, Traveller, UNLOAD_INTERVAL_TICKS, UnsavedLevel, UnsavedPlayer, VOID_DEPTH, join_packets, MAX_WAITING_DATA_REQUESTS, CopyNumbers,
-    keep_last_movements,
+    COLUMNS_LOADED_AHEAD, Caller, Control, CopyError, CopyNumbers, Dispatch, EMPTY_COPY_TICKS,
+    EditError, JournalEntry, LISTED_PLAYERS_SHOWN, Level, LevelEvent, LevelSettings, LoadedPlayer,
+    MAX_BLOCK_EFFECTS_PER_TICK, MAX_BLOCK_UPDATES_PER_CHUNK, MAX_CHANGED_BLOCKS, MAX_FILLED_BLOCKS,
+    MAX_KEPT_COLUMNS, MAX_LOADING_COLUMNS, MAX_LOADING_PLAYERS, MAX_OTHER_WORLDS,
+    MAX_RECENT_PLAYERS, MAX_WAITING_DATA_REQUESTS, Order, PlaybackId, PlayerControl, PlayerId,
+    PlayerProfile, RecordingId, Report, SAVE_INTERVAL_TICKS, SavedPlayer, ServerRequest, Stage,
+    TICKS_PER_SECOND, TIME_INTERVAL_TICKS, Traveller, UNLOAD_INTERVAL_TICKS, UnsavedLevel,
+    UnsavedPlayer, VOID_DEPTH, join_packets, keep_last_movements,
 };
+pub use map_picture::{MAX_MAP_PICTURES, MapPicture};
 pub use mining::{
     MAX_BLOCKS_PER_INPUT, MAX_LATE_INPUTS, MiningConditions, TICKS_BETWEEN_HITS, progress_per_tick,
 };
@@ -113,6 +130,7 @@ pub use module::{Decision, Module, PlayerView};
 pub use modules::Modules;
 pub use note::Note;
 pub use pace::{ChunkPace, INITIAL_WINDOW_BYTES, MAX_QUEUE_MS, MAX_WINDOW_BYTES, MIN_WINDOW_BYTES};
+pub use particle::{MAX_PARTICLE_NAME_BYTES, MAX_PARTICLE_VARIABLES, Particle};
 pub use placement::{
     Placing, REPLACEABLE_BLOCKS, completed_slab, hinged_door, is_replaceable, merged_slab,
     oriented_block, stacked_snow, upper_half,
@@ -123,6 +141,9 @@ pub use projectile::{
 };
 pub use puppet::{FIRST_PUPPET_ID, MAX_PUPPET_DELAY, MAX_PUPPETS, Puppet, PuppetError, Steering};
 pub use record::{AccountKey, Home, PlayerRecord, RECORD_VERSION, RecordError};
+pub use replay::{
+    MAX_REPLAY_BYTES, MAX_REPLAY_SPEED, MAX_REPLAY_TICKS, MAX_REPLAYS, Replay, ReplayError,
+};
 pub use reply::{Phrase, Reply};
 pub use schedule::{BUSY_TICKS, MAX_BLOCKS_PER_TICK, MAX_SCHEDULED_BLOCKS, MAX_SETTLED_BLOCKS};
 pub use screen::{BarColour, BarStyle, BossBar, MAX_SIDEBAR_LINES, Sidebar, Sound, Title};
@@ -135,6 +156,9 @@ pub use session::{
 };
 pub use setup::{Setup, SetupError};
 pub use sign::{MAX_SIGN_CHARACTERS, sign_block};
+pub use structure::{
+    MAX_STRUCTURE_BYTES, MAX_STRUCTURE_PALETTE, Mirror, Structure, StructureError,
+};
 pub use support::{attached_block, is_supported};
 pub use terrain::Terrain;
 pub use timer::{Cooldown, TimerId, seconds};

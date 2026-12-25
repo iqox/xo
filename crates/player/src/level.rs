@@ -1571,6 +1571,13 @@ impl Level {
         let impacts = self.projectiles.tick(terrain, &targets, hidden_from);
         self.facts.extend(impacts.into_iter().map(News::Landed));
         let gone = self.projectiles.take_gone();
+        for (rocket, flying) in self.projectiles.take_bursts() {
+            for (&id, member) in &self.members {
+                if member.visible_things.contains(&rocket) {
+                    views.entry(id).or_default().extend(flying.burst(rocket));
+                }
+            }
+        }
         show_moving(&mut self.members, &gone, self.projectiles.all(), views);
     }
 
