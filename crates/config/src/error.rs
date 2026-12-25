@@ -20,6 +20,22 @@ pub enum ConfigError {
     },
     #[error("`{0}` contains a line break or another control character")]
     ControlCharacter(&'static str),
+    #[error(
+        "`server.public_address` is \"{0}\", but it must be an IPv4 or IPv6 address, not a name"
+    )]
+    InvalidPublicAddress(String),
+    #[error(
+        "`server.peer_ports` is \"{0}\", but it must be a range of ports from 1 to 65535, like \"20000-20099\""
+    )]
+    InvalidPeerPorts(String),
+    #[error(
+        "`server.peer_ports` starts at {start} and ends at {end}, but the first port must not be after the last"
+    )]
+    PeerPortsOrder { start: u16, end: u16 },
+    #[error("`server.peer_ports` has {count} ports, but it can have at most {max}")]
+    TooManyPeerPorts { count: usize, max: usize },
+    #[error("`server.peer_ports` must not contain `server.port` ({0})")]
+    PeerPortsContainServerPort(u16),
     #[error("`world.file` is empty")]
     NoWorldFile,
     #[error(

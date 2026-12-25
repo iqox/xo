@@ -1,3 +1,4 @@
+use std::net::IpAddr;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,7 @@ pub const DEFAULT_FILE: &str = include_str!("../default.toml");
 pub const NAME_CHARACTERS: RangeInclusive<usize> = 1..=64;
 pub const DESCRIPTION_CHARACTERS: RangeInclusive<usize> = 0..=64;
 pub const PORTS: RangeInclusive<u16> = 1..=u16::MAX;
+pub const MAX_PEER_PORTS: usize = 1_024;
 pub const PLAYERS: RangeInclusive<u16> = 1..=256;
 pub const CONNECTIONS_PER_ADDRESS: RangeInclusive<u16> = 1..=256;
 pub const MAX_COPIES: u16 = 512;
@@ -35,6 +37,8 @@ pub struct ServerConfig {
     pub name: String,
     pub description: String,
     pub port: u16,
+    pub public_address: Option<IpAddr>,
+    pub peer_ports: Option<RangeInclusive<u16>>,
     pub max_players: u16,
     pub require_xbox_auth: bool,
     pub lan: bool,
@@ -89,6 +93,7 @@ impl ServerConfig {
             return Err(ConfigError::NoWorldFile);
         }
         let main_mode = game_mode(world.game_mode)?;
+        let port = number("server.port", server.port, &PORTS)?;
         Ok(Self {
             name: text("server.name", server.name, &NAME_CHARACTERS)?,
             description: text(
@@ -96,7 +101,9 @@ impl ServerConfig {
                 server.description,
                 &DESCRIPTION_CHARACTERS,
             )?,
-            port: number("server.port", server.port, &PORTS)?,
+            port,
+            public_address: public_address(server.public_address)?,
+            peer_ports: peer_ports(server.peer_ports, port)?,
             max_players: number("server.max_players", server.max_players, &PLAYERS)?,
             require_xbox_auth: server.xbox_auth,
             lan: server.lan,
@@ -180,6 +187,57 @@ pub(crate) fn text(
         return Err(ConfigError::ControlCharacter(option));
     }
     Ok(value)
+}
+
+fn public_address(value: String) -> Result<Option<IpAddr>, ConfigError> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    match value.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
+        Ok(ip) if !is_unusable_public(ip) => Ok(Some(ip)),
+        _ => Err(ConfigError::InvalidPublicAddress(value)),
+    }
+}
+
+fn is_unusable_public(ip: IpAddr) -> bool {
+    ip.is_unspecified() || ip.is_multicast() || matches!(ip, IpAddr::V4(v4) if v4.is_broadcast())
+}
+
+fn peer_ports(value: String, server_port: u16) -> Result<Option<RangeInclusive<u16>>, ConfigError> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let Some((start_text, end_text)) = value.split_once('-') else {
+        return Err(ConfigError::InvalidPeerPorts(value));
+    };
+    let (Some(start), Some(end)) = (parse_port(start_text), parse_port(end_text)) else {
+        return Err(ConfigError::InvalidPeerPorts(value));
+    };
+    if start > end {
+        return Err(ConfigError::PeerPortsOrder { start, end });
+    }
+    let count = usize::from(end - start) + 1;
+    if count > MAX_PEER_PORTS {
+        return Err(ConfigError::TooManyPeerPorts {
+            count,
+            max: MAX_PEER_PORTS,
+        });
+    }
+    let range = start..=end;
+    if range.contains(&server_port) {
+        return Err(ConfigError::PeerPortsContainServerPort(server_port));
+    }
+    Ok(Some(range))
+}
+
+fn parse_port(value: &str) -> Option<u16> {
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value
+        .parse::<u16>()
+        .ok()
+        .filter(|port| PORTS.contains(port))
 }
 
 fn game_mode(name: String) -> Result<GameMode, ConfigError> {

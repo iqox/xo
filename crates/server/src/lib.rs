@@ -341,6 +341,15 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         ServerIdentity::new(&identity_scalar, IDENTITY_DOMAIN).map_err(io::Error::other)?;
     let verifier = LoginVerifier::new(keys.clone()).map_err(io::Error::other)?;
     let (nethernet_tx, mut nethernet_rx) = mpsc::channel(MAX_PEERS);
+    if let Some(public_address) = config.public_address
+        && public_address.is_ipv6() != bind_addr.is_ipv6()
+    {
+        tracing::warn!(
+            %public_address,
+            %bind_addr,
+            "public_address will not be advertised because the server listens on IPv4"
+        );
+    }
     let signaling = xo_nethernet::bind(bind_addr).await?;
     tracing::info!(addr = %signaling.local_addr()?, "nethernet signaling listening");
     let lan_sockets = if config.lan {
@@ -363,6 +372,8 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         identity: Arc::new(server_identity),
         require_identity: config.require_xbox_auth,
         max_connections_per_ip,
+        public_address: config.public_address,
+        peer_ports: config.peer_ports,
         accept: nethernet_tx,
     };
     let mut lan_task = match lan_sockets {

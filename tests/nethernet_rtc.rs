@@ -251,3 +251,123 @@ fn a_peer_with_half_its_channels_cannot_hoard_messages() {
     assert!(settled >= 200, "closed too early: {closed:?}");
     assert_eq!(closed, Some(CloseReason::PendingOverflow));
 }
+
+#[test]
+fn announces_public_address_and_receives_on_local_address() {
+    let client_address = address(41008);
+    let local_address = address(41009);
+    let public_ip: IpAddr = "203.0.113.5".parse().unwrap();
+    let public_address = SocketAddr::new(public_ip, local_address.port());
+    let start = Instant::now();
+
+    let mut client = RtcConfig::new().build(start);
+    client.add_local_candidate(Candidate::host(client_address, Protocol::Udp).unwrap());
+    let mut api = client.sdp_api();
+    let reliable = api.add_channel_with_config(ChannelConfig {
+        label: "ReliableDataChannel".into(),
+        ordered: true,
+        ..Default::default()
+    });
+    api.add_channel_with_config(ChannelConfig {
+        label: "UnreliableDataChannel".into(),
+        ordered: false,
+        reliability: Reliability::MaxRetransmits { retransmits: 0 },
+        ..Default::default()
+    });
+    let (offer, pending) = api.apply().unwrap();
+
+    let (mut server, answer) = PeerSession::accept_offer_with_public(
+        &offer.to_sdp_string(),
+        &[local_address],
+        Some(public_ip),
+        start,
+    )
+    .unwrap();
+    assert!(answer.contains("127.0.0.1 41009 typ host"), "{answer}");
+    assert!(answer.contains("203.0.113.5 41009 typ srflx"), "{answer}");
+
+    let answer_without_host: String = answer
+        .split_inclusive('\n')
+        .filter(|line| !line.contains(" typ host"))
+        .collect();
+    client
+        .sdp_api()
+        .accept_answer(
+            pending,
+            str0m::change::SdpAnswer::from_sdp_string(&answer_without_host).unwrap(),
+        )
+        .unwrap();
+
+    let mut client_reassembler = Reassembler::new();
+    let mut client_received = Vec::new();
+    let mut server_received = Vec::new();
+    let mut opened = false;
+    let mut client_open = false;
+    let mut sent = false;
+    let mut now = start;
+
+    for _ in 0..1_000 {
+        client.handle_input(Input::Timeout(now)).unwrap();
+        while client.is_alive() {
+            match client.poll_output().unwrap() {
+                Output::Timeout(_) => break,
+                Output::Transmit(transmit) => {
+                    assert_eq!(transmit.destination, public_address);
+                    server
+                        .receive(now, transmit.source, local_address, &transmit.contents)
+                        .unwrap();
+                }
+                Output::Event(Event::ChannelOpen(id, _)) if id == reliable => client_open = true,
+                Output::Event(Event::ChannelData(data)) if data.id == reliable => {
+                    if let Some(message) = client_reassembler
+                        .push(Channel::Reliable, &data.data)
+                        .unwrap()
+                    {
+                        client_received.push(message);
+                    }
+                }
+                Output::Event(_) => {}
+            }
+        }
+
+        let mut events = Vec::new();
+        server.advance(now, &mut events);
+        for event in events {
+            match event {
+                PeerEvent::Transmit {
+                    source,
+                    destination,
+                    data,
+                } => {
+                    assert_eq!(source, local_address);
+                    let receive =
+                        Receive::new(Protocol::Udp, public_address, destination, &data).unwrap();
+                    client.handle_input(Input::Receive(now, receive)).unwrap();
+                }
+                PeerEvent::Opened => opened = true,
+                PeerEvent::Message(message) => server_received.push(message),
+                PeerEvent::Closed(reason) => panic!("closed: {reason:?}"),
+                PeerEvent::Latency(_) | PeerEvent::Delivered(_) | PeerEvent::Wake(_) => {}
+            }
+        }
+
+        if opened && client_open && !sent {
+            sent = true;
+            let mut frames = Vec::new();
+            encode_segments(b"through-nat", Channel::Reliable, &mut frames).unwrap();
+            let mut channel = client.channel(reliable).unwrap();
+            for frame in frames {
+                assert!(channel.write(true, &frame).unwrap());
+            }
+            server.send(b"from-local").unwrap();
+        }
+        if !server_received.is_empty() && !client_received.is_empty() {
+            break;
+        }
+        now += Duration::from_millis(5);
+    }
+
+    assert!(opened);
+    assert_eq!(server_received, vec![Bytes::from_static(b"through-nat")]);
+    assert_eq!(client_received, vec![Bytes::from_static(b"from-local")]);
+}

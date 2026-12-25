@@ -42,19 +42,19 @@ Build the image in the source folder:
 docker build -t xo .
 ```
 
-On Linux, use the network of the computer. This is the only way both connection types work:
+On Linux, use the network of the computer. This is the easiest way for both connection types to work:
 
 ```sh
 docker run -dit --name xo --network host -v xo-data:/data --stop-timeout 30 xo
 ```
 
-On Docker Desktop, or if you cannot use `--network host`, open only UDP. The game then connects with RakNet:
+On Docker Desktop, or if you cannot use `--network host`, open only UDP so the game connects with RakNet:
 
 ```sh
 docker run -dit --name xo -p 19132:19132/udp -v xo-data:/data --stop-timeout 30 xo
 ```
 
-Do not open TCP 19132 this way. The game would try NetherNet, which needs one more UDP port for each player, and the server would give the player an address inside Docker that cannot be reached.
+To use NetherNet without `--network host`, set `public_address` and `peer_ports` (for example `"20000-20099"`) in `xo.toml`, and publish TCP `19132`, UDP `19132`, and that UDP port range with `-p`. Do not open TCP `19132` without setting `public_address`, or the server would give the player an address inside Docker that cannot be reached.
 
 - `-v xo-data:/data` keeps the settings and worlds. If you use a folder of your computer instead, give it to user `10001`: `sudo chown 10001:10001 myfolder`.
 - `docker logs xo` shows the log.

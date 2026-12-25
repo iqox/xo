@@ -39,6 +39,8 @@ fn signaling(
         identity: Arc::new(ServerIdentity::new(&scalar, "self").unwrap()),
         require_identity: true,
         max_connections_per_ip: MAX_CONNECTIONS_PER_IP,
+        public_address: None,
+        peer_ports: None,
         accept,
     };
     (signaling, accepted)

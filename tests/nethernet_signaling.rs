@@ -1,5 +1,7 @@
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::ops::RangeInclusive;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
@@ -93,6 +95,13 @@ fn with_identity(sdp: &str, identity: &str) -> String {
 }
 
 async fn start_server() -> (SocketAddr, mpsc::Receiver<NetherNetConnection>) {
+    start_server_with(None, None).await
+}
+
+async fn start_server_with(
+    public_address: Option<IpAddr>,
+    peer_ports: Option<RangeInclusive<u16>>,
+) -> (SocketAddr, mpsc::Receiver<NetherNetConnection>) {
     let listener = xo_nethernet::bind("127.0.0.1:0".parse().unwrap())
         .await
         .unwrap();
@@ -115,6 +124,8 @@ async fn start_server() -> (SocketAddr, mpsc::Receiver<NetherNetConnection>) {
             identity: Arc::new(ServerIdentity::new(&scalar(3), "self").unwrap()),
             require_identity: true,
             max_connections_per_ip: MAX_CONNECTIONS_PER_IP,
+            public_address,
+            peer_ports,
             accept,
         },
     ));
@@ -307,4 +318,178 @@ async fn refuses_more_peers_than_one_address_may_hold() {
         reply = post_offer(server, &signed).await;
     }
     assert!(reply.starts_with("HTTP/1.1 200 OK\r\n"), "{reply}");
+}
+
+async fn free_port_pair() -> (UdpSocket, u16) {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let offset = u16::try_from(std::process::id() % 5_000).unwrap() * 2;
+    loop {
+        let port = 20_000 + (offset + NEXT.fetch_add(2, Ordering::Relaxed)) % 10_000;
+        let Ok(first) = UdpSocket::bind(("127.0.0.1", port)).await else {
+            continue;
+        };
+        if UdpSocket::bind(("127.0.0.1", port + 1)).await.is_ok() {
+            return (first, port);
+        }
+    }
+}
+
+#[tokio::test]
+async fn falls_back_when_offer_host_address_is_not_local() {
+    let (occupied, first_port) = free_port_pair().await;
+    let second_port = first_port + 1;
+    let (server, _accepted) = start_server().await;
+    let (ranged_server, _ranged_accepted) =
+        start_server_with(None, Some(first_port..=second_port)).await;
+    let mut client = RtcConfig::new().build(Instant::now());
+    client.add_local_candidate(
+        Candidate::host("127.0.0.1:41012".parse().unwrap(), Protocol::Udp).unwrap(),
+    );
+    client.add_local_candidate(
+        Candidate::host("198.51.100.77:50000".parse().unwrap(), Protocol::Udp).unwrap(),
+    );
+    let mut api = client.sdp_api();
+    api.add_channel_with_config(ChannelConfig {
+        label: "ReliableDataChannel".into(),
+        ..Default::default()
+    });
+    let (offer, _) = api.apply().unwrap();
+    let sdp = offer.to_sdp_string();
+    let signed = with_identity(&sdp, &identity_attribute(&scalar(7), &sdp));
+
+    let reply = post_offer(server, &signed).await;
+    assert!(reply.starts_with("HTTP/1.1 200 OK\r\n"), "{reply}");
+    let body = &reply[reply.find("\r\n\r\n").unwrap() + 4..];
+    assert!(body.contains("127.0.0.1"), "{body}");
+    assert!(!body.contains("198.51.100.77"), "{body}");
+
+    let ranged_reply = post_offer(ranged_server, &signed).await;
+    assert!(
+        ranged_reply.starts_with("HTTP/1.1 200 OK\r\n"),
+        "{ranged_reply}"
+    );
+    let ranged_body = &ranged_reply[ranged_reply.find("\r\n\r\n").unwrap() + 4..];
+    assert!(
+        ranged_body.contains(&format!("127.0.0.1 {second_port} typ host")),
+        "{ranged_body}"
+    );
+    assert!(!ranged_body.contains("198.51.100.77"), "{ranged_body}");
+    drop(occupied);
+}
+
+#[tokio::test]
+async fn announces_public_address_and_limits_peer_ports() {
+    let (occupied, first_port) = free_port_pair().await;
+    let second_port = first_port + 1;
+    let (server, mut accepted) = start_server_with(
+        Some("203.0.113.5".parse().unwrap()),
+        Some(first_port..=second_port),
+    )
+    .await;
+
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let local = socket.local_addr().unwrap();
+    let mut client = RtcConfig::new().build(Instant::now());
+    client.add_local_candidate(Candidate::host(local, Protocol::Udp).unwrap());
+    let mut api = client.sdp_api();
+    let reliable = api.add_channel_with_config(ChannelConfig {
+        label: "ReliableDataChannel".into(),
+        ordered: true,
+        ..Default::default()
+    });
+    api.add_channel_with_config(ChannelConfig {
+        label: "UnreliableDataChannel".into(),
+        ordered: false,
+        reliability: Reliability::MaxRetransmits { retransmits: 0 },
+        ..Default::default()
+    });
+    let (offer, pending) = api.apply().unwrap();
+    let offer_sdp = offer.to_sdp_string();
+    let signed_offer = with_identity(&offer_sdp, &identity_attribute(&scalar(7), &offer_sdp));
+
+    let reply = post_offer(server, &signed_offer).await;
+    assert!(reply.starts_with("HTTP/1.1 200 OK\r\n"), "{reply}");
+    let body = &reply[reply.find("\r\n\r\n").unwrap() + 4..];
+    assert!(
+        body.contains(&format!("127.0.0.1 {second_port} typ host")),
+        "{body}"
+    );
+    assert!(
+        body.contains(&format!("203.0.113.5 {second_port} typ srflx")),
+        "{body}"
+    );
+
+    let answer = parse_offer(body.as_bytes()).unwrap();
+    client
+        .sdp_api()
+        .accept_answer(
+            pending,
+            SdpAnswer::from_sdp_string(&answer.sanitized_sdp).unwrap(),
+        )
+        .unwrap();
+
+    let mut connection = None;
+    let mut client_open = false;
+    let mut sent = false;
+    let mut server_received = None;
+    let mut buf = vec![0_u8; 2048];
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && server_received.is_none() {
+        client.handle_input(Input::Timeout(Instant::now())).unwrap();
+        while client.is_alive() {
+            match client.poll_output().unwrap() {
+                Output::Timeout(_) => break,
+                Output::Transmit(transmit) => {
+                    if transmit.destination.ip().is_loopback() {
+                        socket
+                            .send_to(&transmit.contents, transmit.destination)
+                            .await
+                            .unwrap();
+                    }
+                }
+                Output::Event(Event::ChannelOpen(id, _)) if id == reliable => client_open = true,
+                Output::Event(_) => {}
+            }
+        }
+        if let Ok(Ok((len, source))) =
+            timeout(Duration::from_millis(5), socket.recv_from(&mut buf)).await
+        {
+            let receive = Receive::new(Protocol::Udp, source, local, &buf[..len]).unwrap();
+            client
+                .handle_input(Input::Receive(Instant::now(), receive))
+                .unwrap();
+        }
+        if connection.is_none()
+            && let Ok(joined) = accepted.try_recv()
+        {
+            connection = Some(joined);
+        }
+        if let Some(joined) = connection.as_mut() {
+            if client_open && !sent {
+                sent = true;
+                let mut frames = Vec::new();
+                encode_segments(b"lan-ok", Channel::Reliable, &mut frames).unwrap();
+                let mut channel = client.channel(reliable).unwrap();
+                for frame in frames {
+                    assert!(channel.write(true, &frame).unwrap());
+                }
+            }
+            if let Ok(Some(message)) = timeout(Duration::from_millis(1), joined.recv()).await {
+                server_received = Some(message);
+            }
+        }
+    }
+    assert_eq!(server_received, Some(Bytes::from_static(b"lan-ok")));
+
+    let exhausted = post_offer(server, &signed_offer).await;
+    assert!(exhausted.starts_with("HTTP/1.1 503 "), "{exhausted}");
+
+    drop(occupied);
+    let recovered = post_offer(server, &signed_offer).await;
+    assert!(recovered.starts_with("HTTP/1.1 200 OK\r\n"), "{recovered}");
+    let recovered_body = &recovered[recovered.find("\r\n\r\n").unwrap() + 4..];
+    assert!(
+        recovered_body.contains(&format!("127.0.0.1 {first_port} typ host")),
+        "{recovered_body}"
+    );
 }

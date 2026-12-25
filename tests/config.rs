@@ -1,6 +1,7 @@
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
-use xo_config::{ConfigError, DEFAULT_FILE, ServerConfig, WorldName};
+use xo_config::{ConfigError, DEFAULT_FILE, MAX_PEER_PORTS, ServerConfig, WorldName};
 use xo_protocol::GameMode;
 
 fn parse(source: &str) -> ServerConfig {
@@ -23,6 +24,8 @@ fn the_default_file_holds_the_default_values() {
     assert_eq!(config, parse(""));
     assert_eq!(config.name, "A xo server");
     assert_eq!((config.port, config.max_players), (19_132, 20));
+    assert_eq!(config.public_address, None);
+    assert_eq!(config.peer_ports, None);
     assert!(config.require_xbox_auth);
     assert!(config.lan);
     assert_eq!(config.max_connections_per_address, 8);
@@ -43,7 +46,7 @@ fn the_default_file_names_every_option() {
     let options = DEFAULT_FILE
         .lines()
         .filter(|line| !line.starts_with('#') && line.contains(" = "));
-    assert_eq!(options.count(), 14);
+    assert_eq!(options.count(), 16);
 }
 
 #[test]
@@ -54,6 +57,8 @@ fn every_option_can_be_changed() {
         name = "\u00a7aCasa; de Ana"
         description = ""
         port = 65535
+        public_address = "203.0.113.10"
+        peer_ports = "20000-20099"
         max_players = 256
         xbox_auth = false
         lan = false
@@ -75,6 +80,8 @@ fn every_option_can_be_changed() {
         name: "\u{a7}aCasa; de Ana".to_owned(),
         description: String::new(),
         port: 65_535,
+        public_address: Some("203.0.113.10".parse().unwrap()),
+        peer_ports: Some(20_000..=20_099),
         max_players: 256,
         worlds: Vec::new(),
         require_xbox_auth: false,
@@ -89,6 +96,75 @@ fn every_option_can_be_changed() {
         logs_kept: 0,
     };
     assert_eq!(config, expected);
+}
+
+#[test]
+fn public_address_and_peer_ports_are_validated() {
+    assert_eq!(
+        parse("[server]\npublic_address = \"2001:db8::1\"").public_address,
+        Some("2001:db8::1".parse::<IpAddr>().unwrap())
+    );
+    for bad in [
+        "play.example.com",
+        "203.0.113.10:19132",
+        "0.0.0.0",
+        "::",
+        "224.0.0.1",
+        "255.255.255.255",
+    ] {
+        assert_eq!(
+            ServerConfig::parse(&format!("[server]\npublic_address = \"{bad}\"")),
+            Err(ConfigError::InvalidPublicAddress(bad.to_owned())),
+            "{bad}"
+        );
+    }
+
+    assert_eq!(
+        parse("[server]\npeer_ports = \"20000-20000\"").peer_ports,
+        Some(20_000..=20_000)
+    );
+    let max_end = 20_000 + u16::try_from(MAX_PEER_PORTS - 1).unwrap();
+    assert_eq!(
+        parse(&format!("[server]\npeer_ports = \"20000-{max_end}\"")).peer_ports,
+        Some(20_000..=max_end)
+    );
+
+    for bad in [
+        "20000",
+        "20000-20010-20020",
+        "0-10",
+        "+20000-20010",
+        "20000-65536",
+    ] {
+        assert_eq!(
+            ServerConfig::parse(&format!("[server]\npeer_ports = \"{bad}\"")),
+            Err(ConfigError::InvalidPeerPorts(bad.to_owned())),
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        ServerConfig::parse("[server]\npeer_ports = \"20099-20000\""),
+        Err(ConfigError::PeerPortsOrder {
+            start: 20_099,
+            end: 20_000
+        })
+    );
+    let too_wide = max_end + 1;
+    assert_eq!(
+        ServerConfig::parse(&format!("[server]\npeer_ports = \"20000-{too_wide}\"")),
+        Err(ConfigError::TooManyPeerPorts {
+            count: MAX_PEER_PORTS + 1,
+            max: MAX_PEER_PORTS
+        })
+    );
+    assert_eq!(
+        ServerConfig::parse("[server]\npeer_ports = \"19100-19200\""),
+        Err(ConfigError::PeerPortsContainServerPort(19_132))
+    );
+    assert_eq!(
+        ServerConfig::parse("[server]\nport = 20050\npeer_ports = \"20000-20099\""),
+        Err(ConfigError::PeerPortsContainServerPort(20_050))
+    );
 }
 
 #[test]
@@ -298,4 +374,11 @@ fn a_reload_changes_only_what_can_change_while_players_are_in() {
     assert_eq!(reloaded.name, "Other");
     assert_eq!(reloaded.port, running.port);
     assert!(reloaded.reload(moved).1);
+
+    let forwarded =
+        parse("[server]\npublic_address = \"203.0.113.5\"\npeer_ports = \"20000-20099\"");
+    let (reloaded, needs_restart) = running.reload(forwarded);
+    assert!(needs_restart);
+    assert_eq!(reloaded.public_address, None);
+    assert_eq!(reloaded.peer_ports, None);
 }

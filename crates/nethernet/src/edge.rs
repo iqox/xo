@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -33,6 +34,8 @@ pub struct Signaling<V> {
     pub identity: Arc<ServerIdentity>,
     pub require_identity: bool,
     pub max_connections_per_ip: usize,
+    pub public_address: Option<IpAddr>,
+    pub peer_ports: Option<RangeInclusive<u16>>,
     pub accept: mpsc::Sender<NetherNetConnection>,
 }
 
@@ -44,6 +47,8 @@ impl<V> Clone for Signaling<V> {
             identity: Arc::clone(&self.identity),
             require_identity: self.require_identity,
             max_connections_per_ip: self.max_connections_per_ip,
+            public_address: self.public_address,
+            peer_ports: self.peer_ports.clone(),
             accept: self.accept.clone(),
         }
     }
@@ -146,7 +151,7 @@ where
                 ..
             }) => {
                 let local_ip = match stream.local_addr() {
-                    Ok(local) => local.ip(),
+                    Ok(local) => local.ip().to_canonical(),
                     Err(_) => return,
                 };
                 match negotiate(&sdp, local_ip, peer, shared).await {
@@ -183,18 +188,26 @@ where
     let slot = reserve(peer.ip(), &shared.slots)
         .await
         .map_err(|err| refuse(peer, 503, "peer limit reached", err))?;
-    let socket = UdpSocket::bind(SocketAddr::new(
-        candidate_ip(local_ip, &offer.host_addresses),
-        0,
-    ))
+    let socket = bind_peer_socket(
+        local_ip,
+        &offer.host_addresses,
+        signaling.peer_ports.as_ref(),
+    )
     .await
-    .map_err(|err| refuse(peer, 500, "udp bind failed", err))?;
+    .map_err(|err| match err {
+        BindFailure::PortsExhausted(err) => refuse(peer, 503, "no free peer ports", err),
+        BindFailure::Other(err) => refuse(peer, 500, "udp bind failed", err),
+    })?;
     let local = socket
         .local_addr()
         .map_err(|err| refuse(peer, 500, "udp bind failed", err))?;
-    let (session, answer) =
-        PeerSession::accept_offer(&offer.sanitized_sdp, &[local], Instant::now())
-            .map_err(|err| refuse(peer, 400, "webrtc rejected the offer", err))?;
+    let (session, answer) = PeerSession::accept_offer_with_public(
+        &offer.sanitized_sdp,
+        &[local],
+        signaling.public_address,
+        Instant::now(),
+    )
+    .map_err(|err| refuse(peer, 400, "webrtc rejected the offer", err))?;
     let signed = signaling
         .identity
         .sign_answer(&answer, now)
@@ -222,6 +235,57 @@ async fn reserve(
     granted.await
 }
 
+enum BindFailure {
+    PortsExhausted(io::Error),
+    Other(io::Error),
+}
+
+async fn bind_peer_socket(
+    local_ip: IpAddr,
+    client_hosts: &[IpAddr],
+    peer_ports: Option<&RangeInclusive<u16>>,
+) -> Result<UdpSocket, BindFailure> {
+    let preferred = candidate_ip(local_ip, client_hosts);
+    let Some(range) = peer_ports else {
+        return match UdpSocket::bind(SocketAddr::new(preferred, 0)).await {
+            Ok(socket) => Ok(socket),
+            Err(_) if preferred != local_ip => UdpSocket::bind(SocketAddr::new(local_ip, 0))
+                .await
+                .map_err(BindFailure::Other),
+            Err(err) => Err(BindFailure::Other(err)),
+        };
+    };
+
+    let mut ip = preferred;
+    let mut last_error = None;
+    let start = (*range.start()).max(1);
+    for port in start..=*range.end() {
+        match UdpSocket::bind(SocketAddr::new(ip, port)).await {
+            Ok(socket) => return Ok(socket),
+            Err(err) if ip != local_ip && is_unusable_address(&err) => {
+                ip = local_ip;
+                match UdpSocket::bind(SocketAddr::new(ip, port)).await {
+                    Ok(socket) => return Ok(socket),
+                    Err(err) if is_unusable_address(&err) => return Err(BindFailure::Other(err)),
+                    Err(err) => last_error = Some(err),
+                }
+            }
+            Err(err) if is_unusable_address(&err) => return Err(BindFailure::Other(err)),
+            Err(err) => last_error = Some(err),
+        }
+    }
+    Err(BindFailure::PortsExhausted(last_error.unwrap_or_else(
+        || io::Error::new(io::ErrorKind::AddrInUse, "no free peer ports"),
+    )))
+}
+
+fn is_unusable_address(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::AddrNotAvailable | io::ErrorKind::InvalidInput
+    )
+}
+
 fn candidate_ip(local_ip: IpAddr, client_hosts: &[IpAddr]) -> IpAddr {
     if !local_ip.is_loopback() {
         return local_ip;
@@ -229,7 +293,13 @@ fn candidate_ip(local_ip: IpAddr, client_hosts: &[IpAddr]) -> IpAddr {
     client_hosts
         .iter()
         .copied()
-        .find(|host| host.is_ipv4() && !host.is_loopback())
+        .find(|host| {
+            host.is_ipv4() == local_ip.is_ipv4()
+                && !host.is_loopback()
+                && !host.is_unspecified()
+                && !host.is_multicast()
+                && !matches!(host, IpAddr::V4(v4) if v4.is_broadcast())
+        })
         .unwrap_or(local_ip)
 }
 

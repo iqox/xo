@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -91,6 +91,15 @@ impl PeerSession {
         local_addresses: &[SocketAddr],
         now: Instant,
     ) -> Result<(Self, String), RtcError> {
+        Self::accept_offer_with_public(offer_sdp, local_addresses, None, now)
+    }
+
+    pub fn accept_offer_with_public(
+        offer_sdp: &str,
+        local_addresses: &[SocketAddr],
+        public_address: Option<IpAddr>,
+        now: Instant,
+    ) -> Result<(Self, String), RtcError> {
         let offer = SdpOffer::from_sdp_string(offer_sdp)
             .map_err(|err| RtcError::InvalidOffer(format!("{:?}", err.to_string())))?;
         let mut rtc = RtcConfig::new()
@@ -101,6 +110,15 @@ impl PeerSession {
             let candidate = Candidate::host(address, Protocol::Udp)
                 .map_err(|_| RtcError::InvalidLocalAddress(address))?;
             rtc.add_local_candidate(candidate);
+            if let Some(public_ip) = public_address
+                && public_ip != address.ip()
+                && public_ip.is_ipv4() == address.is_ipv4()
+            {
+                let public = SocketAddr::new(public_ip, address.port());
+                let reflexive = Candidate::server_reflexive(public, address, Protocol::Udp)
+                    .map_err(|_| RtcError::InvalidLocalAddress(public))?;
+                rtc.add_local_candidate(reflexive);
+            }
         }
         let answer = rtc
             .sdp_api()

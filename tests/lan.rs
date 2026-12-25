@@ -637,6 +637,8 @@ async fn lan_edge_binds_reusable_port_answers_status_and_negotiates_offer() {
             identity: Arc::new(ServerIdentity::new(&scalar, "self").unwrap()),
             require_identity: false,
             max_connections_per_ip: 4,
+            public_address: None,
+            peer_ports: None,
             accept,
         },
         LanConfig {
