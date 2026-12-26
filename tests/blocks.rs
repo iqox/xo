@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 use xo_gameplay::{gravity, plants};
 use xo_player::{
     BUSY_TICKS, Control, EditError, JournalEntry, MAX_BLOCKS_PER_TICK, MAX_CHANGED_BLOCKS,
-    MAX_FALLING_BLOCKS, MAX_SCHEDULED_BLOCKS, Module, Modules, UNLOAD_INTERVAL_TICKS, Zone,
-    ZoneRules, Zones,
+    MAX_DUE_BLOCKS_PER_TICK, MAX_FALLING_BLOCKS, MAX_SCHEDULED_BLOCKS, Module, Modules,
+    UNLOAD_INTERVAL_TICKS, Zone, ZoneRules, Zones,
 };
 use xo_protocol::{BlockChange, GameMode, GamePacket, METADATA_VARIANT, MetadataValue};
 use xo_testing::{GROUND, TestServer};
@@ -241,9 +241,9 @@ fn the_world_waits_for_a_limited_number_of_blocks() {
     });
     server.ticks(2);
     let first = watcher.due();
-    assert_eq!(first.len(), MAX_BLOCKS_PER_TICK);
+    assert_eq!(first.len(), MAX_DUE_BLOCKS_PER_TICK);
     assert!(first.iter().all(|(tick, _)| *tick == now + 2));
-    server.ticks(15);
+    server.ticks(31);
     let places: Vec<_> = first
         .into_iter()
         .chain(watcher.due())
@@ -290,7 +290,7 @@ fn blocks_that_never_load_give_way_to_the_others() {
         assert!(far.iter().all(|place| level.schedule(*place, 1)));
         assert!(!level.schedule(PLACE, 1));
     });
-    server.ticks(20);
+    server.ticks(40);
     watcher.run(&mut server, |level| assert!(level.schedule(PLACE, 1)));
     server.tick();
     assert_eq!(watcher.due().len(), 1);
@@ -848,4 +848,42 @@ fn may_edit_and_player_checks_ask_protected_zones() {
         (edit_in, edit_out, place_in, break_in, place_out)
     });
     assert_eq!(results, (false, true, false, false, true));
+}
+
+#[test]
+fn only_the_items_beside_a_change_wake() {
+    let watcher = Watcher::default();
+    let mut server = server_with(&[&watcher]);
+    let stone = named(&server, "stone");
+    watcher.run(&mut server, move |level| {
+        let floor = Zone::between([-10, 80, -2], [10, 80, 2]);
+        assert!(level.fill(floor, stone).is_ok());
+        for x in -9..=9 {
+            let sword = level.item("diamond_sword", 1);
+            assert!(sword.is_some_and(|sword| level.drop_item([x, 81, 0], sword)));
+        }
+    });
+    server.ticks(100);
+    let resting = |server: &TestServer| {
+        let items = server.level().dropped_items().iter();
+        let places = items.map(|(id, item)| (id, item.position(), item.is_resting()));
+        places.collect::<Vec<_>>()
+    };
+    let before = resting(&server);
+    assert_eq!(before.len(), 19);
+    assert!(before.iter().all(|(_, _, is_resting)| *is_resting));
+    for x in -10..=10 {
+        watcher.run(&mut server, move |level| {
+            let air = level.world().air();
+            let row = Zone::between([x, 80, -2], [x, 80, 2]);
+            assert!(level.fill(row, air).is_ok());
+        });
+        server.ticks(40);
+        for (id, [at, height, _], is_resting) in resting(&server) {
+            let falls = at + 0.125 < (x + 1) as f32;
+            let stays = at - 0.125 > (x + 1) as f32;
+            assert!(!falls || height < 80.0, "{id} floats at {at} after {x}");
+            assert!(!stays || height > 80.0 && is_resting, "{id} left {at}");
+        }
+    }
 }

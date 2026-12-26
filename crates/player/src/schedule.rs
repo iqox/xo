@@ -5,6 +5,7 @@ use xo_world::{World, column_position};
 pub const MAX_SCHEDULED_BLOCKS: usize = 65_536;
 pub const MAX_SETTLED_BLOCKS: usize = 65_536;
 pub const MAX_BLOCKS_PER_TICK: usize = 4_096;
+pub const MAX_DUE_BLOCKS_PER_TICK: usize = 2_048;
 pub const BUSY_TICKS: u64 = 100;
 
 type Turn = (u64, u64);
@@ -58,7 +59,7 @@ impl Schedule {
 
     pub(crate) fn take_due(&mut self, now: u64, world: &World) -> Vec<Awaited> {
         let mut due = Vec::new();
-        for _ in 0..MAX_BLOCKS_PER_TICK {
+        for _ in 0..MAX_DUE_BLOCKS_PER_TICK {
             let Some(next) = self.turns.first_entry().filter(|next| next.key().0 <= now) else {
                 break;
             };

@@ -170,7 +170,10 @@ pub use replay::{
     MAX_REPLAY_BYTES, MAX_REPLAY_SPEED, MAX_REPLAY_TICKS, MAX_REPLAYS, Replay, ReplayError,
 };
 pub use reply::{Phrase, Reply};
-pub use schedule::{BUSY_TICKS, MAX_BLOCKS_PER_TICK, MAX_SCHEDULED_BLOCKS, MAX_SETTLED_BLOCKS};
+pub use schedule::{
+    BUSY_TICKS, MAX_BLOCKS_PER_TICK, MAX_DUE_BLOCKS_PER_TICK, MAX_SCHEDULED_BLOCKS,
+    MAX_SETTLED_BLOCKS,
+};
 pub use screen::{BarColour, BarStyle, BossBar, MAX_SIDEBAR_LINES, Sidebar, Sound, Title};
 pub use session::{
     BlockEffect, FULL_AIR, INPUTS_BEFORE_ANOTHER_CORRECTION, INTERFACE_SLOTS, LOW_POSE_HEIGHT,
