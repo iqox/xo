@@ -19,17 +19,16 @@ fn welcome() -> &'static [u8] {
 
 fn example(name: &str) -> Vec<u8> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    build(&root.join("examples").join(name), name)
+}
+
+fn build(folder: &Path, name: &str) -> Vec<u8> {
     let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("plugins");
     let built = Command::new(env!("CARGO"))
-        .args([
-            "build",
-            "--release",
-            "--locked",
-            "--target",
-            "wasm32-wasip1",
-        ])
+        .args(["build", "--release", "--locked"])
+        .args(["--target", "wasm32-wasip1"])
         .arg("--manifest-path")
-        .arg(root.join("examples").join(name).join("Cargo.toml"))
+        .arg(folder.join("Cargo.toml"))
         .arg("--target-dir")
         .arg(&target)
         .status();
@@ -37,11 +36,7 @@ fn example(name: &str) -> Vec<u8> {
         built.is_ok_and(|status| status.success()),
         "the plugin did not compile, try `rustup target add wasm32-wasip1`"
     );
-    let file = target.join(format!("wasm32-wasip1/release/{name}.wasm"));
-    match std::fs::read(&file) {
-        Ok(code) => code,
-        Err(err) => unreachable!("{}: {err}", file.display()),
-    }
+    std::fs::read(target.join(format!("wasm32-wasip1/release/{name}.wasm"))).unwrap()
 }
 
 fn plugin(name: &str, code: &[u8]) -> Plugin {
@@ -308,9 +303,12 @@ fn a_timer_changes_what_the_plugin_remembers() {
     }
 }
 
-fn dig(server: &mut TestServer, id: u64, position: [i32; 3], ticks: usize) {
+fn dig(server: &mut TestServer, id: u64, position: [i32; 3], ticks: u32) {
     server.break_block(id, position);
-    server.ticks(ticks);
+    for _ in 0..ticks {
+        server.input(id, |_| {});
+        server.tick();
+    }
     server.input(id, |input| {
         input.block_actions.push(BlockAction {
             action: BLOCK_ACTION_PREDICT_DESTROY,
@@ -535,4 +533,337 @@ fn a_plugin_fills_a_limited_number_of_blocks_in_one_tick() {
     server.tick();
     assert_eq!(server.block_at([0, 63, 0]), Some("minecraft:snow"));
     assert_eq!(server.block_at([0, 64, 0]), Some("minecraft:air"));
+}
+
+fn hearing() -> &'static [u8] {
+    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    CODE.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hearing");
+        let plugin_crate = root
+            .join("crates/plugin")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let manifest = format!(
+            "[package]\nname = \"hearing\"\nversion = \"0.0.1\"\nedition = \"2024\"\n\n\
+            [lib]\ncrate-type = [\"cdylib\"]\n\n\
+            [dependencies]\nxo = {{ package = \"xo-plugin\", path = \"{plugin_crate}\" }}\n\n\
+            [profile.release]\nopt-level = \"s\"\nlto = true\nstrip = true\npanic = \"abort\"\n\n\
+            [workspace]\n"
+        );
+        let source = r#"use xo::*;
+
+#[event]
+fn break_block(block: Block) -> Answer {
+    if block.is("slime") {
+        return allow().without_drops();
+    }
+    allow()
+}
+
+#[event]
+fn click_block(player: Player, block: Block) -> Answer {
+    player.message(format!("clicked:{}", block.name()));
+    if block.is("chest") {
+        return deny("no chest");
+    }
+    allow()
+}
+
+#[event]
+fn drop_item(player: Player, item: String) -> Answer {
+    player.message(format!("drop:{item}"));
+    if item == "diamond" {
+        return deny("keep diamonds");
+    }
+    allow()
+}
+
+#[event]
+fn hurt(player: Player, attacker: Option<Player>, amount: f32) -> Answer {
+    match attacker {
+        Some(other) => {
+            player.message(format!("hurt:{}:{}", other.name(), amount > 0.0));
+            if other.name() == "Guard" {
+                return deny("peace");
+            }
+        }
+        None => {
+            player.message(format!("hurt:env:{}", amount > 0.0));
+            if amount > 15.0 {
+                return deny("soft landing");
+            }
+        }
+    }
+    allow()
+}
+
+#[event]
+fn moved(player: Player, position: Position) {
+    let x = position.x.floor() as i32;
+    let z = position.z.floor() as i32;
+    player.message(format!("moved:{x},{z}"));
+}
+
+#[event]
+fn death(player: Player, killer: Option<Player>) {
+    match killer {
+        Some(killer) => broadcast(format!("death:{}:{}", player.name(), killer.name())),
+        None => broadcast(format!("death:{}:none", player.name())),
+    }
+}
+
+#[event]
+fn respawn(player: Player) {
+    player.message("respawned");
+}
+"#;
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), manifest).unwrap();
+        let lock = std::fs::read_to_string(root.join("examples/welcome/Cargo.lock")).unwrap();
+        let lock = lock.replace("\"welcome\"", "\"hearing\"");
+        std::fs::write(dir.join("Cargo.lock"), lock).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), source).unwrap();
+        build(&dir, "hearing")
+    })
+}
+
+#[test]
+fn break_block_can_allow_without_drops() {
+    let mut server = server(GameMode::Survival, [plugin("hearing", hearing())]);
+    let ana = server.join("Ana");
+    server.console("fill 3 64 0 3 64 0 slime");
+    server.console("fill 4 64 0 4 64 0 tnt");
+    server.tick();
+    assert_eq!(server.block_at([3, 64, 0]), Some("minecraft:slime"));
+    assert_eq!(server.block_at([4, 64, 0]), Some("minecraft:tnt"));
+
+    server.break_block(ana, [3, 64, 0]);
+    server.tick();
+    assert_eq!(server.block_at([3, 64, 0]), Some("minecraft:air"));
+    assert_eq!(server.level().dropped_items().iter().count(), 0);
+
+    server.break_block(ana, [4, 64, 0]);
+    server.tick();
+    assert_eq!(server.block_at([4, 64, 0]), Some("minecraft:air"));
+    assert_eq!(server.level().dropped_items().iter().count(), 1);
+}
+
+#[test]
+fn click_block_and_drop_item_can_allow_or_refuse() {
+    let mut server = server(GameMode::Survival, [plugin("hearing", hearing())]);
+    let ana = server.join("Ana");
+    server.console("fill 2 64 0 2 64 0 chest");
+    server.console("fill 2 64 1 2 64 1 barrel");
+    server.tick();
+
+    server.messages(ana);
+    server.click_block(ana, [2, 64, 0]);
+    server.tick();
+    assert_eq!(server.player(ana).unwrap().open_container(), None);
+    let messages = server.messages(ana);
+    assert!(messages.contains(&"no chest".to_owned()));
+    assert!(messages.contains(&"clicked:chest".to_owned()));
+
+    server.click_block(ana, [2, 64, 1]);
+    server.tick();
+    assert_eq!(
+        server.player(ana).unwrap().open_container(),
+        Some([2, 64, 1])
+    );
+    assert!(server.messages(ana).contains(&"clicked:barrel".to_owned()));
+    server.close_window(ana);
+    server.tick();
+
+    server.ticks(20);
+    assert!(server.hold(ana, "diamond", 1));
+    server.messages(ana);
+    server.drop_held(ana);
+    server.tick();
+    assert!(server.player(ana).unwrap().inventory().held().is_some());
+    assert_eq!(server.level().dropped_items().iter().count(), 0);
+    let messages = server.messages(ana);
+    assert!(messages.contains(&"keep diamonds".to_owned()));
+    assert!(messages.contains(&"drop:diamond".to_owned()));
+
+    assert!(server.hold(ana, "apple", 1));
+    server.messages(ana);
+    server.drop_held(ana);
+    server.tick();
+    assert!(server.player(ana).unwrap().inventory().held().is_none());
+    assert_eq!(server.level().dropped_items().iter().count(), 1);
+    assert!(server.messages(ana).contains(&"drop:apple".to_owned()));
+}
+
+#[test]
+fn hurt_death_and_respawn_are_heard_and_hurt_can_refuse() {
+    let mut server = server(GameMode::Survival, [plugin("hearing", hearing())]);
+    let ana = server.join("Ana");
+    let guard = server.join("Guard");
+    let ben = server.join("Ben");
+    server.tick();
+
+    server.messages(ana);
+    server.messages(guard);
+    server.attack(guard, ana);
+    server.tick();
+    assert_eq!(server.player(ana).unwrap().health(), 20.0);
+    assert!(server.messages(guard).contains(&"peace".to_owned()));
+    assert!(server.messages(ana).contains(&"hurt:Guard:true".to_owned()));
+
+    server.fall(ana, 25.0);
+    server.tick();
+    assert_eq!(server.player(ana).unwrap().health(), 20.0);
+    let messages = server.messages(ana);
+    assert!(messages.contains(&"soft landing".to_owned()));
+    assert!(messages.contains(&"hurt:env:true".to_owned()));
+
+    server.fall(ana, 18.0);
+    server.ticks(15);
+    assert!(server.player(ana).unwrap().health() < 10.0);
+    assert!(server.hold(ben, "diamond_sword", 1));
+    server.messages(ana);
+    server.messages(ben);
+    server.attack(ben, ana);
+    server.tick();
+    assert!(!server.player(ana).unwrap().is_alive());
+    assert!(server.messages(ben).contains(&"death:Ana:Ben".to_owned()));
+    assert!(server.messages(ana).contains(&"hurt:Ben:true".to_owned()));
+
+    server.messages(ana);
+    server.respawn(ana);
+    server.tick();
+    assert!(server.player(ana).unwrap().is_alive());
+    assert!(server.messages(ana).contains(&"respawned".to_owned()));
+
+    server.messages(ana);
+    server.console("kill Ben");
+    server.tick();
+    assert!(server.messages(ana).contains(&"death:Ben:none".to_owned()));
+}
+
+#[test]
+fn moved_only_fires_on_new_block_and_costs_no_call_when_not_exported() {
+    let mut world = server(GameMode::Creative, [plugin("hearing", hearing())]);
+    let ana = world.join("Ana");
+    world.tick();
+    world.messages(ana);
+
+    world.walk_to(ana, [0.8, 64.0, 0.8]);
+    world.tick();
+    assert!(world.messages(ana).is_empty());
+
+    world.walk_to(ana, [1.2, 64.0, 0.5]);
+    world.tick();
+    assert_eq!(world.messages(ana), ["moved:1,0"]);
+
+    world.walk_to(ana, [1.8, 64.0, 0.8]);
+    world.tick();
+    assert!(world.messages(ana).is_empty());
+
+    world.walk_to(ana, [1.5, 64.0, 1.3]);
+    world.tick();
+    assert_eq!(world.messages(ana), ["moved:1,1"]);
+
+    let no_moved = handmade(
+        r#"(data (i32.const 64) "\02\01\02ok")
+        (func (export "xo1:event:chat") (call $send (i32.const 64) (i32.const 5)))"#,
+    );
+    let mut world = server(GameMode::Creative, [plugin("no_moved", &no_moved)]);
+    let ana = world.join("Ana");
+    world.tick();
+    for step in 1..=5 {
+        world.walk_to(ana, [step as f32 + 0.5, 64.0, 0.5]);
+        world.tick();
+    }
+    world.messages(ana);
+    world.say(ana, "hi");
+    assert_eq!(world.messages(ana), ["ok"]);
+
+    let traps_on_move = handmade(
+        r#"(data (i32.const 64) "\02\01\02ok")
+        (func (export "xo1:event:chat") (call $send (i32.const 64) (i32.const 5)))
+        (func (export "xo1:event:moved") unreachable)"#,
+    );
+    let mut world = server(GameMode::Creative, [plugin("traps", &traps_on_move)]);
+    let ana = world.join("Ana");
+    world.tick();
+    for offset in [0.6, 0.7, 0.8, 0.9] {
+        world.walk_to(ana, [offset, 64.0, 0.5]);
+        world.tick();
+    }
+    world.messages(ana);
+    world.say(ana, "still here");
+    assert_eq!(world.messages(ana), ["ok"]);
+}
+
+#[test]
+fn without_drops_acts_like_allow_in_other_events() {
+    let silent_allow = handmade(
+        r#"(data (i32.const 64) "\02\05")
+        (func (export "xo1:event:chat") (call $send (i32.const 64) (i32.const 2)))
+        (func (export "xo1:event:click_block") (call $send (i32.const 64) (i32.const 2)))"#,
+    );
+    let mut server = server(GameMode::Creative, [plugin("silent", &silent_allow)]);
+    let ana = server.join("Ana");
+    server.console("fill 2 64 0 2 64 0 chest");
+    server.tick();
+    server.messages(ana);
+    server.say(ana, "hello");
+    assert_eq!(server.messages(ana), ["<Ana> hello"]);
+
+    server.click_block(ana, [2, 64, 0]);
+    server.tick();
+    assert_eq!(
+        server.player(ana).unwrap().open_container(),
+        Some([2, 64, 0])
+    );
+}
+
+#[test]
+fn a_failed_plugin_only_blocks_the_call_where_it_failed() {
+    let failing = handmade(
+        r#"(func (export "xo1:event:click_block") unreachable)
+        (func (export "xo1:event:drop_item") unreachable)
+        (func (export "xo1:event:hurt") unreachable)
+        (func (export "xo1:event:break_block") unreachable)"#,
+    );
+    let mut server = server(GameMode::Survival, [plugin("failing", &failing)]);
+    let ana = server.join("Ana");
+    let ben = server.join("Ben");
+    server.console("fill 2 64 0 2 64 0 chest");
+    server.console("fill 3 64 0 3 64 0 tnt");
+    assert!(server.hold(ana, "apple", 1));
+    server.tick();
+
+    server.click_block(ana, [2, 64, 0]);
+    server.tick();
+    assert_eq!(server.player(ana).unwrap().open_container(), None);
+
+    server.drop_held(ana);
+    server.tick();
+    assert!(server.player(ana).unwrap().inventory().held().is_some());
+
+    server.attack(ben, ana);
+    server.ticks(3);
+    assert_eq!(server.player(ana).unwrap().health(), 20.0);
+
+    server.drop_held(ana);
+    server.tick();
+    assert!(server.player(ana).unwrap().inventory().held().is_none());
+
+    server.attack(ben, ana);
+    server.tick();
+    assert!(server.player(ana).unwrap().health() < 20.0);
+
+    server.break_block(ana, [3, 64, 0]);
+    server.tick();
+    assert_eq!(server.block_at([3, 64, 0]), Some("minecraft:air"));
+
+    server.click_block(ana, [2, 64, 0]);
+    server.tick();
+    assert_eq!(
+        server.player(ana).unwrap().open_container(),
+        Some([2, 64, 0])
+    );
 }

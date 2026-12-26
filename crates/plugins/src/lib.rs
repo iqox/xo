@@ -3,6 +3,7 @@
 
 mod act;
 mod check;
+mod events;
 mod plugin;
 mod running;
 mod sandbox;

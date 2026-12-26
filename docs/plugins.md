@@ -76,10 +76,21 @@ that you need.
 | `chat` | `player: Player`, `message: String` | yes |
 | `break_block` | `player: Player`, `block: Block` | yes |
 | `place_block` | `player: Player`, `block: Block` | yes |
+| `click_block` | `player: Player`, `block: Block` | yes |
+| `drop_item` | `player: Player`, `item: String` | yes |
+| `hurt` | `player: Player`, `attacker: Option<Player>`, `amount: f32` | yes |
+| `moved` | `player: Player`, `position: Position` | no |
+| `death` | `player: Player`, `killer: Option<Player>` | no |
+| `respawn` | `player: Player` | no |
 
 An event that can answer returns an `Answer`: `allow()` or `deny("the reason")`.
-Without an answer it is allowed. Orders given inside these three events, such as
-`player.message`, happen on the next tick.
+In `break_block`, `allow().without_drops()` breaks the block without dropping
+items; in other events it acts like `allow()`. Without an answer it is allowed.
+Orders given inside these events, such as `player.message`, happen on the next
+tick.
+
+`drop_item` gives the short name of the item, such as `"diamond"`. `moved` only
+runs when the player enters a different block.
 
 ## Commands
 

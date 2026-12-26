@@ -12,13 +12,19 @@ use xo_contract::{
 use crate::sandbox::{Sandbox, Server};
 
 pub const MAX_PLUGIN_BYTES: usize = 16 * 1_024 * 1_024;
-const EVENTS: [&str; 6] = [
+const EVENTS: [&str; 12] = [
     "start",
     "join",
     "leave",
     "chat",
     "break_block",
     "place_block",
+    "click_block",
+    "drop_item",
+    "hurt",
+    "moved",
+    "death",
+    "respawn",
 ];
 
 #[derive(Debug, Error)]

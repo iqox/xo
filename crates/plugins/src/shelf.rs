@@ -3,10 +3,11 @@ use std::sync::Arc;
 
 use xo_command::{Call, Command};
 use xo_player::{
-    BlockBreak, BlockPlacement, Caller, ChatLine, Control, Decision, Module, Modules, PlayerId,
-    PlayerProfile, PlayerView, Reply, Terrain,
+    BlockBreak, BlockPlacement, Caller, ChatLine, Control, Damage, Death, Decision, ItemStack,
+    Module, Modules, PlayerId, PlayerProfile, PlayerView, Reply, Terrain,
 };
 
+use crate::check::NAMESPACE;
 use crate::plugin::Plugin;
 use crate::running::RunningPlugin;
 
@@ -32,18 +33,25 @@ impl Plugins {
 
 pub struct Shelf {
     plugins: Vec<RunningPlugin>,
-    item_names: BTreeMap<i32, String>,
+    item_names: Arc<BTreeMap<i32, String>>,
 }
 
 impl Shelf {
     fn new(plugins: &Plugins) -> Self {
         Self {
             plugins: plugins.iter().map(open).collect(),
-            item_names: BTreeMap::new(),
+            item_names: Arc::default(),
         }
     }
 
     fn change(&mut self, level: &Control<'_, Self>) {
+        self.replace(level);
+        for plugin in &mut self.plugins {
+            plugin.learn(&self.item_names);
+        }
+    }
+
+    fn replace(&mut self, level: &Control<'_, Self>) {
         let Some(plugins) = level.options::<Plugins>() else {
             return;
         };
@@ -101,10 +109,8 @@ impl Module for Shelf {
     }
 
     fn started(&mut self, level: &mut Control<'_, Self>) {
-        self.item_names = level
-            .items()
-            .map(|(name, id)| (id, name.to_owned()))
-            .collect();
+        let names = level.items().map(|(name, id)| (id, name.to_owned()));
+        self.item_names = Arc::new(names.collect());
         self.change(level);
         for plugin in &mut self.plugins {
             plugin.started(level);
@@ -133,11 +139,26 @@ impl Module for Shelf {
         }
     }
 
+    fn moved(&mut self, level: &mut Control<'_, Self>, player: PlayerId, from: [f32; 3]) {
+        for plugin in &mut self.plugins {
+            plugin.moved(level, player, from);
+        }
+    }
+
+    fn died(&mut self, level: &mut Control<'_, Self>, player: PlayerId, death: &Death) {
+        for plugin in &mut self.plugins {
+            plugin.died(level, player, death);
+        }
+    }
+
+    fn respawned(&mut self, level: &mut Control<'_, Self>, player: PlayerId) {
+        for plugin in &mut self.plugins {
+            plugin.respawned(level, player);
+        }
+    }
+
     fn may_say(&mut self, player: &mut PlayerView<'_, ()>, line: &mut ChatLine) -> Decision {
-        let item_names = &self.item_names;
-        first_refusal(&mut self.plugins, |plugin| {
-            plugin.may_say(player, item_names, line)
-        })
+        first_refusal(&mut self.plugins, |plugin| plugin.may_say(player, line))
     }
 
     fn may_break(
@@ -146,9 +167,8 @@ impl Module for Shelf {
         terrain: &Terrain<'_>,
         broken: &mut BlockBreak,
     ) -> Decision {
-        let item_names = &self.item_names;
         first_refusal(&mut self.plugins, |plugin| {
-            plugin.may_break(player, terrain, item_names, broken)
+            plugin.may_break(player, terrain, broken)
         })
     }
 
@@ -158,9 +178,39 @@ impl Module for Shelf {
         terrain: &Terrain<'_>,
         placed: &BlockPlacement,
     ) -> Decision {
-        let item_names = &self.item_names;
         first_refusal(&mut self.plugins, |plugin| {
-            plugin.may_place(player, terrain, item_names, placed)
+            plugin.may_place(player, terrain, placed)
+        })
+    }
+
+    fn may_use(
+        &mut self,
+        player: &mut PlayerView<'_, ()>,
+        terrain: &Terrain<'_>,
+        position: [i32; 3],
+    ) -> Decision {
+        first_refusal(&mut self.plugins, |plugin| {
+            plugin.may_use(player, terrain, position)
+        })
+    }
+
+    fn may_drop(&mut self, player: &mut PlayerView<'_, ()>, stack: &ItemStack) -> Decision {
+        let item = self
+            .item_names
+            .get(&stack.network_id)
+            .map_or("", |name| name.strip_prefix(NAMESPACE).unwrap_or(name));
+        first_refusal(&mut self.plugins, |plugin| plugin.may_drop(player, item))
+    }
+
+    fn may_hurt(
+        &mut self,
+        victim: &mut PlayerView<'_, ()>,
+        attacker: Option<&mut PlayerView<'_, ()>>,
+        damage: &mut Damage,
+    ) -> Decision {
+        let attacker = attacker.as_deref();
+        first_refusal(&mut self.plugins, |plugin| {
+            plugin.may_hurt(victim, attacker, damage)
         })
     }
 }

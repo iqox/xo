@@ -53,6 +53,17 @@ impl Block {
 pub enum Answer {
     Allow,
     Deny(String),
+    AllowWithoutDrops,
+}
+
+impl Answer {
+    #[must_use]
+    pub fn without_drops(self) -> Self {
+        match self {
+            Self::Allow | Self::AllowWithoutDrops => Self::AllowWithoutDrops,
+            Self::Deny(reason) => Self::Deny(reason),
+        }
+    }
 }
 
 impl From<()> for Answer {
@@ -66,6 +77,7 @@ impl From<Answer> for Verdict {
         match answer {
             Answer::Allow => Self::Allow,
             Answer::Deny(reason) => Self::Deny(reason),
+            Answer::AllowWithoutDrops => Self::AllowWithoutDrops,
         }
     }
 }

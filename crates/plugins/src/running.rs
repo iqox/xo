@@ -3,12 +3,9 @@ use std::sync::Arc;
 
 use xo_command::{Argument, Call, Target};
 use xo_contract::{
-    BlockAt, Event, Happening, ItemData, Mode, Order, Question, Reply as Told, Value, Verdict,
+    Event, Happening, ItemData, Mode, Order, Question, Reply as Told, Value, Verdict,
 };
-use xo_player::{
-    BlockBreak, BlockPlacement, Caller, ChatLine, Control, Decision, MAX_FILLED_BLOCKS, PlayerId,
-    PlayerProfile, PlayerView, Reply, Terrain,
-};
+use xo_player::{Caller, Control, MAX_FILLED_BLOCKS, PlayerId, PlayerView, Reply, Terrain};
 
 use crate::act;
 use crate::check::{Ledger, contract_mode, is_valid_block_pos, item_data};
@@ -18,7 +15,14 @@ use crate::shelf::Shelf;
 
 pub const MAX_FAILURES: u32 = 3;
 const MAX_LATER_ORDERS: usize = 1_024;
-const JUDGED: [&str; 3] = ["chat", "break_block", "place_block"];
+const JUDGED: [&str; 6] = [
+    "chat",
+    "break_block",
+    "place_block",
+    "click_block",
+    "drop_item",
+    "hurt",
+];
 const TURNED_OFF: &str = "A plugin of this server stopped working";
 
 pub(crate) struct RunningPlugin {
@@ -30,6 +34,8 @@ pub(crate) struct RunningPlugin {
     later: Vec<Order>,
     ledger: Ledger,
     crowd: BTreeMap<PlayerId, Seen>,
+    item_names: Arc<BTreeMap<i32, String>>,
+    pub(crate) last_block: BTreeMap<PlayerId, [i32; 3]>,
 }
 
 struct Seen {
@@ -38,6 +44,22 @@ struct Seen {
     health: f32,
     game_mode: Mode,
     held: Option<ItemData>,
+}
+
+impl Seen {
+    fn of(player: &PlayerView<'_, ()>, item_names: &BTreeMap<i32, String>) -> Self {
+        let held = player.session.inventory().held().and_then(|stack| {
+            let name = item_names.get(&stack.network_id).map(String::as_str);
+            item_data(stack, name)
+        });
+        Self {
+            name: player.profile.name.clone(),
+            position: player.session.position(),
+            health: player.session.health(),
+            game_mode: contract_mode(player.session.game_mode()),
+            held,
+        }
+    }
 }
 
 struct Acting<'a, 'b> {
@@ -102,9 +124,19 @@ impl RunningPlugin {
             later: Vec::new(),
             ledger: Ledger::new(),
             crowd: BTreeMap::new(),
+            item_names: Arc::default(),
+            last_block: BTreeMap::new(),
         };
         plugin.open();
         plugin
+    }
+
+    pub(crate) fn learn(&mut self, item_names: &Arc<BTreeMap<i32, String>>) {
+        self.item_names = Arc::clone(item_names);
+    }
+
+    pub(crate) fn hears(&self, event: &str) -> bool {
+        self.sandbox.is_some() && self.code.events.contains(event)
     }
 
     fn open(&mut self) {
@@ -136,7 +168,9 @@ impl RunningPlugin {
     fn fail(&mut self, error: &PluginError) {
         self.failures += 1;
         self.sandbox = None;
+        self.later.clear();
         self.ledger.timers.clear();
+        self.last_block.clear();
         self.must_start = true;
         let name = &self.code.name;
         if self.failures < MAX_FAILURES {
@@ -175,39 +209,34 @@ impl RunningPlugin {
         self.tell(level, "start", Event::Start);
     }
 
-    fn tell(&mut self, level: &mut Control<'_, Shelf>, event: &'static str, what: Event) {
-        if self.code.events.contains(event) {
+    pub(crate) fn tell(
+        &mut self,
+        level: &mut Control<'_, Shelf>,
+        event: &'static str,
+        what: Event,
+    ) {
+        if self.hears(event) {
             let export = format!("xo1:event:{event}");
             self.act(level, &export, &Happening::Event(what));
         }
     }
 
-    fn judge(
+    pub(crate) fn judge(
         &mut self,
         player: &PlayerView<'_, ()>,
+        other: Option<&PlayerView<'_, ()>>,
         terrain: Option<&Terrain<'_>>,
-        item_names: &BTreeMap<i32, String>,
         event: &'static str,
         what: Event,
-    ) -> Decision {
-        if self.sandbox.is_none() || !self.code.events.contains(event) {
-            return Decision::Allow;
+    ) -> Verdict {
+        if !self.hears(event) {
+            return Verdict::Allow;
         }
-        let held = player.session.inventory().held().and_then(|stack| {
-            let name = item_names.get(&stack.network_id).map(String::as_str);
-            item_data(stack, name)
-        });
         let mut crowd = std::mem::take(&mut self.crowd);
-        crowd.insert(
-            player.id,
-            Seen {
-                name: player.profile.name.clone(),
-                position: player.session.position(),
-                health: player.session.health(),
-                game_mode: contract_mode(player.session.game_mode()),
-                held,
-            },
-        );
+        crowd.insert(player.id, Seen::of(player, &self.item_names));
+        if let Some(other) = other {
+            crowd.insert(other.id, Seen::of(other, &self.item_names));
+        }
         let mut later = std::mem::take(&mut self.later);
         let world = std::mem::take(&mut self.world);
         let mut judging = Judging {
@@ -217,14 +246,14 @@ impl RunningPlugin {
             later: &mut later,
         };
         let export = format!("xo1:event:{event}");
+        let failures = self.failures;
         let verdict = self.call(&export, &Happening::Event(what), &mut judging);
         self.world = world;
         self.crowd = crowd;
-        self.later = later;
-        match verdict {
-            Verdict::Deny(reason) => Decision::refuse(reason),
-            _ => Decision::Allow,
+        if self.failures == failures {
+            self.later = later;
         }
+        verdict
     }
 
     fn any_export(&self) -> Option<String> {
@@ -238,11 +267,6 @@ impl RunningPlugin {
 
 fn command_export(command: &str) -> String {
     format!("xo1:command:{}", command.replace('-', "_"))
-}
-
-fn block_at(terrain: &Terrain<'_>, position: [i32; 3], block: u32) -> BlockAt {
-    let name = terrain.name_of(block).unwrap_or_default().to_owned();
-    BlockAt { position, name }
 }
 
 fn target(level: &Control<'_, Shelf>, caller: Caller, target: &Target) -> Option<PlayerId> {
@@ -291,7 +315,7 @@ impl RunningPlugin {
         match self.act(level, &export, &happening) {
             Verdict::Say(text) => Ok(vec![Reply::done(text)]),
             Verdict::Fail(text) | Verdict::Deny(text) => Err(Reply::failed(text)),
-            Verdict::Allow | Verdict::Blueprint(_) => Ok(Vec::new()),
+            Verdict::Allow | Verdict::AllowWithoutDrops | Verdict::Blueprint(_) => Ok(Vec::new()),
         }
     }
 
@@ -340,61 +364,5 @@ impl RunningPlugin {
                 self.crowd.insert(id, seen);
             }
         }
-    }
-
-    pub(crate) fn joined(&mut self, level: &mut Control<'_, Shelf>, player: PlayerId) {
-        self.tell(level, "join", Event::Join { player });
-    }
-
-    pub(crate) fn left(
-        &mut self,
-        level: &mut Control<'_, Shelf>,
-        player: PlayerId,
-        profile: &PlayerProfile,
-    ) {
-        let name = profile.name.clone();
-        self.tell(level, "leave", Event::Leave { player, name });
-    }
-
-    pub(crate) fn may_say(
-        &mut self,
-        player: &mut PlayerView<'_, ()>,
-        item_names: &BTreeMap<i32, String>,
-        line: &ChatLine,
-    ) -> Decision {
-        let message = line.message.clone();
-        let event = Event::Chat {
-            player: player.id,
-            message,
-        };
-        self.judge(player, None, item_names, "chat", event)
-    }
-
-    pub(crate) fn may_break(
-        &mut self,
-        player: &mut PlayerView<'_, ()>,
-        terrain: &Terrain<'_>,
-        item_names: &BTreeMap<i32, String>,
-        broken: &BlockBreak,
-    ) -> Decision {
-        let event = Event::BreakBlock {
-            player: player.id,
-            block: block_at(terrain, broken.position, broken.block),
-        };
-        self.judge(player, Some(terrain), item_names, "break_block", event)
-    }
-
-    pub(crate) fn may_place(
-        &mut self,
-        player: &mut PlayerView<'_, ()>,
-        terrain: &Terrain<'_>,
-        item_names: &BTreeMap<i32, String>,
-        placed: &BlockPlacement,
-    ) -> Decision {
-        let event = Event::PlaceBlock {
-            player: player.id,
-            block: block_at(terrain, placed.position, placed.block),
-        };
-        self.judge(player, Some(terrain), item_names, "place_block", event)
     }
 }

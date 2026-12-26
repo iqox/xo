@@ -74,6 +74,30 @@ pub enum Event {
         player: PlayerNumber,
         block: BlockAt,
     },
+    ClickBlock {
+        player: PlayerNumber,
+        block: BlockAt,
+    },
+    DropItem {
+        player: PlayerNumber,
+        item: String,
+    },
+    Hurt {
+        player: PlayerNumber,
+        attacker: Option<PlayerNumber>,
+        amount: f32,
+    },
+    Moved {
+        player: PlayerNumber,
+        position: [f32; 3],
+    },
+    Death {
+        player: PlayerNumber,
+        killer: Option<PlayerNumber>,
+    },
+    Respawn {
+        player: PlayerNumber,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -120,6 +144,7 @@ pub enum Verdict {
     Say(String),
     Fail(String),
     Blueprint(Blueprint),
+    AllowWithoutDrops,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

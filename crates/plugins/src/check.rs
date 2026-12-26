@@ -15,7 +15,7 @@ pub(crate) const MAX_ENCHANTMENTS: usize = Enchantment::ALL.len();
 pub(crate) const MAX_STACK_COUNT: u16 = 64;
 pub(crate) const FARTHEST_BLOCK: i32 = 30_000_000;
 const MAX_LOGGED_UNKNOWNS: usize = 64;
-const NAMESPACE: &str = "minecraft:";
+pub(crate) const NAMESPACE: &str = "minecraft:";
 
 #[derive(Default)]
 pub(crate) struct Unknowns(BTreeSet<(&'static str, String)>);

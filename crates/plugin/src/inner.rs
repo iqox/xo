@@ -8,7 +8,7 @@ use crate::player::Player;
 pub use crate::state::with_state;
 use crate::timer;
 use crate::wire::{decide, happening};
-use crate::world::{Answer, Block};
+use crate::world::{Answer, Block, Position};
 
 pub trait Known<T> {
     fn know(self) -> T;
@@ -29,6 +29,27 @@ impl Known<Block> for BlockAt {
 impl Known<Self> for String {
     fn know(self) -> Self {
         self
+    }
+}
+
+impl Known<Self> for f32 {
+    fn know(self) -> Self {
+        self
+    }
+}
+
+impl Known<Position> for [f32; 3] {
+    fn know(self) -> Position {
+        self.into()
+    }
+}
+
+impl<T, U> Known<Option<U>> for Option<T>
+where
+    T: Known<U>,
+{
+    fn know(self) -> Option<U> {
+        self.map(Known::know)
     }
 }
 
