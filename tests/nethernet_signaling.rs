@@ -19,7 +19,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 use xo_nethernet::{
     Channel, NetherNetConnection, Reassembler, ServerIdentity, ServerStatus, Signaling,
-    canonical_fingerprints, encode_segments, parse_offer, serve,
+    canonical_fingerprints, encode_segments, parse_offer, serve, verify_self_signed_assertion,
 };
 use xo_protocol::{LoginVerifier, OIDC_AUDIENCE, OidcTokenVerifier, public_key_spki_from_scalar};
 
@@ -55,18 +55,41 @@ fn unix_now() -> i64 {
     .unwrap()
 }
 
-fn identity_attribute(client: &[u8; 48], offer_sdp: &str) -> String {
+fn full_token(client: &[u8; 48]) -> String {
     let claims = format!(
         r#"{{"exp":{},"iss":"{ISSUER}","aud":"{OIDC_AUDIENCE}","cpk":"{}","xid":"2535400000000000","xname":"Steve"}}"#,
         unix_now() + 600,
         STANDARD.encode(public_key_spki_from_scalar(client).unwrap())
     );
-    let token = format!(
+    format!(
         "{}.{}.{}",
         URL_SAFE_NO_PAD.encode(r#"{"alg":"RS256","kid":"k"}"#),
         URL_SAFE_NO_PAD.encode(claims),
         URL_SAFE_NO_PAD.encode("good")
+    )
+}
+
+fn self_signed_token(client: &[u8; 48], signer: &[u8; 48], exp: i64) -> String {
+    let key = STANDARD.encode(public_key_spki_from_scalar(client).unwrap());
+    let input = format!(
+        "{}.{}",
+        URL_SAFE_NO_PAD.encode(format!(r#"{{"alg":"ES384","x5u":"{key}"}}"#)),
+        URL_SAFE_NO_PAD.encode(format!(
+            r#"{{"exp":{exp},"iat":{},"cpk":"{key}","xid":"2535400000000000","xname":"Steve"}}"#,
+            unix_now()
+        ))
     );
+    let signature: Signature = SigningKey::from_slice(signer)
+        .unwrap()
+        .sign(input.as_bytes());
+    format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature.to_bytes()))
+}
+
+fn identity_attribute(client: &[u8; 48], offer_sdp: &str) -> String {
+    identity_with_token(&full_token(client), client, offer_sdp)
+}
+
+fn identity_with_token(token: &str, client: &[u8; 48], offer_sdp: &str) -> String {
     let offer = parse_offer(offer_sdp.as_bytes()).unwrap();
     let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"ES384"}"#);
     let input = format!(
@@ -95,12 +118,13 @@ fn with_identity(sdp: &str, identity: &str) -> String {
 }
 
 async fn start_server() -> (SocketAddr, mpsc::Receiver<NetherNetConnection>) {
-    start_server_with(None, None).await
+    start_server_with(None, None, true).await
 }
 
 async fn start_server_with(
     public_address: Option<IpAddr>,
     peer_ports: Option<RangeInclusive<u16>>,
+    require_identity: bool,
 ) -> (SocketAddr, mpsc::Receiver<NetherNetConnection>) {
     let listener = xo_nethernet::bind("127.0.0.1:0".parse().unwrap())
         .await
@@ -124,7 +148,7 @@ async fn start_server_with(
             status,
             verifier: Arc::new(LoginVerifier::new(FakeOidc).unwrap()),
             identity: Arc::new(ServerIdentity::new(&scalar(3), "self").unwrap()),
-            require_identity: true,
+            require_identity,
             max_connections_per_ip: MAX_CONNECTIONS_PER_IP,
             public_address,
             peer_ports,
@@ -236,7 +260,7 @@ async fn joins_over_signaling_and_exchanges_messages() {
             && let Ok(joined) = accepted.try_recv()
         {
             let identity = joined.identity().unwrap();
-            assert_eq!(identity.player.display_name, "Steve");
+            assert_eq!(identity.player.as_ref().unwrap().display_name, "Steve");
             assert_eq!(
                 identity.client_public_key,
                 public_key_spki_from_scalar(&client_key).unwrap()
@@ -291,6 +315,64 @@ async fn rejects_offers_without_identity_or_with_forged_fingerprints() {
 }
 
 #[tokio::test]
+async fn a_self_signed_identity_joins_only_where_none_is_required() {
+    let mut client = RtcConfig::new().build(Instant::now());
+    client.add_local_candidate(
+        Candidate::host("127.0.0.1:41012".parse().unwrap(), Protocol::Udp).unwrap(),
+    );
+    let mut api = client.sdp_api();
+    api.add_channel_with_config(ChannelConfig {
+        label: "ReliableDataChannel".into(),
+        ..Default::default()
+    });
+    let sdp = api.apply().unwrap().0.to_sdp_string();
+    let key = scalar(7);
+    let other = scalar(8);
+    let soon = unix_now() + 60;
+    let offer = |token: &str, signer: &[u8; 48], signed_sdp: &str| {
+        with_identity(&sdp, &identity_with_token(token, signer, signed_sdp))
+    };
+    let good = offer(&self_signed_token(&key, &key, soon), &key, &sdp);
+
+    let (strict, _strict_accepted) = start_server().await;
+    let reply = post_offer(strict, &good).await;
+    assert!(reply.starts_with("HTTP/1.1 403 "), "{reply}");
+
+    let (open, _open_accepted) = start_server_with(None, None, false).await;
+    for refused in [
+        offer(&self_signed_token(&key, &other, soon), &key, &sdp),
+        offer(&self_signed_token(&key, &key, soon - 600), &key, &sdp),
+        offer(&self_signed_token(&key, &key, soon), &other, &sdp),
+        offer(
+            &self_signed_token(&key, &key, soon),
+            &key,
+            "v=0\r\na=fingerprint:sha-256 AA:BB\r\n",
+        ),
+    ] {
+        let reply = post_offer(open, &refused).await;
+        assert!(reply.starts_with("HTTP/1.1 403 "), "{reply}");
+    }
+    let reply = post_offer(open, &good).await;
+    assert!(reply.starts_with("HTTP/1.1 200 "), "{reply}");
+}
+
+#[test]
+fn a_self_signed_identity_names_no_player() {
+    let key = scalar(7);
+    let sdp = "v=0\r\na=fingerprint:sha-256 AA:BB\r\nm=application 9\r\n";
+    let token = self_signed_token(&key, &key, unix_now() + 60);
+    let offer = with_identity(sdp, &identity_with_token(&token, &key, sdp));
+    let offer = parse_offer(offer.as_bytes()).unwrap();
+    let identity = verify_self_signed_assertion(&offer, unix_now()).unwrap();
+
+    assert_eq!(identity.player, None);
+    assert_eq!(
+        identity.client_public_key,
+        public_key_spki_from_scalar(&key).unwrap()
+    );
+}
+
+#[tokio::test]
 async fn refuses_more_peers_than_one_address_may_hold() {
     let (server, _accepted) = start_server().await;
     let mut client = RtcConfig::new().build(Instant::now());
@@ -342,7 +424,7 @@ async fn falls_back_when_offer_host_address_is_not_local() {
     let second_port = first_port + 1;
     let (server, _accepted) = start_server().await;
     let (ranged_server, _ranged_accepted) =
-        start_server_with(None, Some(first_port..=second_port)).await;
+        start_server_with(None, Some(first_port..=second_port), true).await;
     let mut client = RtcConfig::new().build(Instant::now());
     client.add_local_candidate(
         Candidate::host("127.0.0.1:41012".parse().unwrap(), Protocol::Udp).unwrap(),
@@ -386,6 +468,7 @@ async fn announces_public_address_and_limits_peer_ports() {
     let (server, mut accepted) = start_server_with(
         Some("203.0.113.5".parse().unwrap()),
         Some(first_port..=second_port),
+        true,
     )
     .await;
 

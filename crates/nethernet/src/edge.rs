@@ -11,10 +11,12 @@ use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
-use xo_protocol::{LoginVerifier, OidcTokenVerifier};
+use xo_protocol::{AuthError, LoginVerifier, OidcTokenVerifier};
 
 use crate::http::{Parsed, ServerStatus, SignalingRequest, encode_response, parse_request};
-use crate::identity::{ServerIdentity, verify_client_assertion};
+use crate::identity::{
+    IdentityError, ServerIdentity, verify_client_assertion, verify_self_signed_assertion,
+};
 use crate::peer::{NetherNetConnection, PeerLink, PeerSlot, PeerSlots, drive, network_of, release};
 use crate::rtc::PeerSession;
 use crate::sdp::parse_offer;
@@ -195,6 +197,13 @@ where
             None
         }
         Err(_) if offer.identity.is_none() && !signaling.require_identity => None,
+        Err(IdentityError::Token(AuthError::UnsupportedAlgorithm))
+            if !signaling.require_identity =>
+        {
+            let identity = verify_self_signed_assertion(&offer, now)
+                .map_err(|err| refuse(peer, 403, "self signed identity rejected", err))?;
+            Some(identity)
+        }
         Err(err) => return Err(refuse(peer, 403, "identity rejected", err)),
     };
     let slot = reserve(peer.ip(), &shared.slots)

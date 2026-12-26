@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use xo_protocol::{
     AuthError, LoginVerifier, OidcTokenVerifier, PlayerIdentity, public_key_spki_from_scalar,
+    verify_self_signed_key,
 };
 
 use crate::sdp::{ParsedOffer, SdpError, canonical_fingerprints, parse_offer};
@@ -43,7 +44,7 @@ pub enum IdentityError {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClientIdentity {
-    pub player: PlayerIdentity,
+    pub player: Option<PlayerIdentity>,
     pub client_public_key: Vec<u8>,
 }
 
@@ -75,6 +76,29 @@ pub fn verify_client_assertion<V: OidcTokenVerifier>(
     verifier: &LoginVerifier<V>,
     now_unix_secs: i64,
 ) -> Result<ClientIdentity, IdentityError> {
+    let assertion = open_assertion(offer)?;
+    let verified = verifier.verify_game_server_token(&assertion.token, now_unix_secs)?;
+    verify_fingerprints(offer, &assertion, &verified.client_public_key)?;
+    Ok(ClientIdentity {
+        player: Some(verified.identity),
+        client_public_key: verified.client_public_key,
+    })
+}
+
+pub fn verify_self_signed_assertion(
+    offer: &ParsedOffer,
+    now_unix_secs: i64,
+) -> Result<ClientIdentity, IdentityError> {
+    let assertion = open_assertion(offer)?;
+    let client_public_key = verify_self_signed_key(&assertion.token, now_unix_secs)?;
+    verify_fingerprints(offer, &assertion, &client_public_key)?;
+    Ok(ClientIdentity {
+        player: None,
+        client_public_key,
+    })
+}
+
+fn open_assertion(offer: &ParsedOffer) -> Result<Assertion, IdentityError> {
     let encoded = offer
         .identity
         .as_deref()
@@ -88,23 +112,22 @@ pub fn verify_client_assertion<V: OidcTokenVerifier>(
     if envelope.idp.protocol != PROVIDER_PROTOCOL {
         return Err(IdentityError::UnsupportedProvider);
     }
-    let assertion: Assertion =
-        serde_json::from_str(&envelope.assertion).map_err(|_| IdentityError::InvalidEnvelope)?;
+    serde_json::from_str(&envelope.assertion).map_err(|_| IdentityError::InvalidEnvelope)
+}
 
-    let verified = verifier.verify_game_server_token(&assertion.token, now_unix_secs)?;
+fn verify_fingerprints(
+    offer: &ParsedOffer,
+    assertion: &Assertion,
+    client_public_key: &[u8],
+) -> Result<(), IdentityError> {
     if offer.fingerprints.is_empty() {
         return Err(IdentityError::NoFingerprints);
     }
     verify_detached(
         &assertion.fingerprints,
         &canonical_fingerprints(&offer.fingerprints),
-        &verified.client_public_key,
-    )?;
-
-    Ok(ClientIdentity {
-        player: verified.identity,
-        client_public_key: verified.client_public_key,
-    })
+        client_public_key,
+    )
 }
 
 fn verify_detached(jws: &str, payload: &str, public_spki: &[u8]) -> Result<(), IdentityError> {

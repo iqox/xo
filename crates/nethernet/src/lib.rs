@@ -31,7 +31,10 @@ pub use http::{
     HttpError, MAX_BODY_BYTES, MAX_HEADER_BYTES, Parsed, ServerStatus, SignalingRequest,
     TLS_HANDSHAKE_RECORD, encode_response, parse_request,
 };
-pub use identity::{ClientIdentity, IdentityError, ServerIdentity, verify_client_assertion};
+pub use identity::{
+    ClientIdentity, IdentityError, ServerIdentity, verify_client_assertion,
+    verify_self_signed_assertion,
+};
 pub use lan::{LanConfig, LanSockets, bind_lan, serve_lan};
 pub use peer::{MAX_PEERS, NetherNetConnection, PEER_QUEUE, PeerClosed};
 pub use rtc::{

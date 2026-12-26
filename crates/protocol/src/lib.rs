@@ -58,7 +58,7 @@ pub use actor::{
 pub use auth::{
     AuthError, CLOCK_SKEW_SECS, LoginVerifier, MAX_CHAIN_JSON_BYTES, MOJANG_ROOT_PUBLIC_KEY,
     OIDC_AUDIENCE, OidcTokenVerifier, PlayerIdentity, VerifiedLogin, VerifiedToken, parse_uuid,
-    server_handshake_jwt,
+    server_handshake_jwt, verify_self_signed_key,
 };
 pub use batch::{
     BatchCodec, BatchLimits, BatchMode, BatchStage, DEFAULT_COMPRESSION_LEVEL,

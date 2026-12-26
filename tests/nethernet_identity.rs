@@ -160,8 +160,9 @@ fn accepts_a_valid_client_assertion() {
     );
     let identity = verify(&offer_sdp(DIGEST, Some(&attribute))).unwrap();
 
-    assert_eq!(identity.player.display_name, "Steve");
-    assert_eq!(identity.player.xuid.as_deref(), Some("2535400000000000"));
+    let player = identity.player.unwrap();
+    assert_eq!(player.display_name, "Steve");
+    assert_eq!(player.xuid.as_deref(), Some("2535400000000000"));
     assert_eq!(
         STANDARD.encode(identity.client_public_key),
         public_b64(&client)

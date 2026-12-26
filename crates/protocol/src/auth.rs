@@ -342,7 +342,13 @@ fn read_section<'a>(reader: &mut Reader<'a>, max: usize) -> Result<&'a [u8], Aut
         .map_err(|_| AuthError::InvalidLength)
 }
 
-fn verify_self_signed_token(token: &str, now: i64) -> Result<Authenticated, AuthError> {
+pub fn verify_self_signed_key(token: &str, now_unix_secs: i64) -> Result<Vec<u8>, AuthError> {
+    let (claims, client_public_key) = open_self_signed(token)?;
+    check_window(claims.nbf, claims.exp, now_unix_secs)?;
+    Ok(client_public_key)
+}
+
+fn open_self_signed(token: &str) -> Result<(TokenClaims, Vec<u8>), AuthError> {
     let jws = Jws::parse(token)?;
     let claims: TokenClaims = jws.claims()?;
     let client_public_key = decode_key(
@@ -352,6 +358,11 @@ fn verify_self_signed_token(token: &str, now: i64) -> Result<Authenticated, Auth
             .ok_or(AuthError::MissingClaim("cpk"))?,
     )?;
     jws.verify_es384(&client_public_key)?;
+    Ok((claims, client_public_key))
+}
+
+fn verify_self_signed_token(token: &str, now: i64) -> Result<Authenticated, AuthError> {
+    let (claims, client_public_key) = open_self_signed(token)?;
     check_token(&claims, now)?;
 
     let uuid = parse_uuid(
