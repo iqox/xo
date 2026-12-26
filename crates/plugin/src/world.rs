@@ -1,0 +1,94 @@
+use xo_contract::{BlockAt, Order, Question, Reply, Verdict};
+
+use crate::wire::{ask, order};
+
+const NAMESPACE: &str = "minecraft:";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Position {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+impl From<[f32; 3]> for Position {
+    fn from([x, y, z]: [f32; 3]) -> Self {
+        Self { x, y, z }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Block(pub(crate) BlockAt);
+
+impl Block {
+    #[must_use]
+    pub fn is(&self, name: &str) -> bool {
+        self.name() == name.strip_prefix(NAMESPACE).unwrap_or(name)
+    }
+
+    #[must_use]
+    pub fn name(&self) -> &str {
+        let name = &self.0.name;
+        name.strip_prefix(NAMESPACE).unwrap_or(name)
+    }
+
+    #[must_use]
+    pub fn position(&self) -> [i32; 3] {
+        self.0.position
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Answer {
+    Allow,
+    Deny(String),
+}
+
+impl From<()> for Answer {
+    fn from((): ()) -> Self {
+        Self::Allow
+    }
+}
+
+impl From<Answer> for Verdict {
+    fn from(answer: Answer) -> Self {
+        match answer {
+            Answer::Allow => Self::Allow,
+            Answer::Deny(reason) => Self::Deny(reason),
+        }
+    }
+}
+
+#[must_use]
+pub fn allow() -> Answer {
+    Answer::Allow
+}
+
+#[must_use]
+pub fn deny(reason: impl Into<String>) -> Answer {
+    Answer::Deny(reason.into())
+}
+
+pub fn broadcast(text: impl Into<String>) {
+    order(Order::Broadcast(text.into()));
+}
+
+#[must_use]
+pub fn block_at(position: [i32; 3]) -> Option<Block> {
+    match ask(Question::Block(position)) {
+        Reply::Text(name) => Some(Block(BlockAt { position, name })),
+        _ => None,
+    }
+}
+
+pub fn set_block(position: [i32; 3], name: impl Into<String>) {
+    order(Order::SetBlock(position, name.into()));
+}
+
+#[must_use]
+pub fn world_name() -> String {
+    match ask(Question::World) {
+        Reply::Text(name) => name,
+        _ => String::new(),
+    }
+}

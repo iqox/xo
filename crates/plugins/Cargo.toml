@@ -1,0 +1,15 @@
+[package]
+name = "xo-plugins"
+version = "0.0.1"
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+getrandom = { version = "0.3", features = ["std"] }
+thiserror = "2"
+tracing = "0.1"
+wasmi = { version = "2", default-features = false, features = ["auto-dispatch", "stable", "std", "validate"] }
+xo-command = { path = "../command" }
+xo-contract = { path = "../contract" }
+xo-player = { path = "../player" }

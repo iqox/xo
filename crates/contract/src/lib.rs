@@ -1,0 +1,140 @@
+#![forbid(unsafe_code)]
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+pub const EXPORT_PREFIX: &str = "xo1:";
+pub const EVENT: &str = "event:";
+pub const COMMAND: &str = "command:";
+pub const WIRE: &str = "/xo";
+pub const MAX_MESSAGE_BYTES: usize = 65_536;
+
+pub type PlayerNumber = u64;
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct BlockAt {
+    pub position: [i32; 3],
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub enum Happening {
+    Event(Event),
+    Command {
+        caller: Option<PlayerNumber>,
+        arguments: Vec<Value>,
+    },
+    Describe,
+    Due(u32),
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub enum Event {
+    Start,
+    Join {
+        player: PlayerNumber,
+    },
+    Leave {
+        player: PlayerNumber,
+        name: String,
+    },
+    Chat {
+        player: PlayerNumber,
+        message: String,
+    },
+    BreakBlock {
+        player: PlayerNumber,
+        block: BlockAt,
+    },
+    PlaceBlock {
+        player: PlayerNumber,
+        block: BlockAt,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub enum Value {
+    Integer(i32),
+    Decimal(f32),
+    Player(PlayerNumber),
+    Text(String),
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum Kind {
+    Integer { min: i32, max: i32 },
+    Decimal,
+    Player,
+    Word,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Parameter {
+    pub name: String,
+    pub kind: Kind,
+    pub is_optional: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Blueprint {
+    pub description: String,
+    pub for_operators: bool,
+    pub parameters: Vec<Parameter>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub enum Ask {
+    Order(Order),
+    Question(Question),
+    Verdict(Verdict),
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub enum Verdict {
+    Allow,
+    Deny(String),
+    Say(String),
+    Fail(String),
+    Blueprint(Blueprint),
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub enum Order {
+    Message(PlayerNumber, String),
+    Broadcast(String),
+    Heal(PlayerNumber, f32),
+    Teleport(PlayerNumber, [f32; 3]),
+    Give(PlayerNumber, String, u16),
+    SetBlock([i32; 3], String),
+    Wake { timer: u32, ticks: u32 },
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub enum Question {
+    Players,
+    Name(PlayerNumber),
+    Position(PlayerNumber),
+    Health(PlayerNumber),
+    Block([i32; 3]),
+    World,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub enum Reply {
+    Nothing,
+    Players(Vec<PlayerNumber>),
+    Text(String),
+    Position([f32; 3]),
+    Number(f32),
+}
+
+pub fn write<T: Serialize>(message: &T) -> Option<Vec<u8>> {
+    postcard::to_stdvec(message)
+        .ok()
+        .filter(|bytes| bytes.len() <= MAX_MESSAGE_BYTES)
+}
+
+pub fn read<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
+    let (message, rest) = postcard::take_from_bytes(bytes).ok()?;
+    rest.is_empty().then_some(message)
+}

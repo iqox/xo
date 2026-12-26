@@ -19,6 +19,7 @@ xo-gameplay = { path = "../gameplay" }
 xo-nethernet = { path = "../nethernet" }
 xo-pack = { path = "../pack" }
 xo-player = { path = "../player" }
+xo-plugins = { path = "../plugins" }
 xo-protocol = { path = "../protocol" }
 xo-raknet = { path = "../raknet" }
 xo-storage = { path = "../storage" }

@@ -12,8 +12,8 @@ name = "xo"
 path = "main.rs"
 
 [workspace]
-members = ["examples/arsenal", "examples/duel", "examples/ruby", "examples/spleef", "crates/auth", "crates/binary", "crates/command", "crates/config", "crates/gameplay", "crates/launcher", "crates/leveldb", "crates/nbt", "crates/nethernet", "crates/pack", "crates/player", "crates/protocol", "crates/raknet", "crates/server", "crates/storage", "crates/testing", "crates/vanilla", "crates/world"]
-exclude = ["modules", "target"]
+members = ["examples/arsenal", "examples/duel", "examples/ruby", "examples/spleef", "crates/auth", "crates/binary", "crates/command", "crates/config", "crates/contract", "crates/gameplay", "crates/launcher", "crates/leveldb", "crates/nbt", "crates/nethernet", "crates/pack", "crates/player", "crates/plugin", "crates/plugin-macros", "crates/plugins", "crates/protocol", "crates/raknet", "crates/server", "crates/storage", "crates/testing", "crates/vanilla", "crates/world"]
+exclude = ["examples/welcome", "modules", "target"]
 
 [workspace.package]
 edition = "2024"
@@ -50,6 +50,7 @@ xo-nbt = { path = "crates/nbt" }
 xo-nethernet = { path = "crates/nethernet" }
 xo-pack = { path = "crates/pack" }
 xo-player = { path = "crates/player" }
+xo-plugins = { path = "crates/plugins" }
 xo-protocol = { path = "crates/protocol" }
 xo-raknet = { path = "crates/raknet" }
 xo-server = { path = "crates/server" }
@@ -57,3 +58,13 @@ xo-storage = { path = "crates/storage" }
 xo-testing = { path = "crates/testing" }
 xo-vanilla = { path = "crates/vanilla" }
 xo-world = { path = "crates/world" }
+wat = "1"
+
+[profile.dev.package.wasmi]
+opt-level = 3
+
+[profile.dev.package.wasmi_core]
+opt-level = 3
+
+[profile.dev.package.wasmi_ir]
+opt-level = 3

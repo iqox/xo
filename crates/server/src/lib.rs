@@ -13,6 +13,7 @@ mod level;
 mod logs;
 mod options;
 mod packs;
+mod plugins;
 mod private_file;
 mod shutdown;
 mod stamp;
@@ -70,6 +71,7 @@ use crate::import::WorldToImport;
 use crate::level::{Events, Hub, LEVEL_COMMANDS, LevelCommand, Route, start_main};
 use crate::options::read_options;
 use crate::packs::Download;
+use crate::plugins::{PLUGINS_FOLDER, add_plugins};
 use crate::upkeep::{Upkeep, WAITING_REQUESTS};
 use crate::worlds::WorldOpener;
 
@@ -274,6 +276,7 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
             "xbox_auth is off: anyone can join under any name, without operators or bans, and use the saved data of any other player"
         );
     }
+    let modules = add_plugins(Path::new(PLUGINS_FOLDER), modules)?;
     let mut setup = modules.prepare().map_err(io::Error::other)?;
     let is_wanted = |feature| is_wanted(&config.gameplay, feature);
     let modules = with_features(modules, &mut setup, is_wanted).map_err(io::Error::other)?;

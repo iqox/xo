@@ -15,4 +15,6 @@
 /backups/
 /logs/
 /packs/
+/plugins/
+/examples/*/target/
 /config/
