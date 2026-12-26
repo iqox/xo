@@ -14,8 +14,23 @@ You need Rust and its WebAssembly target:
 rustup target add wasm32-wasip1
 ```
 
-Copy `examples/welcome`, point its `xo` dependency to `crates/plugin`, and write
-functions in `src/lib.rs`:
+In the folder of the server:
+
+```
+xo new greeter
+```
+
+It creates the folder `greeter` with a plugin that works. Change
+`greeter/src/lib.rs`, build it, and write `reload` in the server:
+
+```
+xo build greeter
+```
+
+With the source code of xo, write `cargo run -- new greeter` and `cargo run --
+build greeter` instead.
+
+A plugin is made of functions:
 
 ```rust
 use xo::*;
@@ -40,14 +55,13 @@ fn heal(player: Player, amount: Option<u8>) {
 }
 ```
 
-Build it and copy the result:
+## Reload
 
-```
-cargo build --release --target wasm32-wasip1
-```
-
-The file is `target/wasm32-wasip1/release/<name>.wasm`. Put it in `plugins/` and
-start the server.
+`reload` reads the `plugins/` folder again. It opens the new files, closes the
+ones that are gone and restarts the ones that changed; the others keep what they
+remember. A restarted plugin receives `start`, not a `join` for each player who
+was already inside: use `players()` there. If a file is wrong, nothing changes
+and the answer says why.
 
 ## Events
 
@@ -70,7 +84,7 @@ Without an answer it is allowed. Orders given inside these three events, such as
 ## Commands
 
 The parameters of the function are the arguments of the command. xo checks them
-and completes them for the player.
+and completes them for the player. The function `go_home` is the command `/go-home`.
 
 | Type | The player writes |
 |---|---|

@@ -12,4 +12,5 @@ thiserror = "2"
 tokio = { version = "1", features = ["macros", "process", "signal"] }
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 tracing = "0.1"
+xo-plugins = { path = "../plugins" }
 xo-server = { path = "../server" }

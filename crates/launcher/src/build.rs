@@ -50,6 +50,22 @@ pub(crate) async fn build(
     Ok(program)
 }
 
+fn cargo_program() -> String {
+    env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned())
+}
+
+pub(crate) fn cargo(action: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(cargo_program());
+    command.arg(action);
+    for (name, _) in env::vars_os() {
+        let text = name.to_string_lossy();
+        if OUTER_PACKAGE.iter().any(|prefix| text.starts_with(prefix)) {
+            command.env_remove(&name);
+        }
+    }
+    command
+}
+
 struct Cargo {
     program: String,
     manifest: PathBuf,
@@ -58,7 +74,7 @@ struct Cargo {
 impl Cargo {
     fn new(folder: &Path) -> Self {
         Self {
-            program: env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned()),
+            program: cargo_program(),
             manifest: folder.join("Cargo.toml"),
         }
     }
@@ -83,9 +99,8 @@ impl Cargo {
     }
 
     fn command(&self, action: &str) -> Command {
-        let mut command = Command::new(&self.program);
+        let mut command = Command::from(cargo(action));
         command
-            .arg(action)
             .arg("--manifest-path")
             .arg(&self.manifest)
             .args(["--target-dir", TARGET_FOLDER])
@@ -93,12 +108,6 @@ impl Cargo {
             .stdout(Stdio::piped());
         if !cfg!(debug_assertions) {
             command.arg("--release");
-        }
-        for (name, _) in env::vars_os() {
-            let text = name.to_string_lossy();
-            if OUTER_PACKAGE.iter().any(|prefix| text.starts_with(prefix)) {
-                command.env_remove(&name);
-            }
         }
         command
     }

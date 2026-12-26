@@ -82,6 +82,7 @@ Short pages in simple English:
 - [Settings](docs/settings.md)
 - [Worlds and copies](docs/worlds.md)
 - [Operators and commands](docs/commands.md)
+- [Plugins](docs/plugins.md): the new and simplest way to add something to a server
 - [Your first module](docs/first-module.md)
 - [Publishing a module](docs/publishing.md)
 - [Writing a module](docs/modules.md): everything a module can do
@@ -115,6 +116,7 @@ The server creates these files in the folder you run it from:
 | `world.redb` | The world and its players. Do not copy it while the server runs, use `backup now`. |
 | `worlds` | The other worlds, one file for each. The players are always in the main one. |
 | `config` | The options of the modules, one file for each. Edit them and type `reload`. |
+| `plugins` | The plugins in use, one `.wasm` file for each. Change them and type `reload`. |
 | `modules.toml` | The modules in use. |
 | `backups` | The copies of the worlds, one folder for each backup. |
 | `logs` | What the terminal shows, one file for each day in UTC. The last 14 days are kept. They hold names and addresses of players, so do not publish them. |

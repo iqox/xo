@@ -3,8 +3,10 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use xo_launcher::{
-    InstalledModule, LaunchError, Program, files_of, folders_in, installed_modules, read_list,
+    InstalledModule, LaunchError, Program, build_plugin, create_plugin, files_of, folders_in,
+    installed_modules, read_list,
 };
+use xo_plugins::Plugin;
 
 struct Folder(PathBuf);
 
@@ -189,4 +191,52 @@ fn the_program_shares_the_libraries_already_built_for_the_launcher() {
         let is_shared = program.contains(&feature) || server.contains(&feature);
         assert!(is_shared, "{feature} would build tokio twice");
     }
+}
+
+#[test]
+fn a_new_plugin_compiles_and_loads() {
+    let folder = Folder::new("workshop");
+    let made = create_plugin(&folder.0, "my-greeter").unwrap();
+    assert!(create_plugin(&folder.0, "my-greeter").is_err());
+
+    let manifest = made.join("Cargo.toml");
+    let text = fs::read_to_string(&manifest).unwrap();
+    let kit = concat!(env!("CARGO_MANIFEST_DIR"), "/crates/plugin").replace('\\', "/");
+    let text: Vec<String> = text
+        .lines()
+        .map(|line| match line.starts_with("xo = ") {
+            true => format!("xo = {{ package = \"xo-plugin\", path = \"{kit}\" }}"),
+            false => line.to_owned(),
+        })
+        .collect();
+    fs::write(&manifest, text.join("\n")).unwrap();
+
+    let file = build_plugin(&folder.0, "my-greeter".as_ref()).unwrap();
+    assert_eq!(file, folder.0.join("plugins/my-greeter.wasm"));
+    let plugin = Plugin::load("my-greeter", &fs::read(file).unwrap()).unwrap();
+    assert_eq!(plugin.commands()[0].name, "heal");
+    assert_eq!(fs::read_dir(folder.0.join("plugins")).unwrap().count(), 1);
+}
+
+#[test]
+fn a_plugin_needs_a_plain_name() {
+    let folder = Folder::new("names");
+    for name in [
+        "",
+        "../out",
+        "My",
+        "1up",
+        "a b",
+        "a/b",
+        "-a",
+        &"a".repeat(65),
+    ] {
+        let made = create_plugin(&folder.0, name);
+        assert!(
+            matches!(made, Err(LaunchError::InvalidPluginName(_))),
+            "{name}"
+        );
+    }
+    let missing = build_plugin(&folder.0, "missing".as_ref());
+    assert!(matches!(missing, Err(LaunchError::NoPlugin(_))));
 }
