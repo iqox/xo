@@ -3,9 +3,9 @@ use std::sync::{Arc, LazyLock};
 
 use xo_nbt::NbtTag;
 use xo_player::{
-    DROPPED_ITEM_LIFE_TICKS, DroppedItem, INVENTORY_SLOTS, InventoryItems, Level, LevelEvent,
-    LevelSettings, LoadedPlayer, MAX_DROPPED_ITEMS_PER_CHUNK, PlayerId, PlayerProfile,
-    PlayerRecord, UNLOAD_INTERVAL_TICKS, keep_last_movements,
+    DROPPED_ITEM_LIFE_TICKS, DROPPED_ITEM_SIZE, DroppedItem, INVENTORY_SLOTS, InventoryItems,
+    Level, LevelEvent, LevelSettings, LoadedPlayer, MAX_DROPPED_ITEMS_PER_CHUNK, PlayerId,
+    PlayerProfile, PlayerRecord, UNLOAD_INTERVAL_TICKS, keep_last_movements,
 };
 use xo_protocol::{
     ACTOR_EVENT_STACK_SIZE, BLOCK_ACTION_PREDICT_DESTROY, BlockAction, CONTAINER_CURSOR,
@@ -423,6 +423,47 @@ fn resting_items_send_nothing() {
     ));
     server.ticks(20);
     assert_eq!(server.take_sent(1), []);
+}
+
+#[test]
+fn a_crowd_of_falling_items_takes_turns_to_be_shown() {
+    let mut world = flat(&[]);
+    for column in [[0, 0], [1, 0], [0, 1], [1, 1]] {
+        world.load(column, world.generate(column));
+        let entities = (0..256_i16).map(|index| {
+            let place = |axis: i32, step: i16| (axis * 16) as f32 + 0.5 + f32::from(step);
+            let position = [
+                place(column[0], index % 16),
+                300.0,
+                place(column[1], index / 16),
+            ];
+            Arc::new(dropped_entity("diamond_sword", 1, position, [0.0; 3]))
+        });
+        assert!(world.set_entities(column, entities.collect()).is_ok());
+    }
+    let mut server = Server::with_player(world, InventoryItems::default());
+    let mut shown = BTreeMap::new();
+    for _ in 0..4 {
+        server.tick();
+        let sent = server.take_sent(1);
+        assert!(sent.len() <= 2 * 256 + 8, "{}", sent.len());
+        for packet in sent {
+            if let GamePacket::MoveActorAbsolute(movement) = packet {
+                assert_eq!(shown.insert(movement.runtime_id, movement.position), None);
+            }
+        }
+    }
+    assert_eq!(shown.len(), 1_024);
+    server.settle();
+    for packet in server.take_sent(1) {
+        if let GamePacket::MoveActorAbsolute(movement) = packet {
+            shown.insert(movement.runtime_id, movement.position);
+        }
+    }
+    for (id, item) in server.level.dropped_items().iter() {
+        let [x, y, z] = item.position();
+        assert_eq!(shown.get(&id), Some(&[x, y + DROPPED_ITEM_SIZE / 2.0, z]));
+    }
 }
 
 #[test]

@@ -107,6 +107,7 @@ pub const MAX_LOADING_PLAYERS: usize = 64;
 const MAX_FAILED_COLUMNS: usize = 4_096;
 pub const COLUMNS_LOADED_AHEAD: usize = 64;
 const WATCH_INTERVAL_TICKS: u64 = 2;
+const ITEMS_MOVED_PER_TICK: usize = 256;
 pub const UNLOAD_INTERVAL_TICKS: u64 = 200;
 pub const SAVE_INTERVAL_TICKS: u64 = 600;
 pub const TIME_INTERVAL_TICKS: u64 = 200;
@@ -1746,7 +1747,18 @@ impl Level {
             if relocated.contains(&id) {
                 show_items(member, &self.dropped, &mut packets);
             }
+            let turns = turns_to_move(member, &changes);
             for change in &changes {
+                if let ItemChange::Moved(item) = change
+                    && !(item + self.ticks).is_multiple_of(turns)
+                    && member.visible_things.contains(item)
+                    && self
+                        .dropped
+                        .get(*item)
+                        .is_some_and(|item| !item.is_resting() && member.has_chunk(item.chunk()))
+                {
+                    continue;
+                }
                 show_item_change(id, member, &self.dropped, *change, &mut packets);
             }
             if !packets.is_empty() {
@@ -2379,6 +2391,16 @@ fn hide_thing(member: &mut Member, id: u64, out: &mut Vec<GamePacket>) {
     if member.visible_things.remove(&id) {
         out.push(GamePacket::RemoveActor(remove_actor(id)));
     }
+}
+
+fn turns_to_move(member: &Member, changes: &[ItemChange]) -> u64 {
+    if changes.len() <= ITEMS_MOVED_PER_TICK {
+        return 1;
+    }
+    let moved = changes.iter().filter(
+        |change| matches!(change, ItemChange::Moved(id) if member.visible_things.contains(id)),
+    );
+    moved.count().div_ceil(ITEMS_MOVED_PER_TICK).max(1) as u64
 }
 
 fn show_item_change(
