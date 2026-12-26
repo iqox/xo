@@ -3,6 +3,7 @@
 
 pub mod inner;
 mod item;
+mod menu;
 mod player;
 mod show;
 mod state;
@@ -11,10 +12,12 @@ mod wire;
 mod world;
 
 pub use item::Item;
+pub use menu::Menu;
 pub use player::{Player, players};
 pub use show::{GameMode, Title};
 pub use timer::{Timer, after, every, minutes, seconds};
 pub use world::{
-    Answer, Block, Position, allow, block_at, broadcast, deny, fill, set_block, world_name,
+    Answer, Block, Position, allow, block_at, broadcast, deny, fill, is_main_world, set_block,
+    world_name,
 };
 pub use xo_plugin_macros::{command, event};

@@ -1,13 +1,15 @@
 use xo_contract::{Order, Question, Reply};
 use xo_player::{
-    Control, HOTBAR_SLOTS, INVENTORY_SLOTS, MAX_FILLED_BLOCKS, MAX_GIVEN_ITEMS, MAX_SIDEBAR_LINES,
-    Sidebar, Sound, Title, Zone,
+    Control, HOTBAR_SLOTS, INVENTORY_SLOTS, MAX_GIVEN_ITEMS, MAX_SIDEBAR_LINES, Sidebar, Sound,
+    Title, Zone,
 };
 
+use crate::blocks;
 use crate::check::{
     Ledger, MAX_SCREEN_TEXT_BYTES, MAX_STACK_COUNT, MAX_TEXT_BYTES, build_item, contract_mode,
     game_mode, is_valid_block_pos, is_valid_sound, item_data, resolve_block,
 };
+use crate::menu;
 use crate::shelf::Shelf;
 
 const MAX_TIMERS: usize = 1_024;
@@ -16,13 +18,9 @@ pub(crate) fn obey(
     level: &mut Control<'_, Shelf>,
     ledger: &mut Ledger,
     plugin: &str,
+    start: u64,
     order: Order,
 ) {
-    let Ledger {
-        timers,
-        unknowns,
-        blocks_left,
-    } = ledger;
     match order {
         Order::Message(id, text) => {
             if text.len() <= MAX_TEXT_BYTES {
@@ -53,14 +51,15 @@ pub(crate) fn obey(
             if !is_valid_block_pos(position) {
                 return;
             }
-            if let Some(block) = resolve_block(level, plugin, unknowns, &name) {
-                let _ = level.set_block(position, block);
+            if let Some(block) = resolve_block(level, plugin, &mut ledger.unknowns, &name) {
+                let zone = Zone::between(position, position);
+                blocks::fill(level, ledger, plugin, start, zone, block);
             }
         }
         Order::Wake { timer, ticks } => {
-            if timers.len() < MAX_TIMERS {
+            if ledger.timers.len() < MAX_TIMERS {
                 let due = level.now().saturating_add(u64::from(ticks.max(1)));
-                timers.insert((due, timer));
+                ledger.timers.insert((due, timer));
             } else {
                 tracing::warn!(
                     plugin,
@@ -111,7 +110,7 @@ pub(crate) fn obey(
                 return;
             }
             if !is_valid_sound(&name) {
-                unknowns.note(plugin, "sound", &name);
+                ledger.unknowns.note(plugin, "sound", &name);
                 return;
             }
             if let Some(mut player) = level.player(id) {
@@ -137,7 +136,8 @@ pub(crate) fn obey(
             if level.player(id).is_none() {
                 return;
             }
-            if let Some(stack) = build_item(level, plugin, unknowns, &item, MAX_GIVEN_ITEMS)
+            if let Some(stack) =
+                build_item(level, plugin, &mut ledger.unknowns, &item, MAX_GIVEN_ITEMS)
                 && let Some(mut player) = level.player(id)
             {
                 player.give_or_drop(stack);
@@ -150,9 +150,13 @@ pub(crate) fn obey(
             }
             let stack = match item {
                 Some(item) => {
-                    let Some(stack) =
-                        build_item(level, plugin, unknowns, &item, i32::from(MAX_STACK_COUNT))
-                    else {
+                    let Some(stack) = build_item(
+                        level,
+                        plugin,
+                        &mut ledger.unknowns,
+                        &item,
+                        i32::from(MAX_STACK_COUNT),
+                    ) else {
                         return;
                     };
                     Some(stack)
@@ -179,20 +183,12 @@ pub(crate) fn obey(
             if !is_valid_block_pos(from) || !is_valid_block_pos(to) {
                 return;
             }
-            let Some(block) = resolve_block(level, plugin, unknowns, &name) else {
-                return;
-            };
-            let zone = Zone::between(from, to);
-            match blocks_left.checked_sub(zone.volume()) {
-                Some(left) => {
-                    *blocks_left = left;
-                    let _ = level.fill(zone, block);
-                }
-                None => tracing::warn!(
-                    plugin,
-                    "a plugin fills more than {MAX_FILLED_BLOCKS} blocks at once, a box was left out"
-                ),
+            if let Some(block) = resolve_block(level, plugin, &mut ledger.unknowns, &name) {
+                blocks::fill(level, ledger, plugin, start, Zone::between(from, to), block);
             }
+        }
+        Order::Menu(id, data) => {
+            menu::show(level, ledger, plugin, start, id, data);
         }
     }
 }
@@ -219,6 +215,7 @@ pub(crate) fn answer(level: &Control<'_, Shelf>, question: &Question) -> Reply {
             .and_then(|player| player.inventory().held())
             .and_then(|stack| item_data(stack, shared.item_name(stack)))
             .map(Reply::Item),
+        Question::IsMainWorld => Some(Reply::Bool(shared.name().is_main())),
     };
     told.unwrap_or(Reply::Nothing)
 }

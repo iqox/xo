@@ -1,6 +1,7 @@
 use xo_contract::{Order, PlayerNumber, Question, Reply};
 
 use crate::item::{Item, SlotItem};
+use crate::menu::{self, Menu};
 use crate::show::{GameMode, MAX_SIDEBAR_LINES, Title};
 use crate::wire::{ask, order};
 use crate::world::Position;
@@ -48,6 +49,10 @@ impl Player {
 
     pub fn hide_sidebar(self) {
         order(Order::HideSidebar(self.0));
+    }
+
+    pub fn show_menu(self, menu: Menu) {
+        menu::show(self, menu);
     }
 
     pub fn sound(self, name: impl Into<String>) {

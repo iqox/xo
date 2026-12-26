@@ -118,6 +118,10 @@ operator)]` keeps the command for operators.
 - `player.sidebar("Spleef", ["Players: 3", "Time: 20"])` shows up to 15 lines on
   the side of the screen, and `player.hide_sidebar()` removes it.
 - `player.sound("random.click")` plays a sound to the player.
+- `Menu::new("Spleef").text("Players waiting: 3").button("Play", enter).button_with_image("Play", "textures/items/diamond_shovel", enter).button("Not now", |_| {})`
+  builds a menu, and `player.show_menu(menu)` shows it. Each button takes a
+  function or closure `fn(Player)` or `fn(Player, &mut State)`. A player has one
+  open menu at a time, and a menu has up to 64 buttons.
 
 ## Game mode, state and items
 
@@ -132,10 +136,14 @@ operator)]` keeps the command for operators.
   empties the inventory, and `player.held_item()` returns `Option<Item>` with
   `name()` and `is("diamond_shovel")`.
 
-## Blocks and positions
+## Blocks, positions and worlds
 
-- `fill([x, y, z], [x, y, z], "snow")` fills a box of blocks within the server's
-  fill limits.
+- `fill([x, y, z], [x, y, z], "snow")` and `set_block([x, y, z], "snow")` work
+  even in places that are not loaded yet, such as in `start`, loading the chunks
+  for the edit and releasing them after. Errors such as positions outside the
+  world height or too many kept columns are written once in the server log with
+  the name of the plugin.
+- `is_main_world()` returns `true` in the main world and `false` in other worlds.
 - `Position` can be built from both `[f32; 3]` and `[i32; 3]`, so
   `player.teleport([4, 64, 4])` works directly.
 - Unknown item, block, enchantment or sound names do nothing and are written once

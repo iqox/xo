@@ -1,9 +1,9 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use xo_contract::{ItemData, Mode};
 use xo_player::{
-    Control, Enchantment, GameMode, ItemStack, MAX_FILLED_BLOCKS, enchantment_name,
-    enchantment_named,
+    Control, EditError, Enchantment, GameMode, ItemStack, MAX_FILLED_BLOCKS, PlayerId, WorldError,
+    enchantment_name, enchantment_named,
 };
 
 use crate::shelf::Shelf;
@@ -15,6 +15,7 @@ pub(crate) const MAX_ENCHANTMENTS: usize = Enchantment::ALL.len();
 pub(crate) const MAX_STACK_COUNT: u16 = 64;
 pub(crate) const FARTHEST_BLOCK: i32 = 30_000_000;
 const MAX_LOGGED_UNKNOWNS: usize = 64;
+const MAX_CLOSED_MENUS: usize = 64;
 pub(crate) const NAMESPACE: &str = "minecraft:";
 
 #[derive(Default)]
@@ -24,6 +25,9 @@ pub(crate) struct Ledger {
     pub(crate) timers: BTreeSet<(u64, u32)>,
     pub(crate) unknowns: Unknowns,
     pub(crate) blocks_left: u64,
+    pub(crate) open_menus: BTreeMap<PlayerId, u32>,
+    pub(crate) closed_menus: Vec<(PlayerId, u32)>,
+    pub(crate) pending_fills: BTreeMap<([i32; 3], [i32; 3]), Vec<u32>>,
 }
 
 impl Ledger {
@@ -32,7 +36,23 @@ impl Ledger {
             timers: BTreeSet::new(),
             unknowns: Unknowns::default(),
             blocks_left: MAX_FILLED_BLOCKS,
+            open_menus: BTreeMap::new(),
+            closed_menus: Vec::new(),
+            pending_fills: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn note_closed(&mut self, player: PlayerId, menu: u32) {
+        if self.closed_menus.len() < MAX_CLOSED_MENUS {
+            self.closed_menus.push((player, menu));
+        }
+    }
+
+    pub(crate) fn clear_state(&mut self) {
+        self.timers.clear();
+        self.open_menus.clear();
+        self.closed_menus.clear();
+        self.pending_fills.clear();
     }
 }
 
@@ -48,6 +68,24 @@ impl Unknowns {
         }
         tracing::warn!(plugin, "unknown {kind} `{}`", key.1.escape_debug());
         self.0.insert(key);
+    }
+
+    pub(crate) fn note_edit(&mut self, plugin: &str, error: EditError) {
+        if self.0.len() >= MAX_LOGGED_UNKNOWNS {
+            return;
+        }
+        let kind = match error {
+            EditError::World(WorldError::OutOfBounds(_)) => "out_of_bounds",
+            EditError::World(WorldError::Protected(_)) => "protected",
+            EditError::World(WorldError::NotLoaded(_)) => "not_loaded",
+            EditError::UnknownBlock(_) => "unknown_block",
+            EditError::TooManyBlocks(_) => "too_many_blocks",
+            EditError::TooManyColumns => "too_many_columns",
+            EditError::TooManyChanges(_) => "too_many_changes",
+        };
+        if self.0.insert(("edit", kind.to_owned())) {
+            tracing::warn!(plugin, "{error}");
+        }
     }
 }
 

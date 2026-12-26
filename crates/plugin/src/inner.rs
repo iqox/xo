@@ -4,6 +4,7 @@ pub use xo_contract::Event;
 use xo_contract::{BlockAt, Blueprint, Happening, Kind, Parameter, PlayerNumber, Value, Verdict};
 
 pub use crate::item::SlotItem;
+use crate::menu;
 use crate::player::Player;
 pub use crate::state::with_state;
 use crate::timer;
@@ -55,8 +56,18 @@ where
 
 pub fn event(work: impl FnOnce(Event) -> Answer) {
     match happening() {
-        Happening::Event(event) => decide(work(event).into()),
+        Happening::Event(event) => {
+            if let Event::Leave { player, .. } = &event {
+                menu::forget(*player);
+            }
+            decide(work(event).into());
+        }
         Happening::Due(due) => timer::run(due),
+        Happening::Menu {
+            menu,
+            player,
+            button,
+        } => menu::answer(menu, player, button),
         Happening::Command { .. } | Happening::Describe => {}
     }
 }
@@ -95,6 +106,11 @@ pub fn command(
             parameters: parameters(),
         })),
         Happening::Due(due) => timer::run(due),
+        Happening::Menu {
+            menu,
+            player,
+            button,
+        } => menu::answer(menu, player, button),
         Happening::Event(_) => {}
     }
 }

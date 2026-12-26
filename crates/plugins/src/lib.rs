@@ -2,8 +2,10 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod act;
+mod blocks;
 mod check;
 mod events;
+mod menu;
 mod plugin;
 mod running;
 mod sandbox;

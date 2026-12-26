@@ -196,5 +196,6 @@ pub use terrain::Terrain;
 pub use timer::{Cooldown, TimerId, seconds};
 pub use weather::{FIRST_LIGHTNING_ID, Weather};
 pub use xo_protocol::{Enchantment, GameMode, ItemStack};
+pub use xo_world::WorldError;
 pub use zone::Zone;
 pub use zones::{Breaking, ZoneRules, Zones};

@@ -41,6 +41,20 @@ pub struct ItemData {
     pub enchantments: Vec<(String, u8)>,
 }
 
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct MenuButton {
+    pub text: String,
+    pub image: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct MenuData {
+    pub menu: u32,
+    pub title: String,
+    pub text: String,
+    pub buttons: Vec<MenuButton>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub enum Happening {
     Event(Event),
@@ -50,6 +64,11 @@ pub enum Happening {
     },
     Describe,
     Due(u32),
+    Menu {
+        menu: u32,
+        player: PlayerNumber,
+        button: Option<u32>,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -168,6 +187,7 @@ pub enum Order {
     Hold(PlayerNumber, u8),
     ClearItems(PlayerNumber),
     Fill([i32; 3], [i32; 3], String),
+    Menu(PlayerNumber, MenuData),
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -180,6 +200,7 @@ pub enum Question {
     World,
     GameMode(PlayerNumber),
     HeldItem(PlayerNumber),
+    IsMainWorld,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -191,6 +212,7 @@ pub enum Reply {
     Number(f32),
     GameMode(Mode),
     Item(ItemData),
+    Bool(bool),
 }
 
 pub fn write<T: Serialize>(message: &T) -> Option<Vec<u8>> {

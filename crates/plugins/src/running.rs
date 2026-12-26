@@ -1,13 +1,15 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use xo_command::{Argument, Call, Target};
 use xo_contract::{
     Event, Happening, ItemData, Mode, Order, Question, Reply as Told, Value, Verdict,
 };
-use xo_player::{Caller, Control, MAX_FILLED_BLOCKS, PlayerId, PlayerView, Reply, Terrain};
+use xo_player::{Caller, Control, MAX_FILLED_BLOCKS, PlayerId, PlayerView, Reply, Terrain, Zone};
 
 use crate::act;
+use crate::blocks;
 use crate::check::{Ledger, contract_mode, is_valid_block_pos, item_data};
 use crate::plugin::{Loaded, PluginError};
 use crate::sandbox::{Sandbox, Server};
@@ -24,11 +26,14 @@ const JUDGED: [&str; 6] = [
     "hurt",
 ];
 const TURNED_OFF: &str = "A plugin of this server stopped working";
+static NEXT_START: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) struct RunningPlugin {
     code: Arc<Loaded>,
     sandbox: Option<Sandbox>,
+    start: u64,
     world: String,
+    is_main_world: bool,
     must_start: bool,
     failures: u32,
     later: Vec<Order>,
@@ -66,10 +71,12 @@ struct Acting<'a, 'b> {
     level: &'a mut Control<'b, Shelf>,
     ledger: &'a mut Ledger,
     plugin: &'a str,
+    start: u64,
 }
 
 struct Judging<'a> {
     world: &'a str,
+    is_main_world: bool,
     terrain: Option<&'a Terrain<'a>>,
     crowd: &'a BTreeMap<PlayerId, Seen>,
     later: &'a mut Vec<Order>,
@@ -77,7 +84,7 @@ struct Judging<'a> {
 
 impl Server for Acting<'_, '_> {
     fn obey(&mut self, order: Order) {
-        act::obey(self.level, self.ledger, self.plugin, order);
+        act::obey(self.level, self.ledger, self.plugin, self.start, order);
     }
 
     fn answer(&mut self, question: &Question) -> Told {
@@ -108,6 +115,7 @@ impl Server for Judging<'_> {
             Question::World => Some(Told::Text(self.world.to_owned())),
             Question::GameMode(id) => seen(id).map(|seen| Told::GameMode(seen.game_mode)),
             Question::HeldItem(id) => seen(id).and_then(|seen| seen.held.clone()).map(Told::Item),
+            Question::IsMainWorld => Some(Told::Bool(self.is_main_world)),
         };
         told.unwrap_or(Told::Nothing)
     }
@@ -118,7 +126,9 @@ impl RunningPlugin {
         let mut plugin = Self {
             code,
             sandbox: None,
+            start: 0,
             world: String::new(),
+            is_main_world: false,
             must_start: true,
             failures: 0,
             later: Vec::new(),
@@ -131,8 +141,18 @@ impl RunningPlugin {
         plugin
     }
 
-    pub(crate) fn learn(&mut self, item_names: &Arc<BTreeMap<i32, String>>) {
+    pub(crate) fn learn(
+        &mut self,
+        level: &Control<'_, Shelf>,
+        item_names: &Arc<BTreeMap<i32, String>>,
+    ) {
+        self.world = level.name().to_string();
+        self.is_main_world = level.name().is_main();
         self.item_names = Arc::clone(item_names);
+    }
+
+    pub(crate) fn is_instance(&self, name: &str, start: u64) -> bool {
+        self.code.name == name && self.start == start
     }
 
     pub(crate) fn hears(&self, event: &str) -> bool {
@@ -140,6 +160,7 @@ impl RunningPlugin {
     }
 
     fn open(&mut self) {
+        self.start = NEXT_START.fetch_add(1, Ordering::Relaxed);
         let Loaded {
             engine, code, name, ..
         } = self.code.as_ref();
@@ -169,7 +190,7 @@ impl RunningPlugin {
         self.failures += 1;
         self.sandbox = None;
         self.later.clear();
-        self.ledger.timers.clear();
+        self.ledger.clear_state();
         self.last_block.clear();
         self.must_start = true;
         let name = &self.code.name;
@@ -193,20 +214,76 @@ impl RunningPlugin {
             level,
             ledger: &mut ledger,
             plugin: &code.name,
+            start: self.start,
         };
         let failures = self.failures;
         let verdict = self.call(export, happening, &mut acting);
         if self.failures != failures {
-            ledger.timers.clear();
+            ledger.clear_state();
         }
         self.ledger = ledger;
+        if self.failures == failures && !matches!(happening, Happening::Menu { button: None, .. }) {
+            self.drain_closed_menus(level);
+        }
         verdict
     }
 
     fn start(&mut self, level: &mut Control<'_, Shelf>) {
         self.must_start = false;
         self.world = level.name().to_string();
+        self.is_main_world = level.name().is_main();
         self.tell(level, "start", Event::Start);
+    }
+
+    pub(crate) fn close_open_menu(&mut self, level: &mut Control<'_, Shelf>, player: PlayerId) {
+        if let Some(menu) = self.ledger.open_menus.remove(&player) {
+            self.deliver_menu(level, player, menu, None);
+        }
+    }
+
+    pub(crate) fn answer_menu(
+        &mut self,
+        level: &mut Control<'_, Shelf>,
+        player: PlayerId,
+        menu: u32,
+        button: Option<u32>,
+    ) {
+        if self.ledger.open_menus.get(&player) != Some(&menu) {
+            return;
+        }
+        self.ledger.open_menus.remove(&player);
+        self.deliver_menu(level, player, menu, button);
+    }
+
+    fn deliver_menu(
+        &mut self,
+        level: &mut Control<'_, Shelf>,
+        player: PlayerId,
+        menu: u32,
+        button: Option<u32>,
+    ) {
+        if let Some(export) = self.any_export() {
+            let happening = Happening::Menu {
+                menu,
+                player,
+                button,
+            };
+            self.act(level, &export, &happening);
+        }
+    }
+
+    fn drain_closed_menus(&mut self, level: &mut Control<'_, Shelf>) {
+        let failures = self.failures;
+        for (player, menu) in std::mem::take(&mut self.ledger.closed_menus) {
+            if self.failures != failures || self.sandbox.is_none() {
+                break;
+            }
+            self.deliver_menu(level, player, menu, None);
+        }
+    }
+
+    pub(crate) fn finish_fill(&mut self, level: &mut Control<'_, Shelf>, zone: Zone) {
+        blocks::finish(level, &mut self.ledger, &self.code.name, zone);
     }
 
     pub(crate) fn tell(
@@ -241,6 +318,7 @@ impl RunningPlugin {
         let world = std::mem::take(&mut self.world);
         let mut judging = Judging {
             world: &world,
+            is_main_world: self.is_main_world,
             terrain,
             crowd: &crowd,
             later: &mut later,
@@ -332,8 +410,9 @@ impl RunningPlugin {
             self.start(level);
         }
         for order in std::mem::take(&mut self.later) {
-            act::obey(level, &mut self.ledger, &self.code.name, order);
+            act::obey(level, &mut self.ledger, &self.code.name, self.start, order);
         }
+        self.drain_closed_menus(level);
         while let Some(&(due, timer)) = self.ledger.timers.first() {
             if due > level.now() {
                 break;

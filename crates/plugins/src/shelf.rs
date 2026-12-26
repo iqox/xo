@@ -4,7 +4,7 @@ use std::sync::Arc;
 use xo_command::{Call, Command};
 use xo_player::{
     BlockBreak, BlockPlacement, Caller, ChatLine, Control, Damage, Death, Decision, ItemStack,
-    Module, Modules, PlayerId, PlayerProfile, PlayerView, Reply, Terrain,
+    Module, Modules, PlayerId, PlayerProfile, PlayerView, Reply, Terrain, Zone,
 };
 
 use crate::check::NAMESPACE;
@@ -47,8 +47,43 @@ impl Shelf {
     fn change(&mut self, level: &Control<'_, Self>) {
         self.replace(level);
         for plugin in &mut self.plugins {
-            plugin.learn(&self.item_names);
+            plugin.learn(level, &self.item_names);
         }
+    }
+
+    pub(crate) fn answer_menu(
+        &mut self,
+        level: &mut Control<'_, Self>,
+        name: &str,
+        start: u64,
+        player: PlayerId,
+        menu: u32,
+        button: Option<u32>,
+    ) {
+        if let Some(plugin) = self
+            .plugins
+            .iter_mut()
+            .find(|plugin| plugin.is_instance(name, start))
+        {
+            plugin.answer_menu(level, player, menu, button);
+        }
+    }
+
+    pub(crate) fn finish_fill(
+        &mut self,
+        level: &mut Control<'_, Self>,
+        name: &str,
+        start: u64,
+        zone: Zone,
+    ) {
+        if let Some(plugin) = self
+            .plugins
+            .iter_mut()
+            .find(|plugin| plugin.is_instance(name, start))
+        {
+            plugin.finish_fill(level, zone);
+        }
+        level.release(zone);
     }
 
     fn replace(&mut self, level: &Control<'_, Self>) {

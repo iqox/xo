@@ -119,3 +119,8 @@ pub fn world_name() -> String {
         _ => String::new(),
     }
 }
+
+#[must_use]
+pub fn is_main_world() -> bool {
+    matches!(ask(Question::IsMainWorld), Reply::Bool(true))
+}

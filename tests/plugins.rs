@@ -3,7 +3,9 @@ use std::process::Command;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use xo_gameplay::with_features;
-use xo_player::{Feature, Module, Modules, Setup, SetupError};
+use xo_player::{
+    Control, Feature, MAX_PENDING_FORMS, Menu, Module, Modules, PlayerId, Setup, SetupError,
+};
 use xo_plugins::{Plugin, PluginError, Plugins};
 use xo_protocol::{
     BLOCK_ACTION_PREDICT_DESTROY, BlockAction, Enchantment, GameMode, GamePacket, SetTitle,
@@ -865,5 +867,371 @@ fn a_failed_plugin_only_blocks_the_call_where_it_failed() {
     assert_eq!(
         server.player(ana).unwrap().open_container(),
         Some([2, 64, 0])
+    );
+}
+
+fn arena() -> &'static [u8] {
+    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    CODE.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("arena");
+        let plugin_crate = root
+            .join("crates/plugin")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let manifest = format!(
+            "[package]\nname = \"arena\"\nversion = \"0.0.1\"\nedition = \"2024\"\n\n\
+            [lib]\ncrate-type = [\"cdylib\"]\n\n\
+            [dependencies]\nxo = {{ package = \"xo-plugin\", path = \"{plugin_crate}\" }}\n\n\
+            [profile.release]\nopt-level = \"s\"\nlto = true\nstrip = true\npanic = \"abort\"\n\n\
+            [workspace]\n"
+        );
+        let source = r#"use std::cell::Cell;
+use xo::*;
+
+thread_local! {
+    static DROPPED: Cell<u32> = const { Cell::new(0) };
+}
+
+struct Watch;
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        DROPPED.with(|count| count.set(count.get() + 1));
+    }
+}
+
+#[derive(Default)]
+struct Arena {
+    entered: u32,
+}
+
+#[event]
+fn start() {
+    if is_main_world() {
+        fill([32, 120, 32], [47, 120, 47], "snow");
+        set_block([50, 120, 50], "gold_block");
+    }
+}
+
+#[event]
+fn chat(player: Player) -> Answer {
+    player.message(format!("judge_main:{}", is_main_world()));
+    allow()
+}
+
+fn plain_enter(player: Player) {
+    player.message("plain");
+}
+
+fn state_enter(player: Player, arena: &mut Arena) {
+    arena.entered += 1;
+    player.message(format!("entered:{}", arena.entered));
+}
+
+#[command("Opens the menu")]
+fn menu(player: Player, arena: &mut Arena) {
+    let watch = Watch;
+    let menu = Menu::new("Spleef")
+        .text(format!("Players waiting: {}", arena.entered))
+        .button("Plain", plain_enter)
+        .button_with_image("Play", "textures/items/diamond_shovel", state_enter)
+        .button("Closure", move |who| {
+            let _keep = &watch;
+            who.message("closure");
+        })
+        .button("Not now", |_| {});
+    player.show_menu(menu);
+}
+
+#[command("Opens another menu")]
+fn replace_menu(player: Player) {
+    let menu = Menu::new("Second").button("Fresh", |who| who.message("fresh"));
+    player.show_menu(menu);
+}
+
+#[command("Opens an over-limit menu")]
+fn bad_menu(player: Player, kind: String) {
+    let menu = match kind.as_str() {
+        "buttons" => {
+            let mut menu = Menu::new("Many");
+            for i in 0..65 {
+                menu = menu.button(format!("b{i}"), |_| {});
+            }
+            menu
+        }
+        "title" => Menu::new("a".repeat(257)).button("Ok", |_| {}),
+        "text" => Menu::new("Ok").text("a".repeat(4097)).button("Ok", |_| {}),
+        "button" => Menu::new("Ok").button("a".repeat(257), |_| {}),
+        "image" => Menu::new("Ok").button_with_image("Ok", "a".repeat(257), |_| {}),
+        _ => Menu::new("Ok"),
+    };
+    player.show_menu(menu);
+}
+
+#[command("Reports plugin state")]
+fn status(arena: &mut Arena) -> String {
+    let dropped = DROPPED.with(Cell::get);
+    format!(
+        "entered:{} dropped:{dropped} main:{}",
+        arena.entered,
+        is_main_world()
+    )
+}
+
+#[command("Tries invalid block edits")]
+fn bad_edits() {
+    set_block([0, 400, 0], "snow");
+    set_block([0, -100, 0], "snow");
+    fill([0, 120, 0], [16400, 120, 0], "snow");
+}
+"#;
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), manifest).unwrap();
+        let lock = std::fs::read_to_string(root.join("examples/welcome/Cargo.lock")).unwrap();
+        let lock = lock.replace("\"welcome\"", "\"arena\"");
+        std::fs::write(dir.join("Cargo.lock"), lock).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), source).unwrap();
+        build(&dir, "arena")
+    })
+}
+
+static MENU_FOLDER: Mutex<Vec<Plugin>> = Mutex::new(Vec::new());
+
+fn change_menu_folder(plugins: Vec<Plugin>) {
+    *MENU_FOLDER.lock().unwrap_or_else(PoisonError::into_inner) = plugins;
+}
+
+struct MenuFolder;
+
+impl Module for MenuFolder {
+    type Player = ();
+
+    fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+        setup.options_from(|| {
+            let plugins = MENU_FOLDER.lock().unwrap_or_else(PoisonError::into_inner);
+            Ok(plugins.iter().cloned().collect::<Plugins>())
+        })
+    }
+}
+
+#[test]
+fn menus_run_each_button_change_state_replace_close_and_drop_on_leave() {
+    let mut server = server(GameMode::Survival, [plugin("arena", arena())]);
+    let ana = server.join("Ana");
+    let ben = server.join("Ben");
+    server.tick();
+
+    assert!(server.run(ana, "/menu").is_empty());
+    let form = server.form(ana).unwrap();
+    assert_eq!(form["title"], "Spleef");
+    assert_eq!(form["content"], "Players waiting: 0");
+    assert_eq!(form["elements"][1]["image"]["type"], "path");
+    assert_eq!(
+        form["elements"][1]["image"]["data"],
+        "textures/items/diamond_shovel"
+    );
+
+    server.messages(ana);
+    assert!(server.press_button(ana, "Plain"));
+    assert_eq!(server.messages(ana), ["plain"]);
+    assert_eq!(
+        server.run(ana, "/status"),
+        ["entered:0 dropped:1 main:true"]
+    );
+
+    assert!(server.run(ana, "/menu").is_empty());
+    assert!(server.press_button(ana, "Play"));
+    assert_eq!(server.messages(ana), ["entered:1"]);
+    assert_eq!(
+        server.run(ana, "/status"),
+        ["entered:1 dropped:2 main:true"]
+    );
+
+    assert!(server.run(ana, "/menu").is_empty());
+    assert_eq!(server.form(ana).unwrap()["content"], "Players waiting: 1");
+    assert!(server.press_button(ana, "Closure"));
+    assert_eq!(server.messages(ana), ["closure"]);
+    assert_eq!(
+        server.run(ana, "/status"),
+        ["entered:1 dropped:3 main:true"]
+    );
+
+    assert!(server.run(ana, "/menu").is_empty());
+    assert!(server.press_button(ana, "Not now"));
+    assert!(server.messages(ana).is_empty());
+    assert_eq!(
+        server.run(ana, "/status"),
+        ["entered:1 dropped:4 main:true"]
+    );
+
+    assert!(server.run(ana, "/menu").is_empty());
+    server.close_form(ana);
+    assert_eq!(
+        server.run(ana, "/status"),
+        ["entered:1 dropped:5 main:true"]
+    );
+
+    assert!(server.run(ana, "/menu").is_empty());
+    assert!(server.run(ana, "/replace-menu").is_empty());
+    assert_eq!(server.form(ana).unwrap()["title"], "Second");
+    assert_eq!(
+        server.run(ana, "/status"),
+        ["entered:1 dropped:6 main:true"]
+    );
+    assert!(!server.press_button(ana, "Play"));
+    assert!(server.press_button(ana, "Fresh"));
+    assert_eq!(server.messages(ana), ["fresh"]);
+
+    assert!(server.run(ana, "/menu").is_empty());
+    assert!(server.form(ana).is_some());
+    server.leave(ana);
+    server.tick();
+    assert_eq!(
+        server.run(ben, "/status"),
+        ["entered:1 dropped:7 main:true"]
+    );
+
+    for kind in ["buttons", "title", "text", "button", "image"] {
+        assert!(server.run(ben, &format!("/bad-menu {kind}")).is_empty());
+        assert_eq!(server.form(ben), None, "{kind}");
+    }
+    assert!(server.run(ben, "/bad-edits").is_empty());
+    server.ticks(3);
+    assert_eq!(
+        server.run(ben, "/status"),
+        ["entered:1 dropped:7 main:true"]
+    );
+}
+
+#[test]
+fn a_replaced_plugin_ignores_answers_to_its_previous_menu() {
+    change_menu_folder(vec![plugin("arena", arena())]);
+    let modules = Plugins::default().add_to(Modules::default().with(|| MenuFolder));
+    let mut server = match TestServer::with_modules(GameMode::Survival, &modules) {
+        Ok(server) => server,
+        Err(err) => unreachable!("{err}"),
+    };
+    server.start();
+    let ana = server.join("Ana");
+    server.tick();
+
+    assert!(server.run(ana, "/menu").is_empty());
+    assert_eq!(server.form(ana).unwrap()["title"], "Spleef");
+
+    let mut replaced = arena().to_vec();
+    replaced.extend_from_slice(&[0, 3, 2, b'v', b'2']);
+    change_menu_folder(vec![plugin("arena", &replaced)]);
+    assert!(server.reload_options().is_ok());
+    server.tick();
+
+    server.messages(ana);
+    assert!(server.press_button(ana, "Play"));
+    assert!(server.messages(ana).is_empty());
+    assert_eq!(
+        server.run(ana, "/status"),
+        ["entered:0 dropped:0 main:true"]
+    );
+
+    assert!(server.run(ana, "/menu").is_empty());
+    assert!(server.press_button(ana, "Play"));
+    assert_eq!(server.messages(ana), ["entered:1"]);
+    assert_eq!(
+        server.run(ana, "/status"),
+        ["entered:1 dropped:1 main:true"]
+    );
+}
+
+#[test]
+fn a_refused_menu_delivers_the_closed_answer_to_the_plugin() {
+    struct Blocker;
+
+    impl Module for Blocker {
+        type Player = ();
+
+        fn joined(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
+            for _ in 0..MAX_PENDING_FORMS {
+                level.show_menu(id, Menu::new("Busy").button("Ok", |_, _, _| {}));
+            }
+        }
+    }
+
+    let plugins: Plugins = [plugin("arena", arena())].into_iter().collect();
+    let modules = plugins.add_to(Modules::default().with(|| Blocker));
+    let mut server = match TestServer::with_modules(GameMode::Survival, &modules) {
+        Ok(server) => server,
+        Err(err) => unreachable!("{err}"),
+    };
+    server.start();
+    let ana = server.join("Ana");
+    server.tick();
+
+    assert_eq!(server.form(ana).unwrap()["title"], "Busy");
+    assert!(server.run(ana, "/menu").is_empty());
+    assert_eq!(server.form(ana).unwrap()["title"], "Busy");
+    assert_eq!(
+        server.run(ana, "/status"),
+        ["entered:0 dropped:1 main:true"]
+    );
+}
+
+#[test]
+fn start_fills_unloaded_boxes_and_is_main_world_distinguishes_worlds() {
+    let plugins: Plugins = [plugin("arena", arena())].into_iter().collect();
+    let main_modules = plugins.clone().add_to(Modules::default());
+    let mut server =
+        match TestServer::with_modules(GameMode::Survival, &complete(main_modules, |_| true)) {
+            Ok(server) => server,
+            Err(err) => unreachable!("{err}"),
+        };
+    let sky_modules = plugins.add_to(Modules::default());
+    assert!(
+        server
+            .add_world_with("sky", GameMode::Survival, |level| {
+                sky_modules.install_in(level)
+            })
+            .is_ok()
+    );
+    server.start();
+    server.ticks(3);
+
+    assert_eq!(server.block_at([32, 120, 32]), Some("minecraft:snow"));
+    assert_eq!(server.block_at([40, 120, 40]), Some("minecraft:snow"));
+    assert_eq!(server.block_at([47, 120, 47]), Some("minecraft:snow"));
+    assert_eq!(server.block_at([50, 120, 50]), Some("minecraft:gold_block"));
+    assert_ne!(
+        server
+            .world("sky")
+            .unwrap()
+            .terrain()
+            .name_at([40, 120, 40]),
+        Some("minecraft:snow")
+    );
+
+    let ana = server.join("Ana");
+    server.tick();
+    assert_eq!(
+        server.run(ana, "/status"),
+        ["entered:0 dropped:0 main:true"]
+    );
+    server.messages(ana);
+    server.say(ana, "hello");
+    server.tick();
+    assert!(server.messages(ana).contains(&"judge_main:true".to_owned()));
+
+    server.console("world tp sky Ana");
+    server.ticks(5);
+    assert_eq!(server.whereabouts(ana), Some("sky"));
+    assert_eq!(
+        server.run(ana, "/status"),
+        ["entered:0 dropped:0 main:false"]
+    );
+    server.messages(ana);
+    server.say(ana, "hello");
+    server.tick();
+    assert!(
+        server
+            .messages(ana)
+            .contains(&"judge_main:false".to_owned())
     );
 }
