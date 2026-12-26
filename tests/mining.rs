@@ -124,6 +124,16 @@ fn blocks_drop_themselves_unless_listed() {
 }
 
 #[test]
+fn a_path_keeps_its_shape_only_with_silk_touch() {
+    let [silk, rest] = catalog().mining.drops("minecraft:grass_path") else {
+        unreachable!("a path has two cases");
+    };
+    assert_eq!(silk.conditions, [DropCondition::SilkTouch]);
+    let dropped = [silk, rest].map(|case| case.drops[0].item.network_id);
+    assert_eq!(dropped, ["grass_path", "dirt"].map(network_id));
+}
+
+#[test]
 fn dropped_seeds_can_be_planted() {
     let mining = &catalog().mining;
     let wheat = mining.drops("minecraft:wheat");
