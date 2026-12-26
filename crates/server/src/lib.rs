@@ -83,6 +83,7 @@ const MESSAGE_SHUTDOWN: &str = "Server closed";
 const PACKETS_PER_BATCH: usize = 256;
 const CHUNKS_PER_BATCH: usize = 8;
 const BATCH_BYTES: usize = 1024 * 1024;
+const LONG_PACKET_BYTES: usize = 16 * 1024;
 const PLAYER_EVENTS: usize = 256;
 const HALL_ORDERS: usize = 256;
 const CONFIG_PATH: &str = "xo.toml";
@@ -195,6 +196,7 @@ impl Wire {
             packet.encode(&mut raw)?;
             let full = ends.len() >= PACKETS_PER_BATCH
                 || raw.len() > BATCH_BYTES
+                || raw.len() - start > LONG_PACKET_BYTES
                 || chunks >= CHUNKS_PER_BATCH
                 || (chunks > 0) != is_chunk;
             if full && !ends.is_empty() {
