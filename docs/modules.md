@@ -427,7 +427,7 @@ fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
 
 `random_blocks` picks a few random places in each loaded part of the world and returns those that hold a wanted block, 4,096 at most. Make the set once, in `started`, with `blocks_named`. `block_property` and `with_block_property` read and change a number of a block, such as the `growth` of wheat, and `roll` gives a random number from 0 to 1.
 
-The parts `gravity` (sand, gravel, and concrete powder) and `plants` (crops, nether wart, sugar cane, and cactus) of the server are made with this.
+The parts `gravity` (sand, gravel, and concrete powder) and `plants` (tilling, farmland, crops, nether wart, sugar cane, and cactus) of the server are made with this.
 
 ### Beds
 
@@ -1090,7 +1090,7 @@ fn hurt(&mut self, level: &mut Control<'_, Self>, id: PlayerId, damage: &Damage)
 
 `Combat::default().falls(4.0, 0.5)` lets everyone fall 4 blocks unhurt and takes half a point for each block beyond, rounded up. The game uses 3.0 and 1.0. A module that wants to change one rule and keep the others starts from `level.combat()`.
 
-`level.name_of(id)` and `level.position(id)` answer the two most common questions about a player. `player.give(item)` tells how many fitted; `give_or_drop(item)` leaves at the feet of the player what did not fit, so nothing is lost.
+`level.name_of(id)` and `level.position(id)` answer the two most common questions about a player. `player.give(item)` tells how many fitted; `give_or_drop(item)` leaves at the feet of the player what did not fit, so nothing is lost. `player.damage_held(1)` wears the tool in the hand as if it had been used: it respects Unbreaking and Creative, and the tool can break.
 
 `player.hurt(4.0, Cause::Fire)` takes exactly 4 points, whatever the player wears, and `hurt_with` also says with which item. To let the armour, its enchantments, and the Resistance effect count, ask first with `session.resist(4.0, Cause::Fire)` and hurt with the answer. Each protection works against its own cause. Of the causes with a name of their own, only `Cause::Other("cactus")`, `Cause::Other("drowning")`, and `Cause::Other("suffocation")` are softened, as in the game: armour stops a cactus, and Protection and Resistance help against all three.
 

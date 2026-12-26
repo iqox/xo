@@ -3724,6 +3724,18 @@ impl PlaySession {
         roll: &mut dyn FnMut() -> f64,
         out: &mut Vec<GamePacket>,
     ) -> bool {
+        let held = self.inventory.held();
+        let tool = held.and_then(|held| self.mining.tool(held.network_id));
+        tool.map(blows_of_fighting)
+            .is_some_and(|blows| self.damage_held(blows, roll, out))
+    }
+
+    pub(crate) fn damage_held(
+        &mut self,
+        blows: u32,
+        roll: &mut dyn FnMut() -> f64,
+        out: &mut Vec<GamePacket>,
+    ) -> bool {
         let held = self.inventory.held().filter(|_| !self.is_invulnerable());
         let Some((held, tool)) = held.and_then(|held| {
             let tool = self.mining.tool(held.network_id)?;
@@ -3731,8 +3743,7 @@ impl PlaySession {
         }) else {
             return false;
         };
-        let blows = (blows_of_fighting(tool), wear_of_tool(held));
-        let worn = wear(held, tool.durability, blows, roll);
+        let worn = wear(held, tool.durability, (blows, wear_of_tool(held)), roll);
         if worn.as_ref() == Some(held) {
             return false;
         }

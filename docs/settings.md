@@ -65,7 +65,7 @@ Parts of the game that come with the server. All of them are on. `false` turns o
 | `anvils` | Anvils repair, combine, and rename, and they wear out |
 | `liquids` | Water and lava flow, and buckets work |
 | `gravity` | Sand, gravel, and concrete powder fall |
-| `plants` | Crops, nether wart, sugar cane, and cactus grow |
+| `plants` | Hoes till the ground, water wets farmland, and crops, nether wart, sugar cane, and cactus grow |
 | `beds` | Sleeping skips the night and sets where a player appears after dying |
 | `frames` | Item frames and glow item frames show an item, turn it, and give it back |
 | `paintings` | Paintings hang on walls and break when hit |

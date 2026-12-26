@@ -1,4 +1,5 @@
-use xo_player::{Control, Level, Module};
+use xo_player::{Click, Control, Level, Module, PlayerId, Sound};
+use xo_protocol::GameMode;
 use xo_world::BlockSet;
 
 const PICKS_PER_SUB_CHUNK: u8 = 3;
@@ -20,10 +21,16 @@ const OLD_STALK: i32 = 15;
 const TALLEST_STALK: i32 = 3;
 const WART_CHANCE: f64 = 0.1;
 const SLOWNESS: f64 = 25.0;
+const DIRT: &str = "minecraft:dirt";
+const WET: i32 = 7;
+const WATER_REACH: i32 = 4;
+const FACE_DOWN: u8 = 0;
+const TILLING_SOUND: &str = "use.gravel";
 
 #[derive(Default)]
 pub struct Plants {
     growing: BlockSet,
+    farmland: BlockSet,
 }
 
 #[must_use]
@@ -37,9 +44,19 @@ impl Module for Plants {
     fn started(&mut self, level: &mut Control<'_, Self>) {
         self.growing = level
             .blocks_named(|name| CROPS.contains(&name) || STALKS.contains(&name) || name == WART);
+        self.farmland = level.blocks_named(|name| name == FARMLAND);
+    }
+
+    fn clicked(&mut self, level: &mut Control<'_, Self>, id: PlayerId, click: Click) {
+        if let Some(position) = click.block.filter(|_| click.face != FACE_DOWN) {
+            till(level, id, position);
+        }
     }
 
     fn ticked(&mut self, level: &mut Control<'_, Self>) {
+        for (position, block) in level.random_blocks(PICKS_PER_SUB_CHUNK, &self.farmland) {
+            dampen(level, position, block);
+        }
         for (position, block) in level.random_blocks(PICKS_PER_SUB_CHUNK, &self.growing) {
             let Some(name) = level.terrain().name_of(block).map(str::to_owned) else {
                 continue;
@@ -64,6 +81,85 @@ impl Module for Plants {
             }
         }
     }
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn till(level: &mut Control<'_, Plants>, id: PlayerId, position: [i32; 3]) {
+    let shared: &Level = level;
+    let has_hoe = shared.player(id).is_some_and(|session| {
+        let held = session.inventory().held();
+        let name = held.and_then(|held| shared.item_name(held));
+        matches!(session.game_mode(), GameMode::Survival | GameMode::Creative)
+            && session.is_alive()
+            && name.is_some_and(|name| name.ends_with("_hoe"))
+    });
+    let tilled = match level.terrain().name_at(position) {
+        Some(DIRT | "minecraft:grass_block" | "minecraft:grass_path") => FARMLAND,
+        Some("minecraft:coarse_dirt") => DIRT,
+        _ => return,
+    };
+    let [x, y, z] = position;
+    let is_open = level.world().block([x, y + 1, z]) == Some(level.world().air());
+    let Some(tilled) = level.block(tilled).filter(|_| has_hoe && is_open) else {
+        return;
+    };
+    let is_allowed = level
+        .player(id)
+        .is_some_and(|mut player| player.may_break(position) && player.may_place(position, tilled));
+    if is_allowed && level.set_block(position, tilled).is_ok() {
+        level.play_sound(
+            &Sound::new(TILLING_SOUND),
+            position.map(|axis| axis as f32 + 0.5),
+        );
+        if let Some(mut player) = level.player(id) {
+            player.damage_held(1);
+        }
+    }
+}
+
+fn dampen(level: &mut Control<'_, Plants>, position: [i32; 3], block: u32) {
+    let Some(moisture) = level.block_property(block, MOISTURE) else {
+        return;
+    };
+    let next = match finds_water(level, position) {
+        Some(true) => WET,
+        Some(false) => moisture - 1,
+        None => return,
+    };
+    let [x, y, z] = position;
+    let above = level.terrain().name_at([x, y + 1, z]);
+    let has_crop = above.is_some_and(|above| CROPS.contains(&above) || above.ends_with("_stem"));
+    let changed = if next >= 0 {
+        level.with_block_property(block, MOISTURE, next)
+    } else {
+        level.block(DIRT).filter(|_| !has_crop)
+    };
+    if let Some(changed) = changed.filter(|changed| *changed != block) {
+        let _ = level.set_block(position, changed);
+    }
+}
+
+fn finds_water(level: &Level, [x, y, z]: [i32; 3]) -> Option<bool> {
+    let (world, terrain) = (level.world(), level.terrain());
+    let mut is_known = true;
+    for height in [y, y + 1] {
+        for side_x in -WATER_REACH..=WATER_REACH {
+            for side_z in -WATER_REACH..=WATER_REACH {
+                let place = [x + side_x, height, z + side_z];
+                let block = world.block(place);
+                is_known &= block.is_some();
+                let layers = [block, world.second_layer(place)];
+                let mut names = layers
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|block| terrain.name_of(block));
+                if names.any(|name| matches!(name, "minecraft:water" | "minecraft:flowing_water")) {
+                    return Some(true);
+                }
+            }
+        }
+    }
+    is_known.then_some(false)
 }
 
 fn grow_stalk(level: &mut Control<'_, Plants>, position: [i32; 3], block: u32, name: &str) {

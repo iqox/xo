@@ -1114,6 +1114,14 @@ impl PlayerControl<'_> {
         self.change(|session, out| session.hold(hotbar_slot, out))
     }
 
+    pub fn damage_held(&mut self, blows: u32) -> &mut Self {
+        self.level
+            .wear(self.id, self.out, |session, roll, packets| {
+                session.damage_held(blows, roll, packets)
+            });
+        self
+    }
+
     #[must_use]
     pub fn may_place(&mut self, position: [i32; 3], block: u32) -> bool {
         if self.session().is_none()

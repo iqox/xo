@@ -145,7 +145,7 @@ impl Level {
         });
     }
 
-    fn wear(
+    pub(super) fn wear(
         &mut self,
         id: PlayerId,
         out: &mut Events,
