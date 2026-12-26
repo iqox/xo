@@ -5,7 +5,8 @@ use xo_player::{
 };
 
 use crate::check::{
-    FARTHEST_BLOCK, Ledger, MAX_NAME_BYTES, MAX_STACK_COUNT, NAMESPACE, build_item, is_valid_entity,
+    Ledger, MAX_NAME_BYTES, MAX_STACK_COUNT, NAMESPACE, build_item, is_valid_entity,
+    is_valid_world_pos,
 };
 use crate::shelf::Shelf;
 
@@ -16,8 +17,6 @@ const MAX_COMBAT_DELAY: u32 = 72_000;
 const MAX_REACH: f32 = 128.0;
 const MAX_SAFE_FALL: f32 = 4_096.0;
 const MAX_HARM_PER_BLOCK: f32 = 1_024.0;
-const LOWEST_EXPLODE: f32 = -64.0;
-const HIGHEST_EXPLODE: f32 = 4_096.0;
 
 pub(crate) fn set_armour(
     level: &mut Control<'_, Shelf>,
@@ -139,7 +138,11 @@ pub(crate) fn explode(
     position: [f32; 3],
     power: f32,
 ) {
-    if !is_explode_pos(position) || !power.is_finite() || power <= 0.0 || power > MAX_BLAST_POWER {
+    if !is_valid_world_pos(position)
+        || !power.is_finite()
+        || power <= 0.0
+        || power > MAX_BLAST_POWER
+    {
         return;
     }
     let Some(left) = ledger.explosions_left.checked_sub(1) else {
@@ -161,17 +164,6 @@ pub(crate) fn explode(
             player.hurt(damage, cause).push(hit.push);
         }
     }
-}
-
-#[allow(clippy::cast_precision_loss)]
-fn is_explode_pos([x, y, z]: [f32; 3]) -> bool {
-    let farthest = FARTHEST_BLOCK as f32;
-    x.is_finite()
-        && y.is_finite()
-        && z.is_finite()
-        && x.abs() <= farthest
-        && z.abs() <= farthest
-        && (LOWEST_EXPLODE..=HIGHEST_EXPLODE).contains(&y)
 }
 
 pub(crate) fn set_combat(level: &mut Control<'_, Shelf>, rules: Option<CombatRules>) {

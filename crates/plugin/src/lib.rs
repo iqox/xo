@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod bot;
 mod combat;
 mod custom;
 pub mod inner;
@@ -15,6 +16,7 @@ mod timer;
 mod wire;
 mod world;
 
+pub use bot::{Bot, Steering};
 pub use combat::{Armour, Combat, Effect, Projectile};
 pub use custom::{
     BlockValue, CustomBlock, CustomItem, Feature, Look, add_block, add_item, turn_off,

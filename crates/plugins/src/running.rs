@@ -8,7 +8,8 @@ use xo_contract::{
     Value, Verdict,
 };
 use xo_player::{
-    Caller, Control, DataError, MAX_FILLED_BLOCKS, PlayerId, PlayerView, Reply, Terrain, Zone,
+    Caller, Control, DataError, Level, MAX_FILLED_BLOCKS, PlayerId, PlayerView, Reply, Terrain,
+    Zone,
 };
 
 use crate::act;
@@ -21,13 +22,14 @@ use crate::shelf::Shelf;
 
 pub const MAX_FAILURES: u32 = 3;
 const MAX_LATER_ORDERS: usize = 1_024;
-const JUDGED: [&str; 6] = [
+const JUDGED: [&str; 7] = [
     "chat",
     "break_block",
     "place_block",
     "click_block",
     "drop_item",
     "hurt",
+    "dying",
 ];
 const TURNED_OFF: &str = "A plugin of this server stopped working";
 static NEXT_START: AtomicU64 = AtomicU64::new(1);
@@ -43,6 +45,7 @@ pub(crate) struct RunningPlugin {
     failures: u32,
     later: Vec<Order>,
     pub(crate) ledger: Ledger,
+    gone_bots: Vec<PlayerId>,
     crowd: BTreeMap<PlayerId, Seen>,
     item_names: Arc<BTreeMap<i32, String>>,
     pub(crate) last_block: BTreeMap<PlayerId, [i32; 3]>,
@@ -52,9 +55,11 @@ struct Seen {
     name: String,
     position: [f32; 3],
     look_direction: [f32; 3],
+    rotation: [f32; 2],
     health: f32,
     game_mode: Mode,
     held: Option<ItemData>,
+    is_bot: bool,
 }
 
 impl Seen {
@@ -63,13 +68,16 @@ impl Seen {
             let name = item_names.get(&stack.network_id).map(String::as_str);
             item_data(stack, name)
         });
+        let [pitch, yaw, _] = player.session.rotation();
         Self {
             name: player.profile.name.clone(),
             position: player.session.position(),
             look_direction: player.session.aim().1,
+            rotation: [pitch, yaw],
             health: player.session.health(),
             game_mode: contract_mode(player.session.game_mode()),
             held,
+            is_bot: Level::is_puppet(player.id),
         }
     }
 }
@@ -96,7 +104,7 @@ impl Server for Acting<'_, '_> {
         act::obey(self.level, self.ledger, self.plugin, self.start, order);
     }
 
-    fn answer(&mut self, question: &Question) -> Told {
+    fn answer(&mut self, question: Question) -> Told {
         act::answer(self.level, self.ledger, self.plugin, self.options, question)
     }
 }
@@ -108,8 +116,8 @@ impl Server for Judging<'_> {
         }
     }
 
-    fn answer(&mut self, question: &Question) -> Told {
-        let seen = |id: &PlayerId| self.crowd.get(id);
+    fn answer(&mut self, question: Question) -> Told {
+        let seen = |id: PlayerId| self.crowd.get(&id);
         let told = match question {
             Question::Players => Some(Told::Players(self.crowd.keys().copied().collect())),
             Question::Name(id) => seen(id).map(|seen| Told::Text(seen.name.clone())),
@@ -117,7 +125,7 @@ impl Server for Judging<'_> {
             Question::Health(id) => seen(id).map(|seen| Told::Number(seen.health)),
             Question::Block(position) => self
                 .terrain
-                .and_then(|terrain| blocks::seen_block(terrain, *position))
+                .and_then(|terrain| blocks::seen_block(terrain, position))
                 .map(Told::Block),
             Question::World => Some(Told::Text(self.world.to_owned())),
             Question::GameMode(id) => seen(id).map(|seen| Told::GameMode(seen.game_mode)),
@@ -129,6 +137,9 @@ impl Server for Judging<'_> {
             Question::LookDirection(id) => {
                 seen(id).map(|seen| Told::Direction(seen.look_direction))
             }
+            Question::SpawnBot(_) => None,
+            Question::IsBot(id) => seen(id).map(|seen| Told::Bool(seen.is_bot)),
+            Question::Rotation(id) => seen(id).map(|seen| Told::Rotation(seen.rotation)),
         };
         told.unwrap_or(Told::Nothing)
     }
@@ -147,6 +158,7 @@ impl RunningPlugin {
             failures: 0,
             later: Vec::new(),
             ledger: Ledger::new(),
+            gone_bots: Vec::new(),
             crowd: BTreeMap::new(),
             item_names: Arc::default(),
             last_block: BTreeMap::new(),
@@ -200,10 +212,24 @@ impl RunningPlugin {
         Verdict::Deny(TURNED_OFF.to_owned())
     }
 
+    fn remove_gone_bots(&mut self, level: &mut Control<'_, Shelf>) {
+        for id in std::mem::take(&mut self.gone_bots) {
+            level.remove_puppet(id);
+        }
+    }
+
+    pub(crate) fn remove_bots(&mut self, level: &mut Control<'_, Shelf>) {
+        self.remove_gone_bots(level);
+        for id in std::mem::take(&mut self.ledger.bots) {
+            level.remove_puppet(id);
+        }
+    }
+
     fn fail(&mut self, error: &PluginError) {
         self.failures += 1;
         self.sandbox = None;
         self.later.clear();
+        self.gone_bots.extend(std::mem::take(&mut self.ledger.bots));
         self.ledger.clear_state();
         self.last_block.clear();
         self.must_start = true;
@@ -223,6 +249,7 @@ impl RunningPlugin {
         export: &str,
         happening: &Happening,
     ) -> Verdict {
+        self.remove_gone_bots(level);
         self.start_if_needed(level);
         let mut ledger = std::mem::replace(&mut self.ledger, Ledger::new());
         let code = Arc::clone(&self.code);
@@ -236,9 +263,13 @@ impl RunningPlugin {
         let failures = self.failures;
         let verdict = self.call(export, happening, &mut acting);
         if self.failures != failures {
+            for id in std::mem::take(&mut ledger.bots) {
+                level.remove_puppet(id);
+            }
             ledger.clear_state();
         }
         self.ledger = ledger;
+        self.remove_gone_bots(level);
         if self.failures == failures && !matches!(happening, Happening::Menu { button: None, .. }) {
             self.drain_closed_menus(level);
         }
@@ -481,17 +512,20 @@ impl RunningPlugin {
             Verdict::Fail(text) | Verdict::Deny(text) => Err(Reply::failed(text)),
             Verdict::Allow
             | Verdict::AllowWithoutDrops
+            | Verdict::AllowWith(_)
             | Verdict::Blueprint(_)
             | Verdict::Options(_) => Ok(Vec::new()),
         }
     }
 
     pub(crate) fn ticked(&mut self, level: &mut Control<'_, Shelf>) {
+        self.remove_gone_bots(level);
         self.ledger.blocks_left = MAX_FILLED_BLOCKS;
         self.ledger.projectiles_left = MAX_THROWN_PROJECTILES;
         self.ledger.explosions_left = MAX_EXPLOSIONS;
         if let Some(Err(error)) = self.sandbox.as_mut().map(Sandbox::rest) {
             self.fail(&error);
+            self.remove_gone_bots(level);
         }
         self.start_if_needed(level);
         for order in std::mem::take(&mut self.later) {
@@ -514,27 +548,32 @@ impl RunningPlugin {
                 self.act(level, &export, &Happening::Due(timer));
             }
         }
+        self.tell(level, "tick", Event::Tick);
         self.crowd.clear();
-        if !JUDGED
-            .iter()
-            .any(|event| self.code.compiled.events.contains(event))
+        if self.sandbox.is_none()
+            || !JUDGED
+                .iter()
+                .any(|event| self.code.compiled.events.contains(event))
         {
             return;
         }
         for id in level.players() {
-            let shared: &xo_player::Level = level;
+            let shared: &Level = level;
             if let (Some(name), Some(player)) = (shared.name_of(id), shared.player(id)) {
                 let held = player
                     .inventory()
                     .held()
                     .and_then(|stack| item_data(stack, shared.item_name(stack)));
+                let [pitch, yaw, _] = player.rotation();
                 let seen = Seen {
                     name: name.to_owned(),
                     position: player.position(),
                     look_direction: player.aim().1,
+                    rotation: [pitch, yaw],
                     health: player.health(),
                     game_mode: contract_mode(player.game_mode()),
                     held,
+                    is_bot: Level::is_puppet(id),
                 };
                 self.crowd.insert(id, seen);
             }

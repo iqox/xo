@@ -1,16 +1,17 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use xo_gameplay::with_features;
 use xo_player::{
-    Control, Effect, FIRST_PROJECTILE_ID, Feature, MAX_PENDING_FORMS, Menu, Module, Modules,
-    PlayerId, Setup, SetupError,
+    Control, Effect, FIRST_PROJECTILE_ID, FIRST_PUPPET_ID, Feature, MAX_PENDING_FORMS, MAX_PUPPETS,
+    Menu, Module, Modules, PlayerId, Setup, SetupError,
 };
 use xo_plugins::{Plugin, PluginError, Plugins};
 use xo_protocol::{
-    ACTOR_EVENT_HURT, BELOW_NAME_SLOT, BLOCK_ACTION_PREDICT_DESTROY, BlockAction, Enchantment,
-    GameMode, GamePacket, PLAYER_LIST_SLOT, ScoreChange, SetTitle,
+    ACTOR_EVENT_HURT, ANIMATE_CRITICAL_HIT, ANIMATE_SWING_ARM, BELOW_NAME_SLOT,
+    BLOCK_ACTION_PREDICT_DESTROY, BlockAction, Enchantment, GameMode, GamePacket, PLAYER_LIST_SLOT,
+    ScoreChange, SetTitle, Skin,
 };
 use xo_testing::{GROUND, SPAWN, TestServer};
 
@@ -3364,5 +3365,645 @@ fn {name}() {{
     assert_eq!(
         server.block_at([401, 70, 401]),
         Some("minecraft:gold_block")
+    );
+}
+
+const HUNTER: &str = r#"use xo::*;
+
+const SKIN: [u8; 64 * 64 * 4] = [0x80; 64 * 64 * 4];
+
+#[derive(Default)]
+struct Hunt {
+    bot: Option<Player>,
+    target: Option<Player>,
+    swings: u32,
+    hits: u32,
+    last_amount: f32,
+    ticks: u32,
+}
+
+#[command("Spawns a hunter bot")]
+fn spawn_hunter(player: Player, hunt: &mut Hunt) -> String {
+    let bot = Bot::new("Bot")
+        .name_tag("Vantorio")
+        .skin(&SKIN)
+        .at([10.5, 64.0, 0.5])
+        .facing(90.0)
+        .delay(2)
+        .spawn();
+    hunt.bot = bot;
+    hunt.target = Some(player);
+    let Some(bot) = bot else {
+        return "none".to_owned();
+    };
+    let bot_rot = bot.rotation();
+    let player_rot = player.rotation();
+    format!(
+        "{}:{}:{bot_rot:?}:{player_rot:?}",
+        bot.is_bot(),
+        player.is_bot()
+    )
+}
+
+#[command("Spawns a slim bot")]
+fn spawn_slim() -> String {
+    let bot = Bot::new("Slim")
+        .slim_skin(&SKIN)
+        .at([12.5, 64.0, 0.5])
+        .spawn();
+    format!("{}", bot.is_some_and(|bot| bot.is_bot()))
+}
+
+#[command("Pauses or resumes hunger")]
+fn pause_food(player: Player, paused: u8) {
+    player.pause_hunger(paused == 1);
+}
+
+#[command("Removes the hunter bot")]
+fn remove_hunter(hunt: &mut Hunt) {
+    if let Some(bot) = hunt.bot.take() {
+        bot.remove_bot();
+    }
+}
+
+#[command("Reports hunter counts")]
+fn hunt_stats(hunt: &mut Hunt) -> String {
+    format!(
+        "{}:{}:{}:{}",
+        hunt.ticks, hunt.swings, hunt.hits, hunt.last_amount
+    )
+}
+
+#[event]
+fn tick(hunt: &mut Hunt) {
+    hunt.ticks += 1;
+    let (Some(bot), Some(target)) = (hunt.bot, hunt.target) else {
+        return;
+    };
+    let (Some(bp), Some(tp)) = (bot.position(), target.position()) else {
+        return;
+    };
+    let dx = tp.x - bp.x;
+    let dz = tp.z - bp.z;
+    let yaw = (-dx).atan2(dz).to_degrees();
+    let dist_sq = dx * dx + dz * dz;
+    if dist_sq > 4.0 {
+        bot.steer(Steering {
+            forward: 1.0,
+            sprint: true,
+            yaw,
+            ..Steering::default()
+        });
+    } else {
+        bot.steer(Steering {
+            yaw,
+            ..Steering::default()
+        });
+        bot.swing();
+    }
+}
+
+#[event]
+fn swing(player: Player, hunt: &mut Hunt) {
+    if Some(player) == hunt.bot {
+        hunt.swings += 1;
+    }
+}
+
+#[event]
+fn hurt(attacker: Option<Player>, hunt: &mut Hunt) -> Answer {
+    if attacker.is_some() && attacker == hunt.bot {
+        return allow().with_damage(0.5).without_critical();
+    }
+    allow()
+}
+
+#[event]
+fn was_hurt(player: Player, attacker: Option<Player>, amount: f32, hunt: &mut Hunt) {
+    if attacker.is_some() && attacker == hunt.bot {
+        hunt.hits += 1;
+        hunt.last_amount = amount;
+        player.message(format!("was_hurt:{amount}"));
+    }
+}
+
+#[event]
+fn chat(player: Player, message: String) -> Answer {
+    if message == "judge_spawn" {
+        let spawned = Bot::new("Judge").spawn().is_some();
+        return deny(format!(
+            "spawn:{spawned}:bot:{}:rot:{}",
+            player.is_bot(),
+            player.rotation().is_some()
+        ));
+    }
+    if message == "judge_allow" {
+        return allow()
+            .with_damage(0.5)
+            .without_critical()
+            .keep_items()
+            .respawn_at([1.0, 64.0, 1.0]);
+    }
+    allow()
+}
+"#;
+
+fn hunter() -> &'static [u8] {
+    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    CODE.get_or_init(|| build(&written("hunter", HUNTER), "hunter"))
+}
+
+#[test]
+fn a_bot_walks_to_the_player_and_hits_them() {
+    let mut server = server(GameMode::Survival, [plugin("hunter", hunter())]);
+    let ana = server.join("Ana");
+    server.input(ana, |input| {
+        input.pitch = 15.0;
+        input.yaw = -45.0;
+    });
+    server.tick();
+
+    let spawn_reply = server.run(ana, "/spawn-hunter");
+    assert_eq!(
+        spawn_reply,
+        ["true:false:Some([0.0, 90.0]):Some([15.0, -45.0])"]
+    );
+    let bot_id = FIRST_PUPPET_ID;
+    let bot_profile = server.level().profile(bot_id).unwrap();
+    assert_eq!(bot_profile.name, "Bot");
+    assert!(!bot_profile.skin.slim_arms);
+    assert_eq!(bot_profile.skin.image.width, 64);
+    assert_eq!(bot_profile.skin.image.height, 64);
+
+    assert_eq!(server.run(ana, "/spawn-slim"), ["true"]);
+    let slim_profile = server.level().profile(FIRST_PUPPET_ID + 1).unwrap();
+    assert!(slim_profile.skin.slim_arms);
+
+    assert!(server.run(ana, "/pause-food 1").is_empty());
+    assert!(server.player(ana).unwrap().is_hunger_paused());
+    assert!(server.run(ana, "/pause-food 0").is_empty());
+    assert!(!server.player(ana).unwrap().is_hunger_paused());
+
+    server.messages(ana);
+    server.say(ana, "judge_spawn");
+    assert_eq!(server.messages(ana), ["spawn:false:bot:false:rot:true"]);
+    assert!(server.player(FIRST_PUPPET_ID + 2).is_none());
+
+    server.say(ana, "judge_allow");
+    assert_eq!(server.messages(ana), ["<Ana> judge_allow"]);
+
+    server.packets(ana);
+    server.ticks(60);
+
+    let ana_health = server.player(ana).unwrap().health();
+    assert!(ana_health < 20.0);
+    assert!((ana_health - 19.5).abs() < 0.01);
+    assert!(server.messages(ana).contains(&"was_hurt:0.5".to_owned()));
+
+    let stats = server.run(ana, "/hunt-stats");
+    let parts: Vec<&str> = stats[0].split(':').collect();
+    let ticks: u32 = parts[0].parse().unwrap();
+    let swings: u32 = parts[1].parse().unwrap();
+    let hits: u32 = parts[2].parse().unwrap();
+    let last_amount: f32 = parts[3].parse().unwrap();
+    assert!(ticks >= 60);
+    assert!(swings >= 1);
+    assert!(hits >= 1);
+    assert!((last_amount - 0.5).abs() < 0.01);
+
+    assert!(server.run(ana, "/remove-hunter").is_empty());
+    server.tick();
+    assert!(server.player(bot_id).is_none());
+}
+
+const DYING_RULES: &str = r#"use xo::*;
+
+#[event]
+fn hurt(attacker: Option<Player>) -> Answer {
+    let Some(attacker) = attacker else {
+        return allow();
+    };
+    match attacker.name().as_str() {
+        "Halfer" => allow().with_damage(0.5),
+        "SoftCrit" => allow().without_critical(),
+        "Both" => allow().with_damage(1.5).without_critical(),
+        "BadDmg" => allow().with_damage(-3.0),
+        "NanDmg" => allow().with_damage(f32::NAN),
+        _ => allow(),
+    }
+}
+
+#[event]
+fn dying(player: Player, killer: Option<Player>) -> Answer {
+    let _ = Bot::new("Blocked").spawn();
+    let killer_name = killer.map_or_else(|| "none".to_owned(), |who| who.name());
+    broadcast(format!("dying:{}:{killer_name}", player.name()));
+    match player.name().as_str() {
+        "Spared" => deny("spared"),
+        "BadPlace" => allow().keep_items().respawn_at([f32::NAN, 64.0, 0.0]),
+        "HighPlace" => allow().respawn_at([0.0, 5000.0, 0.0]),
+        "KeepOnly" => allow().keep_items(),
+        "Bot" => allow().keep_items().respawn_at([8.5, 64.0, 8.5]),
+        _ => allow().keep_items().respawn_at([15.5, 64.0, 15.5]),
+    }
+}
+
+#[command("Spawns a bot to test dying")]
+fn spawn_mortal() {
+    let bot = Bot::new("Bot").at([2.5, 64.0, 2.5]).spawn();
+    if let Some(bot) = bot {
+        bot.give("apple");
+    }
+}
+"#;
+
+fn dying_rules() -> &'static [u8] {
+    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    CODE.get_or_init(|| build(&written("dying_rules", DYING_RULES), "dying_rules"))
+}
+
+#[test]
+fn hurt_and_dying_answers_change_damage_criticals_items_and_respawn() {
+    let mut server = server(GameMode::Survival, [plugin("dying_rules", dying_rules())]);
+    let ana = server.join("Ana");
+    let halfer = server.join("Halfer");
+    let soft = server.join("SoftCrit");
+    let both = server.join("Both");
+    let bad = server.join("BadDmg");
+    let nan = server.join("NanDmg");
+    let spared = server.join("Spared");
+    let bad_place = server.join("BadPlace");
+    let high_place = server.join("HighPlace");
+    server.tick();
+
+    let crit_attack = |server: &mut TestServer, attacker: PlayerId, victim: PlayerId| {
+        let [x, y, z] = server.player(victim).unwrap().position();
+        server.walk_to(attacker, [x, y + 1.5, z + 1.5]);
+        server.walk_to(attacker, [x, y + 0.5, z + 1.5]);
+        server.packets(victim);
+        server.attack(attacker, victim);
+        server.tick();
+        server.packets(victim).into_iter().any(|packet| {
+            matches!(packet, GamePacket::Animate(anim) if anim.action == ANIMATE_CRITICAL_HIT)
+        })
+    };
+
+    assert!(!crit_attack(&mut server, both, ana));
+    assert!((server.player(ana).unwrap().health() - 18.5).abs() < 0.01);
+
+    server.ticks(15);
+    assert!(!crit_attack(&mut server, soft, ana));
+    assert!(server.player(ana).unwrap().health() < 18.5);
+
+    server.ticks(15);
+    let before_halfer = server.player(ana).unwrap().health();
+    assert!(crit_attack(&mut server, halfer, ana));
+    assert!((before_halfer - server.player(ana).unwrap().health() - 0.5).abs() < 0.01);
+
+    server.ticks(15);
+    let before_bad = server.player(ana).unwrap().health();
+    server.attack(bad, ana);
+    server.tick();
+    assert!(before_bad - server.player(ana).unwrap().health() >= 1.0);
+
+    server.ticks(15);
+    let before_nan = server.player(ana).unwrap().health();
+    server.attack(nan, ana);
+    server.tick();
+    assert!(before_nan - server.player(ana).unwrap().health() >= 1.0);
+
+    assert!(server.hold(ana, "apple", 3));
+    server.ticks(15);
+    while server.player(ana).unwrap().health() > 1.5 {
+        server.attack(both, ana);
+        server.ticks(15);
+    }
+    server.messages(ana);
+    server.attack(both, ana);
+    server.tick();
+    let ana_session = server.player(ana).unwrap();
+    assert!(ana_session.is_alive());
+    assert_eq!(ana_session.position(), [15.5, 64.0, 15.5]);
+    assert_eq!(ana_session.inventory().held().map(|s| s.count), Some(3));
+    assert!(server.messages(ana).contains(&"dying:Ana:Both".to_owned()));
+
+    server.messages(spared);
+    server.console("kill Spared");
+    server.tick();
+    assert!(server.player(spared).unwrap().is_alive());
+    assert_eq!(server.player(spared).unwrap().health(), 20.0);
+    assert!(server.messages(spared).contains(&"spared".to_owned()));
+
+    assert!(server.hold(bad_place, "apple", 2));
+    server.console("kill BadPlace");
+    server.tick();
+    assert!(!server.player(bad_place).unwrap().is_alive());
+    assert_eq!(
+        server
+            .player(bad_place)
+            .unwrap()
+            .inventory()
+            .held()
+            .map(|s| s.count),
+        Some(2)
+    );
+
+    server.console("kill HighPlace");
+    server.tick();
+    assert!(!server.player(high_place).unwrap().is_alive());
+
+    assert!(server.run(spared, "/spawn-mortal").is_empty());
+    let bot_id = FIRST_PUPPET_ID;
+    assert!(server.player(bot_id).is_some());
+    server.console("kill Bot");
+    server.tick();
+    let bot_session = server.player(bot_id).unwrap();
+    assert!(bot_session.is_alive());
+    assert_eq!(bot_session.position(), [8.5, 64.0, 8.5]);
+    assert_eq!(bot_session.inventory().held().map(|s| s.count), Some(1));
+}
+
+const OWNED_BOT: &str = r#"use xo::*;
+
+#[derive(Default)]
+struct Owned(Option<Player>);
+
+#[event]
+fn start(owned: &mut Owned) {
+    owned.0 = Bot::new("OwnedBot").at([5.5, 64.0, 5.5]).spawn();
+}
+
+#[command("Checks owned bot")]
+fn owned_pos(owned: &mut Owned) -> String {
+    match owned.0.and_then(|bot| bot.position()) {
+        Some(pos) => format!("{:.2},{:.2},{:.2}", pos.x, pos.y, pos.z),
+        None => "none".to_owned(),
+    }
+}
+
+#[command("Tries to crash the plugin")]
+fn crash_me() {
+    core::arch::wasm32::unreachable();
+}
+"#;
+
+const MEDDLER: &str = r#"use xo::*;
+
+#[command("Tries to steer, swing and remove everyone")]
+fn meddle() -> String {
+    let mut tried = 0;
+    for who in players() {
+        tried += 1;
+        who.steer(Steering {
+            forward: 1.0,
+            sprint: true,
+            yaw: 45.0,
+            ..Steering::default()
+        });
+        who.swing();
+        who.remove_bot();
+    }
+    tried.to_string()
+}
+"#;
+
+const KEEPER: &str = r#"use xo::*;
+
+#[event]
+fn start() {
+    Bot::new("KeeperBot").at([2.5, 64.0, 2.5]).spawn();
+}
+"#;
+
+fn owned_bot() -> &'static [u8] {
+    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    CODE.get_or_init(|| build(&written("owned_bot", OWNED_BOT), "owned_bot"))
+}
+
+fn meddler() -> &'static [u8] {
+    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    CODE.get_or_init(|| build(&written("meddler", MEDDLER), "meddler"))
+}
+
+fn keeper() -> &'static [u8] {
+    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    CODE.get_or_init(|| build(&written("keeper", KEEPER), "keeper"))
+}
+
+#[test]
+fn a_plugin_cannot_control_another_plugins_bot_or_a_real_player() {
+    let mut server = server(
+        GameMode::Survival,
+        [plugin("owned", owned_bot()), plugin("meddler", meddler())],
+    );
+    let ana = server.join("Ana");
+    server.tick();
+    let bot_id = FIRST_PUPPET_ID;
+    assert_eq!(server.run(ana, "/owned-pos"), ["5.50,64.00,5.50"]);
+
+    server.packets(ana);
+    assert_eq!(server.run(ana, "/meddle"), ["2"]);
+    server.ticks(10);
+
+    assert!(server.player(ana).is_some());
+    assert!(server.player(bot_id).is_some());
+    assert_eq!(server.run(ana, "/owned-pos"), ["5.50,64.00,5.50"]);
+    assert!(!server.packets(ana).iter().any(|packet| {
+        matches!(packet, GamePacket::Animate(anim) if anim.action == ANIMATE_SWING_ARM)
+    }));
+}
+
+static BOT_FOLDER: Mutex<Vec<Plugin>> = Mutex::new(Vec::new());
+
+fn change_bot_folder(plugins: Vec<Plugin>) {
+    *BOT_FOLDER.lock().unwrap_or_else(PoisonError::into_inner) = plugins;
+}
+
+struct BotFolder;
+
+impl Module for BotFolder {
+    type Player = ();
+
+    fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+        setup.options_from(|| {
+            let plugins = BOT_FOLDER.lock().unwrap_or_else(PoisonError::into_inner);
+            Ok(plugins.iter().cloned().collect::<Plugins>())
+        })
+    }
+}
+
+#[test]
+fn reload_restart_and_stop_remove_a_plugins_bots() {
+    change_bot_folder(vec![
+        plugin("owned", owned_bot()),
+        plugin("keeper", keeper()),
+    ]);
+    let modules = Plugins::default().add_to(Modules::default().with(|| BotFolder));
+    let mut server = match TestServer::with_modules(GameMode::Survival, &modules) {
+        Ok(server) => server,
+        Err(err) => unreachable!("{err}"),
+    };
+    server.start();
+    let ana = server.join("Ana");
+    server.tick();
+    let owned_id = FIRST_PUPPET_ID;
+    let keeper_id = FIRST_PUPPET_ID + 1;
+    assert!(server.player(owned_id).is_some());
+    assert!(server.player(keeper_id).is_some());
+
+    server.packets(ana);
+    change_bot_folder(vec![plugin("keeper", keeper())]);
+    assert!(server.reload_options().is_ok());
+    server.tick();
+    assert!(server.player(owned_id).is_none());
+    assert!(server.player(keeper_id).is_some());
+    assert!(
+        server
+            .packets(ana)
+            .iter()
+            .any(|packet| matches!(packet, GamePacket::RemoveActor(_)))
+    );
+
+    let mut replaced_keeper = keeper().to_vec();
+    replaced_keeper.extend_from_slice(&[0, 3, 2, b'v', b'2']);
+    change_bot_folder(vec![plugin("keeper", &replaced_keeper)]);
+    assert!(server.reload_options().is_ok());
+    server.tick();
+    assert!(server.player(keeper_id).is_none());
+    assert!(server.player(FIRST_PUPPET_ID + 2).is_some());
+
+    let mut server = TestServer::with_modules(
+        GameMode::Survival,
+        &Plugins::from_iter([plugin("owned", owned_bot())]).add_to(Modules::default()),
+    )
+    .unwrap();
+    server.start();
+    let ana = server.join("Ana");
+    server.tick();
+    assert!(server.player(FIRST_PUPPET_ID).is_some());
+    assert_eq!(server.run(ana, "/crash-me").len(), 1);
+    server.tick();
+    assert!(server.player(FIRST_PUPPET_ID).is_none());
+    assert!(server.player(FIRST_PUPPET_ID + 1).is_some());
+}
+
+const LIMITS_PLUGIN: &str = r#"use xo::*;
+
+const SKIN: [u8; 64 * 64 * 4] = [0xaa; 64 * 64 * 4];
+
+#[command("Spawns bots with bad or missing skins")]
+fn spawn_skins() -> String {
+    let empty = Bot::new("EmptySkin").skin(&[]).spawn().is_some();
+    let short = Bot::new("ShortSkin").skin(&[1, 2, 3, 4]).spawn().is_some();
+    let huge = Bot::new("HugeSkin")
+        .slim_skin(&vec![9; 100_000])
+        .spawn()
+        .is_some();
+    let plain = Bot::new("Plain").spawn().is_some();
+    format!("{empty}:{short}:{huge}:{plain}")
+}
+
+#[command("Tries bad numbers when spawning bots")]
+fn spawn_bad() -> String {
+    let cases = [
+        Bot::new("").spawn(),
+        Bot::new("NanPos").at([f32::NAN, 64.0, 0.0]).spawn(),
+        Bot::new("InfPos").at([f32::INFINITY, 64.0, 0.0]).spawn(),
+        Bot::new("HighPos").at([0.0, 5000.0, 0.0]).spawn(),
+        Bot::new("LowPos").at([0.0, -100.0, 0.0]).spawn(),
+        Bot::new("FarPos").at([1e9, 64.0, 0.0]).spawn(),
+        Bot::new("NanYaw").facing(f32::NAN).spawn(),
+        Bot::new("InfYaw").facing(f32::NEG_INFINITY).spawn(),
+    ];
+    format!("{}", cases.into_iter().flatten().count())
+}
+
+#[command("Spawns bots until the limit")]
+fn fill_bots() -> String {
+    let mut spawned = 0;
+    for i in 0..(MAX_BOTS + 10) {
+        if Bot::new(format!("B{i}")).skin(&SKIN).spawn().is_some() {
+            spawned += 1;
+        }
+    }
+    spawned.to_string()
+}
+
+const MAX_BOTS: usize = 105;
+
+#[command("Steers a bot with bad numbers")]
+fn bad_steer() -> String {
+    let Some(bot) = Bot::new("Steered").at([3.5, 64.0, 3.5]).spawn() else {
+        return "none".to_owned();
+    };
+    bot.steer(Steering {
+        forward: f32::NAN,
+        sideways: f32::INFINITY,
+        pitch: f32::NAN,
+        yaw: f32::NEG_INFINITY,
+        ..Steering::default()
+    });
+    format!("{:?}", bot.position())
+}
+"#;
+
+fn limits_plugin() -> &'static [u8] {
+    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    CODE.get_or_init(|| build(&written("limits_plugin", LIMITS_PLUGIN), "limits_plugin"))
+}
+
+#[test]
+fn bot_skins_bad_numbers_sharing_and_limit_are_enforced() {
+    let mut world = server(GameMode::Survival, [plugin("limits", limits_plugin())]);
+    let ana = world.join("Ana");
+    assert_eq!(world.run(ana, "/spawn-bad"), ["0"]);
+    assert_eq!(world.run(ana, "/spawn-skins"), ["true:true:true:true"]);
+    for offset in 0..4 {
+        let profile = world.level().profile(FIRST_PUPPET_ID + offset).unwrap();
+        assert_eq!(*profile.skin, Skin::default());
+    }
+    assert!(world.run(ana, "/bad-steer")[0].contains("3.5"));
+    world.ticks(5);
+    assert_eq!(
+        world.player(FIRST_PUPPET_ID + 4).unwrap().position(),
+        [3.5, 64.0, 3.5]
+    );
+
+    let mut crowded = server(GameMode::Survival, [plugin("limits", limits_plugin())]);
+    let ana = crowded.join("Ana");
+    assert_eq!(crowded.run(ana, "/fill-bots"), [MAX_PUPPETS.to_string()]);
+    let first_skin = &crowded.level().profile(FIRST_PUPPET_ID).unwrap().skin;
+    let last_skin = &crowded
+        .level()
+        .profile(FIRST_PUPPET_ID + u64::try_from(MAX_PUPPETS - 1).unwrap())
+        .unwrap()
+        .skin;
+    assert!(Arc::ptr_eq(first_skin, last_skin));
+}
+
+#[test]
+fn endless_tick_and_untrusted_bot_wire_messages_are_handled_safely() {
+    let endless_tick = handmade(r#"(func (export "xo1:event:tick") (loop $again (br $again)))"#);
+    let mut world = server(GameMode::Creative, [plugin("endless_tick", &endless_tick)]);
+    let ana = world.join("Ana");
+    world.ticks(5);
+    world.say(ana, "hello");
+    assert!(world.messages(ana).contains(&"<Ana> hello".to_owned()));
+
+    let long_name = format!(r"\01\0e\81\01{}\00\00\00\00\00\00\00\00", "a".repeat(129));
+    let wire_bots = handmade(&format!(
+        r#"(data (i32.const 64) "\01\0e\03Bot\00\02\05hello\00\00\00\00\00\00\00")
+        (data (i32.const 128) "{long_name}")
+        (func (export "xo1:event:start")
+            (call $send (i32.const 128) (i32.const 141))
+            (call $send (i32.const 64) (i32.const 21)))"#
+    ));
+    let mut wired = server(GameMode::Survival, [plugin("wire_bots", &wire_bots)]);
+    wired.tick();
+    assert!(wired.player(FIRST_PUPPET_ID).is_some());
+    assert!(wired.player(FIRST_PUPPET_ID + 1).is_none());
+    assert_eq!(
+        *wired.level().profile(FIRST_PUPPET_ID).unwrap().skin,
+        Skin::default()
     );
 }

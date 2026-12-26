@@ -58,7 +58,7 @@ impl Shelf {
         }
     }
 
-    fn change(&mut self, level: &Control<'_, Self>) {
+    fn change(&mut self, level: &mut Control<'_, Self>) {
         self.replace(level);
         for plugin in &mut self.plugins {
             plugin.learn(level, &self.item_names);
@@ -116,7 +116,7 @@ impl Shelf {
         }
     }
 
-    fn replace(&mut self, level: &Control<'_, Self>) {
+    fn replace(&mut self, level: &mut Control<'_, Self>) {
         let Some(plugins) = level.options::<Plugins>() else {
             return;
         };
@@ -130,6 +130,9 @@ impl Shelf {
             let kept = old.iter().position(is_same);
             let running = kept.map_or_else(|| open(plugin), |index| old.swap_remove(index));
             self.plugins.push(running);
+        }
+        for mut removed in old {
+            removed.remove_bots(level);
         }
     }
 }
@@ -259,6 +262,18 @@ impl Module for Shelf {
         }
     }
 
+    fn swung(&mut self, level: &mut Control<'_, Self>, player: PlayerId) {
+        for plugin in &mut self.plugins {
+            plugin.swung(level, player);
+        }
+    }
+
+    fn hurt(&mut self, level: &mut Control<'_, Self>, player: PlayerId, damage: &Damage) {
+        for plugin in &mut self.plugins {
+            plugin.was_hurt(level, player, damage);
+        }
+    }
+
     fn projectile_hit(&mut self, level: &mut Control<'_, Self>, impact: &Impact) {
         for plugin in &mut self.plugins {
             plugin.projectile_hit(level, impact);
@@ -320,5 +335,9 @@ impl Module for Shelf {
         first_refusal(&mut self.plugins, |plugin| {
             plugin.may_hurt(victim, attacker, damage)
         })
+    }
+
+    fn may_die(&mut self, player: &mut PlayerView<'_, ()>, death: &mut Death) -> Decision {
+        first_refusal(&mut self.plugins, |plugin| plugin.may_die(player, death))
     }
 }

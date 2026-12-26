@@ -5,7 +5,7 @@ use xo_player::{
 };
 
 use crate::blocks;
-use crate::check::NAMESPACE;
+use crate::check::{NAMESPACE, is_valid_world_pos};
 use crate::running::RunningPlugin;
 use crate::shelf::Shelf;
 
@@ -25,6 +25,7 @@ impl RunningPlugin {
         self.last_block.remove(&player);
         self.forget(player);
         self.close_open_menu(level, player);
+        self.ledger.bots.remove(&player);
         if self.hears("leave") {
             let name = profile.name.clone();
             let owner = (!Level::is_puppet(player)).then(|| Owner::Player(profile.account()));
@@ -69,6 +70,35 @@ impl RunningPlugin {
     pub(crate) fn respawned(&mut self, level: &mut Control<'_, Shelf>, player: PlayerId) {
         if self.hears("respawn") {
             self.tell(level, "respawn", Event::Respawn { player });
+        }
+    }
+
+    pub(crate) fn swung(&mut self, level: &mut Control<'_, Shelf>, player: PlayerId) {
+        if self.hears("swing") {
+            self.tell(level, "swing", Event::Swing { player });
+        }
+    }
+
+    pub(crate) fn was_hurt(
+        &mut self,
+        level: &mut Control<'_, Shelf>,
+        player: PlayerId,
+        damage: &Damage,
+    ) {
+        if self.hears("was_hurt") {
+            let attacker = damage
+                .cause
+                .attacker()
+                .filter(|attacker| *attacker != player);
+            self.tell(
+                level,
+                "was_hurt",
+                Event::WasHurt {
+                    player,
+                    attacker,
+                    amount: damage.amount,
+                },
+            );
         }
     }
 
@@ -182,6 +212,12 @@ impl RunningPlugin {
                 broken.drops.clear();
                 Decision::Allow
             }
+            Verdict::AllowWith(changes) => {
+                if changes.without_drops {
+                    broken.drops.clear();
+                }
+                Decision::Allow
+            }
             other => decision(other),
         }
     }
@@ -237,7 +273,7 @@ impl RunningPlugin {
         &mut self,
         victim: &PlayerView<'_, ()>,
         attacker: Option<&PlayerView<'_, ()>>,
-        damage: &Damage,
+        damage: &mut Damage,
     ) -> Decision {
         if !self.hears("hurt") {
             return Decision::Allow;
@@ -247,7 +283,46 @@ impl RunningPlugin {
             attacker: attacker.map(|attacker| attacker.id),
             amount: damage.amount,
         };
-        decision(self.judge(victim, attacker, None, "hurt", event))
+        match self.judge(victim, attacker, None, "hurt", event) {
+            Verdict::AllowWith(changes) => {
+                if let Some(amount) = changes.damage
+                    && amount.is_finite()
+                    && amount >= 0.0
+                {
+                    damage.amount = amount;
+                }
+                if changes.without_critical {
+                    damage.is_critical = false;
+                }
+                Decision::Allow
+            }
+            other => decision(other),
+        }
+    }
+
+    pub(crate) fn may_die(&mut self, player: &PlayerView<'_, ()>, death: &mut Death) -> Decision {
+        if !self.hears("dying") {
+            return Decision::Allow;
+        }
+        let event = Event::Dying {
+            player: player.id,
+            killer: death.killer,
+        };
+        match self.judge(player, None, None, "dying", event) {
+            Verdict::AllowWith(changes) => {
+                if changes.keep_items {
+                    death.keeps_items = true;
+                }
+                if let Some(place) = changes.respawn_at
+                    && is_valid_world_pos(place)
+                {
+                    death.respawn = place;
+                    death.respawns_at_once = true;
+                }
+                Decision::Allow
+            }
+            other => decision(other),
+        }
     }
 }
 

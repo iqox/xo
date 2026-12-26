@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use xo_contract::{BlockAt, Order, Question, Reply, Verdict};
+use xo_contract::{AllowChanges, BlockAt, Order, Question, Reply, Verdict};
 
 use crate::combat::Combat;
 use crate::custom::BlockValue;
@@ -124,20 +124,69 @@ impl From<&Block> for Block {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
     Allow,
     Deny(String),
     AllowWithoutDrops,
+    AllowWith(AllowChanges),
 }
 
 impl Answer {
+    fn with_allow(self, change: impl FnOnce(&mut AllowChanges)) -> Self {
+        match self {
+            Self::Allow => {
+                let mut changes = AllowChanges::default();
+                change(&mut changes);
+                Self::AllowWith(changes)
+            }
+            Self::AllowWithoutDrops => {
+                let mut changes = AllowChanges {
+                    without_drops: true,
+                    ..AllowChanges::default()
+                };
+                change(&mut changes);
+                Self::AllowWith(changes)
+            }
+            Self::AllowWith(mut changes) => {
+                change(&mut changes);
+                Self::AllowWith(changes)
+            }
+            Self::Deny(reason) => Self::Deny(reason),
+        }
+    }
+
     #[must_use]
     pub fn without_drops(self) -> Self {
         match self {
             Self::Allow | Self::AllowWithoutDrops => Self::AllowWithoutDrops,
+            Self::AllowWith(mut changes) => {
+                changes.without_drops = true;
+                Self::AllowWith(changes)
+            }
             Self::Deny(reason) => Self::Deny(reason),
         }
+    }
+
+    #[must_use]
+    pub fn with_damage(self, amount: impl Into<f64>) -> Self {
+        self.with_allow(|changes| changes.damage = Some(amount.into() as f32))
+    }
+
+    #[must_use]
+    pub fn without_critical(self) -> Self {
+        self.with_allow(|changes| changes.without_critical = true)
+    }
+
+    #[must_use]
+    pub fn keep_items(self) -> Self {
+        self.with_allow(|changes| changes.keep_items = true)
+    }
+
+    #[must_use]
+    pub fn respawn_at(self, place: impl Into<Position>) -> Self {
+        let Position { x, y, z } = place.into();
+        self.with_allow(|changes| changes.respawn_at = Some([x, y, z]))
     }
 }
 
@@ -153,6 +202,7 @@ impl From<Answer> for Verdict {
             Answer::Allow => Self::Allow,
             Answer::Deny(reason) => Self::Deny(reason),
             Answer::AllowWithoutDrops => Self::AllowWithoutDrops,
+            Answer::AllowWith(changes) => Self::AllowWith(changes),
         }
     }
 }

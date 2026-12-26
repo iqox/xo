@@ -1,5 +1,6 @@
 use xo_contract::{Order, PlayerNumber, Question, Reply};
 
+use crate::bot::Steering;
 use crate::combat::{Armour, Effect, Projectile};
 use crate::item::{Item, SlotItem};
 use crate::menu::{self, Menu};
@@ -212,5 +213,34 @@ impl Player {
             Reply::Direction(direction) => Some(direction),
             _ => None,
         }
+    }
+
+    pub fn steer(self, steering: Steering) {
+        order(Order::Steer(self.0, steering));
+    }
+
+    pub fn swing(self) {
+        order(Order::Swing(self.0));
+    }
+
+    pub fn remove_bot(self) {
+        order(Order::RemoveBot(self.0));
+    }
+
+    #[must_use]
+    pub fn is_bot(self) -> bool {
+        matches!(ask(Question::IsBot(self.0)), Reply::Bool(true))
+    }
+
+    #[must_use]
+    pub fn rotation(self) -> Option<[f32; 2]> {
+        match ask(Question::Rotation(self.0)) {
+            Reply::Rotation(rotation) => Some(rotation),
+            _ => None,
+        }
+    }
+
+    pub fn pause_hunger(self, is_paused: bool) {
+        order(Order::PauseHunger(self.0, is_paused));
     }
 }

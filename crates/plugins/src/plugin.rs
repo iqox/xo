@@ -20,7 +20,7 @@ const MAX_PACK_SECTION_OVERHEAD: usize = 1_024;
 pub const MAX_PLUGIN_FILE_BYTES: usize =
     MAX_PLUGIN_BYTES + MAX_PACK_BYTES + MAX_PACK_SECTION_OVERHEAD;
 const PREPARE_EVENT: &str = "prepare";
-const EVENTS: [&str; 18] = [
+const EVENTS: [&str; 22] = [
     "start",
     "join",
     "leave",
@@ -39,6 +39,10 @@ const EVENTS: [&str; 18] = [
     "click_player",
     "projectile_hit",
     PREPARE_EVENT,
+    "tick",
+    "swing",
+    "was_hurt",
+    "dying",
 ];
 
 pub const MAX_COMMANDS: usize = 256;
@@ -104,7 +108,7 @@ struct Nobody;
 impl Server for Nobody {
     fn obey(&mut self, _: Order) {}
 
-    fn answer(&mut self, _: &Question) -> Reply {
+    fn answer(&mut self, _: Question) -> Reply {
         Reply::Nothing
     }
 }

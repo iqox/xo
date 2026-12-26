@@ -6,6 +6,7 @@ use xo_player::{
     WorldError, enchantment_name, enchantment_named,
 };
 
+use crate::bots::CachedSkin;
 use crate::combat::{MAX_EXPLOSIONS, MAX_THROWN_PROJECTILES};
 use crate::shelf::Shelf;
 
@@ -15,6 +16,8 @@ pub(crate) const MAX_NAME_BYTES: usize = 128;
 pub(crate) const MAX_ENCHANTMENTS: usize = Enchantment::ALL.len();
 pub(crate) const MAX_STACK_COUNT: u16 = 64;
 pub(crate) const FARTHEST_BLOCK: i32 = 30_000_000;
+const LOWEST_Y: f32 = -64.0;
+const HIGHEST_Y: f32 = 4_096.0;
 const MAX_LOGGED_UNKNOWNS: usize = 64;
 const MAX_CLOSED_MENUS: usize = 64;
 const MAX_FAILED_DATA: usize = 1_024;
@@ -35,6 +38,8 @@ pub(crate) struct Ledger {
     pub(crate) departing: Option<(PlayerId, Owner)>,
     pub(crate) waiting_data: usize,
     pub(crate) failed_data: Vec<u32>,
+    pub(crate) bots: BTreeSet<PlayerId>,
+    pub(crate) last_skin: Option<CachedSkin>,
 }
 
 impl Ledger {
@@ -51,6 +56,8 @@ impl Ledger {
             departing: None,
             waiting_data: 0,
             failed_data: Vec::new(),
+            bots: BTreeSet::new(),
+            last_skin: None,
         }
     }
 
@@ -73,6 +80,7 @@ impl Ledger {
         self.pending_fills.clear();
         self.waiting_data = 0;
         self.failed_data.clear();
+        self.last_skin = None;
     }
 }
 
@@ -111,6 +119,15 @@ impl Unknowns {
         }
     }
 
+    pub(crate) fn note_skin(&mut self, plugin: &str) {
+        if self.0.len() < MAX_LOGGED_UNKNOWNS && self.0.insert(("skin", String::new())) {
+            tracing::warn!(
+                plugin,
+                "a bot skin must be 64 by 64 RGBA pixels (16384 bytes)"
+            );
+        }
+    }
+
     pub(crate) fn note_edit(&mut self, plugin: &str, error: EditError) {
         if self.0.len() >= MAX_LOGGED_UNKNOWNS {
             return;
@@ -128,6 +145,17 @@ impl Unknowns {
             tracing::warn!(plugin, "{error}");
         }
     }
+}
+
+#[allow(clippy::cast_precision_loss)]
+pub(crate) fn is_valid_world_pos([x, y, z]: [f32; 3]) -> bool {
+    let farthest = FARTHEST_BLOCK as f32;
+    x.is_finite()
+        && y.is_finite()
+        && z.is_finite()
+        && x.abs() <= farthest
+        && z.abs() <= farthest
+        && (LOWEST_Y..=HIGHEST_Y).contains(&y)
 }
 
 pub(crate) fn is_valid_block_pos(position: [i32; 3]) -> bool {

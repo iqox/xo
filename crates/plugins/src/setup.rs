@@ -147,7 +147,7 @@ impl Server for Preparing<'_> {
         }
     }
 
-    fn answer(&mut self, _: &Question) -> Reply {
+    fn answer(&mut self, _: Question) -> Reply {
         Reply::Nothing
     }
 }

@@ -74,7 +74,7 @@ type Guest<'a> = Caller<'a, Desk>;
 
 pub(crate) trait Server {
     fn obey(&mut self, order: Order);
-    fn answer(&mut self, question: &Question) -> Reply;
+    fn answer(&mut self, question: Question) -> Reply;
 }
 
 pub(crate) struct Sandbox {
@@ -147,7 +147,7 @@ impl Sandbox {
             match xo_contract::read(&asked).ok_or(PluginError::UnknownMessage)? {
                 Ask::Order(order) => server.obey(order),
                 Ask::Question(question) => {
-                    let reply = server.answer(&question);
+                    let reply = server.answer(question);
                     let reply = xo_contract::write(&reply);
                     self.deliver(reply.or_else(|| xo_contract::write(&Reply::Nothing)))?;
                 }

@@ -93,19 +93,25 @@ that you need.
 | `consume` | `player: Player`, `item: String` | no |
 | `click_player` | `player: Player`, `other: Player` | no |
 | `projectile_hit` | `projectile: String`, `thrower: Option<Player>`, `player: Option<Player>`, `block: Option<Block>`, `position: Position`, `velocity: [f32; 3]` | no |
+| `tick` | | no |
+| `swing` | `player: Player` | no |
+| `was_hurt` | `player: Player`, `attacker: Option<Player>`, `amount: f32` | no |
+| `dying` | `player: Player`, `killer: Option<Player>` | yes |
 
 `use_item` happens when a player clicks with an item in the hand and the click
 did not open or use a block, `release_item`
 when they let go of a bow (`ticks` says how long it was held) and `consume` when
-they finish eating or drinking.
+they finish eating or drinking. `tick` runs once in each tick of the world for
+plugins that write it. `was_hurt` runs after the damage is done, while `hurt` is
+asked before.
 
 An event that can answer returns an `Answer`: `allow()` or `deny("the reason")`.
 `allow_if(is_right)` allows or refuses without a text. In `break_block`, `allow().without_drops()` breaks the block without dropping
-items; in other events it acts like `allow()`. Without an answer it is allowed.
-In `chat`, `drop_item` and `hurt`, `block_at` gives `None`. Orders given inside these events, such as `player.message`, happen on the next
+items. In `hurt`, `allow().with_damage(0.5)` sets the damage and `allow().without_critical()` removes the critical hit (both can be used together). In `dying`, `allow().keep_items()` keeps the player's items and `allow().respawn_at([x, y, z])` brings the player back at once at that place. In other events these act like `allow()`. Without an answer it is allowed.
+In `chat`, `drop_item`, `hurt` and `dying`, `block_at` gives `None`. Orders given inside these events, such as `player.message`, happen on the next
 tick. In events that can answer, `player.take_item` takes nothing and returns
-`false`. `player.count_item` gives 0 there, and `player.is_cooling_down` gives
-`false`.
+`false`, `player.count_item` gives 0, `player.is_cooling_down` gives `false`,
+and `Bot::spawn` gives `None`.
 
 `click_block` runs once for each click on any block. `deny` stops everything that
 the click would do: open the block, use it, or place what is in the hand.
@@ -178,12 +184,13 @@ operator)]` keeps the command for operators.
   1)` takes them and returns `bool`, and `player.cool_down("ender_pearl",
   seconds(3))` / `player.is_cooling_down("ender_pearl")` manage cooldowns.
 - `player.add_effect(Effect::Regeneration, 2, seconds(5))` adds an `Effect`,
-  `player.clear_effects()` removes all effects, and `player.set_food(19)` sets
-  food up to 20.
+  `player.clear_effects()` removes all effects, `player.set_food(19)` sets
+  food up to 20, and `player.pause_hunger(true)` pauses hunger for that player.
 - `player.hurt(4.0)` deals normal damage, `player.push([x, y, z])` pushes the
   player, `player.throw(Projectile::arrow(), 1.5)` throws a `Projectile` (up
-  to 64 per tick), `player.set_score(5)` sets the score, and
-  `player.look_direction()` returns `Option<[f32; 3]>`.
+  to 64 per tick), `player.set_score(5)` sets the score,
+  `player.look_direction()` returns `Option<[f32; 3]>`, and `player.rotation()`
+  returns pitch and yaw as `Option<[f32; 2]>`.
 
 ## Blocks, positions and worlds
 
@@ -202,6 +209,31 @@ operator)]` keeps the command for operators.
   `player.teleport([4, 64, 4])` works directly.
 - Unknown item, block, enchantment, effect, projectile or sound names do nothing
   and are written once in the server log with the name of the plugin.
+
+## Bots
+
+A plugin can spawn bots (players that the plugin moves). `Bot::new("Bot").spawn()`
+returns `Option<Player>` (or `None` over the world limit or in events that can
+answer):
+
+```rust
+let bot: Option<Player> = Bot::new("Bot")
+    .name_tag("Vantorio")
+    .skin(SKIN)
+    .at([10.5, 64.0, 0.5])
+    .facing(90.0)
+    .delay(2)
+    .spawn();
+```
+
+- `skin` and `slim_skin` take 64 by 64 RGBA pixels (16,384 bytes). Without a
+  skin, or with another length, the bot uses the server's default skin.
+- `bot.steer(Steering { forward: 1.0, sprint: true, yaw: 90.0, ..Steering::default() })`
+  moves and turns the bot, `bot.swing()` makes it swing and attack,
+  `bot.remove_bot()` removes it, and `player.is_bot()` tells whether a player
+  is a bot.
+- A plugin can only steer, swing, and remove the bots that it made, and they
+  leave the world when the plugin stops, restarts, or is removed on reload.
 
 ## Timers
 

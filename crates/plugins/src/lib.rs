@@ -3,6 +3,7 @@
 
 mod act;
 mod blocks;
+mod bots;
 mod check;
 mod combat;
 mod events;

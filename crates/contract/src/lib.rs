@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, Serializer, de::DeserializeOwned};
 
 pub const EXPORT_PREFIX: &str = "xo1:";
 pub const EVENT: &str = "event:";
@@ -236,6 +236,51 @@ pub enum Happening {
     },
 }
 
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum BotSkin {
+    Default,
+    Invalid,
+    Pixels {
+        #[serde(serialize_with = "at_once")]
+        pixels: Vec<u8>,
+        slim: bool,
+    },
+}
+
+fn at_once<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_bytes(bytes)
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct BotData {
+    pub name: String,
+    pub name_tag: Option<String>,
+    pub skin: BotSkin,
+    pub position: Option<[f32; 3]>,
+    pub yaw: f32,
+    pub delay: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct Steering {
+    pub forward: f32,
+    pub sideways: f32,
+    pub jump: bool,
+    pub sprint: bool,
+    pub sneak: bool,
+    pub pitch: f32,
+    pub yaw: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct AllowChanges {
+    pub without_drops: bool,
+    pub damage: Option<f32>,
+    pub without_critical: bool,
+    pub keep_items: bool,
+    pub respawn_at: Option<[f32; 3]>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub enum Event {
     Start,
@@ -308,6 +353,19 @@ pub enum Event {
         velocity: [f32; 3],
     },
     Prepare,
+    Tick,
+    Swing {
+        player: PlayerNumber,
+    },
+    WasHurt {
+        player: PlayerNumber,
+        attacker: Option<PlayerNumber>,
+        amount: f32,
+    },
+    Dying {
+        player: PlayerNumber,
+        killer: Option<PlayerNumber>,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -374,6 +432,7 @@ pub enum Verdict {
     Blueprint(Blueprint),
     AllowWithoutDrops,
     Options(Vec<OptionEntry>),
+    AllowWith(AllowChanges),
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -416,6 +475,10 @@ pub enum Order {
     TurnOff(Feature),
     AddItem(CustomItemData),
     AddBlock(CustomBlockData),
+    Steer(PlayerNumber, Steering),
+    Swing(PlayerNumber),
+    RemoveBot(PlayerNumber),
+    PauseHunger(PlayerNumber, bool),
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -434,6 +497,9 @@ pub enum Question {
     CountItem(PlayerNumber, String),
     IsCoolingDown(PlayerNumber, String),
     LookDirection(PlayerNumber),
+    SpawnBot(BotData),
+    IsBot(PlayerNumber),
+    Rotation(PlayerNumber),
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -450,6 +516,8 @@ pub enum Reply {
     Count(u32),
     Direction([f32; 3]),
     Block(BlockAt),
+    Player(PlayerNumber),
+    Rotation([f32; 2]),
 }
 
 pub fn write<T: Serialize>(message: &T) -> Option<Vec<u8>> {
