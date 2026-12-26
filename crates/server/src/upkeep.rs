@@ -149,11 +149,9 @@ impl Upkeep {
         if needs_restart {
             Reply::failed(NEEDS_RESTART)
         } else {
-            Reply::done(if self.option_files.is_empty() {
-                format!("{CONFIG_PATH} is applied")
-            } else {
-                format!("{CONFIG_PATH} and the options of the modules are applied")
-            })
+            Reply::done(format!(
+                "{CONFIG_PATH}, the options and the plugins are applied"
+            ))
         }
     }
 }

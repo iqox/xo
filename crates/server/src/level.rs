@@ -862,6 +862,9 @@ impl LevelTask {
                 JournalEntry::ModuleFailed { name } => {
                     tracing::error!(%world, name, "a module failed, saving and closing its world");
                 }
+                JournalEntry::CommandsRefused { reason } => {
+                    tracing::error!(%world, reason, "the new commands of the plugins do not fit");
+                }
                 JournalEntry::CopyFailed { name, reason } => {
                     tracing::warn!(%name, reason, "copy not opened");
                 }

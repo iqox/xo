@@ -344,6 +344,7 @@ impl<'a> Author<'a> {
 pub(crate) type DataHandler<M> = Box<dyn FnOnce(&mut M, &mut Control<'_, M>, DataAnswer) + Send>;
 
 trait Installed: Send {
+    fn commands(&self) -> Vec<Command>;
     fn asked(&self, request: u64) -> bool;
     fn answer(&mut self, level: &mut Level, out: &mut Events, request: u64, answer: DataAnswer);
     fn admit(&mut self, profile: &PlayerProfile) -> Decision;
@@ -518,6 +519,10 @@ impl<M: Module> Installation<M> {
 }
 
 impl<M: Module> Installed for Installation<M> {
+    fn commands(&self) -> Vec<Command> {
+        self.module.commands()
+    }
+
     fn asked(&self, request: u64) -> bool {
         self.requests.contains_key(&request)
     }
@@ -646,7 +651,7 @@ impl<M: Module> Installed for Installation<M> {
 
 struct Entry {
     name: &'static str,
-    commands: Vec<&'static str>,
+    commands: Vec<Command>,
     installed: Option<Box<dyn Installed>>,
     has_failed: bool,
 }
@@ -673,7 +678,7 @@ pub(crate) struct InstalledModules {
 }
 
 impl InstalledModules {
-    pub(crate) fn add<M: Module>(&mut self, module: M, commands: Vec<&'static str>) {
+    pub(crate) fn add<M: Module>(&mut self, module: M, commands: Vec<Command>) {
         self.entries.push(Entry {
             name: type_name::<M>(),
             commands,
@@ -778,10 +783,12 @@ impl InstalledModules {
 
     pub(crate) fn started(&mut self, level: &mut Level, out: &mut Events) {
         self.live(level, out, Moment::Started);
+        self.renew_commands(level, out);
     }
 
     pub(crate) fn reloaded(&mut self, level: &mut Level, out: &mut Events) {
         self.live(level, out, Moment::Reloaded);
+        self.renew_commands(level, out);
     }
 
     pub(crate) fn ticked(&mut self, level: &mut Level, out: &mut Events) {
@@ -840,9 +847,21 @@ impl InstalledModules {
         }
     }
 
+    fn renew_commands(&mut self, level: &mut Level, out: &mut Events) {
+        for entry in &mut self.entries {
+            let commands = entry.call(None, |installed| Some(installed.commands()));
+            let Some(commands) = commands.filter(|commands| *commands != entry.commands) else {
+                continue;
+            };
+            if level.change_commands(&entry.commands, commands.clone(), out) {
+                entry.commands = commands;
+            }
+        }
+    }
+
     pub(crate) fn owns(&self, command: &str) -> bool {
         let mut commands = self.entries.iter().flat_map(|entry| &entry.commands);
-        commands.any(|owned| *owned == command)
+        commands.any(|owned| owned.name == command)
     }
 
     pub(crate) fn run(
@@ -854,7 +873,7 @@ impl InstalledModules {
     ) -> Result<Vec<Reply>, Reply> {
         let failed = Err(Reply::failed("The command failed"));
         let mut entries = self.entries.iter();
-        match entries.position(|entry| entry.commands.contains(&call.command)) {
+        match entries.position(|entry| owns(entry, call.command)) {
             Some(index) => self.call_with_level(index, level, out, failed, |module, level, out| {
                 module.obey(level, out, caller, call)
             }),
@@ -877,6 +896,10 @@ impl InstalledModules {
         self.failures_told = names.len();
         names
     }
+}
+
+fn owns(entry: &Entry, command: &str) -> bool {
+    entry.commands.iter().any(|owned| owned.name == command)
 }
 
 impl fmt::Debug for InstalledModules {

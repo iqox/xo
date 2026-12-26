@@ -4,7 +4,9 @@
 mod plugin;
 mod running;
 mod sandbox;
+mod shelf;
 
 pub use plugin::{MAX_PLUGIN_BYTES, Plugin, PluginError};
-pub use running::{MAX_FAILURES, RunningPlugin};
+pub use running::MAX_FAILURES;
 pub use sandbox::{FUEL_PER_TICK, MAX_ASKS_PER_TICK, MAX_PLUGIN_MEMORY};
+pub use shelf::{Plugins, Shelf};

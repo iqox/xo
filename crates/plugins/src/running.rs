@@ -1,15 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use xo_command::{Argument, Call, Command, Target};
+use xo_command::{Argument, Call, Target};
 use xo_contract::{BlockAt, Event, Happening, Order, Question, Reply as Told, Value, Verdict};
 use xo_player::{
-    BlockBreak, BlockPlacement, Caller, ChatLine, Control, Decision, Module, PlayerId,
-    PlayerProfile, PlayerView, Reply, Terrain,
+    BlockBreak, BlockPlacement, Caller, ChatLine, Control, Decision, PlayerId, PlayerProfile,
+    PlayerView, Reply, Terrain,
 };
 
 use crate::plugin::{Loaded, PluginError};
 use crate::sandbox::{Sandbox, Server};
+use crate::shelf::Shelf;
 
 pub const MAX_FAILURES: u32 = 3;
 const MAX_LATER_ORDERS: usize = 1_024;
@@ -17,7 +18,7 @@ const MAX_TIMERS: usize = 1_024;
 const JUDGED: [&str; 3] = ["chat", "break_block", "place_block"];
 const TURNED_OFF: &str = "A plugin of this server stopped working";
 
-pub struct RunningPlugin {
+pub(crate) struct RunningPlugin {
     code: Arc<Loaded>,
     sandbox: Option<Sandbox>,
     world: String,
@@ -35,7 +36,7 @@ struct Seen {
 }
 
 struct Acting<'a, 'b> {
-    level: &'a mut Control<'b, RunningPlugin>,
+    level: &'a mut Control<'b, Shelf>,
     timers: &'a mut BTreeSet<(u64, u32)>,
 }
 
@@ -189,7 +190,7 @@ impl RunningPlugin {
 
     fn act(
         &mut self,
-        level: &mut Control<'_, Self>,
+        level: &mut Control<'_, Shelf>,
         export: &str,
         happening: &Happening,
     ) -> Verdict {
@@ -206,13 +207,13 @@ impl RunningPlugin {
         verdict
     }
 
-    fn start(&mut self, level: &mut Control<'_, Self>) {
+    fn start(&mut self, level: &mut Control<'_, Shelf>) {
         self.must_start = false;
         self.world = level.name().to_string();
         self.tell(level, "start", Event::Start);
     }
 
-    fn tell(&mut self, level: &mut Control<'_, Self>, event: &'static str, what: Event) {
+    fn tell(&mut self, level: &mut Control<'_, Shelf>, event: &'static str, what: Event) {
         if self.code.events.contains(event) {
             let export = format!("xo1:event:{event}");
             self.act(level, &export, &Happening::Event(what));
@@ -262,8 +263,12 @@ impl RunningPlugin {
         let command = self.code.commands.first();
         event
             .map(|event| format!("xo1:event:{event}"))
-            .or_else(|| command.map(|command| format!("xo1:command:{}", command.name)))
+            .or_else(|| command.map(|command| command_export(command.name)))
     }
+}
+
+fn command_export(command: &str) -> String {
+    format!("xo1:command:{}", command.replace('-', "_"))
 }
 
 fn block_at(terrain: &Terrain<'_>, position: [i32; 3], block: u32) -> BlockAt {
@@ -271,7 +276,7 @@ fn block_at(terrain: &Terrain<'_>, position: [i32; 3], block: u32) -> BlockAt {
     BlockAt { position, name }
 }
 
-fn target(level: &Control<'_, RunningPlugin>, caller: Caller, target: &Target) -> Option<PlayerId> {
+fn target(level: &Control<'_, Shelf>, caller: Caller, target: &Target) -> Option<PlayerId> {
     match (target, caller) {
         (Target::Caller, Caller::Player(id)) => Some(id),
         (Target::Named(wanted), _) => level.players().into_iter().find(|id| {
@@ -282,16 +287,14 @@ fn target(level: &Control<'_, RunningPlugin>, caller: Caller, target: &Target) -
     }
 }
 
-impl Module for RunningPlugin {
-    type Player = ();
-
-    fn commands(&self) -> Vec<Command> {
-        self.code.commands.clone()
+impl RunningPlugin {
+    pub(crate) fn code(&self) -> &Arc<Loaded> {
+        &self.code
     }
 
-    fn run(
+    pub(crate) fn run(
         &mut self,
-        level: &mut Control<'_, Self>,
+        level: &mut Control<'_, Shelf>,
         caller: Caller,
         call: &Call,
     ) -> Result<Vec<Reply>, Reply> {
@@ -315,7 +318,7 @@ impl Module for RunningPlugin {
             },
             arguments,
         };
-        let export = format!("xo1:command:{}", call.command);
+        let export = command_export(call.command);
         match self.act(level, &export, &happening) {
             Verdict::Say(text) => Ok(vec![Reply::done(text)]),
             Verdict::Fail(text) | Verdict::Deny(text) => Err(Reply::failed(text)),
@@ -323,11 +326,11 @@ impl Module for RunningPlugin {
         }
     }
 
-    fn started(&mut self, level: &mut Control<'_, Self>) {
+    pub(crate) fn started(&mut self, level: &mut Control<'_, Shelf>) {
         self.start(level);
     }
 
-    fn ticked(&mut self, level: &mut Control<'_, Self>) {
+    pub(crate) fn ticked(&mut self, level: &mut Control<'_, Shelf>) {
         if let Some(Err(error)) = self.sandbox.as_mut().map(Sandbox::rest) {
             self.fail(&error);
         }
@@ -364,16 +367,21 @@ impl Module for RunningPlugin {
         }
     }
 
-    fn joined(&mut self, level: &mut Control<'_, Self>, player: PlayerId) {
+    pub(crate) fn joined(&mut self, level: &mut Control<'_, Shelf>, player: PlayerId) {
         self.tell(level, "join", Event::Join { player });
     }
 
-    fn left(&mut self, level: &mut Control<'_, Self>, player: PlayerId, profile: &PlayerProfile) {
+    pub(crate) fn left(
+        &mut self,
+        level: &mut Control<'_, Shelf>,
+        player: PlayerId,
+        profile: &PlayerProfile,
+    ) {
         let name = profile.name.clone();
         self.tell(level, "leave", Event::Leave { player, name });
     }
 
-    fn may_say(&mut self, player: &mut PlayerView<'_, ()>, line: &mut ChatLine) -> Decision {
+    pub(crate) fn may_say(&mut self, player: &mut PlayerView<'_, ()>, line: &ChatLine) -> Decision {
         let message = line.message.clone();
         let event = Event::Chat {
             player: player.id,
@@ -382,11 +390,11 @@ impl Module for RunningPlugin {
         self.judge(player, None, "chat", event)
     }
 
-    fn may_break(
+    pub(crate) fn may_break(
         &mut self,
         player: &mut PlayerView<'_, ()>,
         terrain: &Terrain<'_>,
-        broken: &mut BlockBreak,
+        broken: &BlockBreak,
     ) -> Decision {
         let event = Event::BreakBlock {
             player: player.id,
@@ -395,7 +403,7 @@ impl Module for RunningPlugin {
         self.judge(player, Some(terrain), "break_block", event)
     }
 
-    fn may_place(
+    pub(crate) fn may_place(
         &mut self,
         player: &mut PlayerView<'_, ()>,
         terrain: &Terrain<'_>,

@@ -1,15 +1,15 @@
 use std::path::Path;
 use std::{fs, io};
 
-use xo_player::Modules;
-use xo_plugins::{MAX_PLUGIN_BYTES, Plugin, PluginError};
+use xo_player::vanilla_commands;
+use xo_plugins::{MAX_PLUGIN_BYTES, Plugin, PluginError, Plugins};
 
 pub(crate) const PLUGINS_FOLDER: &str = "plugins";
 const EXTENSION: &str = "wasm";
 
-pub(crate) fn add_plugins(folder: &Path, mut modules: Modules) -> io::Result<Modules> {
+pub(crate) fn read_plugins(folder: &Path) -> io::Result<Plugins> {
     let entries = match fs::read_dir(folder) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(modules),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Plugins::default()),
         entries => entries?,
     };
     let mut files = Vec::new();
@@ -20,6 +20,8 @@ pub(crate) fn add_plugins(folder: &Path, mut modules: Modules) -> io::Result<Mod
         }
     }
     files.sort_unstable();
+    let mut plugins = Vec::new();
+    let mut commands = vanilla_commands().map_err(io::Error::other)?;
     for path in files {
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         let wrong = |err: &dyn std::fmt::Display| {
@@ -31,8 +33,13 @@ pub(crate) fn add_plugins(folder: &Path, mut modules: Modules) -> io::Result<Mod
         }
         let code = fs::read(&path).map_err(|err| wrong(&err))?;
         let plugin = Plugin::load(&name, &code).map_err(|err| wrong(&err))?;
-        tracing::info!(plugin = plugin.name(), "plugin loaded");
-        modules = plugin.add_to(modules);
+        let more = plugin.commands().to_vec();
+        commands = commands.with(more).map_err(|err| wrong(&err))?;
+        plugins.push(plugin);
     }
-    Ok(modules)
+    if !plugins.is_empty() {
+        let names: Vec<&str> = plugins.iter().map(Plugin::name).collect();
+        tracing::info!("plugins: {}", names.join(", "));
+    }
+    Ok(plugins.into_iter().collect())
 }

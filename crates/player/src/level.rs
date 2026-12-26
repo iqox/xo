@@ -619,9 +619,8 @@ impl Level {
 
     pub fn install<M: Module>(&mut self, module: M) -> Result<(), CommandSetError> {
         let commands = module.commands();
-        let names = commands.iter().map(|command| command.name).collect();
-        self.commands = self.commands.with(commands)?;
-        self.modules.add(module, names);
+        self.commands = self.commands.with(commands.clone())?;
+        self.modules.add(module, commands);
         Ok(())
     }
 

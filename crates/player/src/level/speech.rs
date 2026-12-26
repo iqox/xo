@@ -20,6 +20,7 @@ pub enum JournalEntry {
     Ran { name: String, line: String },
     Answered(Vec<Reply>),
     ModuleFailed { name: &'static str },
+    CommandsRefused { reason: String },
     CopyFailed { name: WorldName, reason: String },
     BlocksBusy,
 }

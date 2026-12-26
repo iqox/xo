@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use thiserror::Error;
@@ -7,9 +8,7 @@ use xo_command::{Access, Command, Parameter, ParameterKind};
 use xo_contract::{
     Blueprint, COMMAND, EVENT, EXPORT_PREFIX, Happening, Kind, Order, Question, Reply, Verdict,
 };
-use xo_player::Modules;
 
-use crate::running::RunningPlugin;
 use crate::sandbox::{Sandbox, Server};
 
 pub const MAX_PLUGIN_BYTES: usize = 16 * 1_024 * 1_024;
@@ -41,10 +40,11 @@ pub enum PluginError {
 }
 
 #[derive(Clone)]
-pub struct Plugin(Arc<Loaded>);
+pub struct Plugin(pub(crate) Arc<Loaded>);
 
 pub(crate) struct Loaded {
     pub(crate) name: String,
+    pub(crate) fingerprint: u64,
     pub(crate) engine: Engine,
     pub(crate) code: Module,
     pub(crate) events: BTreeSet<&'static str>,
@@ -66,6 +66,9 @@ impl Plugin {
         if code.len() > MAX_PLUGIN_BYTES {
             return Err(PluginError::TooLarge);
         }
+        let mut hasher = DefaultHasher::new();
+        code.hash(&mut hasher);
+        let fingerprint = hasher.finish();
         let mut config = Config::default();
         config.consume_fuel(true);
         let engine = Engine::new(&config);
@@ -102,6 +105,7 @@ impl Plugin {
         }
         Ok(Self(Arc::new(Loaded {
             name: name.to_owned(),
+            fingerprint,
             engine,
             code,
             events,
@@ -115,9 +119,13 @@ impl Plugin {
     }
 
     #[must_use]
-    pub fn add_to(self, modules: Modules) -> Modules {
-        modules.with(move || RunningPlugin::new(Arc::clone(&self.0)))
+    pub fn commands(&self) -> &[Command] {
+        &self.0.commands
     }
+}
+
+fn lasting(text: &str) -> &'static str {
+    String::leak(text.to_owned())
 }
 
 fn build(name: &str, blueprint: Blueprint) -> Command {
@@ -128,14 +136,14 @@ fn build(name: &str, blueprint: Blueprint) -> Command {
         Kind::Word => ParameterKind::Word,
     };
     let parameters = blueprint.parameters.into_iter().map(|parameter| Parameter {
-        name: String::leak(parameter.name),
+        name: lasting(&parameter.name),
         kind: kind(parameter.kind),
         is_optional: parameter.is_optional,
     });
     Command {
-        name: String::leak(name.to_owned()),
+        name: lasting(&name.replace('_', "-")),
         aliases: &[],
-        description: String::leak(blueprint.description),
+        description: lasting(&blueprint.description),
         access: if blueprint.for_operators {
             Access::Operator
         } else {

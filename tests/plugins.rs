@@ -1,10 +1,10 @@
 use std::path::Path;
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use xo_gameplay::with_features;
-use xo_player::{Feature, Modules};
-use xo_plugins::{Plugin, PluginError};
+use xo_player::{Feature, Module, Modules, Setup, SetupError};
+use xo_plugins::{Plugin, PluginError, Plugins};
 use xo_protocol::GameMode;
 use xo_testing::TestServer;
 
@@ -71,9 +71,8 @@ fn complete(modules: Modules, is_wanted: impl Fn(Feature) -> bool) -> Modules {
 }
 
 fn server(mode: GameMode, plugins: impl IntoIterator<Item = Plugin>) -> TestServer {
-    let modules = plugins
-        .into_iter()
-        .fold(Modules::default(), |modules, plugin| plugin.add_to(modules));
+    let plugins: Plugins = plugins.into_iter().collect();
+    let modules = plugins.add_to(Modules::default());
     match TestServer::with_modules(mode, &complete(modules, |_| true)) {
         Ok(mut server) => {
             server.start();
@@ -217,4 +216,67 @@ fn files_that_are_not_plugins_are_refused() {
         r#"(func (export "_initialize") (loop $again (br $again))) (func (export "xo1:event:join"))"#,
     );
     assert!(Plugin::load("endless", &endless).is_err());
+}
+
+static FOLDER: Mutex<Vec<Plugin>> = Mutex::new(Vec::new());
+
+fn change_folder(plugins: Vec<Plugin>) {
+    *FOLDER.lock().unwrap_or_else(PoisonError::into_inner) = plugins;
+}
+
+struct Folder;
+
+impl Module for Folder {
+    type Player = ();
+
+    fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+        setup.options_from(|| {
+            let plugins = FOLDER.lock().unwrap_or_else(PoisonError::into_inner);
+            Ok(plugins.iter().cloned().collect::<Plugins>())
+        })
+    }
+}
+
+#[test]
+fn a_reload_changes_only_the_plugins_that_changed() {
+    let refusing = |word: &str| {
+        handmade(&format!(
+            r#"(data (i32.const 64) "\02\01\02{word}")
+            (func (export "xo1:event:chat") (call $send (i32.const 64) (i32.const 5)))"#
+        ))
+    };
+    change_folder(vec![plugin("words", &refusing("no"))]);
+    let modules = Plugins::default().add_to(Modules::default().with(|| Folder));
+    let mut server = match TestServer::with_modules(GameMode::Survival, &modules) {
+        Ok(server) => server,
+        Err(err) => unreachable!("{err}"),
+    };
+    server.start();
+    let ana = server.join("Ana");
+    server.messages(ana);
+    server.say(ana, "hello");
+    assert_eq!(server.messages(ana), ["no"]);
+    assert_ne!(server.run(ana, "/heal"), ["Healed"]);
+
+    change_folder(vec![plugin("welcome", welcome())]);
+    assert!(server.reload_options().is_ok());
+    server.messages(ana);
+    server.say(ana, "hello");
+    assert_eq!(server.messages(ana), ["<Ana> hello"]);
+    assert_eq!(server.run(ana, "/heal"), ["Healed"]);
+
+    change_folder(vec![
+        plugin("welcome", welcome()),
+        plugin("words", &refusing("ay")),
+    ]);
+    assert!(server.reload_options().is_ok());
+    server.ticks(65);
+    let messages = server.messages(ana);
+    assert!(messages.contains(&"Feeling better?".to_owned()));
+    server.say(ana, "hello");
+    assert_eq!(server.messages(ana), ["ay"]);
+
+    change_folder(Vec::new());
+    assert!(server.reload_options().is_ok());
+    assert_ne!(server.run(ana, "/heal"), ["Healed"]);
 }

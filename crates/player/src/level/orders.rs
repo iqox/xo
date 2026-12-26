@@ -209,6 +209,31 @@ impl Level {
         commands
     }
 
+    pub(crate) fn change_commands(
+        &mut self,
+        old: &[Command],
+        new: Vec<Command>,
+        out: &mut Events,
+    ) -> bool {
+        let is_kept = |command: &&Command| !old.iter().any(|gone| gone.name == command.name);
+        let kept = self.commands.commands(Access::Operator).filter(is_kept);
+        match CommandSet::new(kept.cloned().chain(new).collect()) {
+            Ok(commands) => self.commands = commands,
+            Err(err) => {
+                let reason = err.to_string();
+                self.journal.push(JournalEntry::CommandsRefused { reason });
+                return false;
+            }
+        }
+        for (id, member) in &self.members {
+            if member.session().is_some() {
+                let commands = self.command_list(self.is_operator(member));
+                push_packets(*id, vec![GamePacket::AvailableCommands(commands)], out);
+            }
+        }
+        true
+    }
+
     pub(super) fn obey(&mut self, id: PlayerId, request: CommandRequest, out: &mut Events) {
         let now = self.now_millis();
         let Some(member) = self.members.get_mut(&id) else {

@@ -19,8 +19,13 @@ struct Plan {
     read: fn(&str, &str) -> Result<Shared, SetupError>,
 }
 
+type Source = Box<dyn Fn() -> Result<Shared, SetupError> + Send + Sync>;
+
 #[derive(Default)]
-pub struct OptionPlans(Vec<Plan>);
+pub struct OptionPlans {
+    files: Vec<Plan>,
+    sources: Vec<(TypeId, Source)>,
+}
 
 impl OptionPlans {
     pub(crate) fn add<T: DeserializeOwned + Send + Sync + 'static>(
@@ -37,14 +42,14 @@ impl OptionPlans {
             return Err(format!("`{name}` cannot be the name of a file of options").into());
         }
         let kind = TypeId::of::<T>();
-        if self.0.iter().any(|plan| plan.name == name) {
+        if self.files.iter().any(|plan| plan.name == name) {
             return Err(format!("another module already has the options `{name}`").into());
         }
-        if self.0.iter().any(|plan| plan.kind == kind) {
+        if self.has(kind) {
             return Err(format!("the type of the options `{name}` is already in use").into());
         }
         read::<T>(defaults, defaults).map_err(|err| format!("the options `{name}`: {err}"))?;
-        self.0.push(Plan {
+        self.files.push(Plan {
             kind,
             name,
             defaults,
@@ -53,9 +58,28 @@ impl OptionPlans {
         Ok(())
     }
 
+    pub(crate) fn add_source<T: Send + Sync + 'static>(
+        &mut self,
+        read: impl Fn() -> Result<T, SetupError> + Send + Sync + 'static,
+    ) -> Result<(), SetupError> {
+        let kind = TypeId::of::<T>();
+        if self.has(kind) {
+            return Err("the type of these options is already in use".into());
+        }
+        let read = move || Ok(Arc::new(read()?) as Shared);
+        self.sources.push((kind, Box::new(read)));
+        Ok(())
+    }
+
+    fn has(&self, kind: TypeId) -> bool {
+        let sources = self.sources.iter().map(|(kind, _)| *kind);
+        let mut kinds = self.files.iter().map(|plan| plan.kind).chain(sources);
+        kinds.any(|used| used == kind)
+    }
+
     #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    pub fn has_files(&self) -> bool {
+        !self.files.is_empty()
     }
 
     pub fn read<E: fmt::Display>(
@@ -63,12 +87,15 @@ impl OptionPlans {
         mut written: impl FnMut(&str, &str) -> Result<String, E>,
     ) -> Result<ModuleOptions, SetupError> {
         let mut options = BTreeMap::new();
-        for plan in &self.0 {
+        for plan in &self.files {
             let failed = |err: String| format!("the options `{}`: {err}", plan.name);
             let written =
                 written(plan.name, plan.defaults).map_err(|err| failed(err.to_string()))?;
             let read = (plan.read)(plan.defaults, &written);
             options.insert(plan.kind, read.map_err(|err| failed(err.to_string()))?);
+        }
+        for (kind, read) in &self.sources {
+            options.insert(*kind, read()?);
         }
         Ok(ModuleOptions(Arc::new(options)))
     }

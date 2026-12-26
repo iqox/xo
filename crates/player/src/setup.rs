@@ -89,6 +89,13 @@ impl Setup {
         self.options.add::<T>(name, defaults)
     }
 
+    pub fn options_from<T: Send + Sync + 'static>(
+        &mut self,
+        read: impl Fn() -> Result<T, SetupError> + Send + Sync + 'static,
+    ) -> Result<(), SetupError> {
+        self.options.add_source(read)
+    }
+
     pub fn take_options(&mut self) -> OptionPlans {
         std::mem::take(&mut self.options)
     }
