@@ -480,8 +480,8 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
                 refreshing = false;
                 continue;
             }
-            ended = &mut level_task => {
-                break Err(io::Error::other(format!("the level stopped: {ended:?}")));
+            _ = &mut level_task => {
+                break Err(io::Error::other("the main world stopped"));
             }
             Some(ended) = sessions.join_next(), if !sessions.is_empty() => {
                 if let Err(err) = ended {

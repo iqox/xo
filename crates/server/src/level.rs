@@ -417,6 +417,9 @@ impl LevelTask {
 
     async fn rescue(&mut self, replies: &mut mpsc::Receiver<StorageReply>) {
         self.is_closing = true;
+        for events in self.players.values_mut() {
+            let _ = events.send(LevelEvent::Kick(server_closed()));
+        }
         self.level.request_save();
         while self.ask_storage() && self.level.is_saving() {
             let Some(reply) = replies.recv().await else {
