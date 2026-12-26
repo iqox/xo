@@ -255,3 +255,16 @@ fn a_world_whose_generator_is_missing_does_not_open_as_flat() {
     let reason = "no module brings the generator \"mountains\"";
     assert!(said.contains(reason), "{said}");
 }
+
+#[test]
+fn the_land_of_a_seed_never_changes() {
+    let mut print = 0xcbf2_9ce4_8422_2325_u64;
+    for seed in SEEDS {
+        for [x, z] in (0..64).map(|step| [step % 8 * 37 - 130, step / 8 * 41 - 150]) {
+            for byte in TERRAIN.column(seed, [x, z]).packet(x, z).payload {
+                print = (print ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+    }
+    assert_eq!(print, 0xee51_fce2_e65d_e541, "{print:#x}");
+}
