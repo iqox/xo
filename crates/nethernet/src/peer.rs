@@ -186,6 +186,7 @@ pub(crate) async fn drive(link: PeerLink) {
                     };
                     tracing::info!(%peer, "nethernet data channels open");
                     if accept.try_send(connection).is_err() {
+                        tracing::warn!(%peer, "nethernet peer closed, too many are waiting to join");
                         return;
                     }
                     channels = Some(Channels {
@@ -197,7 +198,10 @@ pub(crate) async fn drive(link: PeerLink) {
                     let Some(open) = &channels else {
                         return;
                     };
-                    if open.inbound.try_send(message).is_err() {
+                    if let Err(err) = open.inbound.try_send(message) {
+                        if matches!(err, mpsc::error::TrySendError::Full(_)) {
+                            tracing::warn!(%peer, "nethernet peer closed, too many unread messages");
+                        }
                         return;
                     }
                 }
@@ -229,7 +233,8 @@ pub(crate) async fn drive(link: PeerLink) {
                     flush(&mut session, &socket, &mut events).await;
                     return;
                 };
-                if session.send(&payload).is_err() {
+                if let Err(err) = session.send(&payload) {
+                    tracing::warn!(%peer, %err, "nethernet peer closed, nothing more can be sent");
                     return;
                 }
             }
