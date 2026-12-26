@@ -171,3 +171,22 @@ fn a_module_put_back_to_an_older_version_is_noticed() {
     drop(file);
     assert_ne!(files_of(&game).unwrap(), before);
 }
+
+#[test]
+fn the_program_shares_the_libraries_already_built_for_the_launcher() {
+    let features = |manifest: &str| -> Vec<String> {
+        let manifest: toml::Table = toml::from_str(manifest).unwrap();
+        let features = manifest["dependencies"]["tokio"]["features"].as_array();
+        let names = features.unwrap().iter().map(|name| name.as_str().unwrap());
+        names.map(str::to_owned).collect()
+    };
+    let launcher = concat!(env!("CARGO_MANIFEST_DIR"), "/crates/launcher/Cargo.toml");
+    let launcher = features(&fs::read_to_string(launcher).unwrap());
+    let server = concat!(env!("CARGO_MANIFEST_DIR"), "/crates/server/Cargo.toml");
+    let server = features(&fs::read_to_string(server).unwrap());
+    let program = features(&Program::new(&[]).unwrap().manifest);
+    for feature in launcher {
+        let is_shared = program.contains(&feature) || server.contains(&feature);
+        assert!(is_shared, "{feature} would build tokio twice");
+    }
+}

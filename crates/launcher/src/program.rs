@@ -41,7 +41,7 @@ edition = "2024"
 [workspace]
 
 [dependencies]
-tokio = {{ version = "1", features = ["macros", "rt-multi-thread"] }}
+tokio = {{ version = "1", features = ["macros", "process", "rt-multi-thread"] }}
 xo-server = {{ path = "../../crates/server" }}
 {dependencies}"#
             ),
