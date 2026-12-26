@@ -527,12 +527,16 @@ impl Driver {
             .receive_datagram(Bytes::copy_from_slice(raw), now_ms)
         {
             Ok(events) => events,
-            Err(_) => {
+            Err(err) => {
+                let was_connected = entry.session.state() == SessionState::Connected;
                 entry.strikes = entry.strikes.saturating_add(1);
                 if entry.strikes >= MALFORMED_STRIKE_LIMIT {
                     entry.session.abort();
                 }
                 if entry.session.state() == SessionState::Disconnected {
+                    if was_connected {
+                        tracing::warn!(%peer, %err, "raknet connection closed, damaged data");
+                    }
                     self.disconnect_and_remove(peer, now_ms).await;
                 }
                 return;
@@ -750,8 +754,11 @@ impl Driver {
                         return true;
                     };
                     if let Some(tx) = &entry.payload_tx
-                        && tx.try_send(data).is_err()
+                        && let Err(err) = tx.try_send(data)
                     {
+                        if matches!(err, mpsc::error::TrySendError::Full(_)) {
+                            tracing::warn!(%peer, "raknet connection closed, too many unread messages");
+                        }
                         disconnect = true;
                         break;
                     }
@@ -778,11 +785,9 @@ impl Driver {
                 let Some(entry) = entry.filter(|entry| entry.id == session) else {
                     return;
                 };
-                if entry
-                    .session
-                    .send(payload, reliability, order_channel)
-                    .is_err()
-                {
+                let sent = entry.session.send(payload, reliability, order_channel);
+                if let Err(err) = sent {
+                    tracing::warn!(%peer, %err, "raknet connection closed, nothing more can be sent");
                     entry.session.abort();
                     self.disconnect_and_remove(peer, now_ms).await;
                     return;
@@ -826,6 +831,7 @@ impl Driver {
                 self.tick_remove.push(peer);
                 continue;
             }
+            let was_connected = entry.session.state() == SessionState::Connected;
             let (outgoing, events) = entry.session.tick(now_ms);
             for datagram in outgoing {
                 self.tick_outgoing.push((peer, datagram));
@@ -834,6 +840,9 @@ impl Driver {
                 .iter()
                 .any(|event| matches!(event, SessionEvent::Disconnected))
             {
+                if was_connected {
+                    tracing::info!(%peer, "raknet connection closed, the other side stopped answering");
+                }
                 self.tick_remove.push(peer);
             }
         }
