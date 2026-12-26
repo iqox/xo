@@ -106,7 +106,10 @@ pub use dropped_item::{
     MAX_DROPPED_ITEMS_PER_CHUNK, SCATTERED_PICKUP_DELAY, THROWN_PICKUP_DELAY,
 };
 pub use effect::{ActiveEffect, Effect, LONGEST_EFFECT_TICKS};
-pub use enchanting::{enchantment_fits, enchantment_rivals, highest_enchantment_level};
+pub use enchanting::{
+    enchantment_fits, enchantment_name, enchantment_named, enchantment_rivals,
+    highest_enchantment_level,
+};
 pub use experience::{Experience, HIGHEST_LEVEL};
 pub use fact::Click;
 pub use falling::{FIRST_FALLING_BLOCK_ID, MAX_FALLING_BLOCKS};
@@ -192,5 +195,6 @@ pub use support::{attached_block, is_supported};
 pub use terrain::Terrain;
 pub use timer::{Cooldown, TimerId, seconds};
 pub use weather::{FIRST_LIGHTNING_ID, Weather};
+pub use xo_protocol::{Enchantment, GameMode, ItemStack};
 pub use zone::Zone;
 pub use zones::{Breaking, ZoneRules, Zones};

@@ -1,0 +1,164 @@
+use std::collections::BTreeSet;
+
+use xo_contract::{ItemData, Mode};
+use xo_player::{
+    Control, Enchantment, GameMode, ItemStack, MAX_FILLED_BLOCKS, enchantment_name,
+    enchantment_named,
+};
+
+use crate::shelf::Shelf;
+
+pub(crate) const MAX_TEXT_BYTES: usize = 4_096;
+pub(crate) const MAX_SCREEN_TEXT_BYTES: usize = 256;
+pub(crate) const MAX_NAME_BYTES: usize = 128;
+pub(crate) const MAX_ENCHANTMENTS: usize = Enchantment::ALL.len();
+pub(crate) const MAX_STACK_COUNT: u16 = 64;
+pub(crate) const FARTHEST_BLOCK: i32 = 30_000_000;
+const MAX_LOGGED_UNKNOWNS: usize = 64;
+const NAMESPACE: &str = "minecraft:";
+
+#[derive(Default)]
+pub(crate) struct Unknowns(BTreeSet<(&'static str, String)>);
+
+pub(crate) struct Ledger {
+    pub(crate) timers: BTreeSet<(u64, u32)>,
+    pub(crate) unknowns: Unknowns,
+    pub(crate) blocks_left: u64,
+}
+
+impl Ledger {
+    pub(crate) fn new() -> Self {
+        Self {
+            timers: BTreeSet::new(),
+            unknowns: Unknowns::default(),
+            blocks_left: MAX_FILLED_BLOCKS,
+        }
+    }
+}
+
+impl Unknowns {
+    pub(crate) fn note(&mut self, plugin: &str, kind: &'static str, name: &str) {
+        if self.0.len() >= MAX_LOGGED_UNKNOWNS {
+            return;
+        }
+        let shown: String = name.chars().take(MAX_NAME_BYTES).collect();
+        let key = (kind, shown);
+        if self.0.contains(&key) {
+            return;
+        }
+        tracing::warn!(plugin, "unknown {kind} `{}`", key.1.escape_debug());
+        self.0.insert(key);
+    }
+}
+
+pub(crate) fn is_valid_block_pos(position: [i32; 3]) -> bool {
+    let range = -FARTHEST_BLOCK..=FARTHEST_BLOCK;
+    range.contains(&position[0]) && range.contains(&position[2])
+}
+
+pub(crate) fn is_valid_sound(name: &str) -> bool {
+    let is_word = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_'))
+    };
+    name.len() <= MAX_NAME_BYTES && name.split('.').all(is_word)
+}
+
+pub(crate) fn resolve_block(
+    level: &Control<'_, Shelf>,
+    plugin: &str,
+    unknowns: &mut Unknowns,
+    name: &str,
+) -> Option<u32> {
+    let block = (name.len() <= MAX_NAME_BYTES)
+        .then(|| level.block(name))
+        .flatten();
+    if block.is_none() {
+        unknowns.note(plugin, "block", name);
+    }
+    block
+}
+
+pub(crate) fn build_item(
+    level: &Control<'_, Shelf>,
+    plugin: &str,
+    unknowns: &mut Unknowns,
+    item: &ItemData,
+    max_count: i32,
+) -> Option<ItemStack> {
+    if item.count == 0
+        || i32::from(item.count) > max_count
+        || item.enchantments.len() > MAX_ENCHANTMENTS
+        || item
+            .display_name
+            .as_ref()
+            .is_some_and(|name| name.len() > MAX_SCREEN_TEXT_BYTES)
+    {
+        return None;
+    }
+    let Some(mut stack) = (item.name.len() <= MAX_NAME_BYTES)
+        .then(|| level.item(&item.name, item.count))
+        .flatten()
+    else {
+        unknowns.note(plugin, "item", &item.name);
+        return None;
+    };
+    if let Some(name) = &item.display_name {
+        stack = stack.named(name);
+    }
+    if item.unbreakable {
+        stack = stack.unbreakable();
+    }
+    for (name, level) in &item.enchantments {
+        let short = name.strip_prefix(NAMESPACE).unwrap_or(name);
+        let enchantment = (name.len() <= MAX_NAME_BYTES)
+            .then(|| enchantment_named(short))
+            .flatten();
+        match enchantment {
+            Some(enchantment) if *level > 0 => {
+                stack = stack.enchanted(enchantment, *level);
+            }
+            Some(_) => {}
+            None => unknowns.note(plugin, "enchantment", name),
+        }
+    }
+    Some(stack)
+}
+
+pub(crate) fn item_data(stack: &ItemStack, name: Option<&str>) -> Option<ItemData> {
+    let name = name?.to_owned();
+    let display_name = stack.custom_name().map(str::to_owned);
+    let unbreakable = stack.is_unbreakable();
+    let enchantments = stack
+        .enchantments()
+        .into_iter()
+        .filter_map(|(enchantment, level)| Some((enchantment_name(enchantment)?.to_owned(), level)))
+        .collect();
+    Some(ItemData {
+        name,
+        count: stack.count,
+        display_name,
+        unbreakable,
+        enchantments,
+    })
+}
+
+pub(crate) const fn game_mode(mode: Mode) -> GameMode {
+    match mode {
+        Mode::Survival => GameMode::Survival,
+        Mode::Creative => GameMode::Creative,
+        Mode::Adventure => GameMode::Adventure,
+        Mode::Spectator => GameMode::Spectator,
+    }
+}
+
+pub(crate) const fn contract_mode(mode: GameMode) -> Mode {
+    match mode {
+        GameMode::Survival => Mode::Survival,
+        GameMode::Creative => Mode::Creative,
+        GameMode::Adventure => Mode::Adventure,
+        GameMode::Spectator => Mode::Spectator,
+    }
+}

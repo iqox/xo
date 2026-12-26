@@ -17,6 +17,30 @@ pub struct BlockAt {
     pub name: String,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum Mode {
+    Survival,
+    Creative,
+    Adventure,
+    Spectator,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct TitleText {
+    pub text: String,
+    pub subtitle: String,
+    pub times: [u16; 3],
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ItemData {
+    pub name: String,
+    pub count: u16,
+    pub display_name: Option<String>,
+    pub unbreakable: bool,
+    pub enchantments: Vec<(String, u8)>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub enum Happening {
     Event(Event),
@@ -104,9 +128,21 @@ pub enum Order {
     Broadcast(String),
     Heal(PlayerNumber, f32),
     Teleport(PlayerNumber, [f32; 3]),
-    Give(PlayerNumber, String, u16),
+    Give(PlayerNumber, ItemData),
     SetBlock([i32; 3], String),
     Wake { timer: u32, ticks: u32 },
+    Title(PlayerNumber, TitleText),
+    ActionBar(PlayerNumber, String),
+    Sidebar(PlayerNumber, String, Vec<String>),
+    HideSidebar(PlayerNumber),
+    Sound(PlayerNumber, String),
+    SetGameMode(PlayerNumber, Mode),
+    KeepState(PlayerNumber),
+    RestoreState(PlayerNumber),
+    SetItem(PlayerNumber, u8, Option<ItemData>),
+    Hold(PlayerNumber, u8),
+    ClearItems(PlayerNumber),
+    Fill([i32; 3], [i32; 3], String),
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -117,6 +153,8 @@ pub enum Question {
     Health(PlayerNumber),
     Block([i32; 3]),
     World,
+    GameMode(PlayerNumber),
+    HeldItem(PlayerNumber),
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -126,6 +164,8 @@ pub enum Reply {
     Text(String),
     Position([f32; 3]),
     Number(f32),
+    GameMode(Mode),
+    Item(ItemData),
 }
 
 pub fn write<T: Serialize>(message: &T) -> Option<Vec<u8>> {

@@ -3,6 +3,7 @@ use std::vec::IntoIter;
 pub use xo_contract::Event;
 use xo_contract::{BlockAt, Blueprint, Happening, Kind, Parameter, PlayerNumber, Value, Verdict};
 
+pub use crate::item::SlotItem;
 use crate::player::Player;
 pub use crate::state::with_state;
 use crate::timer;

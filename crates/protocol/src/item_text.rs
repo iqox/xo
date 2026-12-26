@@ -218,6 +218,14 @@ impl ItemStack {
     }
 
     #[must_use]
+    pub fn is_unbreakable(&self) -> bool {
+        self.nbt
+            .as_deref()
+            .and_then(|nbt| nbt.get(UNBREAKABLE)?.as_i8())
+            .is_some_and(|flag| flag != 0)
+    }
+
+    #[must_use]
     pub fn dyed(self, [red, green, blue]: [u8; 3]) -> Self {
         self.with_fields(|fields| {
             let colour = i32::from_be_bytes([u8::MAX, red, green, blue]);

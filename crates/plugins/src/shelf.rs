@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use xo_command::{Call, Command};
@@ -29,18 +30,24 @@ impl Plugins {
     }
 }
 
-pub struct Shelf(Vec<RunningPlugin>);
+pub struct Shelf {
+    plugins: Vec<RunningPlugin>,
+    item_names: BTreeMap<i32, String>,
+}
 
 impl Shelf {
     fn new(plugins: &Plugins) -> Self {
-        Self(plugins.iter().map(open).collect())
+        Self {
+            plugins: plugins.iter().map(open).collect(),
+            item_names: BTreeMap::new(),
+        }
     }
 
     fn change(&mut self, level: &Control<'_, Self>) {
         let Some(plugins) = level.options::<Plugins>() else {
             return;
         };
-        let mut old = std::mem::take(&mut self.0);
+        let mut old = std::mem::take(&mut self.plugins);
         for plugin in plugins.iter() {
             let is_same = |running: &RunningPlugin| {
                 let code = running.code();
@@ -48,15 +55,18 @@ impl Shelf {
             };
             let kept = old.iter().position(is_same);
             let running = kept.map_or_else(|| open(plugin), |index| old.swap_remove(index));
-            self.0.push(running);
+            self.plugins.push(running);
         }
     }
+}
 
-    fn first_refusal(&mut self, ask: impl FnMut(&mut RunningPlugin) -> Decision) -> Decision {
-        let mut decisions = self.0.iter_mut().map(ask);
-        let refusal = decisions.find(|decision| *decision != Decision::Allow);
-        refusal.unwrap_or(Decision::Allow)
-    }
+fn first_refusal(
+    plugins: &mut [RunningPlugin],
+    ask: impl FnMut(&mut RunningPlugin) -> Decision,
+) -> Decision {
+    let mut decisions = plugins.iter_mut().map(ask);
+    let refusal = decisions.find(|decision| *decision != Decision::Allow);
+    refusal.unwrap_or(Decision::Allow)
 }
 
 fn open(plugin: &Plugin) -> RunningPlugin {
@@ -67,7 +77,10 @@ impl Module for Shelf {
     type Player = ();
 
     fn commands(&self) -> Vec<Command> {
-        let commands = self.0.iter().flat_map(|plugin| &plugin.code().commands);
+        let commands = self
+            .plugins
+            .iter()
+            .flat_map(|plugin| &plugin.code().commands);
         commands.cloned().collect()
     }
 
@@ -81,15 +94,19 @@ impl Module for Shelf {
             let mut commands = plugin.code().commands.iter();
             commands.any(|command| command.name == call.command)
         };
-        match self.0.iter_mut().find(owns) {
+        match self.plugins.iter_mut().find(owns) {
             Some(plugin) => plugin.run(level, caller, call),
             None => Err(Reply::failed("That command is not here any more")),
         }
     }
 
     fn started(&mut self, level: &mut Control<'_, Self>) {
+        self.item_names = level
+            .items()
+            .map(|(name, id)| (id, name.to_owned()))
+            .collect();
         self.change(level);
-        for plugin in &mut self.0 {
+        for plugin in &mut self.plugins {
             plugin.started(level);
         }
     }
@@ -99,25 +116,28 @@ impl Module for Shelf {
     }
 
     fn ticked(&mut self, level: &mut Control<'_, Self>) {
-        for plugin in &mut self.0 {
+        for plugin in &mut self.plugins {
             plugin.ticked(level);
         }
     }
 
     fn joined(&mut self, level: &mut Control<'_, Self>, player: PlayerId) {
-        for plugin in &mut self.0 {
+        for plugin in &mut self.plugins {
             plugin.joined(level, player);
         }
     }
 
     fn left(&mut self, level: &mut Control<'_, Self>, player: PlayerId, profile: &PlayerProfile) {
-        for plugin in &mut self.0 {
+        for plugin in &mut self.plugins {
             plugin.left(level, player, profile);
         }
     }
 
     fn may_say(&mut self, player: &mut PlayerView<'_, ()>, line: &mut ChatLine) -> Decision {
-        self.first_refusal(|plugin| plugin.may_say(player, line))
+        let item_names = &self.item_names;
+        first_refusal(&mut self.plugins, |plugin| {
+            plugin.may_say(player, item_names, line)
+        })
     }
 
     fn may_break(
@@ -126,7 +146,10 @@ impl Module for Shelf {
         terrain: &Terrain<'_>,
         broken: &mut BlockBreak,
     ) -> Decision {
-        self.first_refusal(|plugin| plugin.may_break(player, terrain, broken))
+        let item_names = &self.item_names;
+        first_refusal(&mut self.plugins, |plugin| {
+            plugin.may_break(player, terrain, item_names, broken)
+        })
     }
 
     fn may_place(
@@ -135,6 +158,9 @@ impl Module for Shelf {
         terrain: &Terrain<'_>,
         placed: &BlockPlacement,
     ) -> Decision {
-        self.first_refusal(|plugin| plugin.may_place(player, terrain, placed))
+        let item_names = &self.item_names;
+        first_refusal(&mut self.plugins, |plugin| {
+            plugin.may_place(player, terrain, item_names, placed)
+        })
     }
 }

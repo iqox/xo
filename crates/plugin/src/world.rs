@@ -17,6 +17,17 @@ impl From<[f32; 3]> for Position {
     }
 }
 
+impl From<[i32; 3]> for Position {
+    #[allow(clippy::cast_precision_loss)]
+    fn from([x, y, z]: [i32; 3]) -> Self {
+        Self {
+            x: x as f32,
+            y: y as f32,
+            z: z as f32,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Block(pub(crate) BlockAt);
 
@@ -83,6 +94,10 @@ pub fn block_at(position: [i32; 3]) -> Option<Block> {
 
 pub fn set_block(position: [i32; 3], name: impl Into<String>) {
     order(Order::SetBlock(position, name.into()));
+}
+
+pub fn fill(from: [i32; 3], to: [i32; 3], name: impl Into<String>) {
+    order(Order::Fill(from, to, name.into()));
 }
 
 #[must_use]

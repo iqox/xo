@@ -3,8 +3,8 @@
 A plugin is one `.wasm` file in the `plugins/` folder. xo loads every file of
 that folder when it starts, and each world runs its own copy of the plugin.
 
-Plugins are new. For now they know players, chat, commands and blocks; what is
-missing here can still be done with a [module](modules.md).
+Plugins are new. For now they know players, chat, commands, screens, items and
+blocks; what is missing here can still be done with a [module](modules.md).
 
 ## Your first plugin
 
@@ -98,6 +98,38 @@ When the first parameter is a `Player`, it is who typed the command. Return a
 text to answer, or a `Result` to answer with an error. `#[command("Heals you",
 operator)]` keeps the command for operators.
 
+## Showing things and playing sounds
+
+- `player.title("Go!")` shows a title on screen. For a subtitle or custom times,
+  build `Title::new("Go!").subtitle("Last one wins").times(0, 20, 5)` and call
+  `player.show_title(&title)`.
+- `player.action_bar("3 left")` shows text above the hotbar.
+- `player.sidebar("Spleef", ["Players: 3", "Time: 20"])` shows up to 15 lines on
+  the side of the screen, and `player.hide_sidebar()` removes it.
+- `player.sound("random.click")` plays a sound to the player.
+
+## Game mode, state and items
+
+- `player.set_game_mode(GameMode::Adventure)` changes the mode, and
+  `player.game_mode()` returns `Option<GameMode>`.
+- `player.keep_state()` saves a player's items, position, health and mode before
+  a match, and `player.restore_state()` puts them back.
+- `Item::new("diamond_shovel").count(1).named("Snow breaker").unbreakable().enchant("efficiency", 5)`
+  builds an item. `player.give("apple")` accepts either an `Item` or a plain name.
+- `player.set_item(slot, item)` puts an item in a slot (or clears it with
+  `None`), `player.hold(slot)` chooses the hotbar slot, `player.clear_items()`
+  empties the inventory, and `player.held_item()` returns `Option<Item>` with
+  `name()` and `is("diamond_shovel")`.
+
+## Blocks and positions
+
+- `fill([x, y, z], [x, y, z], "snow")` fills a box of blocks within the server's
+  fill limits.
+- `Position` can be built from both `[f32; 3]` and `[i32; 3]`, so
+  `player.teleport([4, 64, 4])` works directly.
+- Unknown item, block, enchantment or sound names do nothing and are written once
+  in the server log with the name of the plugin.
+
 ## Timers
 
 `after(seconds(3), || ..)` runs once and `every(seconds(1), || ..)` repeats. Both
@@ -132,7 +164,7 @@ timer.
 ## Limits
 
 A plugin cannot open files or the network. In each tick it may use 50 million
-units of work, about 25 ms, and speak 10,000 times to the server; it may use 64 MiB of
+units of work, about 25 ms, and speak 10,000 times to the server and fill 262,144 blocks; it may use 64 MiB of
 memory. When it goes over a limit or panics, xo writes why in the log and starts
 it again, without what it remembered. After three failures it stays off until
 the server restarts, and the world goes on without it.

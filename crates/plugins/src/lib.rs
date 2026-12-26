@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod act;
+mod check;
 mod plugin;
 mod running;
 mod sandbox;

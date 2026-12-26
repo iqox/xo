@@ -1,20 +1,23 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use xo_command::{Argument, Call, Target};
-use xo_contract::{BlockAt, Event, Happening, Order, Question, Reply as Told, Value, Verdict};
+use xo_contract::{
+    BlockAt, Event, Happening, ItemData, Mode, Order, Question, Reply as Told, Value, Verdict,
+};
 use xo_player::{
-    BlockBreak, BlockPlacement, Caller, ChatLine, Control, Decision, PlayerId, PlayerProfile,
-    PlayerView, Reply, Terrain,
+    BlockBreak, BlockPlacement, Caller, ChatLine, Control, Decision, MAX_FILLED_BLOCKS, PlayerId,
+    PlayerProfile, PlayerView, Reply, Terrain,
 };
 
+use crate::act;
+use crate::check::{Ledger, contract_mode, is_valid_block_pos, item_data};
 use crate::plugin::{Loaded, PluginError};
 use crate::sandbox::{Sandbox, Server};
 use crate::shelf::Shelf;
 
 pub const MAX_FAILURES: u32 = 3;
 const MAX_LATER_ORDERS: usize = 1_024;
-const MAX_TIMERS: usize = 1_024;
 const JUDGED: [&str; 3] = ["chat", "break_block", "place_block"];
 const TURNED_OFF: &str = "A plugin of this server stopped working";
 
@@ -25,7 +28,7 @@ pub(crate) struct RunningPlugin {
     must_start: bool,
     failures: u32,
     later: Vec<Order>,
-    timers: BTreeSet<(u64, u32)>,
+    ledger: Ledger,
     crowd: BTreeMap<PlayerId, Seen>,
 }
 
@@ -33,11 +36,14 @@ struct Seen {
     name: String,
     position: [f32; 3],
     health: f32,
+    game_mode: Mode,
+    held: Option<ItemData>,
 }
 
 struct Acting<'a, 'b> {
     level: &'a mut Control<'b, Shelf>,
-    timers: &'a mut BTreeSet<(u64, u32)>,
+    ledger: &'a mut Ledger,
+    plugin: &'a str,
 }
 
 struct Judging<'a> {
@@ -49,62 +55,11 @@ struct Judging<'a> {
 
 impl Server for Acting<'_, '_> {
     fn obey(&mut self, order: Order) {
-        let level = &mut *self.level;
-        match order {
-            Order::Message(id, text) => level.tell(id, text),
-            Order::Broadcast(text) => level.broadcast(text),
-            Order::Heal(id, amount) => {
-                if let Some(mut player) = level.player(id).filter(|_| amount.is_finite()) {
-                    player.heal(amount);
-                }
-            }
-            Order::Teleport(id, place) => {
-                if let Some(mut player) = level.player(id) {
-                    player.teleport(place);
-                }
-            }
-            Order::Give(id, item, count) => {
-                if let Some(stack) = level.item(&item, count)
-                    && let Some(mut player) = level.player(id)
-                {
-                    player.give_or_drop(stack);
-                }
-            }
-            Order::SetBlock(position, name) => {
-                if let Some(block) = level.block(&name) {
-                    let _ = level.set_block(position, block);
-                }
-            }
-            Order::Wake { timer, ticks } => {
-                if self.timers.len() < MAX_TIMERS {
-                    let due = level.now() + u64::from(ticks.max(1));
-                    self.timers.insert((due, timer));
-                } else {
-                    tracing::warn!("a plugin has more than {MAX_TIMERS} timers, one was left out");
-                }
-            }
-        }
+        act::obey(self.level, self.ledger, self.plugin, order);
     }
 
     fn answer(&mut self, question: &Question) -> Told {
-        let level = &*self.level;
-        let told = match question {
-            Question::Players => Some(Told::Players(level.players())),
-            Question::Name(id) => level.name_of(*id).map(|name| Told::Text(name.to_owned())),
-            Question::Position(id) => level.position(*id).map(Told::Position),
-            Question::Health(id) => {
-                let level: &xo_player::Level = level;
-                level
-                    .player(*id)
-                    .map(|player| Told::Number(player.health()))
-            }
-            Question::Block(position) => {
-                let name = level.terrain().name_at(*position);
-                name.map(|name| Told::Text(name.to_owned()))
-            }
-            Question::World => Some(Told::Text(level.name().to_string())),
-        };
-        told.unwrap_or(Told::Nothing)
+        act::answer(self.level, question)
     }
 }
 
@@ -123,10 +78,14 @@ impl Server for Judging<'_> {
             Question::Position(id) => seen(id).map(|seen| Told::Position(seen.position)),
             Question::Health(id) => seen(id).map(|seen| Told::Number(seen.health)),
             Question::Block(position) => {
-                let name = self.terrain.and_then(|terrain| terrain.name_at(*position));
+                let name = is_valid_block_pos(*position)
+                    .then(|| self.terrain.and_then(|terrain| terrain.name_at(*position)))
+                    .flatten();
                 name.map(|name| Told::Text(name.to_owned()))
             }
             Question::World => Some(Told::Text(self.world.to_owned())),
+            Question::GameMode(id) => seen(id).map(|seen| Told::GameMode(seen.game_mode)),
+            Question::HeldItem(id) => seen(id).and_then(|seen| seen.held.clone()).map(Told::Item),
         };
         told.unwrap_or(Told::Nothing)
     }
@@ -141,7 +100,7 @@ impl RunningPlugin {
             must_start: true,
             failures: 0,
             later: Vec::new(),
-            timers: BTreeSet::new(),
+            ledger: Ledger::new(),
             crowd: BTreeMap::new(),
         };
         plugin.open();
@@ -177,7 +136,7 @@ impl RunningPlugin {
     fn fail(&mut self, error: &PluginError) {
         self.failures += 1;
         self.sandbox = None;
-        self.timers.clear();
+        self.ledger.timers.clear();
         self.must_start = true;
         let name = &self.code.name;
         if self.failures < MAX_FAILURES {
@@ -194,16 +153,19 @@ impl RunningPlugin {
         export: &str,
         happening: &Happening,
     ) -> Verdict {
-        let mut timers = std::mem::take(&mut self.timers);
+        let mut ledger = std::mem::replace(&mut self.ledger, Ledger::new());
+        let code = Arc::clone(&self.code);
         let mut acting = Acting {
             level,
-            timers: &mut timers,
+            ledger: &mut ledger,
+            plugin: &code.name,
         };
         let failures = self.failures;
         let verdict = self.call(export, happening, &mut acting);
-        if self.failures == failures {
-            self.timers = timers;
+        if self.failures != failures {
+            ledger.timers.clear();
         }
+        self.ledger = ledger;
         verdict
     }
 
@@ -224,12 +186,17 @@ impl RunningPlugin {
         &mut self,
         player: &PlayerView<'_, ()>,
         terrain: Option<&Terrain<'_>>,
+        item_names: &BTreeMap<i32, String>,
         event: &'static str,
         what: Event,
     ) -> Decision {
         if self.sandbox.is_none() || !self.code.events.contains(event) {
             return Decision::Allow;
         }
+        let held = player.session.inventory().held().and_then(|stack| {
+            let name = item_names.get(&stack.network_id).map(String::as_str);
+            item_data(stack, name)
+        });
         let mut crowd = std::mem::take(&mut self.crowd);
         crowd.insert(
             player.id,
@@ -237,6 +204,8 @@ impl RunningPlugin {
                 name: player.profile.name.clone(),
                 position: player.session.position(),
                 health: player.session.health(),
+                game_mode: contract_mode(player.session.game_mode()),
+                held,
             },
         );
         let mut later = std::mem::take(&mut self.later);
@@ -331,6 +300,7 @@ impl RunningPlugin {
     }
 
     pub(crate) fn ticked(&mut self, level: &mut Control<'_, Shelf>) {
+        self.ledger.blocks_left = MAX_FILLED_BLOCKS;
         if let Some(Err(error)) = self.sandbox.as_mut().map(Sandbox::rest) {
             self.fail(&error);
         }
@@ -338,14 +308,13 @@ impl RunningPlugin {
             self.start(level);
         }
         for order in std::mem::take(&mut self.later) {
-            let timers = &mut self.timers;
-            Acting { level, timers }.obey(order);
+            act::obey(level, &mut self.ledger, &self.code.name, order);
         }
-        while let Some(&(due, timer)) = self.timers.first() {
+        while let Some(&(due, timer)) = self.ledger.timers.first() {
             if due > level.now() {
                 break;
             }
-            self.timers.remove(&(due, timer));
+            self.ledger.timers.remove(&(due, timer));
             if let Some(export) = self.any_export() {
                 self.act(level, &export, &Happening::Due(timer));
             }
@@ -357,10 +326,16 @@ impl RunningPlugin {
         for id in level.players() {
             let shared: &xo_player::Level = level;
             if let (Some(name), Some(player)) = (shared.name_of(id), shared.player(id)) {
+                let held = player
+                    .inventory()
+                    .held()
+                    .and_then(|stack| item_data(stack, shared.item_name(stack)));
                 let seen = Seen {
                     name: name.to_owned(),
                     position: player.position(),
                     health: player.health(),
+                    game_mode: contract_mode(player.game_mode()),
+                    held,
                 };
                 self.crowd.insert(id, seen);
             }
@@ -381,38 +356,45 @@ impl RunningPlugin {
         self.tell(level, "leave", Event::Leave { player, name });
     }
 
-    pub(crate) fn may_say(&mut self, player: &mut PlayerView<'_, ()>, line: &ChatLine) -> Decision {
+    pub(crate) fn may_say(
+        &mut self,
+        player: &mut PlayerView<'_, ()>,
+        item_names: &BTreeMap<i32, String>,
+        line: &ChatLine,
+    ) -> Decision {
         let message = line.message.clone();
         let event = Event::Chat {
             player: player.id,
             message,
         };
-        self.judge(player, None, "chat", event)
+        self.judge(player, None, item_names, "chat", event)
     }
 
     pub(crate) fn may_break(
         &mut self,
         player: &mut PlayerView<'_, ()>,
         terrain: &Terrain<'_>,
+        item_names: &BTreeMap<i32, String>,
         broken: &BlockBreak,
     ) -> Decision {
         let event = Event::BreakBlock {
             player: player.id,
             block: block_at(terrain, broken.position, broken.block),
         };
-        self.judge(player, Some(terrain), "break_block", event)
+        self.judge(player, Some(terrain), item_names, "break_block", event)
     }
 
     pub(crate) fn may_place(
         &mut self,
         player: &mut PlayerView<'_, ()>,
         terrain: &Terrain<'_>,
+        item_names: &BTreeMap<i32, String>,
         placed: &BlockPlacement,
     ) -> Decision {
         let event = Event::PlaceBlock {
             player: player.id,
             block: block_at(terrain, placed.position, placed.block),
         };
-        self.judge(player, Some(terrain), "place_block", event)
+        self.judge(player, Some(terrain), item_names, "place_block", event)
     }
 }

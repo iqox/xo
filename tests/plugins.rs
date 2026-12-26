@@ -5,8 +5,10 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use xo_gameplay::with_features;
 use xo_player::{Feature, Module, Modules, Setup, SetupError};
 use xo_plugins::{Plugin, PluginError, Plugins};
-use xo_protocol::GameMode;
-use xo_testing::TestServer;
+use xo_protocol::{
+    BLOCK_ACTION_PREDICT_DESTROY, BlockAction, Enchantment, GameMode, GamePacket, SetTitle,
+};
+use xo_testing::{SPAWN, TestServer};
 
 const FLOOR: [i32; 3] = [3, 63, 3];
 
@@ -304,4 +306,233 @@ fn a_timer_changes_what_the_plugin_remembers() {
         server.ticks(100);
         assert_eq!(server.messages(ana), ["2", "1", "Go!"]);
     }
+}
+
+fn dig(server: &mut TestServer, id: u64, position: [i32; 3], ticks: usize) {
+    server.break_block(id, position);
+    server.ticks(ticks);
+    server.input(id, |input| {
+        input.block_actions.push(BlockAction {
+            action: BLOCK_ACTION_PREDICT_DESTROY,
+            position,
+            face: 1,
+        });
+    });
+    server.tick();
+}
+
+#[test]
+fn the_example_shows_screens_gives_items_fills_and_restores_state() {
+    let mut server = server(GameMode::Adventure, [plugin("welcome", welcome())]);
+    let ana = server.join("Ana");
+    let join_packets = server.packets(ana);
+    assert!(
+        join_packets
+            .iter()
+            .any(|packet| *packet == GamePacket::SetTitle(SetTitle::Title("Welcome!".to_owned())))
+    );
+
+    assert!(server.hold(ana, "dirt", 10));
+    server.packets(ana);
+    assert_eq!(server.run(ana, "/snow-round"), ["Ready"]);
+
+    let packets = server.packets(ana);
+    let titles: Vec<&SetTitle> = packets
+        .iter()
+        .filter_map(|packet| match packet {
+            GamePacket::SetTitle(title) => Some(title),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            &SetTitle::Times {
+                fade_in: 0,
+                stay: 20,
+                fade_out: 5,
+            },
+            &SetTitle::Title("Go!".to_owned()),
+            &SetTitle::Subtitle("Last one wins".to_owned()),
+            &SetTitle::ActionBar("Snow breaker ready".to_owned()),
+        ]
+    );
+    assert!(packets.iter().any(|packet| {
+        matches!(packet, GamePacket::PlaySound(sound) if sound.name == "random.click")
+    }));
+
+    let session = server.player(ana).unwrap();
+    let sidebar = session.sidebar().unwrap();
+    assert_eq!(sidebar.title(), "Spleef");
+    assert_eq!(sidebar.lines(), ["Players: 1", "Floor: snow"]);
+    assert_eq!(session.game_mode(), GameMode::Survival);
+    assert_eq!(session.position(), [4.0, 64.0, 4.0]);
+    assert_eq!(server.block_at([3, 63, 3]), Some("minecraft:snow"));
+    assert_eq!(server.block_at([5, 63, 5]), Some("minecraft:snow"));
+
+    let inventory = session.inventory();
+    assert_eq!(inventory.held_slot(), 0);
+    let shovel = inventory.held().unwrap();
+    assert_eq!(
+        server.level().item_name(shovel),
+        Some("minecraft:diamond_shovel")
+    );
+    assert_eq!(shovel.count, 1);
+    assert_eq!(shovel.custom_name(), Some("Snow breaker"));
+    assert!(shovel.is_unbreakable());
+    assert_eq!(shovel.enchantment_level(Enchantment::Efficiency), 5);
+    let apple = inventory.slot(1).unwrap();
+    assert_eq!(server.level().item_name(apple), Some("minecraft:apple"));
+    assert_eq!(apple.count, 1);
+    let bread = inventory.slot(2).unwrap();
+    assert_eq!(server.level().item_name(bread), Some("minecraft:bread"));
+    assert_eq!(bread.count, 2);
+
+    server.select(ana, 1);
+    server.tick();
+    server.messages(ana);
+    dig(&mut server, ana, [4, 63, 4], 25);
+    assert!(
+        server
+            .messages(ana)
+            .iter()
+            .any(|text| text == "Use the shovel")
+    );
+    assert_eq!(server.block_at([4, 63, 4]), Some("minecraft:snow"));
+
+    server.select(ana, 0);
+    server.tick();
+    dig(&mut server, ana, [4, 63, 4], 5);
+    assert_eq!(server.block_at([4, 63, 4]), Some("minecraft:air"));
+
+    assert_eq!(
+        server.run(ana, "/leave-round"),
+        ["Some(Survival):diamond_shovel"]
+    );
+    let restored = server.player(ana).unwrap();
+    assert!(restored.sidebar().is_none());
+    assert_eq!(restored.game_mode(), GameMode::Adventure);
+    assert_eq!(restored.position(), SPAWN);
+    let dirt = restored.inventory().held().unwrap();
+    assert_eq!(server.level().item_name(dirt), Some("minecraft:dirt"));
+    assert_eq!(dirt.count, 10);
+}
+
+#[test]
+fn unknown_names_do_nothing_and_do_not_break_the_world() {
+    let unknown = handmade(
+        r#"(data (i32.const 64) "\00\04\01\07unicorn\01\00\00\00")
+        (data (i32.const 128) "\00\0f\01\00\01\0ediamond_shovel\01\00\00\01\05bogus\01")
+        (data (i32.const 192) "\00\05\06\7e\06\07unicorn")
+        (data (i32.const 256) "\00\12\06\7e\06\08\7e\08\07unicorn")
+        (data (i32.const 320) "\00\0b\01\0bnot..asound")
+        (data (i32.const 384) "\00\0b\01\09bad sound")
+        (func (export "xo1:event:join")
+            (call $send (i32.const 64) (i32.const 15))
+            (call $send (i32.const 64) (i32.const 15))
+            (call $send (i32.const 128) (i32.const 31))
+            (call $send (i32.const 128) (i32.const 31))
+            (call $send (i32.const 192) (i32.const 13))
+            (call $send (i32.const 192) (i32.const 13))
+            (call $send (i32.const 256) (i32.const 16))
+            (call $send (i32.const 256) (i32.const 16))
+            (call $send (i32.const 320) (i32.const 15))
+            (call $send (i32.const 320) (i32.const 15))
+            (call $send (i32.const 384) (i32.const 13))
+            (call $send (i32.const 384) (i32.const 13)))"#,
+    );
+    let mut server = server(GameMode::Survival, [plugin("unknown", &unknown)]);
+    let ana = server.join("Ana");
+    server.tick();
+    assert_eq!(server.block_at(FLOOR), Some("minecraft:stone"));
+    assert!(
+        !server
+            .packets(ana)
+            .iter()
+            .any(|packet| matches!(packet, GamePacket::PlaySound(_)))
+    );
+    let session = server.player(ana).unwrap();
+    let shovel = session.inventory().slot(0).unwrap();
+    assert_eq!(
+        server.level().item_name(shovel),
+        Some("minecraft:diamond_shovel")
+    );
+    assert!(shovel.enchantments().is_empty());
+    assert!(session.inventory().slot(1).is_none());
+}
+
+#[test]
+fn out_of_range_and_invalid_orders_from_a_plugin_are_ignored() {
+    let invalid = handmade(
+        r#"(data (i32.const 64) "\00\12\00\7e\00\d0\0f\7e\d0\0f\04snow")
+        (data (i32.const 128) "\00\04\01\05apple\88\27\00\00\00")
+        (data (i32.const 192) "\00\04\01\05apple\00\00\00\00")
+        (data (i32.const 256) "\00\0f\01\24\01\05apple\01\00\00\00")
+        (data (i32.const 320) "\00\10\01\09")
+        (data (i32.const 384) "\00\03\01\00\00\c0\7f\00\00\80\42\00\00\00\00")
+        (data (i32.const 448) "\00\09\01\07TooMany\10\01a\01a\01a\01a\01a\01a\01a\01a\01a\01a\01a\01a\01a\01a\01a\01a")
+        (func (export "xo1:event:join")
+            (call $send (i32.const 64) (i32.const 15))
+            (call $send (i32.const 128) (i32.const 14))
+            (call $send (i32.const 192) (i32.const 13))
+            (call $send (i32.const 256) (i32.const 15))
+            (call $send (i32.const 320) (i32.const 4))
+            (call $send (i32.const 384) (i32.const 15))
+            (call $send (i32.const 448) (i32.const 44)))"#,
+    );
+    let mut server = server(GameMode::Survival, [plugin("invalid", &invalid)]);
+    let ana = server.join("Ana");
+    server.tick();
+    assert_eq!(server.block_at(FLOOR), Some("minecraft:stone"));
+    let session = server.player(ana).unwrap();
+    assert_eq!(session.position(), SPAWN);
+    assert_eq!(session.inventory().held_slot(), 0);
+    assert!(session.inventory().slot(0).is_none());
+    assert!(session.sidebar().is_none());
+}
+
+#[test]
+fn judges_defer_new_orders_and_departed_players_do_nothing() {
+    let deferred = handmade(
+        r#"(data (i32.const 64) "\00\0c\01\02")
+        (data (i32.const 128) "\00\0f\01\00\00")
+        (data (i32.const 192) "\00\0c\63\03")
+        (data (i32.const 256) "\00\0b\63\0crandom.click")
+        (func (export "xo1:event:chat")
+            (call $send (i32.const 64) (i32.const 4))
+            (call $send (i32.const 128) (i32.const 5))
+            (call $send (i32.const 192) (i32.const 4))
+            (call $send (i32.const 256) (i32.const 16)))"#,
+    );
+    let mut server = server(GameMode::Creative, [plugin("deferred", &deferred)]);
+    let ana = server.join("Ana");
+    assert!(server.hold(ana, "dirt", 5));
+    server.say(ana, "hi");
+    assert_eq!(server.player(ana).unwrap().game_mode(), GameMode::Creative);
+    assert!(server.player(ana).unwrap().inventory().slot(0).is_some());
+    server.tick();
+    let session = server.player(ana).unwrap();
+    assert_eq!(session.game_mode(), GameMode::Adventure);
+    assert!(session.inventory().slot(0).is_none());
+}
+
+#[test]
+fn a_plugin_fills_a_limited_number_of_blocks_in_one_tick() {
+    let greedy = handmade(
+        r#"(data (i32.const 64) "\00\12\00\7e\00\3e\7e\3e\04snow")
+        (data (i32.const 128) "\00\12\00\80\01\00\00\80\01\00\04snow")
+        (func (export "xo1:event:chat")
+            (local $times i32)
+            (loop $again
+                (call $send (i32.const 64) (i32.const 13))
+                (local.set $times (i32.add (local.get $times) (i32.const 1)))
+                (br_if $again (i32.lt_u (local.get $times) (i32.const 300))))
+            (call $send (i32.const 128) (i32.const 15)))"#,
+    );
+    let mut server = server(GameMode::Creative, [plugin("greedy", &greedy)]);
+    let ana = server.join("Ana");
+    server.say(ana, "now");
+    server.tick();
+    assert_eq!(server.block_at([0, 63, 0]), Some("minecraft:snow"));
+    assert_eq!(server.block_at([0, 64, 0]), Some("minecraft:air"));
 }

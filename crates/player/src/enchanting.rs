@@ -89,9 +89,15 @@ pub(crate) const NAMES: [&str; Enchantment::ALL.len()] = [
     "lunge",
 ];
 
-pub(crate) fn enchantment_named(name: &str) -> Option<Enchantment> {
+#[must_use]
+pub fn enchantment_named(name: &str) -> Option<Enchantment> {
     let index = NAMES.iter().position(|known| *known == name)?;
     Enchantment::ALL.get(index).copied()
+}
+
+#[must_use]
+pub fn enchantment_name(enchantment: Enchantment) -> Option<&'static str> {
+    NAMES.get(usize::try_from(enchantment.id()).ok()?).copied()
 }
 
 #[must_use]

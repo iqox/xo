@@ -1,0 +1,224 @@
+use xo_contract::{Order, Question, Reply};
+use xo_player::{
+    Control, HOTBAR_SLOTS, INVENTORY_SLOTS, MAX_FILLED_BLOCKS, MAX_GIVEN_ITEMS, MAX_SIDEBAR_LINES,
+    Sidebar, Sound, Title, Zone,
+};
+
+use crate::check::{
+    Ledger, MAX_SCREEN_TEXT_BYTES, MAX_STACK_COUNT, MAX_TEXT_BYTES, build_item, contract_mode,
+    game_mode, is_valid_block_pos, is_valid_sound, item_data, resolve_block,
+};
+use crate::shelf::Shelf;
+
+const MAX_TIMERS: usize = 1_024;
+
+pub(crate) fn obey(
+    level: &mut Control<'_, Shelf>,
+    ledger: &mut Ledger,
+    plugin: &str,
+    order: Order,
+) {
+    let Ledger {
+        timers,
+        unknowns,
+        blocks_left,
+    } = ledger;
+    match order {
+        Order::Message(id, text) => {
+            if text.len() <= MAX_TEXT_BYTES {
+                level.tell(id, text);
+            }
+        }
+        Order::Broadcast(text) => {
+            if text.len() <= MAX_TEXT_BYTES {
+                level.broadcast(text);
+            }
+        }
+        Order::Heal(id, amount) => {
+            if amount.is_finite()
+                && amount > 0.0
+                && let Some(mut player) = level.player(id)
+            {
+                player.heal(amount);
+            }
+        }
+        Order::Teleport(id, place) => {
+            if place.iter().all(|axis| axis.is_finite())
+                && let Some(mut player) = level.player(id)
+            {
+                player.teleport(place);
+            }
+        }
+        Order::SetBlock(position, name) => {
+            if !is_valid_block_pos(position) {
+                return;
+            }
+            if let Some(block) = resolve_block(level, plugin, unknowns, &name) {
+                let _ = level.set_block(position, block);
+            }
+        }
+        Order::Wake { timer, ticks } => {
+            if timers.len() < MAX_TIMERS {
+                let due = level.now().saturating_add(u64::from(ticks.max(1)));
+                timers.insert((due, timer));
+            } else {
+                tracing::warn!(
+                    plugin,
+                    "a plugin has more than {MAX_TIMERS} timers, one was left out"
+                );
+            }
+        }
+        Order::Title(id, title) => {
+            if title.text.len() > MAX_SCREEN_TEXT_BYTES
+                || title.subtitle.len() > MAX_SCREEN_TEXT_BYTES
+            {
+                return;
+            }
+            if let Some(mut player) = level.player(id) {
+                let [fade_in, stay, fade_out] = title.times;
+                let shown = Title::new(title.text)
+                    .subtitle(title.subtitle)
+                    .times(fade_in, stay, fade_out);
+                player.show_title(&shown);
+            }
+        }
+        Order::ActionBar(id, text) => {
+            if text.len() <= MAX_SCREEN_TEXT_BYTES
+                && let Some(mut player) = level.player(id)
+            {
+                player.show_action_bar(text);
+            }
+        }
+        Order::Sidebar(id, title, lines) => {
+            if title.len() > MAX_SCREEN_TEXT_BYTES
+                || lines.len() > MAX_SIDEBAR_LINES
+                || lines.iter().any(|line| line.len() > MAX_SCREEN_TEXT_BYTES)
+            {
+                return;
+            }
+            if let Some(mut player) = level.player(id) {
+                let sidebar = lines.into_iter().fold(Sidebar::new(title), Sidebar::line);
+                player.show_sidebar(&sidebar);
+            }
+        }
+        Order::HideSidebar(id) => {
+            if let Some(mut player) = level.player(id) {
+                player.hide_sidebar();
+            }
+        }
+        Order::Sound(id, name) => {
+            if level.player(id).is_none() {
+                return;
+            }
+            if !is_valid_sound(&name) {
+                unknowns.note(plugin, "sound", &name);
+                return;
+            }
+            if let Some(mut player) = level.player(id) {
+                player.play_sound(&Sound::new(name));
+            }
+        }
+        Order::SetGameMode(id, mode) => {
+            if let Some(mut player) = level.player(id) {
+                player.set_game_mode(game_mode(mode));
+            }
+        }
+        Order::KeepState(id) => {
+            if let Some(mut player) = level.player(id) {
+                player.keep_state();
+            }
+        }
+        Order::RestoreState(id) => {
+            if let Some(mut player) = level.player(id) {
+                player.restore_state();
+            }
+        }
+        Order::Give(id, item) => {
+            if level.player(id).is_none() {
+                return;
+            }
+            if let Some(stack) = build_item(level, plugin, unknowns, &item, MAX_GIVEN_ITEMS)
+                && let Some(mut player) = level.player(id)
+            {
+                player.give_or_drop(stack);
+            }
+        }
+        Order::SetItem(id, slot, item) => {
+            let slot = usize::from(slot);
+            if slot >= INVENTORY_SLOTS || level.player(id).is_none() {
+                return;
+            }
+            let stack = match item {
+                Some(item) => {
+                    let Some(stack) =
+                        build_item(level, plugin, unknowns, &item, i32::from(MAX_STACK_COUNT))
+                    else {
+                        return;
+                    };
+                    Some(stack)
+                }
+                None => None,
+            };
+            if let Some(mut player) = level.player(id) {
+                player.set_item(slot, stack);
+            }
+        }
+        Order::Hold(id, slot) => {
+            if slot < HOTBAR_SLOTS
+                && let Some(mut player) = level.player(id)
+            {
+                player.hold(slot);
+            }
+        }
+        Order::ClearItems(id) => {
+            if let Some(mut player) = level.player(id) {
+                player.clear_items();
+            }
+        }
+        Order::Fill(from, to, name) => {
+            if !is_valid_block_pos(from) || !is_valid_block_pos(to) {
+                return;
+            }
+            let Some(block) = resolve_block(level, plugin, unknowns, &name) else {
+                return;
+            };
+            let zone = Zone::between(from, to);
+            match blocks_left.checked_sub(zone.volume()) {
+                Some(left) => {
+                    *blocks_left = left;
+                    let _ = level.fill(zone, block);
+                }
+                None => tracing::warn!(
+                    plugin,
+                    "a plugin fills more than {MAX_FILLED_BLOCKS} blocks at once, a box was left out"
+                ),
+            }
+        }
+    }
+}
+
+pub(crate) fn answer(level: &Control<'_, Shelf>, question: &Question) -> Reply {
+    let shared: &xo_player::Level = level;
+    let told = match question {
+        Question::Players => Some(Reply::Players(level.players())),
+        Question::Name(id) => shared.name_of(*id).map(|name| Reply::Text(name.to_owned())),
+        Question::Position(id) => shared.position(*id).map(Reply::Position),
+        Question::Health(id) => shared
+            .player(*id)
+            .map(|player| Reply::Number(player.health())),
+        Question::Block(position) => is_valid_block_pos(*position)
+            .then(|| shared.terrain().name_at(*position))
+            .flatten()
+            .map(|name| Reply::Text(name.to_owned())),
+        Question::World => Some(Reply::Text(shared.name().to_string())),
+        Question::GameMode(id) => shared
+            .player(*id)
+            .map(|player| Reply::GameMode(contract_mode(player.game_mode()))),
+        Question::HeldItem(id) => shared
+            .player(*id)
+            .and_then(|player| player.inventory().held())
+            .and_then(|stack| item_data(stack, shared.item_name(stack)))
+            .map(Reply::Item),
+    };
+    told.unwrap_or(Reply::Nothing)
+}
