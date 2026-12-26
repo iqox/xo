@@ -6,6 +6,9 @@ that folder when it starts, and each world runs its own copy of the plugin.
 Plugins are new. For now they know players, chat, commands, screens, items and
 blocks; what is missing here can still be done with a [module](modules.md).
 
+`examples/spleef-plugin` is a whole minigame in fewer than 200 lines: a menu, a
+countdown, an arena, winners, and texts that the owner can edit.
+
 ## Your first plugin
 
 You need Rust and its WebAssembly target:
@@ -84,7 +87,7 @@ that you need.
 | `respawn` | `player: Player` | no |
 
 An event that can answer returns an `Answer`: `allow()` or `deny("the reason")`.
-In `break_block`, `allow().without_drops()` breaks the block without dropping
+`allow_if(is_right)` allows or refuses without a text. In `break_block`, `allow().without_drops()` breaks the block without dropping
 items; in other events it acts like `allow()`. Without an answer it is allowed.
 Orders given inside these events, such as `player.message`, happen on the next
 tick.

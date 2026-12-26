@@ -92,6 +92,11 @@ pub fn deny(reason: impl Into<String>) -> Answer {
     Answer::Deny(reason.into())
 }
 
+#[must_use]
+pub fn allow_if(is_allowed: bool) -> Answer {
+    if is_allowed { allow() } else { deny("") }
+}
+
 pub fn broadcast(text: impl Into<String>) {
     order(Order::Broadcast(text.into()));
 }
