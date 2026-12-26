@@ -78,7 +78,27 @@ impl SubChunk {
             let index = sub_chunk.index(slot);
             sub_chunk.palette.get_mut(index)?.uses += 1;
         }
+        if sub_chunk.palette.len() > BLOCKS_PER_SUB_CHUNK {
+            sub_chunk.forget_unused();
+        }
         Some(sub_chunk)
+    }
+
+    fn forget_unused(&mut self) {
+        let mut kept = 0;
+        let places: Vec<usize> = self
+            .palette
+            .iter()
+            .map(|entry| {
+                let place = kept;
+                kept += usize::from(entry.uses != 0);
+                place
+            })
+            .collect();
+        self.palette.retain(|entry| entry.uses != 0);
+        for slot in 0..BLOCKS_PER_SUB_CHUNK {
+            self.set_index(slot, places[self.index(slot)]);
+        }
     }
 
     pub(crate) fn width(&self) -> u32 {

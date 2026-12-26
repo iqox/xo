@@ -9,9 +9,7 @@ use xo_protocol::{BlockPalette, SUB_CHUNKS_PER_COLUMN};
 use crate::biomes::Biomes;
 use crate::block_data::BlockData;
 use crate::column::Column;
-use crate::sub_chunk::{
-    BLOCKS_PER_SUB_CHUNK, PlacedBlock, SUB_CHUNK_VERSION, SubChunk, UnknownState, word_count,
-};
+use crate::sub_chunk::{PlacedBlock, SUB_CHUNK_VERSION, SubChunk, UnknownState, word_count};
 use crate::upgrade::BlockUpgrades;
 use crate::world::{MAX_Y, MIN_Y, column_position};
 
@@ -389,7 +387,7 @@ pub(crate) fn read_storage<T: Into<PlacedBlock>>(
         .map(|_| reader.read_u32_le())
         .collect::<Result<Vec<u32>, DecodeError>>()?;
     let length = if width == 0 { 1 } else { reader.read_i32_le()? };
-    let limit = BLOCKS_PER_SUB_CHUNK.min(1 << width);
+    let limit = 1 << width;
     let length = usize::try_from(length)
         .ok()
         .filter(|length| (1..=limit).contains(length))

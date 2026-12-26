@@ -294,6 +294,42 @@ fn endless_unknown_states_are_refused() {
 }
 
 #[test]
+fn a_palette_with_leftovers_is_read() {
+    let state = |name: &str| {
+        let root = NbtTag::Compound(
+            [
+                ("name".to_owned(), NbtTag::String(name.to_owned())),
+                ("states".to_owned(), NbtTag::Compound([].into())),
+            ]
+            .into(),
+        );
+        let mut bytes = BytesMut::new();
+        let mut writer = Writer::new(&mut bytes);
+        assert!(xo_nbt::encode(&mut writer, NbtEncoding::LittleEndian, "", &root).is_ok());
+        bytes
+    };
+    let column = with_sub_chunk(|bytes| {
+        *bytes = vec![9, 1, 0, 16 << 1];
+        bytes.extend([0; 2]);
+        bytes.extend(4_099_u16.to_le_bytes().repeat(4_095));
+        bytes.extend(4_100_i32.to_le_bytes());
+        for _ in 0..4_099 {
+            bytes.extend(state("minecraft:glass"));
+        }
+        bytes.extend(state("minecraft:bookshelf"));
+    });
+    let Ok(Some(mut column)) = column else {
+        unreachable!("{column:?}");
+    };
+    let [glass, shelf] = ["minecraft:glass", "minecraft:bookshelf"].map(block);
+    assert_eq!(column.block([0, 0, 0]), glass);
+    assert_eq!(column.block([15, 15, 15]), shelf);
+    column.set([1, 0, 0], air());
+    assert_eq!(column.block([1, 0, 0]), air());
+    assert_eq!(column.block([2, 0, 0]), shelf);
+}
+
+#[test]
 fn damaged_sub_chunks_are_errors() {
     assert!(with_sub_chunk(|_| {}).is_ok());
     let error = |edit: fn(&mut Vec<u8>)| with_sub_chunk(edit).err();
