@@ -41,6 +41,7 @@ const DIRECTION: &str = "direction";
 const LEVER_DIRECTION: &str = "lever_direction";
 const RAIL_DIRECTION: &str = "rail_direction";
 const ATTACHMENT: &str = "attachment";
+const PERSISTENT: &str = "persistent_bit";
 const DOOR_HINGE: &str = "door_hinge_bit";
 pub(crate) const UPPER_HALF: &str = "upper_block_bit";
 const FACE_DOWN: u8 = 0;
@@ -237,6 +238,7 @@ pub fn oriented_block(palette: &BlockPalette, block: u32, placing: &Placing) -> 
             }
             LEVER_DIRECTION => lever_direction(placing).map(text),
             RAIL_DIRECTION => Some(retyped(value, i32::from(direction.is_east_west()))),
+            PERSISTENT => Some(retyped(value, 1)),
             ATTACHMENT => Some(text(match face {
                 FACE_UP => "standing",
                 FACE_DOWN => "hanging",

@@ -3,6 +3,7 @@ use xo_protocol::GameMode;
 use xo_world::BlockSet;
 
 use crate::bone_meal::{BONE_MEAL, fertilize, pick};
+use crate::leaves::{is_leaves, loosen_around, wither};
 use crate::trees::{self, is_sapling, tree};
 
 const PICKS_PER_SUB_CHUNK: u8 = 3;
@@ -53,7 +54,6 @@ const STRIPPING_SOUND: &str = "use.wood";
 #[derive(Default)]
 pub struct Plants {
     growing: BlockSet,
-    farmland: BlockSet,
 }
 
 #[must_use]
@@ -70,9 +70,9 @@ impl Module for Plants {
                 || STALKS.contains(&name)
                 || is_stem(name)
                 || is_sapling(name)
-                || [WART, BUSH].contains(&name)
+                || is_leaves(name)
+                || [WART, BUSH, FARMLAND].contains(&name)
         });
-        self.farmland = level.blocks_named(|name| name == FARMLAND);
     }
 
     fn clicked(&mut self, level: &mut Control<'_, Self>, id: PlayerId, click: Click) {
@@ -84,6 +84,7 @@ impl Module for Plants {
     fn settled(&mut self, level: &mut Control<'_, Self>, changed: &[[i32; 3]]) {
         for [x, y, z] in changed.iter().copied() {
             free_stems(level, [x, y, z]);
+            loosen_around(level, [x, y, z]);
             let ground = [x, y - 1, z];
             let above = level.world().block([x, y, z]);
             let is_covered = above.is_some_and(|above| level.is_full_block(above));
@@ -95,13 +96,19 @@ impl Module for Plants {
     }
 
     fn ticked(&mut self, level: &mut Control<'_, Self>) {
-        for (position, block) in level.random_blocks(PICKS_PER_SUB_CHUNK, &self.farmland) {
-            dampen(level, position, block);
-        }
         for (position, block) in level.random_blocks(PICKS_PER_SUB_CHUNK, &self.growing) {
-            let Some(name) = level.terrain().name_of(block).map(str::to_owned) else {
+            let Some(name) = level.terrain().name_of(block) else {
                 continue;
             };
+            if is_leaves(name) {
+                wither(level, position, block);
+                continue;
+            }
+            if name == FARMLAND {
+                dampen(level, position, block);
+                continue;
+            }
+            let name = name.to_owned();
             if STALKS.contains(&name.as_str()) {
                 grow_stalk(level, position, block, &name);
                 continue;

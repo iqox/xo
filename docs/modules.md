@@ -427,7 +427,9 @@ fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
 
 `random_blocks` picks a few random places in each loaded part of the world and returns those that hold a wanted block, 4,096 at most. Make the set once, in `started`, with `blocks_named`. `block_property` and `with_block_property` read and change a number of a block, such as the `growth` of wheat, `with_name` gives the block of another name turned the same way, such as a stripped log, and `roll` gives a random number from 0 to 1.
 
-The parts `gravity` (sand, gravel, and concrete powder) and `plants` (tilling, paths, stripping, bone meal, farmland, crops, trees, melons, pumpkins, berries, nether wart, sugar cane, and cactus) of the server are made with this.
+The parts `gravity` (sand, gravel, and concrete powder) and `plants` (tilling, paths, stripping, bone meal, farmland, leaves, crops, trees, melons, pumpkins, berries, nether wart, sugar cane, and cactus) of the server are made with this.
+
+Leaves wither when a block beside them goes and no wood is near. Those that players place stay; for those a module places, take `with_block_property(leaves, "persistent_bit", 1)`.
 
 ### Beds
 

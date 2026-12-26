@@ -13,6 +13,7 @@ pub mod furnaces;
 pub mod gravity;
 pub mod hazards;
 pub mod hunger;
+mod leaves;
 pub mod liquids;
 pub mod meals;
 pub mod paintings;

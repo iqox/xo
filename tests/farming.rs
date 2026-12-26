@@ -480,3 +480,46 @@ fn a_sapling_becomes_a_tree_by_itself_around_what_was_built() {
     assert_eq!(server.block_at(PLANT), Some("minecraft:oak_log"));
     assert_eq!(tree_blocks(&server, "minecraft:stone").len(), 6);
 }
+
+#[test]
+fn only_the_leaves_of_a_felled_tree_wither() {
+    let (mut server, ana) = garden("grass_block", "oak_sapling");
+    for _ in 0..40 {
+        if server.block_at(PLANT) == Some("minecraft:oak_log") {
+            break;
+        }
+        till(&mut server, ana, PLANT);
+    }
+    let logs = tree_blocks(&server, "oak_log");
+    let leaves = tree_blocks(&server, "oak_leaves").len();
+    let [bottom, middle @ .., top] = logs.as_slice() else {
+        unreachable!("the tree has a trunk");
+    };
+    assert!(middle.len() > 1);
+    fill(&mut server, *bottom, *bottom, "air");
+    server.ticks(10_000);
+    assert_eq!(tree_blocks(&server, "oak_leaves").len(), leaves);
+
+    fill(&mut server, *bottom, *top, "air");
+    for _ in 0..600 {
+        server.ticks(100);
+        if tree_blocks(&server, "oak_leaves").is_empty() {
+            break;
+        }
+    }
+    assert!(tree_blocks(&server, "oak_leaves").is_empty());
+}
+
+#[test]
+fn leaves_placed_by_a_player_stay() {
+    let (mut server, ana) = farm(None);
+    assert!(server.hold(ana, "oak_leaves", 1));
+    till(&mut server, ana, NEAR);
+    assert_eq!(server.block_at(PLANT), Some("minecraft:oak_leaves"));
+    let [x, y, z] = PLANT;
+    fill(&mut server, [x + 1, y, z], [x + 1, y, z], "oak_leaves");
+    fill(&mut server, [x, y + 1, z], [x + 1, y + 1, z], "torch");
+    fill(&mut server, [x, y + 1, z], [x + 1, y + 1, z], "air");
+    server.ticks(30_000);
+    assert_eq!(tree_blocks(&server, "oak_leaves"), [PLANT]);
+}
