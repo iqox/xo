@@ -356,7 +356,9 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     let mut listener_config = ListenerConfig::new(advertisement.clone());
     listener_config.max_connections_per_ip = max_connections_per_ip;
     let bind_addr = SocketAddr::from(([0, 0, 0, 0], config.port));
-    let mut listener = RakNetListener::bind(bind_addr, listener_config).await?;
+    let mut listener = RakNetListener::bind(bind_addr, listener_config)
+        .await
+        .map_err(|err| port_error(config.port, &err))?;
 
     tracing::info!(addr = %listener.local_addr(), "raknet listening");
 
@@ -385,7 +387,9 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
             "public_address will not be advertised because the server listens on IPv4"
         );
     }
-    let signaling = xo_nethernet::bind(bind_addr).await?;
+    let signaling = xo_nethernet::bind(bind_addr)
+        .await
+        .map_err(|err| port_error(config.port, &err))?;
     tracing::info!(addr = %signaling.local_addr()?, "nethernet signaling listening");
     let lan_sockets = if config.lan {
         match bind_lan().await {
@@ -597,6 +601,16 @@ fn read_settings(path: &Path, max_bytes: u64) -> Result<String, io::Error> {
         return Err(io::Error::other(format!("{} is too large", path.display())));
     }
     Ok(source)
+}
+
+fn port_error(port: u16, err: &io::Error) -> io::Error {
+    if err.kind() == io::ErrorKind::AddrInUse {
+        io::Error::other(format!(
+            "port {port} is used by another program, often another copy of xo. Close it, or change `port` in {CONFIG_PATH}"
+        ))
+    } else {
+        io::Error::other(format!("port {port} cannot be used: {err}"))
+    }
 }
 
 fn random_guid() -> Result<i64, io::Error> {
