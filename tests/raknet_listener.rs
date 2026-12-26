@@ -665,7 +665,7 @@ async fn strangers_cannot_use_up_the_packets_of_a_connected_peer() {
 #[tokio::test]
 async fn a_connected_peer_that_floods_is_still_blocked() {
     let mut config = ListenerConfig::new(sample_advertisement(0));
-    config.packet_limit = 40;
+    config.packet_limit = 10;
     let mut listener = RakNetListener::bind(loopback(), config).await.unwrap();
     let addr = listener.local_addr();
     let client = TestClient::connect(addr, 1, true).await;
@@ -703,6 +703,27 @@ async fn a_connected_peer_that_floods_is_still_blocked() {
             .await
             .is_err()
     );
+    listener.close().await;
+}
+
+#[tokio::test]
+async fn a_burst_after_a_cut_does_not_block_the_whole_house() {
+    let config = ListenerConfig::new(sample_advertisement(0));
+    let mut listener = RakNetListener::bind(loopback(), config).await.unwrap();
+    let addr = listener.local_addr();
+    let wait = Duration::from_secs(2);
+    let mut returning = TestClient::connect(addr, 1, true).await;
+    let mut first = timeout(wait, listener.accept()).await.unwrap().unwrap();
+    let mut neighbour = TestClient::connect(addr, 2, true).await;
+    let mut second = timeout(wait, listener.accept()).await.unwrap().unwrap();
+    for late in 0..1_000_u16 {
+        let payload = Bytes::from([[0xfe].as_slice(), &late.to_be_bytes()].concat());
+        returning.send_payload(payload).await;
+    }
+    let payload = Bytes::from_static(&[0xfe, 7]);
+    neighbour.send_payload(payload.clone()).await;
+    assert_eq!(timeout(wait, second.recv()).await.unwrap(), Some(payload));
+    assert!(timeout(wait, first.recv()).await.unwrap().is_some());
     listener.close().await;
 }
 

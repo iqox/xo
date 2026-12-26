@@ -34,3 +34,14 @@ fn drops_over_the_global_budget_and_untracked_addresses() {
     assert_eq!(limiter.admit(ip(tracked), 0), Admission::Drop);
     assert_eq!(limiter.admit(ip(0), 0), Admission::Accept);
 }
+
+#[test]
+fn bursts_share_the_limit_of_many_windows() {
+    let mut limiter = RateLimiter::new(2, 100).with_bursts(5);
+    for _ in 0..10 {
+        assert_eq!(limiter.admit(ip(1), 0), Admission::Accept);
+    }
+    let last = RATE_WINDOW_MS * 5 - 1;
+    assert_eq!(limiter.admit(ip(1), last), Admission::Exceeded);
+    assert_eq!(limiter.admit(ip(1), last + 1), Admission::Accept);
+}

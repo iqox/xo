@@ -41,6 +41,7 @@ const ID_OPEN_CONNECTION_REQUEST_1: u8 = 0x05;
 const ID_OPEN_CONNECTION_REQUEST_2: u8 = 0x07;
 const MALFORMED_STRIKE_LIMIT: u8 = 8;
 const PINGS_PER_WINDOW: u32 = 4;
+const SESSION_BURST_WINDOWS: u32 = 100;
 const IPV6_NETWORK_MASK: u128 = u128::MAX << 64;
 
 #[derive(Debug, Clone)]
@@ -361,7 +362,8 @@ impl Driver {
     ) -> Self {
         let start = Instant::now();
         let limiter = || RateLimiter::new(config.packet_limit, config.global_packet_limit);
-        let (stranger_limiter, session_limiter) = (limiter(), limiter());
+        let stranger_limiter = limiter();
+        let session_limiter = limiter().with_bursts(SESSION_BURST_WINDOWS);
         Self {
             socket,
             config,
@@ -449,7 +451,8 @@ impl Driver {
         if self.block_list.is_blocked(peer.ip(), now_ms) {
             return;
         }
-        let (limiter, block_list) = if self.sessions.contains_key(&peer) {
+        let is_connected = self.sessions.contains_key(&peer);
+        let (limiter, block_list) = if is_connected {
             (&mut self.session_limiter, &mut self.block_list)
         } else {
             if self.stranger_block_list.is_blocked(peer.ip(), now_ms) {
@@ -462,6 +465,9 @@ impl Driver {
             Admission::Drop => return,
             Admission::Exceeded => {
                 block_list.block(peer.ip(), now_ms, self.config.block_duration_ms);
+                if is_connected {
+                    tracing::warn!(%peer, "blocked an address that sends too many packets");
+                }
                 return;
             }
         }
