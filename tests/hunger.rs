@@ -211,6 +211,11 @@ fn bread_fills_the_bar_and_cannot_be_eaten_with_it_full() {
 }
 
 #[test]
+fn dried_kelp_fills_as_in_the_game() {
+    assert!(hunger::FOODS.contains(&("dried_kelp", 1, 0.6)));
+}
+
+#[test]
 fn every_food_of_the_module_can_be_eaten() {
     let (mut server, ana) = survival(hunger::module());
     for food in hunger::FOODS {

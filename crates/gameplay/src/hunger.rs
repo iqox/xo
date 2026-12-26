@@ -50,7 +50,7 @@ pub const FOODS: [(&str, u8, f32); 40] = [
     ("cooked_rabbit", 5, 6.0),
     ("cooked_salmon", 6, 9.6),
     ("cookie", 2, 0.4),
-    ("dried_kelp", 1, 0.2),
+    ("dried_kelp", 1, 0.6),
     ("enchanted_golden_apple", 4, 9.6),
     ("glow_berries", 2, 0.4),
     ("golden_apple", 4, 9.6),
