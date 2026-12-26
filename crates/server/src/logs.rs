@@ -23,6 +23,7 @@ const NEXT_LINE: &str = "\n    | ";
 const ESCAPE: char = '\u{1b}';
 
 static WRITER: OnceLock<SyncSender<Entry>> = OnceLock::new();
+static TERMINAL: OnceLock<SyncSender<Entry>> = OnceLock::new();
 static LOST_LINES: AtomicU64 = AtomicU64::new(0);
 
 enum Entry {
@@ -150,13 +151,23 @@ struct Terminal;
 impl Write for Terminal {
     fn write(&mut self, event: &[u8]) -> Result<usize, io::Error> {
         let entry = one_entry(&String::from_utf8_lossy(event), true);
-        io::stdout().lock().write_all(entry.as_bytes())?;
+        if let Some(terminal) = TERMINAL.get() {
+            let _ = terminal.try_send(Entry::Line(entry));
+        } else {
+            show(&entry)?;
+        }
         Ok(event.len())
     }
 
     fn flush(&mut self) -> Result<(), io::Error> {
         io::stdout().lock().flush()
     }
+}
+
+fn show(entry: &str) -> Result<(), io::Error> {
+    let mut terminal = io::stdout().lock();
+    terminal.write_all(entry.as_bytes())?;
+    terminal.flush()
 }
 
 struct Waiting;
@@ -196,6 +207,11 @@ pub(crate) fn write_files(folder: LogFolder) -> Result<(), io::Error> {
         .name("logs".to_owned())
         .spawn(move || run(folder, &entries))?;
     let _ = WRITER.set(writer);
+    let (terminal, entries) = sync_channel(WAITING_LINES);
+    thread::Builder::new()
+        .name("terminal".to_owned())
+        .spawn(move || run_terminal(&entries))?;
+    let _ = TERMINAL.set(terminal);
     Ok(())
 }
 
@@ -208,11 +224,27 @@ pub(crate) fn keep(days: u16) {
 }
 
 pub(crate) fn finish() {
-    let (written, all_written) = sync_channel(1);
-    if let Some(writer) = WRITER.get()
-        && writer.try_send(Entry::Finish(written)).is_ok()
-    {
-        let _ = all_written.recv_timeout(FINISH_GRACE);
+    for output in [&WRITER, &TERMINAL] {
+        let (written, all_written) = sync_channel(1);
+        if let Some(output) = output.get()
+            && output.try_send(Entry::Finish(written)).is_ok()
+        {
+            let _ = all_written.recv_timeout(FINISH_GRACE);
+        }
+    }
+}
+
+fn run_terminal(entries: &Receiver<Entry>) {
+    while let Ok(entry) = entries.recv() {
+        match entry {
+            Entry::Line(line) => {
+                let _ = show(&line);
+            }
+            Entry::Finish(written) => {
+                let _ = written.send(());
+            }
+            Entry::Keep(_) => {}
+        }
     }
 }
 
