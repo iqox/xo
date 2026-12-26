@@ -44,6 +44,18 @@ impl Known<Self> for f32 {
     }
 }
 
+impl Known<Self> for u32 {
+    fn know(self) -> Self {
+        self
+    }
+}
+
+impl Known<Self> for [f32; 3] {
+    fn know(self) -> Self {
+        self
+    }
+}
+
 impl Known<Position> for [f32; 3] {
     fn know(self) -> Position {
         self.into()

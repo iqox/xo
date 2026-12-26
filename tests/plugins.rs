@@ -2557,3 +2557,118 @@ fn bad_combat_and_arena_values_from_plugins_are_ignored() {
     world.fall(ana, 10.0);
     assert_eq!(world.player(ana).unwrap().health(), 14.0);
 }
+
+const ARSENAL: &str = r#"use xo::*;
+
+#[event]
+fn use_item(player: Player, item: String) {
+    if item == "snowball" && player.take_item("snowball", 1) {
+        player.throw(Projectile::snowball(), 1.5);
+    }
+}
+
+#[event]
+fn release_item(player: Player, item: String, ticks: u32) {
+    if item == "bow" && player.take_item("arrow", 1) {
+        player.throw(Projectile::arrow(), ticks.min(20) as f32 * 0.15);
+    }
+}
+
+#[event]
+fn consume(player: Player, item: String) {
+    if item == "golden_apple" {
+        player.add_effect(Effect::Regeneration, 2, seconds(5));
+    }
+}
+
+#[event]
+fn click_player(player: Player, other: Player) {
+    player.message(format!("you clicked {}", other.name()));
+}
+
+#[event]
+fn projectile_hit(
+    projectile: String,
+    thrower: Option<Player>,
+    player: Option<Player>,
+    block: Option<Block>,
+    velocity: [f32; 3],
+) {
+    let Some(thrower) = thrower else {
+        return;
+    };
+    if let Some(player) = player {
+        thrower.message(format!("{projectile} hit {}", player.name()));
+        player.push([velocity[0] * 0.2, 0.4, velocity[2] * 0.2]);
+    }
+    if let Some(block) = block {
+        thrower.message(format!("{projectile} hit {}", block.name()));
+    }
+}
+"#;
+
+fn arsenal() -> &'static [u8] {
+    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    CODE.get_or_init(|| build(&written("arsenal", ARSENAL), "arsenal"))
+}
+
+#[test]
+fn a_plugin_makes_its_own_weapons() {
+    let mut server = server(GameMode::Survival, [plugin("arsenal", arsenal())]);
+    let ana = server.join("Ana");
+    let leo = server.join("Leo");
+    server.ticks(100);
+    for step in 1..=20_u8 {
+        server.walk_to(leo, [0.5, 64.0, 0.5 + 0.25 * f32::from(step)]);
+        server.tick();
+    }
+    server.messages(ana);
+
+    server.click_player(ana, leo);
+    server.tick();
+    assert_eq!(server.messages(ana), ["you clicked Leo"]);
+
+    assert!(server.hold(ana, "snowball", 2));
+    server.tick();
+    server.click_air(ana);
+    server.ticks(20);
+    assert_eq!(server.messages(ana), ["snowball hit Leo"]);
+    let held = server.player(ana).unwrap().inventory().held();
+    assert_eq!(held.map(|stack| stack.count), Some(1));
+    assert!(server.packets(leo).iter().any(|packet| {
+        matches!(packet, GamePacket::SetActorMotion(motion)
+            if motion.runtime_id == leo && motion.velocity[2] > 0.0)
+    }));
+
+    server.input(ana, |input| input.pitch = 90.0);
+    server.click_air(ana);
+    server.ticks(20);
+    let ground = server.messages(ana);
+    assert_eq!(ground.len(), 1);
+    assert!(ground[0].starts_with("snowball hit ") && ground[0] != "snowball hit Leo");
+    server.input(ana, |input| input.pitch = 0.0);
+
+    server.console("give Ana arrow 3");
+    assert!(server.hold(ana, "bow", 1));
+    server.tick();
+    server.click_air(ana);
+    server.ticks(20);
+    server.send(
+        ana,
+        GamePacket::InventoryTransaction(xo_protocol::InventoryTransaction::ReleaseItem),
+    );
+    server.ticks(10);
+    assert_eq!(server.messages(ana).last().unwrap(), "arrow hit Leo");
+
+    assert!(server.hold(ana, "golden_apple", 1));
+    server.tick();
+    server.click_air(ana);
+    server.ticks(32);
+    server.click_air(ana);
+    server.tick();
+    let effect = server
+        .player(ana)
+        .unwrap()
+        .effect_level(Effect::Regeneration);
+    assert_eq!(effect, 2);
+}

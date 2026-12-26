@@ -14,7 +14,7 @@ use crate::options::{OptionError, format_toml, hash_fingerprint, parse_options, 
 use crate::sandbox::{Sandbox, Server};
 
 pub const MAX_PLUGIN_BYTES: usize = 16 * 1_024 * 1_024;
-const EVENTS: [&str; 12] = [
+const EVENTS: [&str; 17] = [
     "start",
     "join",
     "leave",
@@ -27,6 +27,11 @@ const EVENTS: [&str; 12] = [
     "moved",
     "death",
     "respawn",
+    "use_item",
+    "release_item",
+    "consume",
+    "click_player",
+    "projectile_hit",
 ];
 
 pub const MAX_COMMANDS: usize = 256;

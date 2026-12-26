@@ -1,9 +1,10 @@
 use xo_contract::{BlockAt, Event, Verdict};
 use xo_player::{
-    BlockBreak, BlockPlacement, ChatLine, Control, Damage, Death, Decision, Level, Owner, PlayerId,
-    PlayerProfile, PlayerView, Terrain,
+    BlockBreak, BlockPlacement, ChatLine, Control, Damage, Death, Decision, Impact, ItemStack,
+    Level, Owner, PlayerId, PlayerProfile, PlayerView, Struck, Terrain,
 };
 
+use crate::check::NAMESPACE;
 use crate::running::RunningPlugin;
 use crate::shelf::Shelf;
 
@@ -68,6 +69,88 @@ impl RunningPlugin {
         if self.hears("respawn") {
             self.tell(level, "respawn", Event::Respawn { player });
         }
+    }
+
+    pub(crate) fn used_item(&mut self, level: &mut Control<'_, Shelf>, player: PlayerId) {
+        if !self.hears("use_item") {
+            return;
+        }
+        let shared: &Level = level;
+        let held = shared
+            .player(player)
+            .and_then(|session| session.inventory().held());
+        if let Some(item) = held.and_then(|stack| name_of(shared, stack)) {
+            self.tell(level, "use_item", Event::UseItem { player, item });
+        }
+    }
+
+    pub(crate) fn released(
+        &mut self,
+        level: &mut Control<'_, Shelf>,
+        player: PlayerId,
+        stack: &ItemStack,
+        ticks: u8,
+    ) {
+        if self.hears("release_item")
+            && let Some(item) = name_of(level, stack)
+        {
+            let event = Event::ReleaseItem {
+                player,
+                item,
+                ticks: u32::from(ticks),
+            };
+            self.tell(level, "release_item", event);
+        }
+    }
+
+    pub(crate) fn consumed(
+        &mut self,
+        level: &mut Control<'_, Shelf>,
+        player: PlayerId,
+        stack: &ItemStack,
+    ) {
+        if self.hears("consume")
+            && let Some(item) = name_of(level, stack)
+        {
+            self.tell(level, "consume", Event::Consume { player, item });
+        }
+    }
+
+    pub(crate) fn clicked_player(
+        &mut self,
+        level: &mut Control<'_, Shelf>,
+        player: PlayerId,
+        other: PlayerId,
+    ) {
+        if self.hears("click_player") {
+            self.tell(level, "click_player", Event::ClickPlayer { player, other });
+        }
+    }
+
+    pub(crate) fn projectile_hit(&mut self, level: &mut Control<'_, Shelf>, impact: &Impact) {
+        if !self.hears("projectile_hit") {
+            return;
+        }
+        let (player, block) = match impact.struck {
+            Struck::Player(player) => (Some(player), None),
+            Struck::Block { position, .. } => {
+                let name = level
+                    .terrain()
+                    .name_at(position)
+                    .unwrap_or_default()
+                    .to_owned();
+                (None, Some(BlockAt { position, name }))
+            }
+        };
+        let event = Event::ProjectileHit {
+            projectile: short(&impact.kind),
+            thrower: impact.thrower,
+            player,
+            block,
+            position: impact.position,
+            velocity: impact.velocity,
+        };
+        self.tell(level, "projectile_hit", event);
     }
 
     pub(crate) fn may_say(&mut self, player: &PlayerView<'_, ()>, line: &ChatLine) -> Decision {
@@ -163,6 +246,14 @@ impl RunningPlugin {
         };
         decision(self.judge(victim, attacker, None, "hurt", event))
     }
+}
+
+fn name_of(level: &Level, stack: &ItemStack) -> Option<String> {
+    level.item_name(stack).map(short)
+}
+
+fn short(name: &str) -> String {
+    name.strip_prefix(NAMESPACE).unwrap_or(name).to_owned()
 }
 
 fn decision(verdict: Verdict) -> Decision {

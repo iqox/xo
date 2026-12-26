@@ -4,8 +4,9 @@ use std::sync::Arc;
 use xo_command::{Call, Command};
 use xo_contract::DataAnswer;
 use xo_player::{
-    BlockBreak, BlockPlacement, Caller, ChatLine, Control, Damage, DataError, Death, Decision,
-    ItemStack, Module, Modules, PlayerId, PlayerProfile, PlayerView, Reply, Terrain, Zone,
+    BlockBreak, BlockPlacement, Caller, ChatLine, Click, Control, Damage, DataError, Death,
+    Decision, Impact, ItemStack, Module, Modules, PlayerId, PlayerProfile, PlayerView, Reply,
+    Terrain, Zone,
 };
 
 use crate::check::NAMESPACE;
@@ -211,6 +212,42 @@ impl Module for Shelf {
     fn respawned(&mut self, level: &mut Control<'_, Self>, player: PlayerId) {
         for plugin in &mut self.plugins {
             plugin.respawned(level, player);
+        }
+    }
+
+    fn clicked(&mut self, level: &mut Control<'_, Self>, player: PlayerId, _: Click) {
+        for plugin in &mut self.plugins {
+            plugin.used_item(level, player);
+        }
+    }
+
+    fn clicked_player(&mut self, level: &mut Control<'_, Self>, player: PlayerId, other: PlayerId) {
+        for plugin in &mut self.plugins {
+            plugin.clicked_player(level, player, other);
+        }
+    }
+
+    fn released(
+        &mut self,
+        level: &mut Control<'_, Self>,
+        player: PlayerId,
+        stack: &ItemStack,
+        ticks: u8,
+    ) {
+        for plugin in &mut self.plugins {
+            plugin.released(level, player, stack, ticks);
+        }
+    }
+
+    fn consumed(&mut self, level: &mut Control<'_, Self>, player: PlayerId, stack: &ItemStack) {
+        for plugin in &mut self.plugins {
+            plugin.consumed(level, player, stack);
+        }
+    }
+
+    fn projectile_hit(&mut self, level: &mut Control<'_, Self>, impact: &Impact) {
+        for plugin in &mut self.plugins {
+            plugin.projectile_hit(level, impact);
         }
     }
 

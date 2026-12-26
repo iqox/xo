@@ -85,6 +85,15 @@ that you need.
 | `moved` | `player: Player`, `position: Position` | no |
 | `death` | `player: Player`, `killer: Option<Player>` | no |
 | `respawn` | `player: Player` | no |
+| `use_item` | `player: Player`, `item: String` | no |
+| `release_item` | `player: Player`, `item: String`, `ticks: u32` | no |
+| `consume` | `player: Player`, `item: String` | no |
+| `click_player` | `player: Player`, `other: Player` | no |
+| `projectile_hit` | `projectile: String`, `thrower: Option<Player>`, `player: Option<Player>`, `block: Option<Block>`, `position: Position`, `velocity: [f32; 3]` | no |
+
+`use_item` happens when a player clicks with an item in the hand, `release_item`
+when they let go of a bow (`ticks` says how long it was held) and `consume` when
+they finish eating or drinking.
 
 An event that can answer returns an `Answer`: `allow()` or `deny("the reason")`.
 `allow_if(is_right)` allows or refuses without a text. In `break_block`, `allow().without_drops()` breaks the block without dropping

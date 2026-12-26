@@ -195,6 +195,31 @@ pub enum Event {
     Respawn {
         player: PlayerNumber,
     },
+    UseItem {
+        player: PlayerNumber,
+        item: String,
+    },
+    ReleaseItem {
+        player: PlayerNumber,
+        item: String,
+        ticks: u32,
+    },
+    Consume {
+        player: PlayerNumber,
+        item: String,
+    },
+    ClickPlayer {
+        player: PlayerNumber,
+        other: PlayerNumber,
+    },
+    ProjectileHit {
+        projectile: String,
+        thrower: Option<PlayerNumber>,
+        player: Option<PlayerNumber>,
+        block: Option<BlockAt>,
+        position: [f32; 3],
+        velocity: [f32; 3],
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
