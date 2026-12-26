@@ -2,9 +2,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use xo_command::{Call, Command};
+use xo_contract::DataAnswer;
 use xo_player::{
-    BlockBreak, BlockPlacement, Caller, ChatLine, Control, Damage, Death, Decision, ItemStack,
-    Module, Modules, PlayerId, PlayerProfile, PlayerView, Reply, Terrain, Zone,
+    BlockBreak, BlockPlacement, Caller, ChatLine, Control, Damage, DataError, Death, Decision,
+    ItemStack, Module, Modules, PlayerId, PlayerProfile, PlayerView, Reply, Terrain, Zone,
 };
 
 use crate::check::NAMESPACE;
@@ -66,6 +67,23 @@ impl Shelf {
             .find(|plugin| plugin.is_instance(name, start))
         {
             plugin.answer_menu(level, player, menu, button);
+        }
+    }
+
+    pub(crate) fn answer_data(
+        &mut self,
+        level: &mut Control<'_, Self>,
+        name: &str,
+        start: u64,
+        request: u32,
+        answer: Result<DataAnswer, DataError>,
+    ) {
+        if let Some(plugin) = self
+            .plugins
+            .iter_mut()
+            .find(|plugin| plugin.is_instance(name, start))
+        {
+            plugin.answer_data(level, request, answer);
         }
     }
 

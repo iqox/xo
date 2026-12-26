@@ -1,6 +1,6 @@
 use xo_contract::{BlockAt, Event, Verdict};
 use xo_player::{
-    BlockBreak, BlockPlacement, ChatLine, Control, Damage, Death, Decision, PlayerId,
+    BlockBreak, BlockPlacement, ChatLine, Control, Damage, Death, Decision, Level, Owner, PlayerId,
     PlayerProfile, PlayerView, Terrain,
 };
 
@@ -25,7 +25,10 @@ impl RunningPlugin {
         self.close_open_menu(level, player);
         if self.hears("leave") {
             let name = profile.name.clone();
+            let owner = (!Level::is_puppet(player)).then(|| Owner::Player(profile.account()));
+            self.ledger.departing = owner.map(|owner| (player, owner));
             self.tell(level, "leave", Event::Leave { player, name });
+            self.ledger.departing = None;
         }
     }
 

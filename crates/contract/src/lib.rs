@@ -56,6 +56,61 @@ pub struct MenuData {
     pub buttons: Vec<MenuButton>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum DataOwner {
+    Player(PlayerNumber),
+    Server,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum DataKind {
+    Number,
+    Bool,
+    Text,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum DataValue {
+    Number(i64),
+    Bool(bool),
+    Text(String),
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum DataAction {
+    Get(DataKind),
+    Add(i64),
+    Take(u32),
+    Set(DataValue),
+    Remove,
+    Top(u8),
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct DataOrder {
+    pub request: u32,
+    pub owner: DataOwner,
+    pub key: String,
+    pub is_ranked: bool,
+    pub action: DataAction,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct DataPlace {
+    pub name: String,
+    pub value: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum DataAnswer {
+    Done,
+    Number(i64),
+    Bool(bool),
+    Text(String),
+    Top(Vec<DataPlace>),
+    Failed,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub enum Happening {
     Event(Event),
@@ -69,6 +124,10 @@ pub enum Happening {
         menu: u32,
         player: PlayerNumber,
         button: Option<u32>,
+    },
+    Data {
+        request: u32,
+        answer: DataAnswer,
     },
 }
 
@@ -209,6 +268,7 @@ pub enum Order {
     Fill([i32; 3], [i32; 3], String),
     Menu(PlayerNumber, MenuData),
     Sleep(u32),
+    Data(DataOrder),
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

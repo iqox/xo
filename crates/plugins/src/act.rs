@@ -10,6 +10,7 @@ use crate::check::{
     game_mode, is_valid_block_pos, is_valid_sound, item_data, resolve_block,
 };
 use crate::menu;
+use crate::saved;
 use crate::shelf::Shelf;
 
 const MAX_TIMERS: usize = 1_024;
@@ -191,6 +192,9 @@ pub(crate) fn obey(
             menu::show(level, ledger, plugin, start, id, data);
         }
         Order::Sleep(timer) => ledger.timers.retain(|(_, waiting)| *waiting != timer),
+        Order::Data(data) => {
+            saved::request(level, ledger, plugin, start, data);
+        }
     }
 }
 

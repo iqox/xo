@@ -1701,3 +1701,434 @@ fn a_reloaded_plugin_starts_before_anything_else() {
     assert!(server.reload_options().is_ok());
     assert_eq!(server.run(ana, "/ready"), ["true 0"]);
 }
+
+const SAVED_A: &str = r#"use xo::*;
+
+static COINS: Saved<i64> = ranked("coins");
+static LIVES: Saved<i64> = saved("lives");
+static TITLE: Saved<String> = saved("title");
+static VIP: Saved<bool> = saved("vip");
+static BAD_UPPER: Saved<i64> = saved("Bad");
+static BAD_EMPTY: Saved<i64> = saved("");
+static BAD_CROSS: Saved<i64> = saved("b:coins");
+static BAD_LONG: Saved<i64> =
+    saved("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+
+#[derive(Default)]
+struct Seen {
+    calls: u32,
+    failed_ran: u32,
+    answers: u32,
+}
+
+#[command("Adds coins")]
+fn add_coins(player: Player, amount: i32) {
+    COINS
+        .add(player, i64::from(amount))
+        .then_with(move |total, seen: &mut Seen| {
+            seen.calls += 1;
+            player.message(format!("coins:{total}:{}", seen.calls));
+        });
+}
+
+#[command("Adds coins without reading")]
+fn quiet_add(player: Player, amount: i32) {
+    COINS.add(player, i64::from(amount));
+}
+
+#[command("Pays coins")]
+fn buy(player: Player, price: u32) {
+    COINS.take(player, price).then(move |is_paid| {
+        player.message(format!("paid:{is_paid}"));
+    });
+}
+
+#[command("Reads saved values")]
+fn check_saved(player: Player) {
+    COINS.get(player).then(move |coins| {
+        player.message(format!("coins_get:{coins}"));
+    });
+    TITLE.get(player).then(move |title| {
+        player.message(format!("title_get:{title}"));
+    });
+    VIP.get(player).then(move |vip| {
+        player.message(format!("vip_get:{vip}"));
+    });
+    LIVES.get(player).then(move |lives| {
+        player.message(format!("lives_get:{lives}"));
+    });
+}
+
+#[command("Sets title and vip")]
+fn set_meta(player: Player, title: String) {
+    let is_vip = title == "King";
+    TITLE.set(player, title).then(move |()| {
+        player.message("title_set");
+    });
+    VIP.set(player, is_vip).then(move |()| {
+        player.message("vip_set");
+    });
+}
+
+#[command("Removes coins")]
+fn clear_coins(player: Player) {
+    COINS.remove(player).then(move |()| {
+        player.message("removed");
+    });
+}
+
+#[command("Lists top coins")]
+fn top_coins(player: Player, count: u8) {
+    COINS.top(count).then(move |best| {
+        let text = best
+            .into_iter()
+            .map(|place| format!("{}={}", place.name, place.value))
+            .collect::<Vec<_>>()
+            .join(",");
+        player.message(format!("top:{text}"));
+    });
+}
+
+#[command("Adds server visits")]
+fn server_add(player: Player, amount: i32) {
+    COINS
+        .add(SERVER, i64::from(amount))
+        .then(move |total| {
+            player.message(format!("server:{total}"));
+        });
+}
+
+#[command("Reads server visits")]
+fn server_get(player: Player) {
+    COINS.get(SERVER).then(move |total| {
+        player.message(format!("server_get:{total}"));
+    });
+}
+
+#[command("Tries invalid requests")]
+fn bad_saved(player: Player, seen: &mut Seen) {
+    let _ = seen;
+    BAD_UPPER.add(player, 1).then_with(|_, seen: &mut Seen| {
+        seen.failed_ran += 1;
+    });
+    BAD_EMPTY.get(player).then_with(|_, seen: &mut Seen| {
+        seen.failed_ran += 1;
+    });
+    BAD_CROSS.get(player).then_with(|_, seen: &mut Seen| {
+        seen.failed_ran += 1;
+    });
+    BAD_LONG.set(player, 1).then_with(|_, seen: &mut Seen| {
+        seen.failed_ran += 1;
+    });
+    LIVES.top(5).then_with(|_, seen: &mut Seen| {
+        seen.failed_ran += 1;
+    });
+    TITLE
+        .set(player, "x".repeat(4_097))
+        .then_with(|_, seen: &mut Seen| {
+            seen.failed_ran += 1;
+        });
+}
+
+#[command("Sends 129 requests at once")]
+fn flood_saved(player: Player) {
+    for _ in 0..129 {
+        COINS.add(player, 1).then_with(|_, seen: &mut Seen| {
+            seen.answers += 1;
+        });
+    }
+}
+
+#[command("Reports counters")]
+fn saved_stats(seen: &mut Seen) -> String {
+    format!(
+        "calls:{} failed_ran:{} answers:{}",
+        seen.calls, seen.failed_ran, seen.answers
+    )
+}
+
+#[command("Adds and crashes")]
+fn add_and_crash(player: Player) {
+    COINS.add(player, 10).then_with(|_, seen: &mut Seen| {
+        seen.calls += 1;
+    });
+    core::arch::wasm32::unreachable();
+}
+
+#[event]
+fn leave(player: Player) {
+    COINS.add(player, 1).then_with(|_, seen: &mut Seen| {
+        seen.answers += 1;
+    });
+}
+
+#[event]
+fn chat(player: Player, message: String) -> Answer {
+    if message == "judge_add" {
+        COINS.add(player, 3).then(move |total| {
+            player.message(format!("judge:{total}"));
+        });
+    }
+    allow()
+}
+"#;
+
+const SAVED_B: &str = r#"use xo::*;
+
+static COINS: Saved<i64> = ranked("coins");
+static FROM_A: Saved<i64> = saved("a:coins");
+
+#[command("Adds b coins")]
+fn b_add(player: Player, amount: i32) {
+    COINS.add(player, i64::from(amount)).then(move |total| {
+        player.message(format!("b_coins:{total}"));
+    });
+}
+
+#[command("Reads b coins")]
+fn b_get(player: Player) {
+    COINS.get(player).then(move |total| {
+        player.message(format!("b_get:{total}"));
+    });
+}
+
+#[command("Tries reading a coins")]
+fn peek_a(player: Player) {
+    FROM_A.get(player).then(move |total| {
+        player.message(format!("peek:{total}"));
+    });
+}
+"#;
+
+fn saved_a() -> &'static [u8] {
+    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    CODE.get_or_init(|| build(&written("a", SAVED_A), "a"))
+}
+
+fn saved_b() -> &'static [u8] {
+    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    CODE.get_or_init(|| build(&written("b", SAVED_B), "b"))
+}
+
+#[test]
+fn saved_data_adds_takes_gets_sets_removes_ranks_and_isolates_plugins() {
+    let mut server = server(
+        GameMode::Survival,
+        [plugin("a", saved_a()), plugin("b", saved_b())],
+    );
+    let ana = server.join("Ana");
+    let ben = server.join("Ben");
+    let cleo = server.join("Cleo");
+    server.messages(ana);
+    server.messages(ben);
+    server.messages(cleo);
+
+    server.ticks(20);
+    assert!(server.run(ana, "/check-saved").is_empty());
+    assert_eq!(
+        server.messages(ana),
+        ["coins_get:0", "title_get:", "vip_get:false", "lives_get:0"]
+    );
+
+    server.ticks(20);
+    assert!(server.run(ana, "/add-coins 15").is_empty());
+    assert_eq!(server.messages(ana), ["coins:15:1"]);
+    assert!(server.run(ana, "/quiet-add 5").is_empty());
+    assert!(server.messages(ana).is_empty());
+
+    server.ticks(20);
+    assert!(server.run(ana, "/buy 30").is_empty());
+    assert_eq!(server.messages(ana), ["paid:false"]);
+    assert!(server.run(ana, "/buy 12").is_empty());
+    assert_eq!(server.messages(ana), ["paid:true"]);
+
+    server.ticks(20);
+    assert!(server.run(ana, "/set-meta King").is_empty());
+    assert_eq!(server.messages(ana), ["title_set", "vip_set"]);
+    assert!(server.run(ana, "/check-saved").is_empty());
+    assert_eq!(
+        server.messages(ana),
+        [
+            "coins_get:8",
+            "title_get:King",
+            "vip_get:true",
+            "lives_get:0"
+        ]
+    );
+
+    server.ticks(20);
+    assert!(server.run(ana, "/server-add 4").is_empty());
+    assert!(server.run(ben, "/server-add 6").is_empty());
+    assert!(server.run(ana, "/server-get").is_empty());
+    assert_eq!(server.messages(ana), ["server:4", "server_get:10"]);
+    assert_eq!(server.messages(ben), ["server:10"]);
+
+    server.ticks(20);
+    assert!(server.run(ben, "/add-coins 30").is_empty());
+    assert!(server.run(cleo, "/add-coins 20").is_empty());
+    assert!(server.run(ana, "/top-coins 2").is_empty());
+    assert_eq!(server.messages(ana), ["top:Ben=30,Cleo=20"]);
+    server.ticks(20);
+    assert!(server.run(ana, "/top-coins 255").is_empty());
+    assert_eq!(server.messages(ana), ["top:Ben=30,Cleo=20,Ana=8"]);
+
+    server.ticks(20);
+    assert!(server.run(ana, "/clear-coins").is_empty());
+    assert_eq!(server.messages(ana), ["removed"]);
+    assert!(server.run(ana, "/check-saved").is_empty());
+    assert_eq!(
+        server.messages(ana),
+        [
+            "coins_get:0",
+            "title_get:King",
+            "vip_get:true",
+            "lives_get:0"
+        ]
+    );
+
+    server.ticks(20);
+    server.messages(ben);
+    assert!(server.run(ben, "/b-get").is_empty());
+    assert_eq!(server.messages(ben), ["b_get:0"]);
+    assert!(server.run(ben, "/b-add 9").is_empty());
+    assert_eq!(server.messages(ben), ["b_coins:9"]);
+    assert!(server.run(ben, "/peek-a").is_empty());
+    assert!(server.messages(ben).is_empty());
+
+    server.ticks(20);
+    assert!(server.run(ana, "/bad-saved").is_empty());
+    server.leave(cleo);
+    server.ticks(2);
+    assert_eq!(
+        server.run(ana, "/saved-stats"),
+        ["calls:3 failed_ran:0 answers:1"]
+    );
+
+    server.messages(ana);
+    server.say(ana, "judge_add");
+    server.ticks(2);
+    assert!(server.messages(ana).contains(&"judge:3".to_owned()));
+}
+
+#[test]
+fn saved_data_limits_at_128_and_drops_answers_after_restart() {
+    let mut server = server(GameMode::Survival, [plugin("a", saved_a())]);
+    let ana = server.join("Ana");
+    server.messages(ana);
+
+    assert!(server.run(ana, "/flood-saved").is_empty());
+    assert_eq!(
+        server.run(ana, "/saved-stats"),
+        ["calls:0 failed_ran:0 answers:128"]
+    );
+    assert!(server.run(ana, "/add-coins 1").is_empty());
+    assert_eq!(server.messages(ana), ["coins:129:1"]);
+
+    assert_eq!(server.run(ana, "/add-and-crash").len(), 1);
+    server.tick();
+    assert_eq!(
+        server.run(ana, "/saved-stats"),
+        ["calls:0 failed_ran:0 answers:0"]
+    );
+    assert!(server.run(ana, "/check-saved").is_empty());
+    assert_eq!(
+        server.messages(ana),
+        [
+            "coins_get:139",
+            "title_get:",
+            "vip_get:false",
+            "lives_get:0"
+        ]
+    );
+}
+
+#[test]
+fn two_worlds_add_to_the_same_saved_key() {
+    let a_plugin = plugin("a", saved_a());
+    let main_modules = Plugins::from_iter([a_plugin.clone()]).add_to(Modules::default());
+    let mut server =
+        TestServer::with_modules(GameMode::Survival, &complete(main_modules, |_| true)).unwrap();
+    let sky_modules = Plugins::from_iter([a_plugin]).add_to(Modules::default());
+    assert!(
+        server
+            .add_world_with("sky", GameMode::Survival, |level| {
+                sky_modules.install_in(level)
+            })
+            .is_ok()
+    );
+    server.start();
+    let ana = server.join("Ana");
+    server.messages(ana);
+
+    assert!(server.run(ana, "/server-add 5").is_empty());
+    assert_eq!(server.messages(ana), ["server:5"]);
+
+    server.console("world tp sky Ana");
+    server.ticks(5);
+    assert_eq!(server.whereabouts(ana), Some("sky"));
+    server.messages(ana);
+
+    assert!(server.run(ana, "/server-add 7").is_empty());
+    assert_eq!(server.messages(ana), ["server:12"]);
+}
+
+#[test]
+fn saved_data_survives_a_new_server() {
+    let path = std::env::temp_dir().join(format!("xo-plugin-saved-{}.redb", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let a_plugin = plugin("a", saved_a());
+    {
+        let mut server = server(GameMode::Survival, [a_plugin.clone()]);
+        server.keep_data_in(xo_storage::DataFile::open(&path).unwrap());
+        let ana = server.join("Ana");
+        server.messages(ana);
+        assert!(server.run(ana, "/add-coins 42").is_empty());
+        assert!(server.run(ana, "/set-meta King").is_empty());
+        assert!(server.run(ana, "/server-add 7").is_empty());
+        assert_eq!(
+            server.messages(ana),
+            ["coins:42:1", "title_set", "vip_set", "server:7"]
+        );
+    }
+    let mut server = server(GameMode::Survival, [a_plugin]);
+    server.keep_data_in(xo_storage::DataFile::open(&path).unwrap());
+    let ana = server.join("Ana");
+    server.messages(ana);
+    assert!(server.run(ana, "/check-saved").is_empty());
+    assert!(server.run(ana, "/server-get").is_empty());
+    assert_eq!(
+        server.messages(ana),
+        [
+            "coins_get:42",
+            "title_get:King",
+            "vip_get:true",
+            "lives_get:0",
+            "server_get:7",
+        ]
+    );
+    drop(server);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn saved_data_is_written_when_nobody_waits_for_it() {
+    let quiet = handmade(
+        r#"(data (i32.const 64) "\00\15\01\01\04hits\00\01\0a")
+        (global $is_done (mut i32) (i32.const 0))
+        (func (export "xo1:event:join")
+            (if (i32.eqz (global.get $is_done))
+                (then (call $send (i32.const 64) (i32.const 12))))
+            (global.set $is_done (i32.const 1)))"#,
+    );
+    let mut server = server(GameMode::Survival, [plugin("quiet", &quiet)]);
+    server.join("Ana");
+    server.tick();
+    let stored = server
+        .ledger()
+        .read(&[(xo_player::Owner::Server, "quiet:hits".into())])
+        .unwrap();
+    assert_eq!(
+        stored[0].clone().unwrap().unwrap().value,
+        xo_player::DataValue::Number(5)
+    );
+}

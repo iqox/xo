@@ -65,13 +65,15 @@ fn change(ledger: &mut dyn Ledger, change: Change) -> ChangeAnswer {
 }
 
 fn read<K: Key>(ledger: &mut dyn Ledger, owner: &Owner, key: &K) -> Option<K::Value> {
-    let stored = ledger.read(&[(owner.clone(), key.name())]).unwrap();
+    let stored = ledger
+        .read(&[(owner.clone(), key.name().to_owned())])
+        .unwrap();
     let stored = stored[0].clone().unwrap()?;
     Some(K::decode(stored.value).unwrap())
 }
 
-fn revision(ledger: &mut dyn Ledger, owner: &Owner, key: &'static str) -> u64 {
-    let stored = ledger.read(&[(owner.clone(), key)]).unwrap();
+fn revision(ledger: &mut dyn Ledger, owner: &Owner, key: &str) -> u64 {
+    let stored = ledger.read(&[(owner.clone(), key.to_owned())]).unwrap();
     stored[0].clone().unwrap().map_or(0, |found| found.revision)
 }
 
@@ -123,11 +125,11 @@ fn a_refused_change_changes_nothing() {
             (bought().take(&player(2), &COINS, 1), DataError::NotEnough),
             (bought().add(&one, &COINS, i64::MAX), DataError::Invalid),
             (
-                bought().add(&one, &Number::new(TITLE.name()), 1),
+                bought().add(&one, &Number::owned(TITLE.name()), 1),
                 DataError::WrongType,
             ),
             (
-                bought().set(&one, &Words::new(COINS.name()), String::new()),
+                bought().set(&one, &Words::owned(COINS.name()), String::new()),
                 DataError::WrongType,
             ),
             (
@@ -189,8 +191,8 @@ fn what_is_too_large_or_badly_named_never_reaches_a_ledger() {
     assert!(text(MAX_WORDS_BYTES).steps().is_ok());
     let record = |length| Change::new().set(one, &PROFILE, Value::from("a".repeat(length)));
     assert!(record(MAX_RECORD_BYTES - 2).steps().is_ok());
-    let named = |name| Change::new().add(one, &Number::new(name), 1);
-    let long: &'static str = Box::leak(format!("a:{}", "b".repeat(127)).into_boxed_str());
+    let named = |name: &str| Change::new().add(one, &Number::owned(name), 1);
+    let long = format!("a:{}", "b".repeat(127));
     let invalid = [
         many(MAX_CHANGE_STEPS + 1),
         text(MAX_WORDS_BYTES + 1),
@@ -203,7 +205,7 @@ fn what_is_too_large_or_badly_named_never_reaches_a_ledger() {
         named("test:"),
         named("test:my coins"),
         named("test:a\0b"),
-        named(long),
+        named(&long),
     ];
     for change in invalid {
         assert_eq!(change.steps(), Err(DataError::Invalid));
@@ -236,7 +238,7 @@ fn the_highest_numbers_come_first_and_follow_every_change() {
     assert_eq!(top(&mut server, 0), named(&[]));
 
     let unnamed = Change::new()
-        .add(&player(1), &Number::new(COINS.name()), 100)
+        .add(&player(1), &Number::owned(COINS.name()), 100)
         .remove(&player(3), &COINS);
     assert_eq!(change(server.ledger(), unnamed), Ok(vec![90]));
     let after = [("Ana", 90), ("Zoe", 50), ("Luis", 0)];
@@ -280,7 +282,10 @@ fn one_unreadable_value_does_not_stop_the_others() {
     drop(database);
 
     let mut file = DataFile::open(&folder.data()).unwrap();
-    let wanted = [(player(1), COINS.name()), (player(2), COINS.name())];
+    let wanted = [
+        (player(1), COINS.name().to_owned()),
+        (player(2), COINS.name().to_owned()),
+    ];
     let found = file.read(&wanted).unwrap();
     assert_eq!(found[0], Err(DataError::WrongType));
     assert!(found[1].is_ok());
@@ -485,7 +490,7 @@ struct External {
 }
 
 impl Ledger for External {
-    fn read(&mut self, _: &[(Owner, &'static str)]) -> Result<Vec<ReadAnswer>, LedgerError> {
+    fn read(&mut self, _: &[(Owner, String)]) -> Result<Vec<ReadAnswer>, LedgerError> {
         unreachable!("this ledger breaks when it reads")
     }
 
@@ -495,7 +500,7 @@ impl Ledger for External {
         Ok(vec![Ok(vec![99]); changes.len()])
     }
 
-    fn top(&mut self, _: &'static str, _: u8) -> Result<Vec<Standing>, LedgerError> {
+    fn top(&mut self, _: &str, _: u8) -> Result<Vec<Standing>, LedgerError> {
         Err("the connection was lost".into())
     }
 }
@@ -528,9 +533,9 @@ async fn a_slow_or_broken_external_ledger_only_delays_the_answers() {
         assert_eq!(answer, Ok(DataOutcome::Changed(vec![99])));
     }
     let broken = [
-        DataRequest::Top(COINS.name(), 5),
-        DataRequest::Read(player(1), COINS.name()),
-        DataRequest::Top(COINS.name(), 5),
+        DataRequest::Top(COINS.name().to_owned(), 5),
+        DataRequest::Read(player(1), COINS.name().to_owned()),
+        DataRequest::Top(COINS.name().to_owned(), 5),
     ];
     for request in broken {
         ask(&orders, request, &sender).await;
@@ -693,7 +698,7 @@ fn a_module_is_prepared_once_and_its_failure_says_its_name() {
     let mut ledger = setup.take_ledger().unwrap();
     let add = Change::new().add(&Owner::Server, &LIVES, 3);
     assert_eq!(change(ledger.as_mut(), add), Ok(vec![3]));
-    let wanted = [(Owner::Server, LIVES.name())];
+    let wanted = [(Owner::Server, LIVES.name().to_owned())];
     let stored = StoredValue {
         value: DataValue::Number(3),
         revision: 1,

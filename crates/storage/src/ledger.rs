@@ -72,10 +72,10 @@ impl DataFile {
 }
 
 impl Ledger for DataFile {
-    fn read(&mut self, wanted: &[(Owner, &'static str)]) -> Result<Vec<ReadAnswer>, LedgerError> {
+    fn read(&mut self, wanted: &[(Owner, String)]) -> Result<Vec<ReadAnswer>, LedgerError> {
         let answers = self.file.attempt(|database| {
             let data = database.begin_read()?.open_table(DATA)?;
-            let read = |(owner, key): &(Owner, &str)| {
+            let read = |(owner, key): &(Owner, String)| {
                 let stored = data.get(place(owner, key).as_slice())?;
                 Ok(stored.map(|bytes| read_value(bytes.value())).transpose())
             };
@@ -121,7 +121,7 @@ impl Ledger for DataFile {
         Ok(answers)
     }
 
-    fn top(&mut self, key: &'static str, count: u8) -> Result<Vec<Standing>, LedgerError> {
+    fn top(&mut self, key: &str, count: u8) -> Result<Vec<Standing>, LedgerError> {
         let standings = self.file.attempt(|database| {
             let ranks = database.begin_read()?.open_table(RANKS)?;
             let (first, end) = (
@@ -170,7 +170,7 @@ fn apply(
         stored.map_err(Unapplied::Refused)
     })?;
     for edit in &applied.edits {
-        let place = place(&edit.owner, edit.key);
+        let place = place(&edit.owner, &edit.key);
         match &edit.after {
             Some(stored) => data.insert(place.as_slice(), write_value(stored).as_slice())?,
             None => data.remove(place.as_slice())?,
@@ -185,7 +185,7 @@ fn rank(edit: &Edit, ranks: &mut Table<'_, Bytes, Bytes>) -> Result<(), redb::St
         Some(StoredValue {
             value: DataValue::Number(number),
             ..
-        }) => Some(write_rank(edit.key, *number, &edit.owner)),
+        }) => Some(write_rank(&edit.key, *number, &edit.owner)),
         _ => None,
     };
     let known = match place(&edit.before) {

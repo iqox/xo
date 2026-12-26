@@ -372,7 +372,7 @@ fn a_hall_waits_saves_and_saves_once_more_while_stopping() {
     server.stop_halls();
     let stored = server
         .ledger()
-        .read(&[(Owner::Server, "test:matches")])
+        .read(&[(Owner::Server, "test:matches".into())])
         .unwrap();
     let stored = stored[0].clone().unwrap().unwrap();
     assert_eq!(stored.value, xo_player::DataValue::Number(102));
@@ -480,7 +480,7 @@ async fn a_slow_hall_gives_back_what_does_not_fit_and_loses_nothing_it_took() {
     server.say(ana, "1");
     ledger.close().await;
     let mut file = xo_storage::DataFile::open(&folder.join("data.redb")).unwrap();
-    let wanted = [(Owner::Server, "test:matches")];
+    let wanted = [(Owner::Server, "test:matches".into())];
     let stored = xo_player::Ledger::read(&mut file, &wanted).unwrap();
     assert_eq!(
         stored[0].clone().unwrap().unwrap().value,

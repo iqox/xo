@@ -224,6 +224,50 @@ type, or a number out of range stops the server from starting, or is refused on
 `reload` without changing anything. A `reload` that changes a value restarts
 only that plugin. A plugin cannot use the same options name as a module.
 
+## Saved data
+
+`saved` and `ranked` keep values on disk across restarts and across worlds. Each
+plugin only reaches its own keys, named with 1 to 64 characters of `a-z`, `0-9`,
+and `_`.
+
+```rust
+static COINS: Saved<i64> = ranked("coins");
+static TITLE: Saved<String> = saved("title");
+
+#[event]
+fn death(killer: Option<Player>) {
+    if let Some(killer) = killer {
+        COINS.add(killer, 5).then(move |total| {
+            killer.message(format!("{total} coins"));
+        });
+    }
+}
+
+#[command("Buys a bow")]
+fn buy(player: Player) {
+    COINS.take(player, 50).then(move |is_paid| {
+        if is_paid {
+            player.give("bow");
+        }
+    });
+}
+```
+
+- The allowed types are `i64`, `bool`, and `String` (up to 4 KiB).
+- Pass a `Player`, or `SERVER` for a value of the whole server.
+- `get` reads a value (`0`, `false`, or `""` when missing), `set` writes one,
+  `remove` deletes one, and `add` and `take` change a `Saved<i64>`.
+- `ranked` makes a `Saved<i64>` whose highest values can be listed with
+  `top(count)` (up to 100 `Place { name, value }` entries).
+- `then` runs later, when the value was read or is already on disk.
+  `then_with(|total, game: &mut Match| ...)` also gives what the plugin
+  remembers. For `take` it runs with `false` when there is not enough. Without
+  `then`, nothing is kept waiting.
+- The data of a player can still be changed in `leave`.
+- If a request fails (such as a bad key, a player who already left, or more than 128
+  requests waiting in one world), the server writes why in the log with the name
+  of the plugin and forgets the work.
+
 ## Limits
 
 A plugin cannot open files or the network. In each tick it may use 50 million

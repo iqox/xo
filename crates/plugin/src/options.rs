@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use xo_contract::{Happening, OptionEntry, OptionValue, Question, Reply, Verdict};
 
+use crate::saved;
 use crate::timer;
 use crate::wire::{ask, decide, happening};
 
@@ -179,6 +180,7 @@ pub fn describe_options(entries: impl FnOnce() -> Vec<OptionEntry>) {
     match happening() {
         Happening::Describe => decide(Verdict::Options(entries())),
         Happening::Due(due) => timer::run(due),
+        Happening::Data { request, answer } => saved::answer(request, answer),
         Happening::Event(_) | Happening::Command { .. } | Happening::Menu { .. } => {}
     }
 }

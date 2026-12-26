@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use xo_contract::{ItemData, Mode};
 use xo_player::{
-    Control, EditError, Enchantment, GameMode, ItemStack, MAX_FILLED_BLOCKS, PlayerId, WorldError,
-    enchantment_name, enchantment_named,
+    Control, EditError, Enchantment, GameMode, ItemStack, MAX_FILLED_BLOCKS, Owner, PlayerId,
+    WorldError, enchantment_name, enchantment_named,
 };
 
 use crate::shelf::Shelf;
@@ -16,6 +16,7 @@ pub(crate) const MAX_STACK_COUNT: u16 = 64;
 pub(crate) const FARTHEST_BLOCK: i32 = 30_000_000;
 const MAX_LOGGED_UNKNOWNS: usize = 64;
 const MAX_CLOSED_MENUS: usize = 64;
+const MAX_FAILED_DATA: usize = 1_024;
 pub(crate) const NAMESPACE: &str = "minecraft:";
 
 #[derive(Default)]
@@ -28,6 +29,9 @@ pub(crate) struct Ledger {
     pub(crate) open_menus: BTreeMap<PlayerId, u32>,
     pub(crate) closed_menus: Vec<(PlayerId, u32)>,
     pub(crate) pending_fills: BTreeMap<([i32; 3], [i32; 3]), Vec<u32>>,
+    pub(crate) departing: Option<(PlayerId, Owner)>,
+    pub(crate) waiting_data: usize,
+    pub(crate) failed_data: Vec<u32>,
 }
 
 impl Ledger {
@@ -39,6 +43,9 @@ impl Ledger {
             open_menus: BTreeMap::new(),
             closed_menus: Vec::new(),
             pending_fills: BTreeMap::new(),
+            departing: None,
+            waiting_data: 0,
+            failed_data: Vec::new(),
         }
     }
 
@@ -48,11 +55,19 @@ impl Ledger {
         }
     }
 
+    pub(crate) fn note_failed_data(&mut self, request: u32) {
+        if self.failed_data.len() < MAX_FAILED_DATA {
+            self.failed_data.push(request);
+        }
+    }
+
     pub(crate) fn clear_state(&mut self) {
         self.timers.clear();
         self.open_menus.clear();
         self.closed_menus.clear();
         self.pending_fills.clear();
+        self.waiting_data = 0;
+        self.failed_data.clear();
     }
 }
 
@@ -68,6 +83,12 @@ impl Unknowns {
         }
         tracing::warn!(plugin, "unknown {kind} `{}`", key.1.escape_debug());
         self.0.insert(key);
+    }
+
+    pub(crate) fn note_refusal(&mut self, plugin: &str, reason: &str) {
+        if self.0.len() < MAX_LOGGED_UNKNOWNS && self.0.insert(("data", reason.to_owned())) {
+            tracing::warn!(plugin, "saved data: {reason}");
+        }
     }
 
     pub(crate) fn note_edit(&mut self, plugin: &str, error: EditError) {

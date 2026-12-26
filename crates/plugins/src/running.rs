@@ -4,9 +4,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use xo_command::{Argument, Call, Target};
 use xo_contract::{
-    Event, Happening, ItemData, Mode, OptionValue, Order, Question, Reply as Told, Value, Verdict,
+    DataAnswer, Event, Happening, ItemData, Mode, OptionValue, Order, Question, Reply as Told,
+    Value, Verdict,
 };
-use xo_player::{Caller, Control, MAX_FILLED_BLOCKS, PlayerId, PlayerView, Reply, Terrain, Zone};
+use xo_player::{
+    Caller, Control, DataError, MAX_FILLED_BLOCKS, PlayerId, PlayerView, Reply, Terrain, Zone,
+};
 
 use crate::act;
 use crate::blocks;
@@ -35,9 +38,10 @@ pub(crate) struct RunningPlugin {
     world: String,
     is_main_world: bool,
     must_start: bool,
+    is_draining_data: bool,
     failures: u32,
     later: Vec<Order>,
-    ledger: Ledger,
+    pub(crate) ledger: Ledger,
     crowd: BTreeMap<PlayerId, Seen>,
     item_names: Arc<BTreeMap<i32, String>>,
     pub(crate) last_block: BTreeMap<PlayerId, [i32; 3]>,
@@ -133,6 +137,7 @@ impl RunningPlugin {
             world: String::new(),
             is_main_world: false,
             must_start: true,
+            is_draining_data: false,
             failures: 0,
             later: Vec::new(),
             ledger: Ledger::new(),
@@ -155,7 +160,7 @@ impl RunningPlugin {
     }
 
     pub(crate) fn is_instance(&self, name: &str, start: u64) -> bool {
-        self.code.compiled.name == name && self.start == start
+        self.sandbox.is_some() && self.code.compiled.name == name && self.start == start
     }
 
     pub(crate) fn hears(&self, event: &str) -> bool {
@@ -196,6 +201,7 @@ impl RunningPlugin {
         self.ledger.clear_state();
         self.last_block.clear();
         self.must_start = true;
+        self.is_draining_data = false;
         let name = &self.code.compiled.name;
         if self.failures < MAX_FAILURES {
             tracing::error!(plugin = name, %error, "the plugin failed and starts again");
@@ -229,6 +235,9 @@ impl RunningPlugin {
         self.ledger = ledger;
         if self.failures == failures && !matches!(happening, Happening::Menu { button: None, .. }) {
             self.drain_closed_menus(level);
+        }
+        if self.failures == failures && !self.is_draining_data {
+            self.drain_failed_data(level);
         }
         verdict
     }
@@ -292,6 +301,63 @@ impl RunningPlugin {
             }
             self.deliver_menu(level, player, menu, None);
         }
+    }
+
+    pub(crate) fn answer_data(
+        &mut self,
+        level: &mut Control<'_, Shelf>,
+        request: u32,
+        answer: Result<DataAnswer, DataError>,
+    ) {
+        if self.sandbox.is_none() {
+            return;
+        }
+        self.ledger.waiting_data = self.ledger.waiting_data.saturating_sub(1);
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(error) => {
+                let unknowns = &mut self.ledger.unknowns;
+                unknowns.note_refusal(&self.code.compiled.name, &error.to_string());
+                DataAnswer::Failed
+            }
+        };
+        self.deliver_data(level, request, answer);
+    }
+
+    fn deliver_data(&mut self, level: &mut Control<'_, Shelf>, request: u32, answer: DataAnswer) {
+        let Some(export) = self.any_export() else {
+            return;
+        };
+        let mut happening = Happening::Data { request, answer };
+        if xo_contract::write(&happening).is_none() {
+            tracing::warn!(
+                plugin = self.code.compiled.name,
+                "saved data answer is too large"
+            );
+            happening = Happening::Data {
+                request,
+                answer: DataAnswer::Failed,
+            };
+        }
+        self.act(level, &export, &happening);
+    }
+
+    fn drain_failed_data(&mut self, level: &mut Control<'_, Shelf>) {
+        if self.is_draining_data {
+            return;
+        }
+        self.is_draining_data = true;
+        let failures = self.failures;
+        while !self.ledger.failed_data.is_empty() {
+            for request in std::mem::take(&mut self.ledger.failed_data) {
+                if self.failures != failures || self.sandbox.is_none() {
+                    self.is_draining_data = false;
+                    return;
+                }
+                self.deliver_data(level, request, DataAnswer::Failed);
+            }
+        }
+        self.is_draining_data = false;
     }
 
     pub(crate) fn finish_fill(&mut self, level: &mut Control<'_, Shelf>, zone: Zone) {
@@ -430,6 +496,7 @@ impl RunningPlugin {
             );
         }
         self.drain_closed_menus(level);
+        self.drain_failed_data(level);
         while let Some(&(due, timer)) = self.ledger.timers.first() {
             if due > level.now() {
                 break;

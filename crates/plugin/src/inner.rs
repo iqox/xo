@@ -10,6 +10,7 @@ pub use crate::options::{
     take_option,
 };
 use crate::player::Player;
+use crate::saved;
 pub use crate::state::with_state;
 use crate::timer;
 use crate::wire::{decide, happening};
@@ -72,6 +73,7 @@ pub fn event(work: impl FnOnce(Event) -> Answer) {
             player,
             button,
         } => menu::answer(menu, player, button),
+        Happening::Data { request, answer } => saved::answer(request, answer),
         Happening::Command { .. } | Happening::Describe => {}
     }
 }
@@ -115,6 +117,7 @@ pub fn command(
             player,
             button,
         } => menu::answer(menu, player, button),
+        Happening::Data { request, answer } => saved::answer(request, answer),
         Happening::Event(_) => {}
     }
 }

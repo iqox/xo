@@ -10,6 +10,7 @@ mod options;
 mod plugin;
 mod running;
 mod sandbox;
+mod saved;
 mod shelf;
 
 pub use options::{

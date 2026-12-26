@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::error::Error;
@@ -72,7 +73,7 @@ pub struct Standing {
 pub trait Key {
     type Value;
 
-    fn name(&self) -> &'static str;
+    fn name(&self) -> &str;
     fn is_ranked(&self) -> bool {
         false
     }
@@ -80,9 +81,9 @@ pub trait Key {
     fn decode(value: DataValue) -> Result<Self::Value, DataError>;
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Number {
-    name: &'static str,
+    name: Cow<'static, str>,
     is_ranked: bool,
 }
 
@@ -90,7 +91,7 @@ impl Number {
     #[must_use]
     pub const fn new(name: &'static str) -> Self {
         Self {
-            name,
+            name: Cow::Borrowed(name),
             is_ranked: false,
         }
     }
@@ -98,7 +99,23 @@ impl Number {
     #[must_use]
     pub const fn ranked(name: &'static str) -> Self {
         Self {
-            name,
+            name: Cow::Borrowed(name),
+            is_ranked: true,
+        }
+    }
+
+    #[must_use]
+    pub fn owned(name: impl Into<String>) -> Self {
+        Self {
+            name: Cow::Owned(name.into()),
+            is_ranked: false,
+        }
+    }
+
+    #[must_use]
+    pub fn ranked_owned(name: impl Into<String>) -> Self {
+        Self {
+            name: Cow::Owned(name.into()),
             is_ranked: true,
         }
     }
@@ -107,8 +124,8 @@ impl Number {
 impl Key for Number {
     type Value = i64;
 
-    fn name(&self) -> &'static str {
-        self.name
+    fn name(&self) -> &str {
+        &self.name
     }
 
     fn is_ranked(&self) -> bool {
@@ -127,21 +144,26 @@ impl Key for Number {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Words(&'static str);
+#[derive(Clone, Debug)]
+pub struct Words(Cow<'static, str>);
 
 impl Words {
     #[must_use]
     pub const fn new(name: &'static str) -> Self {
-        Self(name)
+        Self(Cow::Borrowed(name))
+    }
+
+    #[must_use]
+    pub fn owned(name: impl Into<String>) -> Self {
+        Self(Cow::Owned(name.into()))
     }
 }
 
 impl Key for Words {
     type Value = String;
 
-    fn name(&self) -> &'static str {
-        self.0
+    fn name(&self) -> &str {
+        &self.0
     }
 
     fn encode(value: String) -> Result<DataValue, DataError> {
@@ -161,7 +183,7 @@ impl Key for Words {
 
 #[derive(Debug)]
 pub struct Record<T = Value> {
-    name: &'static str,
+    name: Cow<'static, str>,
     content: PhantomData<fn() -> T>,
 }
 
@@ -169,7 +191,15 @@ impl<T> Record<T> {
     #[must_use]
     pub const fn new(name: &'static str) -> Self {
         Self {
-            name,
+            name: Cow::Borrowed(name),
+            content: PhantomData,
+        }
+    }
+
+    #[must_use]
+    pub fn owned(name: impl Into<String>) -> Self {
+        Self {
+            name: Cow::Owned(name.into()),
             content: PhantomData,
         }
     }
@@ -178,8 +208,8 @@ impl<T> Record<T> {
 impl<T: Serialize + DeserializeOwned> Key for Record<T> {
     type Value = T;
 
-    fn name(&self) -> &'static str {
-        self.name
+    fn name(&self) -> &str {
+        &self.name
     }
 
     fn encode(value: T) -> Result<DataValue, DataError> {
@@ -264,7 +294,7 @@ impl Action {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     pub owner: Owner,
-    pub key: &'static str,
+    pub key: String,
     pub is_ranked: bool,
     pub player_name: Option<String>,
     pub action: Action,
@@ -278,7 +308,7 @@ pub struct Change {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Edit {
     pub owner: Owner,
-    pub key: &'static str,
+    pub key: String,
     pub is_ranked: bool,
     pub player_name: Option<String>,
     pub before: Option<StoredValue>,
@@ -338,7 +368,7 @@ impl Change {
         match check_place(owner, key.name()).and(action) {
             Ok(action) if steps.len() < MAX_CHANGE_STEPS => steps.push(Step {
                 owner: owner.clone(),
-                key: key.name(),
+                key: key.name().to_owned(),
                 is_ranked: key.is_ranked(),
                 player_name: None,
                 action,
@@ -365,18 +395,18 @@ impl Change {
     pub fn apply<E: From<DataError>>(
         &self,
         revision: u64,
-        mut read: impl FnMut(&Owner, &'static str) -> Result<Option<StoredValue>, E>,
+        mut read: impl FnMut(&Owner, &str) -> Result<Option<StoredValue>, E>,
     ) -> Result<Applied, E> {
         let mut edits = BTreeMap::new();
         let mut totals = Vec::new();
         for step in self.steps()? {
-            let edit = match edits.entry((&step.owner, step.key)) {
+            let edit = match edits.entry((&step.owner, step.key.as_str())) {
                 Entry::Occupied(edit) => edit.into_mut(),
                 Entry::Vacant(place) => {
-                    let before = read(&step.owner, step.key)?;
+                    let before = read(&step.owner, &step.key)?;
                     place.insert(Edit {
                         owner: step.owner.clone(),
-                        key: step.key,
+                        key: step.key.clone(),
                         is_ranked: false,
                         player_name: None,
                         after: before.clone(),
@@ -404,16 +434,16 @@ pub type ReadAnswer = Result<Option<StoredValue>, DataError>;
 pub type ChangeAnswer = Result<Vec<i64>, DataError>;
 
 pub trait Ledger: Send + 'static {
-    fn read(&mut self, wanted: &[(Owner, &'static str)]) -> Result<Vec<ReadAnswer>, LedgerError>;
+    fn read(&mut self, wanted: &[(Owner, String)]) -> Result<Vec<ReadAnswer>, LedgerError>;
     fn change(&mut self, changes: &[NumberedChange]) -> Result<Vec<ChangeAnswer>, LedgerError>;
-    fn top(&mut self, key: &'static str, count: u8) -> Result<Vec<Standing>, LedgerError>;
+    fn top(&mut self, key: &str, count: u8) -> Result<Vec<Standing>, LedgerError>;
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DataRequest {
-    Read(Owner, &'static str),
+    Read(Owner, String),
     Change(Change),
-    Top(&'static str, u8),
+    Top(String, u8),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -428,7 +458,7 @@ pub type DataAnswer = Result<DataOutcome, DataError>;
 impl DataRequest {
     pub(crate) fn read<K: Key>(owner: &Owner, key: &K) -> Result<Self, DataError> {
         check_place(owner, key.name())?;
-        Ok(Self::Read(owner.clone(), key.name()))
+        Ok(Self::Read(owner.clone(), key.name().to_owned()))
     }
 
     pub(crate) fn change(change: Change) -> Result<Self, DataError> {
@@ -440,8 +470,8 @@ impl DataRequest {
         if !key.is_ranked {
             return Err(DataError::Invalid);
         }
-        check_place(&Owner::Server, key.name)?;
-        Ok(Self::Top(key.name, count))
+        check_place(&Owner::Server, &key.name)?;
+        Ok(Self::Top(key.name().to_owned(), count))
     }
 }
 
@@ -515,7 +545,7 @@ pub fn answer_requests(
         }
     }
     for (answer, key, count) in tops {
-        match ledger.top(key, count) {
+        match ledger.top(&key, count) {
             Ok(standings) => *answer = Ok(DataOutcome::Top(standings)),
             Err(err) => errors.push(err),
         }
