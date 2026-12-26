@@ -576,7 +576,13 @@ fn a_kick_carries_its_reason() {
 fn operators_are_named_by_their_account() {
     let mut server = Server::playing(GameMode::Survival);
     assert_eq!(changed_operators(&mut server), None);
-    assert_eq!(server.console("op luis dos").len(), 1);
+    assert_eq!(
+        server.console("op luis dos"),
+        [
+            "Syntax error: \"op luis >>dos<<\"",
+            "Usage: /op <player: target>"
+        ]
+    );
     assert_eq!(server.console("op \"luis dos\""), ["Opped: Luis Dos"]);
     let both = BTreeMap::from([
         ("1".to_owned(), "Ana".to_owned()),
@@ -649,8 +655,14 @@ fn the_console_runs_everything_but_has_no_place() {
     assert_eq!(server.console("tp Ana ~ ~10 ~").len(), 1);
     assert_eq!(
         server.console("list now"),
-        ["Syntax error: \"list >>now<<\""]
+        ["Syntax error: \"list >>now<<\"", "Usage: /list"]
     );
+    let told = server.console("give");
+    assert!(
+        told.len() > 1 && told[1].starts_with("Usage: /give <"),
+        "{told:?}"
+    );
+    assert_eq!(server.console("nothing").len(), 1);
     assert_eq!(server.console("stop"), ["Stopping the server"]);
     assert!(server.level.take_stop());
     assert!(!server.level.take_stop());

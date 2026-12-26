@@ -76,7 +76,7 @@ impl WorldOpener {
     }
 
     pub(crate) fn open_main(&self) -> Result<OpenWorld, io::Error> {
-        self.open_file(WorldName::main(), &self.config.world_file, CACHE_BYTES)
+        self.open_named(WorldName::main(), &self.config.world_file, CACHE_BYTES)
     }
 
     pub(crate) fn open_known(&self) -> Result<Vec<OpenWorld>, io::Error> {
@@ -128,11 +128,21 @@ impl WorldOpener {
 
     fn open_other(&self, name: &WorldName) -> Result<OpenWorld, io::Error> {
         let path = self.config.file_of(name);
-        self.open_file(name.clone(), &path, OTHER_WORLD_CACHE_BYTES)
+        self.open_named(name.clone(), &path, OTHER_WORLD_CACHE_BYTES)
     }
 
     fn configured(&self, name: &WorldName) -> Option<&WorldConfig> {
         self.config.worlds.iter().find(|world| world.name == *name)
+    }
+
+    fn open_named(
+        &self,
+        name: WorldName,
+        path: &Path,
+        cache_bytes: usize,
+    ) -> Result<OpenWorld, io::Error> {
+        self.open_file(name, path, cache_bytes)
+            .map_err(|err| io::Error::other(format!("cannot open {}: {err}", path.display())))
     }
 
     fn open_file(
@@ -148,7 +158,7 @@ impl WorldOpener {
         let blocks = Arc::clone(&self.catalog.blocks);
         let upgrades = BlockUpgrades::clone(&self.upgrades);
         let mut storage = Storage::open_with_cache(path, cache_bytes, self.air, blocks, upgrades)
-            .map_err(|err| io::Error::other(format!("cannot open {file}: {err}")))?;
+            .map_err(io::Error::other)?;
         let level_data = storage.level().map_err(io::Error::other)?;
         let time = storage.time().map_err(io::Error::other)?;
         let spawn = storage.spawn().map_err(io::Error::other)?;
@@ -160,9 +170,7 @@ impl WorldOpener {
             version: 0,
         });
         let layers = level_data.as_ref().map(|level| level.layers.as_slice());
-        let (land, generator) = self
-            .land_of(&name, &known, layers)
-            .map_err(|err| io::Error::other(format!("cannot open {file}: {err}")))?;
+        let (land, generator) = self.land_of(&name, &known, layers)?;
         let load = |position| storage.load(position);
         let source = (land.seed, generator);
         let level = self.level_from(name, level_data, (time, spawn), source, load)?;

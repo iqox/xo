@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use xo_command::{Access, Argument, Call, Command, CommandSet, Coordinate, Target};
+use xo_command::{Access, Argument, Call, Command, CommandError, CommandSet, Coordinate, Target};
 use xo_config::{MAX_LISTED_PLAYERS, WorldName};
 use xo_protocol::{
     AuthoredText, AvailableCommand, CommandOutput, CommandRequest, GameMode, GamePacket, Text,
@@ -60,6 +60,10 @@ const PLAYER_NOT_FOUND: Phrase = Phrase::new(
     "That player cannot be found",
 );
 const PLAYERS: Phrase = Phrase::new("%commands.players.list", "There are {}/{} players online:");
+const USAGE: Phrase = Phrase {
+    key: None,
+    english: "Usage: {}",
+};
 const OWN_PING: Phrase = Phrase {
     key: None,
     english: "Your ping is {} ms",
@@ -295,7 +299,7 @@ impl Level {
         };
         let call = match self.commands.parse(line, access) {
             Ok(call) => call,
-            Err(error) => return vec![error.into()],
+            Err(error) => return self.explain(caller, line, error),
         };
         if let Some(world) = self.world_to_run_in(caller, &call) {
             self.dispatch(world, Order::Run(line.to_owned()));
@@ -510,6 +514,21 @@ impl Level {
             return Err(Reply::failure(NO_TARGET, []));
         }
         Ok(found)
+    }
+
+    fn explain(&self, caller: Caller, line: &str, error: CommandError) -> Vec<Reply> {
+        if caller != Caller::Console || !matches!(error, CommandError::Unexpected { .. }) {
+            return vec![error.into()];
+        }
+        let word = line.split_whitespace().next().unwrap_or_default();
+        let name = word.strip_prefix('/').unwrap_or(word);
+        let mut commands = self.commands.commands(Access::Operator);
+        let command = commands.find(|command| command.is_called(name));
+        let usages = command.map(Command::usages).unwrap_or_default();
+        let usages = usages
+            .into_iter()
+            .map(|usage| Reply::failure(USAGE, [usage]));
+        std::iter::once(error.into()).chain(usages).collect()
     }
 
     fn describe(&self, access: Access, name: Option<&str>) -> Vec<Reply> {
