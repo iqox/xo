@@ -30,7 +30,8 @@ impl Level {
         let MemberState::Playing(session) = &mut member.state else {
             return;
         };
-        if session.game_mode() == GameMode::Spectator || !session.begin_strike(now) {
+        let can_strike = session.bed().is_none() && session.game_mode() != GameMode::Spectator;
+        if !can_strike || !session.begin_strike(now) {
             return;
         }
         if let Ok(slot) = u8::try_from(hotbar_slot) {

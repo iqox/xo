@@ -2385,7 +2385,7 @@ impl PlaySession {
             | ABILITY_OPEN_CONTAINERS
             | ABILITY_ATTACK_PLAYERS
             | ABILITY_ATTACK_MOBS;
-        if self.can_edit_blocks() {
+        if self.can_build() {
             values |= ABILITY_BUILD | ABILITY_MINE;
         }
         if self.game_mode == GameMode::Spectator {
@@ -2676,6 +2676,10 @@ impl PlaySession {
     }
 
     fn can_edit_blocks(&self) -> bool {
+        self.can_build() && self.bed.is_none()
+    }
+
+    fn can_build(&self) -> bool {
         matches!(self.game_mode, GameMode::Creative | GameMode::Survival)
     }
 

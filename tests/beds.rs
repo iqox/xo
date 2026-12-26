@@ -369,6 +369,40 @@ fn a_stopped_hour_stays_and_sleepers_wake() {
 }
 
 #[test]
+fn a_sleeper_neither_hits_nor_changes_blocks() {
+    let (mut server, ana) = at_night();
+    let leo = server.join("Leo");
+    server.ticks(30);
+    click_bed(&mut server, ana, FOOT);
+    let floor = [3, GROUND, 2];
+    let before = server.block_at(floor).map(str::to_owned);
+    for mode in ["creative", "survival"] {
+        server.console(&format!("gamemode {mode} Ana"));
+        assert_eq!(bed_of(&server, ana), Some(HEAD));
+        let health = server.player(leo).unwrap().health();
+        server.attack(ana, leo);
+        server.break_block(ana, floor);
+        server.tick();
+        assert_eq!(server.player(leo).unwrap().health(), health);
+        assert_eq!(server.block_at(floor).map(str::to_owned), before);
+    }
+    server.send(
+        ana,
+        GamePacket::PlayerAction(PlayerAction {
+            runtime_id: ana,
+            action: PLAYER_ACTION_STOP_SLEEPING,
+        }),
+    );
+    assert_eq!(bed_of(&server, ana), None);
+    server.console("gamemode creative Ana");
+    server.break_block(ana, floor);
+    server.attack(ana, leo);
+    server.tick();
+    assert_ne!(server.block_at(floor).map(str::to_owned), before);
+    assert!(server.player(leo).unwrap().health() < 20.0);
+}
+
+#[test]
 fn a_blow_wakes_a_sleeper() {
     let (mut server, ana) = at_night();
     click_bed(&mut server, ana, FOOT);
