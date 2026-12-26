@@ -433,3 +433,46 @@ fn snapshots_of_an_unchanged_world_are_shared_and_freed() {
     drop(second);
     assert!(old.upgrade().is_none());
 }
+
+#[test]
+fn a_damaged_file_never_stops_the_storage() {
+    let folder = Folder::new("damaged");
+    let mut storage = folder.open();
+    let stone = block("minecraft:stone");
+    for x in 0..40 {
+        let blocks: Vec<_> = (0..200)
+            .map(|n| ([n % 16, n / 16 * 5, x % 16], stone))
+            .collect();
+        save(&mut storage, [x, 0], column(&blocks));
+    }
+    drop(storage);
+    let healthy = std::fs::read(folder.world()).unwrap_or_default();
+    let mut dice = 7_u64;
+    let mut roll = move |sides: usize| {
+        dice = dice
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (dice >> 33) as usize % sides
+    };
+    let mut unreadable = 0;
+    for round in 0..60 {
+        let mut damaged = healthy.clone();
+        for _ in 0..40 {
+            let at = 4096 + roll(damaged.len() - 4096);
+            damaged[at] = roll(256) as u8;
+        }
+        let world = folder.0.join(format!("{round}.redb"));
+        assert!(std::fs::write(&world, &damaged).is_ok());
+        let opened = Storage::open(
+            &world,
+            block("minecraft:air"),
+            Arc::clone(&PALETTE),
+            BlockUpgrades::default(),
+        );
+        if let Ok(mut storage) = opened {
+            unreadable += (0..40).filter(|x| storage.load([*x, 0]).is_err()).count();
+        }
+        let _ = std::fs::remove_file(&world);
+    }
+    assert!(unreadable > 0);
+}

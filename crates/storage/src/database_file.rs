@@ -1,3 +1,4 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -36,8 +37,11 @@ impl DatabaseFile {
         open: impl Fn() -> Result<Database, redb::Error> + Send + 'static,
         tables: Tables,
     ) -> Result<Self, StorageError> {
-        let database = open()?;
-        create_tables(&database, tables)?;
+        let database = survive(|| {
+            let database = open()?;
+            create_tables(&database, tables)?;
+            Ok(database)
+        })?;
         Ok(Self {
             open: Box::new(open),
             database: Some(database),
@@ -60,17 +64,34 @@ impl DatabaseFile {
         &mut self,
         operation: &mut impl FnMut(&Database) -> Result<T, redb::Error>,
     ) -> Result<T, redb::Error> {
-        let database = match self.database.take() {
-            Some(database) => database,
-            None => (self.open)()?,
-        };
-        let result = operation(&database);
-        let is_unusable = matches!(result, Err(redb::Error::Io(_) | redb::Error::PreviousIo));
-        if !is_unusable {
-            self.database = Some(database);
-        }
+        let database = self.database.take();
+        let (database, result) = survive(|| {
+            let database = match database {
+                Some(database) => database,
+                None => (self.open)()?,
+            };
+            let result = operation(&database);
+            let is_unusable = matches!(result, Err(redb::Error::Io(_) | redb::Error::PreviousIo));
+            Ok(((!is_unusable).then_some(database), result))
+        })?;
+        self.database = database;
         result
     }
+}
+
+impl Drop for DatabaseFile {
+    fn drop(&mut self) {
+        let database = self.database.take();
+        let _ = survive(|| {
+            drop(database);
+            Ok(())
+        });
+    }
+}
+
+fn survive<T>(operation: impl FnOnce() -> Result<T, redb::Error>) -> Result<T, redb::Error> {
+    catch_unwind(AssertUnwindSafe(operation))
+        .unwrap_or_else(|_| Err(redb::Error::Corrupted("the file is damaged".to_owned())))
 }
 
 pub fn put_in_place(unfinished: &Path, path: &Path) -> Result<(), io::Error> {
