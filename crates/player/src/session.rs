@@ -1071,6 +1071,7 @@ impl PlaySession {
         self.resync = Some(self.position);
         self.ignored_inputs = 0;
         self.awaits_terrain = true;
+        self.inventory_outdated = true;
         self.publish_chunks(out);
         out.push(GamePacket::SetPlayerGameType(self.game_mode));
         self.start(out);

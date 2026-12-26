@@ -4,12 +4,12 @@ use std::sync::{Arc, Mutex};
 use xo_config::{AccessList, WorldName};
 use xo_player::{
     AccountKey, BossBar, Control, Decision, Effect, Level, Module, PlayerId, PlayerProfile,
-    PlayerRecord, Puppet, Sidebar, clean_message,
+    PlayerRecord, Puppet, Sidebar, WINDOW_INTERFACE, clean_message,
 };
 use xo_protocol::{
     Disconnect, GameMode, GamePacket, HudElement, ItemStack, PackResponse, PlayerList,
     RESPAWN_READY, RequestChunkRadius, ResourcePackClientResponse, SetHud,
-    SetLocalPlayerAsInitialised, Skin,
+    SetLocalPlayerAsInitialised, Skin, StackAction,
 };
 use xo_testing::{GROUND, SPAWN, TestServer};
 
@@ -194,6 +194,32 @@ fn a_player_goes_to_another_world_with_its_items_and_back() {
     let mode = server.player(ana).map(|session| session.game_mode());
     assert_eq!(mode, Some(GameMode::Survival));
     assert_eq!(server.level().len(), 1);
+}
+
+#[test]
+fn an_item_on_the_cursor_leaves_the_screen_when_the_player_travels() {
+    let (mut server, _) = server();
+    let ana = server.join("Ana");
+    assert!(server.hold(ana, "dirt", 40));
+    server.open_inventory(ana);
+    let take = StackAction::Take {
+        count: 40,
+        source: server.inventory_slot(ana, 0),
+        destination: server.cursor_slot(ana),
+    };
+    assert!(server.move_items(ana, vec![take]));
+    server.packets(ana);
+    go(&mut server, ana, "arena");
+    server.ticks(2);
+    assert_eq!(count(&server, ana), 40);
+    let packets = server.packets(ana);
+    let shown = packets.iter().rev().find_map(|packet| match packet {
+        GamePacket::InventoryContent(content) if content.window == WINDOW_INTERFACE => {
+            content.items.first()
+        }
+        _ => None,
+    });
+    assert_eq!(shown.map(|item| item.stack.count), Some(0));
 }
 
 #[test]
