@@ -612,9 +612,15 @@ fn parse_config(path: &Path) -> Result<ServerConfig, io::Error> {
 
 fn read_settings(path: &Path, max_bytes: u64) -> Result<String, io::Error> {
     let mut source = String::new();
-    File::open(path)?
-        .take(max_bytes + 1)
-        .read_to_string(&mut source)?;
+    File::open(path)
+        .and_then(|file| file.take(max_bytes + 1).read_to_string(&mut source))
+        .map_err(|err| {
+            let reason = match err.kind() {
+                io::ErrorKind::InvalidData => "it must be saved as UTF-8 text".to_owned(),
+                _ => err.to_string(),
+            };
+            io::Error::new(err.kind(), format!("{}: {reason}", path.display()))
+        })?;
     if source.len() as u64 > max_bytes {
         return Err(io::Error::other(format!("{} is too large", path.display())));
     }
