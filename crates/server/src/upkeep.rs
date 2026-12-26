@@ -70,7 +70,12 @@ impl Upkeep {
                     };
                     request
                 }
-                Some(_) = backups.join_next(), if !backups.is_empty() => continue,
+                Some(made) = backups.join_next(), if !backups.is_empty() => {
+                    if !made.unwrap_or(false) {
+                        last_backup = None;
+                    }
+                    continue;
+                }
                 _ = ticker.tick() => {
                     let interval = self.settings.borrow().backup_minutes;
                     let interval = Duration::from_secs(u64::from(interval) * 60);
@@ -92,8 +97,11 @@ impl Upkeep {
                     };
                     let level = self.level.clone();
                     backups.spawn(async move {
-                        let replies = report(copying.back_up().await);
-                        answer(&level, caller.unwrap_or(Caller::Console), replies).await;
+                        let result = copying.back_up().await;
+                        let is_made = result.is_ok();
+                        let caller = caller.unwrap_or(Caller::Console);
+                        answer(&level, caller, report(result)).await;
+                        is_made
                     });
                 }
                 (Some(caller), ServerRequest::BackUp) => {
