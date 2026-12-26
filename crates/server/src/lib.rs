@@ -26,7 +26,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::SocketAddr;
 use std::path::Path;
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -236,7 +236,7 @@ impl Wire {
 
 pub async fn run(modules: Modules) -> ExitCode {
     start_logs();
-    let code = match serve(modules).await {
+    let code = match serve_boxed(modules).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!("{err}");
@@ -245,6 +245,13 @@ pub async fn run(modules: Modules) -> ExitCode {
     };
     logs::finish();
     code
+}
+
+type Serving = Pin<Box<dyn Future<Output = Result<(), io::Error>>>>;
+
+#[inline(never)]
+fn serve_boxed(modules: Modules) -> Serving {
+    Box::pin(serve(modules))
 }
 
 async fn serve(modules: Modules) -> Result<(), io::Error> {
