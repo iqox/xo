@@ -2707,6 +2707,7 @@ dependencies = [
 name = "xo-gameplay"
 version = "0.0.1"
 dependencies = [
+ "serde",
  "xo-player",
  "xo-protocol",
  "xo-world",

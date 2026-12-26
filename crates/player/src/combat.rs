@@ -4,6 +4,8 @@ use crate::hit::{PUSH, REACH};
 use crate::level::PlayerId;
 
 pub const ATTACK_DELAY_TICKS: u64 = 10;
+pub const SAFE_FALL: f32 = 3.0;
+pub const HARM_PER_BLOCK: f32 = 1.0;
 
 const PROTECTION_WEIGHT: f32 = 0.75;
 const FIRE_PROTECTION_WEIGHT: f32 = 1.25;
@@ -21,6 +23,8 @@ pub struct Combat {
     pub(crate) push: [f32; 2],
     pub(crate) reach: f32,
     pub(crate) has_fall_damage: bool,
+    pub(crate) safe_fall: f32,
+    pub(crate) harm_per_block: f32,
     pub(crate) keeps_items: bool,
     pub(crate) respawns_at_once: bool,
 }
@@ -32,6 +36,8 @@ impl Default for Combat {
             push: [PUSH, PUSH],
             reach: REACH,
             has_fall_damage: true,
+            safe_fall: SAFE_FALL,
+            harm_per_block: HARM_PER_BLOCK,
             keeps_items: false,
             respawns_at_once: false,
         }
@@ -68,6 +74,24 @@ impl Combat {
         Self {
             has_fall_damage,
             ..self
+        }
+    }
+
+    #[must_use]
+    pub fn falls(self, safe_blocks: f32, harm_per_block: f32) -> Self {
+        Self {
+            safe_fall: safe_blocks.max(0.0),
+            harm_per_block: harm_per_block.max(0.0),
+            ..self
+        }
+    }
+
+    pub(crate) fn harm_of_fall(self, blocks: f32) -> f32 {
+        let harm = (blocks - self.safe_fall) * self.harm_per_block;
+        if self.has_fall_damage {
+            harm.ceil().max(0.0)
+        } else {
+            0.0
         }
     }
 

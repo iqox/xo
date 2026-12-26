@@ -86,7 +86,7 @@ pub use chat::{
 };
 pub use chest_menu::{ChestMenu, Rows};
 pub use chunks::{CHUNKS_PER_TICK, ChunkView, MAX_CHUNKS_PER_TICK};
-pub use combat::{ATTACK_DELAY_TICKS, Cause, Combat, Damage, Death};
+pub use combat::{ATTACK_DELAY_TICKS, Cause, Combat, Damage, Death, HARM_PER_BLOCK, SAFE_FALL};
 pub use commands::{MAX_FILLED_BY_COMMAND, MAX_GIVEN_ITEMS, vanilla_commands};
 pub use connection::connected_block;
 pub use container::{CONTAINER_SLOTS, Containers};

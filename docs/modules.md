@@ -939,6 +939,8 @@ fn hurt(&mut self, level: &mut Control<'_, Self>, id: PlayerId, damage: &Damage)
 }
 ```
 
+`Combat::default().falls(4.0, 0.5)` lets everyone fall 4 blocks unhurt and takes half a point for each block beyond, rounded up. The game uses 3.0 and 1.0. A module that wants to change one rule and keep the others starts from `level.combat()`.
+
 `player.hurt(4.0, Cause::Fire)` takes exactly 4 points, whatever the player wears, and `hurt_with` also says with which item. To let the armour, its enchantments, and the Resistance effect count, ask first with `session.resist(4.0, Cause::Fire)` and hurt with the answer. Each protection works against its own cause.
 
 `level.set_weather(Weather::Rain)` makes it rain in this world, `Thunder` brings a storm, and `Clear` stops both. `level.show_lightning(position)` drops a bolt that hurts nobody and makes no noise: add `Sound::new("ambient.weather.thunder")` if you want it.

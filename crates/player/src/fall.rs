@@ -1,6 +1,5 @@
 use crate::dropped_item::Terrain;
 
-const SAFE_DISTANCE: f32 = 3.0;
 const FEET: f32 = 0.05;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -25,10 +24,6 @@ impl Fall {
         self.highest = self.highest.max(height);
         self.distance = self.highest - height;
     }
-}
-
-pub(crate) fn damage(distance: f32, jump_level: f32) -> f32 {
-    (distance - SAFE_DISTANCE - jump_level).ceil().max(0.0)
 }
 
 pub(crate) fn is_held(terrain: &Terrain<'_>, position: [f32; 3]) -> bool {

@@ -121,6 +121,7 @@ Players download from the server at up to 640 KiB per second, so a pack of 10 Mi
 | --- | --- |
 | `access.toml` | Operators, bans, and allowlist. Stop the server before you edit it |
 | `modules.toml` | The [modules](first-module.md) in use |
+| `config/combat.toml` | How many blocks a player can fall unhurt, and how much each block beyond them hurts. Type `reload` after changing it |
 | `config/<name>.toml` | The texts and options of each module that has them. The server creates the file the first time; edit it and type `reload` |
 | `nethernet_identity.key` | The private key of your server. Never share it |
 

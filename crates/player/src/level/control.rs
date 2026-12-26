@@ -450,6 +450,11 @@ impl<M: Module> Control<'_, M> {
         self.level.displays.remove(id)
     }
 
+    #[must_use]
+    pub fn combat(&self) -> Option<Combat> {
+        self.level.combat
+    }
+
     pub fn set_combat(&mut self, combat: impl Into<Option<Combat>>) {
         self.level.combat = combat.into();
     }

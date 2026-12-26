@@ -206,6 +206,28 @@ fn a_jump_claimed_in_the_air_does_not_end_the_fall() {
 }
 
 #[test]
+fn a_module_chooses_how_much_a_fall_hurts() {
+    let cases = [
+        (3.0, 1.0, 13.0),
+        (4.0, 1.0, 14.0),
+        (4.0, 0.5, 17.0),
+        (9.75, 1.0, 19.0),
+        (10.0, 1.0, 20.0),
+        (3.0, 0.0, 20.0),
+        (f32::NAN, 1.0, 10.0),
+        (f32::INFINITY, f32::INFINITY, 20.0),
+    ];
+    for (safe, harm, left) in cases {
+        let (mut server, ana) = arena(Arena {
+            combat: Some(Combat::default().falls(safe, harm)),
+            ..Arena::default()
+        });
+        server.fall(ana, 10.0);
+        assert_eq!(health(&server, ana), left, "{safe} {harm}");
+    }
+}
+
+#[test]
 fn hay_and_water_soften_a_fall() {
     for (block, left) in [("hay_block", 20.0), ("water", 20.0), ("dirt", 9.0)] {
         let (mut server, ana) = arena(fighting());

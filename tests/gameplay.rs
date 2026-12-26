@@ -1,6 +1,8 @@
 use xo_gameplay::projectiles::{self, Projectiles};
 use xo_gameplay::with_features;
-use xo_player::{Control, Feature, Module, Modules, PlaySession, PlayerId, Setup, SetupError};
+use xo_player::{
+    Combat, Control, Feature, Module, Modules, PlaySession, PlayerId, Setup, SetupError,
+};
 use xo_protocol::{GameMode, INPUT_START_JUMPING};
 use xo_testing::{SPAWN, TestServer};
 
@@ -132,4 +134,34 @@ fn the_land_of_the_server_is_known_by_its_name() {
     let blocks = xo_vanilla::block_palette(xo_vanilla::BLOCK_STATES_NBT).unwrap();
     let generators = setup.take_generators().create(&blocks).unwrap();
     assert!(generators.find("terrain").is_ok());
+}
+
+struct Rules(f32);
+
+impl Module for Rules {
+    type Player = ();
+
+    fn started(&mut self, level: &mut Control<'_, Self>) {
+        level.set_combat(Combat::default().falls(self.0, 1.0));
+    }
+}
+
+#[test]
+fn the_owner_chooses_how_much_a_fall_hurts() {
+    for (modules, left) in [
+        (Modules::default(), 16.0),
+        (Modules::default().with(|| Rules(8.0)), 18.0),
+    ] {
+        let modules = complete(modules, |part| part == Feature::Combat);
+        let mut server = TestServer::with_modules(GameMode::Survival, &modules).unwrap();
+        server.start();
+        let ana = server.join("Ana");
+        server.write_options("combat", "safe_fall = 6");
+        server.reload_options().unwrap();
+        server.fall(ana, 10.0);
+        let health = server.player(ana).map(|session| session.health());
+        assert_eq!(health, Some(left));
+        server.write_options("combat", "safe_fall = \"high\"");
+        assert!(server.reload_options().is_err());
+    }
 }

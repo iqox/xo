@@ -53,6 +53,7 @@ pub fn with_features(
             Feature::Paintings => unless_brought(after, &modules, paintings::module),
         };
     }
+    before.prepare_in(setup)?;
     after.prepare_in(setup)?;
     Ok(before.followed_by(modules).followed_by(after))
 }

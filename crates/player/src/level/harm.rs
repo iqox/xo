@@ -410,8 +410,11 @@ impl Level {
         let landed = self
             .session_mut(id)
             .and_then(|session| session.take_landing());
-        let has_damage = self.combat.is_some_and(|combat| combat.has_fall_damage);
-        let Some(damage) = landed.filter(|damage| *damage > 0.0 && has_damage) else {
+        let harm = self
+            .combat
+            .zip(landed)
+            .map(|(combat, blocks)| combat.harm_of_fall(blocks));
+        let Some(damage) = harm.filter(|damage| *damage > 0.0) else {
             return;
         };
         let harm = Harm::Suffered {

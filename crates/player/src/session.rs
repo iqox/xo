@@ -54,7 +54,7 @@ use crate::dropped_item::{Body, DROPPED_ITEM_SIZE, DroppedItems, Terrain};
 use crate::effect::{ActiveEffect, Effect, Effects, LONGEST_EFFECT_TICKS, effect_packet};
 use crate::experience::Experience;
 use crate::fact::{Click, Fact};
-use crate::fall::{Fall, damage, is_held, softness};
+use crate::fall::{Fall, is_held, softness};
 use crate::frame::{framed, framed_stack, is_frame, showing, turned, with_framed};
 use crate::furnace::Heat;
 use crate::health::{DEFAULT_MAX_HEALTH, Health};
@@ -2534,8 +2534,8 @@ impl PlaySession {
         if let Some(floor) = floor {
             self.fall.pass(floor[1]);
             let softness = softness(&terrain, floor, self.pose.sneaking);
-            let damage = damage(self.fall.distance() * softness, jump_level);
-            self.landing = (damage > 0.0).then_some(damage);
+            let blocks = self.fall.distance() * softness - jump_level;
+            self.landing = (blocks > 0.0).then_some(blocks);
             self.fall = Fall::from(height);
         }
     }
