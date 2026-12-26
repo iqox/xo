@@ -1,9 +1,10 @@
-use xo_contract::{BlockAt, Event, MAX_BLOCK_POSITIONS, Verdict};
+use xo_contract::{Event, MAX_BLOCK_POSITIONS, Verdict};
 use xo_player::{
     BlockBreak, BlockPlacement, ChatLine, Control, Damage, Death, Decision, Impact, ItemStack,
     Level, Owner, PlayerId, PlayerProfile, PlayerView, Struck, Terrain,
 };
 
+use crate::blocks;
 use crate::check::NAMESPACE;
 use crate::running::RunningPlugin;
 use crate::shelf::Shelf;
@@ -133,21 +134,10 @@ impl RunningPlugin {
         }
         let (player, block) = match impact.struck {
             Struck::Player(player) => (Some(player), None),
-            Struck::Block { position, .. } => {
-                let name = level
-                    .terrain()
-                    .name_at(position)
-                    .unwrap_or_default()
-                    .to_owned();
-                (
-                    None,
-                    Some(BlockAt {
-                        position,
-                        name,
-                        positions: vec![position],
-                    }),
-                )
-            }
+            Struck::Block { position, .. } => (
+                None,
+                Some(blocks::block_at(&level.terrain(), position, vec![position])),
+            ),
         };
         let event = Event::ProjectileHit {
             projectile: short(&impact.kind),
@@ -185,7 +175,7 @@ impl RunningPlugin {
         };
         let event = Event::BreakBlock {
             player: player.id,
-            block: block_at(terrain, broken.position, broken.block, positions),
+            block: blocks::block_of(terrain, broken.position, broken.block, positions),
         };
         match self.judge(player, None, Some(terrain), "break_block", event) {
             Verdict::AllowWithoutDrops => {
@@ -210,12 +200,12 @@ impl RunningPlugin {
         };
         let event = Event::PlaceBlock {
             player: player.id,
-            block: block_at(terrain, placed.position, placed.block, positions),
+            block: blocks::block_of(terrain, placed.position, placed.block, positions),
         };
         decision(self.judge(player, None, Some(terrain), "place_block", event))
     }
 
-    pub(crate) fn may_use(
+    pub(crate) fn may_click(
         &mut self,
         player: &PlayerView<'_, ()>,
         terrain: &Terrain<'_>,
@@ -224,14 +214,10 @@ impl RunningPlugin {
         if !self.hears("click_block") {
             return Decision::Allow;
         }
-        let name = terrain.name_at(position).unwrap_or_default().to_owned();
+        let block = blocks::block_at(terrain, position, vec![position]);
         let event = Event::ClickBlock {
             player: player.id,
-            block: BlockAt {
-                position,
-                name,
-                positions: vec![position],
-            },
+            block,
         };
         decision(self.judge(player, None, Some(terrain), "click_block", event))
     }
@@ -292,20 +278,6 @@ fn unique_positions(clicked: [i32; 3], raw: &[[i32; 3]]) -> Option<Vec<[i32; 3]>
         }
     }
     Some(positions)
-}
-
-fn block_at(
-    terrain: &Terrain<'_>,
-    position: [i32; 3],
-    block: u32,
-    positions: Vec<[i32; 3]>,
-) -> BlockAt {
-    let name = terrain.name_of(block).unwrap_or_default().to_owned();
-    BlockAt {
-        position,
-        name,
-        positions,
-    }
 }
 
 #[allow(clippy::cast_possible_truncation)]

@@ -75,6 +75,7 @@ that you need.
 
 | Event | Parameters | Can answer |
 |---|---|---|
+| `prepare` | | no |
 | `start` | | no |
 | `join` | `player: Player` | no |
 | `leave` | `player: Player`, `name: String` | no |
@@ -105,6 +106,9 @@ Orders given inside these events, such as `player.message`, happen on the next
 tick. In events that can answer, `player.take_item` takes nothing and returns
 `false`. `player.count_item` gives 0 there, and `player.is_cooling_down` gives
 `false`.
+
+`click_block` runs once for each click on any block. `deny` stops everything that
+the click would do: open the block, use it, or place what is in the hand.
 
 `drop_item` gives the short name of the item, such as `"diamond"`. `moved` only
 runs when the player enters a different block.
@@ -303,6 +307,41 @@ fn buy(player: Player) {
 - If a request fails (such as a bad key, a player who already left, or more than 128
   requests waiting in one world), the server writes why in the log with the name
   of the plugin and forgets the work.
+
+## Items, blocks and packs
+
+A plugin can turn off parts of the game, add items and blocks in `prepare` (up
+to 1,024 of each), and embed a `.mcpack` resource pack with `resource_pack!`
+outside any function:
+
+```rust
+resource_pack!("../ruby.mcpack");
+
+#[event]
+fn prepare() {
+    turn_off(Feature::Projectiles);
+    add_item(CustomItem::new("ruby:gem").name("Ruby").icon("ruby_gem").max_stack(16));
+    add_block(
+        CustomBlock::new("ruby:lamp")
+            .name("Ruby Lamp")
+            .texture("ruby_lamp")
+            .seconds_to_break(0.5)
+            .property("ruby:lit", [false, true])
+            .when("ruby:lit", true, |look| look.light(15).texture("ruby_lamp_lit")),
+    );
+}
+```
+
+In `prepare`, only `turn_off`, `add_item` and `add_block` take effect; outside
+`prepare` they do nothing. Any ignored order writes one line in the server log.
+Packs embedded by plugins are checked at startup and required when joining.
+
+In play, `block.flag("ruby:lit")`, `block.number("growth")` and
+`block.text("pillar_axis")` read a property of a vanilla or custom block, and `set_block(block.position(), block.with("ruby:lit", true))` changes
+one.
+
+`reload` refuses changes to `prepare` or packs, and new plugins that have any,
+and says that the server must be opened again for that plugin.
 
 ## Limits
 

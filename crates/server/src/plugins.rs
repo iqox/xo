@@ -2,7 +2,7 @@ use std::path::Path;
 use std::{fs, io};
 
 use xo_player::{MAX_OPTIONS_NAME_BYTES, vanilla_commands};
-use xo_plugins::{MAX_PLUGIN_BYTES, Plugin, PluginError, Plugins};
+use xo_plugins::{MAX_PLUGIN_FILE_BYTES, Plugin, PluginError, Plugins};
 
 use crate::{MAX_CONFIG_BYTES, read_settings, write_defaults};
 
@@ -14,8 +14,25 @@ pub fn read_plugins(
     options_folder: &Path,
     module_options: &[&str],
 ) -> io::Result<Plugins> {
+    let loaded = load_plugins(folder, module_options)?;
+    configure_plugins(loaded, options_folder)
+}
+
+pub fn reload_plugins(
+    folder: &Path,
+    options_folder: &Path,
+    module_options: &[&str],
+    opened: &Plugins,
+) -> io::Result<Plugins> {
+    let loaded = load_plugins(folder, module_options)?;
+    let next: Plugins = loaded.iter().cloned().collect();
+    opened.check_reload(&next).map_err(io::Error::other)?;
+    configure_plugins(loaded, options_folder)
+}
+
+fn load_plugins(folder: &Path, module_options: &[&str]) -> io::Result<Vec<Plugin>> {
     let entries = match fs::read_dir(folder) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Plugins::default()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         entries => entries?,
     };
     let mut files = Vec::new();
@@ -34,7 +51,7 @@ pub fn read_plugins(
             io::Error::other(format!("the plugin {} did not load: {err}", path.display()))
         };
         let size = fs::metadata(&path).map_err(|err| wrong(&err))?.len();
-        if size > MAX_PLUGIN_BYTES as u64 {
+        if size > MAX_PLUGIN_FILE_BYTES as u64 {
             return Err(wrong(&PluginError::TooLarge));
         }
         let code = fs::read(&path).map_err(|err| wrong(&err))?;
@@ -46,6 +63,10 @@ pub fn read_plugins(
         commands = commands.with(more).map_err(|err| wrong(&err))?;
         loaded.push(plugin);
     }
+    Ok(loaded)
+}
+
+fn configure_plugins(loaded: Vec<Plugin>, options_folder: &Path) -> io::Result<Plugins> {
     let mut pending = Vec::new();
     let mut plugins = Vec::with_capacity(loaded.len());
     for plugin in loaded {

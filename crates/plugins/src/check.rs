@@ -105,6 +105,12 @@ impl Unknowns {
         }
     }
 
+    pub(crate) fn note_outside_prepare(&mut self, plugin: &str) {
+        if self.0.len() < MAX_LOGGED_UNKNOWNS && self.0.insert(("setup", String::new())) {
+            tracing::warn!(plugin, "setup orders only work in `prepare`");
+        }
+    }
+
     pub(crate) fn note_edit(&mut self, plugin: &str, error: EditError) {
         if self.0.len() >= MAX_LOGGED_UNKNOWNS {
             return;

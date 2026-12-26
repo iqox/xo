@@ -12,7 +12,7 @@ use xo_protocol::{
     ACTOR_EVENT_HURT, BELOW_NAME_SLOT, BLOCK_ACTION_PREDICT_DESTROY, BlockAction, Enchantment,
     GameMode, GamePacket, PLAYER_LIST_SLOT, ScoreChange, SetTitle,
 };
-use xo_testing::{SPAWN, TestServer};
+use xo_testing::{GROUND, SPAWN, TestServer};
 
 const FLOOR: [i32; 3] = [3, 63, 3];
 
@@ -574,6 +574,9 @@ fn click_block(player: Player, block: Block) -> Answer {
     if block.is("chest") {
         return deny("no chest");
     }
+    if block.is("emerald_block") {
+        return deny("no emerald");
+    }
     allow()
 }
 
@@ -677,6 +680,19 @@ fn click_block_and_drop_item_can_allow_or_refuse() {
     assert!(server.messages(ana).contains(&"clicked:barrel".to_owned()));
     server.close_window(ana);
     server.tick();
+
+    server.ticks(20);
+    server.console("fill 2 64 1 2 64 1 emerald_block");
+    assert!(server.hold(ana, "stone", 1));
+    server.tick();
+    server.messages(ana);
+    server.click_block(ana, [2, 64, 1]);
+    server.tick();
+    assert_eq!(server.block_at([2, 65, 1]), Some("minecraft:air"));
+    assert!(server.player(ana).unwrap().inventory().held().is_some());
+    let messages = server.messages(ana);
+    assert!(messages.contains(&"no emerald".to_owned()));
+    assert!(messages.contains(&"clicked:emerald_block".to_owned()));
 
     server.ticks(20);
     assert!(server.hold(ana, "diamond", 1));
@@ -2892,4 +2908,431 @@ fn break_block_refuses_more_than_64_positions_only_when_heard() {
     plain.break_block(ana, [5, 64, -4]);
     plain.tick();
     assert_eq!(plain.block_at([5, 64, -4]), Some("minecraft:air"));
+}
+
+const CUSTOM_WORLD: &str = r#"use xo::*;
+
+#[event]
+fn prepare() {
+    turn_off(Feature::Projectiles);
+    add_item(
+        CustomItem::new("play:token")
+            .name("Token")
+            .icon("token")
+            .max_stack(8),
+    );
+    add_block(
+        CustomBlock::new("play:pad")
+            .name("Pad")
+            .texture("pad")
+            .seconds_to_break(0.5)
+            .property("play:on", [false, true])
+            .when("play:on", true, |look| look.light(15).texture("pad_on")),
+    );
+    broadcast("from_prepare");
+    set_block([0, 64, 0], "snow");
+}
+
+#[event]
+fn click_block(player: Player, block: Block) -> Answer {
+    if block.is("play:pad")
+        && let Some(on) = block.flag("play:on")
+    {
+        set_block(block.position(), block.with("play:on", !on));
+    }
+    if block.is("oak_log")
+        && let Some(axis) = block.text("pillar_axis")
+    {
+        player.message(format!("axis:{axis}"));
+        set_block(block.position(), block.with("pillar_axis", "x"));
+    }
+    allow()
+}
+
+#[command("Reads and flips a block property")]
+fn flip(x: i32, y: i32, z: i32) -> String {
+    let Some(block) = block_at([x, y, z]) else {
+        return "none".to_owned();
+    };
+    if let Some(growth) = block.number("growth") {
+        set_block([x, y, z], block.with("growth", growth + 2));
+        return format!("growth:{growth}");
+    }
+    if let Some(on) = block.flag("play:on") {
+        set_block([x, y, z], block.with("play:on", !on));
+        return format!("on:{on}");
+    }
+    "other".to_owned()
+}
+
+#[command("Tries bad property updates")]
+fn bad_props(x: i32, y: i32, z: i32) {
+    if let Some(block) = block_at([x, y, z]) {
+        set_block([x, y, z], block.with("missing", true));
+        set_block([x, y, z], block.with("growth", 999));
+        set_block([x, y, z], block.with("pillar_axis", "invalid"));
+    }
+}
+
+#[command("Tries prepare orders during play")]
+fn late_prepare() {
+    turn_off(Feature::Combat);
+    add_item(CustomItem::new("late:gem"));
+    add_block(CustomBlock::new("late:box"));
+}
+"#;
+
+fn custom_world() -> &'static [u8] {
+    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    CODE.get_or_init(|| build(&written("custom_world", CUSTOM_WORLD), "custom_world"))
+}
+
+#[test]
+fn prepare_adds_content_turns_off_features_and_handles_vanilla_properties() {
+    let mut server = server(GameMode::Survival, [plugin("custom_world", custom_world())]);
+    let ana = server.join("Ana");
+    server.tick();
+    assert_eq!(server.block_at([0, 64, 0]), Some("minecraft:air"));
+
+    assert!(server.hold(ana, "snowball", 1));
+    server.click_air(ana);
+    server.ticks(3);
+    assert!(
+        !server
+            .packets(ana)
+            .iter()
+            .any(|packet| matches!(packet, GamePacket::AddActor(_)))
+    );
+
+    server.console("fill 4 64 0 4 64 0 oak_log");
+    server.tick();
+    server.messages(ana);
+    server.click_block(ana, [4, 64, 0]);
+    server.tick();
+    assert_eq!(server.messages(ana), ["axis:y"]);
+    let log = server.level().world().block([4, 64, 0]).unwrap();
+    let axis = server
+        .level()
+        .terrain()
+        .properties(log)
+        .get("pillar_axis")
+        .cloned();
+    assert_eq!(axis, Some(xo_player::PropertyValue::Text("x".to_owned())));
+
+    server.console("fill 5 64 0 5 64 0 wheat");
+    server.tick();
+    assert_eq!(server.run(ana, "/flip 5 64 0"), ["growth:0"]);
+    let wheat = server.level().world().block([5, 64, 0]).unwrap();
+    assert_eq!(server.level().block_property(wheat, "growth"), Some(2));
+    assert!(server.run(ana, "/bad-props 5 64 0").is_empty());
+    assert_eq!(
+        server
+            .level()
+            .block_property(server.level().world().block([5, 64, 0]).unwrap(), "growth"),
+        Some(2)
+    );
+
+    assert!(server.hold(ana, "play:pad", 1));
+    server.click_block(ana, [6, GROUND, 0]);
+    assert_eq!(server.block_at([6, GROUND + 1, 0]), Some("play:pad"));
+    assert_eq!(
+        server.run(ana, &format!("/flip 6 {} 0", GROUND + 1)),
+        ["on:false"]
+    );
+    let pad = server.level().world().block([6, GROUND + 1, 0]).unwrap();
+    assert_eq!(server.level().block_property(pad, "play:on"), Some(1));
+
+    assert!(server.run(ana, "/late-prepare").is_empty());
+    assert!(server.level().item("late:gem", 1).is_none());
+    assert!(server.level().block("late:box").is_none());
+}
+
+#[test]
+fn bad_prepare_items_blocks_and_too_many_are_refused() {
+    let cases = [
+        (
+            "bad_item_name",
+            r#"use xo::*;
+#[event]
+fn prepare() {
+    add_item(CustomItem::new("gem"));
+}
+"#,
+            "gem",
+        ),
+        (
+            "vanilla_item_name",
+            r#"use xo::*;
+#[event]
+fn prepare() {
+    add_item(CustomItem::new("minecraft:gem"));
+}
+"#,
+            "minecraft:gem",
+        ),
+        (
+            "bad_item_stack",
+            r#"use xo::*;
+#[event]
+fn prepare() {
+    add_item(CustomItem::new("ruby:gem").max_stack(65));
+}
+"#,
+            "ruby:gem",
+        ),
+        (
+            "bad_block_name",
+            r#"use xo::*;
+#[event]
+fn prepare() {
+    add_block(CustomBlock::new("lamp"));
+}
+"#,
+            "lamp",
+        ),
+        (
+            "bad_block_seconds",
+            r#"use xo::*;
+#[event]
+fn prepare() {
+    add_block(CustomBlock::new("ruby:lamp").seconds_to_break(f32::NAN));
+}
+"#,
+            "ruby:lamp",
+        ),
+        (
+            "bad_block_light",
+            r#"use xo::*;
+#[event]
+fn prepare() {
+    add_block(CustomBlock::new("ruby:lamp").light(16));
+}
+"#,
+            "ruby:lamp",
+        ),
+        (
+            "bad_block_when",
+            r#"use xo::*;
+#[event]
+fn prepare() {
+    add_block(
+        CustomBlock::new("ruby:lamp")
+            .property("ruby:lit", [0, 1])
+            .when("ruby:lit", 2, |look| look),
+    );
+}
+"#,
+            "ruby:lamp",
+        ),
+        (
+            "too_many_items",
+            r#"use xo::*;
+#[event]
+fn prepare() {
+    for number in 0..1025 {
+        add_item(CustomItem::new(format!("many:i{number}")));
+    }
+}
+"#,
+            "many:i1024",
+        ),
+        (
+            "too_many_blocks",
+            r#"use xo::*;
+#[event]
+fn prepare() {
+    for number in 0..1025 {
+        add_block(CustomBlock::new(format!("many:b{number}")));
+    }
+}
+"#,
+            "many:b1024",
+        ),
+    ];
+    for (name, source, expected_item) in cases {
+        let code = build(&written(name, source), name);
+        let error = Plugin::load(name, &code).err().unwrap().to_string();
+        assert!(
+            error.contains(name) && error.contains(expected_item),
+            "{name}: {error}"
+        );
+    }
+}
+
+#[test]
+fn orders_outside_prepare_do_nothing_and_do_not_break_the_world() {
+    let source = r#"use xo::*;
+
+#[command("Tries setup orders outside prepare")]
+fn cheat() {
+    turn_off(Feature::Projectiles);
+    add_item(CustomItem::new("cheat:gem"));
+    add_block(CustomBlock::new("cheat:box"));
+}
+"#;
+    let code = build(&written("outside_prepare", source), "outside_prepare");
+    let mut server = server(GameMode::Survival, [plugin("outside_prepare", &code)]);
+    let ana = server.join("Ana");
+    assert!(server.run(ana, "/cheat").is_empty());
+    server.tick();
+    assert!(server.level().item("cheat:gem", 1).is_none());
+    assert!(server.level().block("cheat:box").is_none());
+    assert!(server.hold(ana, "snowball", 1));
+    server.click_air(ana);
+    server.ticks(3);
+    assert!(
+        server
+            .packets(ana)
+            .iter()
+            .any(|packet| matches!(packet, GamePacket::AddActor(_)))
+    );
+}
+
+fn with_custom_section(wasm: &[u8], name: &str, data: &[u8]) -> Vec<u8> {
+    let mut payload = Vec::new();
+    push_leb_u32(&mut payload, u32::try_from(name.len()).unwrap());
+    payload.extend_from_slice(name.as_bytes());
+    payload.extend_from_slice(data);
+    let mut out = wasm.to_vec();
+    out.push(0);
+    push_leb_u32(&mut out, u32::try_from(payload.len()).unwrap());
+    out.extend_from_slice(&payload);
+    out
+}
+
+fn push_leb_u32(out: &mut Vec<u8>, mut value: u32) {
+    loop {
+        let mut byte = u8::try_from(value & 0x7f).unwrap();
+        value >>= 7;
+        if value != 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if value == 0 {
+            break;
+        }
+    }
+}
+
+#[test]
+fn bad_resource_packs_in_plugins_are_refused() {
+    let base = handmade(r#"(func (export "xo1:event:start"))"#);
+    let damaged = with_custom_section(&base, "xo1:pack", b"not a zip");
+    let err = Plugin::load("badpack", &damaged).err().unwrap().to_string();
+    assert!(err.contains("badpack") && err.contains("zip"), "{err}");
+
+    let pack = include_bytes!("../examples/ruby/ruby.mcpack");
+    let once = with_custom_section(&base, "xo1:pack", pack);
+    let loaded = Plugin::load("goodpack", &once).unwrap();
+    let mut setup = Plugins::from_iter([loaded])
+        .add_to(Modules::default())
+        .prepare()
+        .unwrap();
+    assert!(setup.are_packs_required());
+    assert_eq!(setup.take_packs().len(), 1);
+
+    let twice = with_custom_section(&once, "xo1:pack", pack);
+    let err = Plugin::load("twopacks", &twice).err().unwrap().to_string();
+    assert!(err.contains("twopacks"), "{err}");
+}
+
+#[test]
+fn reload_refuses_prepare_and_pack_changes_and_reloads_when_unchanged() {
+    let make = |name: &str, prepare_body: &str, reply: &str| {
+        let source = format!(
+            r#"use xo::*;
+#[event]
+fn prepare() {{
+    {prepare_body}
+}}
+#[command("Says something")]
+fn say_version() -> &'static str {{
+    "{reply}"
+}}
+"#
+        );
+        build(&written(name, &source), name)
+    };
+    let root = std::env::temp_dir().join(format!("xo-plugin-reload-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let plugins_dir = root.join("plugins");
+    let config_dir = root.join("config");
+    std::fs::create_dir_all(&plugins_dir).unwrap();
+
+    let v1 = make(
+        "itemed",
+        r#"add_item(CustomItem::new("rel:gem").name("Gem"));"#,
+        "v1",
+    );
+    std::fs::write(plugins_dir.join("itemed.wasm"), &v1).unwrap();
+    let opened = xo_server::read_plugins(&plugins_dir, &config_dir, &[]).unwrap();
+
+    let v2_same = make(
+        "itemed",
+        r#"add_item(CustomItem::new("rel:gem").name("Gem"));"#,
+        "v2",
+    );
+    std::fs::write(plugins_dir.join("itemed.wasm"), &v2_same).unwrap();
+    let reloaded = xo_server::reload_plugins(&plugins_dir, &config_dir, &[], &opened).unwrap();
+    assert_eq!(reloaded.iter().count(), 1);
+
+    let plain = build(
+        &written(
+            "plain_extra",
+            r#"use xo::*;
+#[command("Extra command")]
+fn extra() -> &'static str {
+    "ok"
+}
+"#,
+        ),
+        "plain_extra",
+    );
+    std::fs::write(plugins_dir.join("plain_extra.wasm"), &plain).unwrap();
+    assert!(xo_server::reload_plugins(&plugins_dir, &config_dir, &[], &opened).is_ok());
+
+    let v3_changed = make(
+        "itemed",
+        r#"add_item(CustomItem::new("rel:gem").name("Ruby"));"#,
+        "v3",
+    );
+    std::fs::write(plugins_dir.join("itemed.wasm"), &v3_changed).unwrap();
+    let err = xo_server::reload_plugins(&plugins_dir, &config_dir, &[], &opened)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        err.contains("itemed") && err.contains("opened again"),
+        "{err}"
+    );
+
+    std::fs::write(plugins_dir.join("itemed.wasm"), &v2_same).unwrap();
+    let new_with_item = build(
+        &written(
+            "late_item",
+            r#"use xo::*;
+options! {
+    "Note"
+    note: String = "hi",
+}
+#[event]
+fn prepare() {
+    add_item(CustomItem::new("rel:extra"));
+}
+"#,
+        ),
+        "late_item",
+    );
+    std::fs::write(plugins_dir.join("late_item.wasm"), &new_with_item).unwrap();
+    let err = xo_server::reload_plugins(&plugins_dir, &config_dir, &[], &opened)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        err.contains("late_item") && err.contains("opened again"),
+        "{err}"
+    );
+    assert!(!config_dir.join("late_item.toml").exists());
+
+    let _ = std::fs::remove_dir_all(&root);
 }

@@ -13,7 +13,7 @@ use xo_player::{
 
 use crate::act;
 use crate::blocks;
-use crate::check::{Ledger, contract_mode, is_valid_block_pos, item_data};
+use crate::check::{Ledger, contract_mode, item_data};
 use crate::combat::{MAX_EXPLOSIONS, MAX_THROWN_PROJECTILES};
 use crate::plugin::{Compiled, Loaded, PluginError};
 use crate::sandbox::{Sandbox, Server};
@@ -115,12 +115,10 @@ impl Server for Judging<'_> {
             Question::Name(id) => seen(id).map(|seen| Told::Text(seen.name.clone())),
             Question::Position(id) => seen(id).map(|seen| Told::Position(seen.position)),
             Question::Health(id) => seen(id).map(|seen| Told::Number(seen.health)),
-            Question::Block(position) => {
-                let name = is_valid_block_pos(*position)
-                    .then(|| self.terrain.and_then(|terrain| terrain.name_at(*position)))
-                    .flatten();
-                name.map(|name| Told::Text(name.to_owned()))
-            }
+            Question::Block(position) => self
+                .terrain
+                .and_then(|terrain| blocks::seen_block(terrain, *position))
+                .map(Told::Block),
             Question::World => Some(Told::Text(self.world.to_owned())),
             Question::GameMode(id) => seen(id).map(|seen| Told::GameMode(seen.game_mode)),
             Question::HeldItem(id) => seen(id).and_then(|seen| seen.held.clone()).map(Told::Item),

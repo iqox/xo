@@ -97,8 +97,9 @@ impl TestServer {
 
     pub fn with_modules(game_mode: GameMode, modules: &Modules) -> Result<Self, TestError> {
         let mut catalog = catalog()?.clone();
-        let setup = modules.prepare()?;
+        let mut setup = modules.prepare()?;
         setup.complete(&mut catalog)?;
+        setup.apply_packs(&mut catalog)?;
         let mut server = Self::with_catalog(game_mode, flat_world(&catalog), catalog)?;
         server.open(setup)?;
         modules.install_in(&mut server.level)?;

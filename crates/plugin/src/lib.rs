@@ -2,6 +2,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod combat;
+mod custom;
 pub mod inner;
 mod item;
 mod menu;
@@ -15,6 +16,9 @@ mod wire;
 mod world;
 
 pub use combat::{Armour, Combat, Effect, Projectile};
+pub use custom::{
+    BlockValue, CustomBlock, CustomItem, Feature, Look, add_block, add_item, turn_off,
+};
 pub use item::Item;
 pub use menu::Menu;
 pub use player::{Player, players};

@@ -47,7 +47,6 @@ use xo_pack::PackSet;
 use xo_player::{
     ChunkPace, Feature, LevelEvent, Modules, PlayerId, PlayerProfile, keep_last_movements,
 };
-use xo_plugins::Plugins;
 use xo_protocol::{
     BATCH_BUDGET_CAPACITY, BATCH_BUDGET_PER_SECOND, BatchCodec, BatchLimits, BatchMode,
     CompressionAlgorithm, DEFAULT_COMPRESSION_THRESHOLD, DISCONNECT_BAD_PACKET,
@@ -66,7 +65,7 @@ pub use halls::{Halls, MAX_WAITING_MESSAGES, OpenHalls};
 pub use ledger::{DATA_PATH, LedgerOrder, LedgerThread};
 pub use logs::{LogFolder, MAX_LOG_BYTES, one_entry, start_logs};
 pub use packs::{MAX_PACKS_FOLDER_FILES, PACKS_FOLDER, read_packs};
-pub use plugins::{PLUGINS_FOLDER, read_plugins};
+pub use plugins::{PLUGINS_FOLDER, read_plugins, reload_plugins};
 pub use status::{TickSummary, TickTimes, WorldStatus, uptime};
 
 use crate::import::WorldToImport;
@@ -277,18 +276,27 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
             "xbox_auth is off: anyone can join under any name, without operators or bans, and use the saved data of any other player"
         );
     }
-    let modules = Plugins::default().add_to(modules);
     let mut setup = modules.prepare().map_err(io::Error::other)?;
+    let taken_options = setup.option_names();
+    let initial_plugins = read_plugins(
+        Path::new(PLUGINS_FOLDER),
+        Path::new(OPTIONS_FOLDER),
+        &taken_options,
+    )?;
+    initial_plugins
+        .prepare_in(&mut setup)
+        .map_err(io::Error::other)?;
+    let modules = initial_plugins.clone().add_to(modules);
     let is_wanted = |feature| is_wanted(&config.gameplay, feature);
     let modules = with_features(modules, &mut setup, is_wanted).map_err(io::Error::other)?;
     let packs = read_packs(Path::new(PACKS_FOLDER), &config.packs, &mut setup)?;
     let packs = Arc::new(packs);
-    let taken_options = setup.option_names();
     let plugins = setup.options_from(move || {
-        Ok(read_plugins(
+        Ok(reload_plugins(
             Path::new(PLUGINS_FOLDER),
             Path::new(OPTIONS_FOLDER),
             &taken_options,
+            &initial_plugins,
         )?)
     });
     plugins.map_err(io::Error::other)?;

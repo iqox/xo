@@ -94,7 +94,7 @@ impl CustomItem {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct CustomContent {
     items: BTreeMap<String, CustomItem>,
     blocks: BTreeMap<String, CustomBlock>,

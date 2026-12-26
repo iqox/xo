@@ -1,6 +1,9 @@
+use std::collections::BTreeMap;
+
 use xo_contract::{BlockAt, Order, Question, Reply, Verdict};
 
 use crate::combat::Combat;
+use crate::custom::BlockValue;
 use crate::wire::{ask, order};
 
 const NAMESPACE: &str = "minecraft:";
@@ -34,6 +37,16 @@ pub struct Block(pub(crate) BlockAt);
 
 impl Block {
     #[must_use]
+    pub fn new(name: impl Into<String>) -> Self {
+        Self(BlockAt {
+            position: [0; 3],
+            name: name.into(),
+            positions: Vec::new(),
+            properties: BTreeMap::new(),
+        })
+    }
+
+    #[must_use]
     pub fn is(&self, name: &str) -> bool {
         self.name() == name.strip_prefix(NAMESPACE).unwrap_or(name)
     }
@@ -52,6 +65,62 @@ impl Block {
     #[must_use]
     pub fn positions(&self) -> &[[i32; 3]] {
         &self.0.positions
+    }
+
+    #[must_use]
+    pub fn flag(&self, property: &str) -> Option<bool> {
+        match self.0.properties.get(property)? {
+            BlockValue::Flag(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn number(&self, property: &str) -> Option<i32> {
+        match self.0.properties.get(property)? {
+            BlockValue::Number(value) => Some(*value),
+            BlockValue::Flag(value) => Some(i32::from(*value)),
+            BlockValue::Text(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub fn text(&self, property: &str) -> Option<String> {
+        match self.0.properties.get(property)? {
+            BlockValue::Text(value) => Some(value.clone()),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn with(&self, name: impl Into<String>, value: impl Into<BlockValue>) -> Self {
+        let mut next = self.clone();
+        next.0.properties.insert(name.into(), value.into());
+        next
+    }
+}
+
+impl From<&str> for Block {
+    fn from(name: &str) -> Self {
+        Self::new(name)
+    }
+}
+
+impl From<String> for Block {
+    fn from(name: String) -> Self {
+        Self::new(name)
+    }
+}
+
+impl From<&String> for Block {
+    fn from(name: &String) -> Self {
+        Self::new(name)
+    }
+}
+
+impl From<&Block> for Block {
+    fn from(block: &Block) -> Self {
+        block.clone()
     }
 }
 
@@ -110,17 +179,14 @@ pub fn broadcast(text: impl Into<String>) {
 #[must_use]
 pub fn block_at(position: [i32; 3]) -> Option<Block> {
     match ask(Question::Block(position)) {
-        Reply::Text(name) => Some(Block(BlockAt {
-            position,
-            name,
-            positions: vec![position],
-        })),
+        Reply::Block(block) => Some(Block(block)),
         _ => None,
     }
 }
 
-pub fn set_block(position: [i32; 3], name: impl Into<String>) {
-    order(Order::SetBlock(position, name.into()));
+pub fn set_block(position: [i32; 3], block: impl Into<Block>) {
+    let block = block.into().0;
+    order(Order::SetBlock(position, block.name, block.properties));
 }
 
 pub fn fill(from: [i32; 3], to: [i32; 3], name: impl Into<String>) {

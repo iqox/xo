@@ -49,15 +49,6 @@ pub(crate) fn obey(
                 player.teleport(place);
             }
         }
-        Order::SetBlock(position, name) => {
-            if !is_valid_block_pos(position) {
-                return;
-            }
-            if let Some(block) = resolve_block(level, plugin, &mut ledger.unknowns, &name) {
-                let zone = Zone::between(position, position);
-                blocks::fill(level, ledger, plugin, start, zone, block);
-            }
-        }
         Order::Wake { timer, ticks } => {
             if ledger.timers.len() < MAX_TIMERS {
                 let due = level.now().saturating_add(u64::from(ticks.max(1)));
@@ -242,6 +233,20 @@ pub(crate) fn obey(
             }
         }
         Order::SetCombat(rules) => combat::set_combat(level, rules),
+        Order::SetBlock(position, name, properties) => {
+            if !is_valid_block_pos(position) {
+                return;
+            }
+            if let Some(block) =
+                blocks::resolve_block_with(level, plugin, &mut ledger.unknowns, &name, &properties)
+            {
+                let zone = Zone::between(position, position);
+                blocks::fill(level, ledger, plugin, start, zone, block);
+            }
+        }
+        Order::TurnOff(_) | Order::AddItem(_) | Order::AddBlock(_) => {
+            ledger.unknowns.note_outside_prepare(plugin);
+        }
     }
 }
 
@@ -260,10 +265,9 @@ pub(crate) fn answer(
         Question::Health(id) => shared
             .player(*id)
             .map(|player| Reply::Number(player.health())),
-        Question::Block(position) => is_valid_block_pos(*position)
-            .then(|| shared.terrain().name_at(*position))
-            .flatten()
-            .map(|name| Reply::Text(name.to_owned())),
+        Question::Block(position) => {
+            blocks::seen_block(&shared.terrain(), *position).map(Reply::Block)
+        }
         Question::World => Some(Reply::Text(shared.name().to_string())),
         Question::GameMode(id) => shared
             .player(*id)

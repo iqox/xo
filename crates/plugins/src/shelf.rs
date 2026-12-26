@@ -6,12 +6,13 @@ use xo_contract::DataAnswer;
 use xo_player::{
     BlockBreak, BlockPlacement, Caller, ChatLine, Click, Control, Damage, DataError, Death,
     Decision, Impact, ItemStack, Module, Modules, PlayerId, PlayerProfile, PlayerView, Reply,
-    Terrain, Zone,
+    Setup, SetupError, Terrain, Zone,
 };
 
 use crate::check::NAMESPACE;
-use crate::plugin::Plugin;
+use crate::plugin::{Plugin, PluginError};
 use crate::running::RunningPlugin;
+use crate::setup;
 
 #[derive(Clone, Default)]
 pub struct Plugins(Arc<[Plugin]>);
@@ -25,7 +26,18 @@ impl FromIterator<Plugin> for Plugins {
 impl Plugins {
     #[must_use]
     pub fn add_to(self, modules: Modules) -> Modules {
-        modules.with(move || Shelf::new(&self))
+        let setup = self.clone();
+        modules
+            .with(move || Shelf::new(&self))
+            .with_setup("plugins", move |target| setup.prepare_in(target))
+    }
+
+    pub fn prepare_in(&self, setup: &mut Setup) -> Result<(), SetupError> {
+        setup.try_with(|target| setup::prepare_in(&self.0, target))
+    }
+
+    pub fn check_reload(&self, next: &Self) -> Result<(), PluginError> {
+        setup::check_reload(&self.0, &next.0)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Plugin> {
@@ -280,14 +292,14 @@ impl Module for Shelf {
         })
     }
 
-    fn may_use(
+    fn may_click(
         &mut self,
         player: &mut PlayerView<'_, ()>,
         terrain: &Terrain<'_>,
         position: [i32; 3],
     ) -> Decision {
         first_refusal(&mut self.plugins, |plugin| {
-            plugin.may_use(player, terrain, position)
+            plugin.may_click(player, terrain, position)
         })
     }
 

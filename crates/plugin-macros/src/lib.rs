@@ -10,7 +10,7 @@ use syn::{Error, Expr, ExprLit, FnArg, Ident, ItemFn, Lit, Pat, Token, Type, par
 
 type EventShape = (&'static str, &'static str, &'static [&'static str]);
 
-const EVENTS: [EventShape; 17] = [
+const EVENTS: [EventShape; 18] = [
     ("start", "Start", &[]),
     ("join", "Join", &["player"]),
     ("leave", "Leave", &["player", "name"]),
@@ -39,6 +39,7 @@ const EVENTS: [EventShape; 17] = [
             "velocity",
         ],
     ),
+    ("prepare", "Prepare", &[]),
 ];
 const FARTHEST_GUESS: usize = 3;
 

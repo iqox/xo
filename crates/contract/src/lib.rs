@@ -1,23 +1,108 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 pub const EXPORT_PREFIX: &str = "xo1:";
 pub const EVENT: &str = "event:";
 pub const COMMAND: &str = "command:";
 pub const OPTIONS: &str = "options";
+pub const PACK: &str = "xo1:pack";
 pub const WIRE: &str = "/xo";
 pub const MAX_MESSAGE_BYTES: usize = 65_536;
 pub const MAX_BLOCK_POSITIONS: usize = 64;
 
 pub type PlayerNumber = u64;
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+pub enum Feature {
+    Combat,
+    Projectiles,
+    Hunger,
+    Hazards,
+    Meals,
+    Experience,
+    Crafting,
+    Furnaces,
+    Enchanting,
+    Anvils,
+    Liquids,
+    Gravity,
+    Plants,
+    Beds,
+    Frames,
+    Paintings,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum BlockValue {
+    Flag(bool),
+    Number(i32),
+    Text(String),
+}
+
+impl From<bool> for BlockValue {
+    fn from(value: bool) -> Self {
+        Self::Flag(value)
+    }
+}
+
+impl From<i32> for BlockValue {
+    fn from(value: i32) -> Self {
+        Self::Number(value)
+    }
+}
+
+impl From<&str> for BlockValue {
+    fn from(value: &str) -> Self {
+        Self::Text(value.to_owned())
+    }
+}
+
+impl From<String> for BlockValue {
+    fn from(value: String) -> Self {
+        Self::Text(value)
+    }
+}
+
+impl From<&String> for BlockValue {
+    fn from(value: &String) -> Self {
+        Self::Text(value.clone())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CustomItemData {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub max_stack: u8,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct BlockLookData {
+    pub light: Option<u8>,
+    pub texture: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct CustomBlockData {
+    pub id: String,
+    pub name: String,
+    pub look: BlockLookData,
+    pub seconds_to_break: f32,
+    pub properties: Vec<(String, Vec<BlockValue>)>,
+    pub looks: Vec<(String, BlockValue, BlockLookData)>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct BlockAt {
     pub position: [i32; 3],
     pub name: String,
     pub positions: Vec<[i32; 3]>,
+    pub properties: BTreeMap<String, BlockValue>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -222,6 +307,7 @@ pub enum Event {
         position: [f32; 3],
         velocity: [f32; 3],
     },
+    Prepare,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -297,7 +383,7 @@ pub enum Order {
     Heal(PlayerNumber, f32),
     Teleport(PlayerNumber, [f32; 3]),
     Give(PlayerNumber, ItemData),
-    SetBlock([i32; 3], String),
+    SetBlock([i32; 3], String, BTreeMap<String, BlockValue>),
     Wake { timer: u32, ticks: u32 },
     Title(PlayerNumber, TitleText),
     ActionBar(PlayerNumber, String),
@@ -327,6 +413,9 @@ pub enum Order {
     ShowHealthBelowNames(String),
     ShowScoresInList(String),
     SetCombat(Option<CombatRules>),
+    TurnOff(Feature),
+    AddItem(CustomItemData),
+    AddBlock(CustomBlockData),
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -360,6 +449,7 @@ pub enum Reply {
     Options(Vec<(String, OptionValue)>),
     Count(u32),
     Direction([f32; 3]),
+    Block(BlockAt),
 }
 
 pub fn write<T: Serialize>(message: &T) -> Option<Vec<u8>> {

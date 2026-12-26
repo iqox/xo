@@ -9,12 +9,18 @@ use xo_contract::{
     Blueprint, COMMAND, EVENT, EXPORT_PREFIX, Happening, Kind, OPTIONS, OptionEntry, OptionValue,
     Order, Question, Reply, Verdict,
 };
+use xo_player::MAX_PACK_BYTES;
 
 use crate::options::{OptionError, format_toml, hash_fingerprint, parse_options, validate_entries};
 use crate::sandbox::{Sandbox, Server};
+use crate::setup::{PluginSetup, extract_pack, run_prepare};
 
 pub const MAX_PLUGIN_BYTES: usize = 16 * 1_024 * 1_024;
-const EVENTS: [&str; 17] = [
+const MAX_PACK_SECTION_OVERHEAD: usize = 1_024;
+pub const MAX_PLUGIN_FILE_BYTES: usize =
+    MAX_PLUGIN_BYTES + MAX_PACK_BYTES + MAX_PACK_SECTION_OVERHEAD;
+const PREPARE_EVENT: &str = "prepare";
+const EVENTS: [&str; 18] = [
     "start",
     "join",
     "leave",
@@ -32,6 +38,7 @@ const EVENTS: [&str; 17] = [
     "consume",
     "click_player",
     "projectile_hit",
+    PREPARE_EVENT,
 ];
 
 pub const MAX_COMMANDS: usize = 256;
@@ -58,6 +65,16 @@ pub enum PluginError {
     InvalidCommand(String),
     #[error("its options are not valid: {0}")]
     InvalidOptions(String),
+    #[error("`{plugin}` could not add `{item}`: {reason}")]
+    InvalidContent {
+        plugin: String,
+        item: String,
+        reason: String,
+    },
+    #[error("the resource pack of `{plugin}` cannot be used: {reason}")]
+    InvalidPack { plugin: String, reason: String },
+    #[error("the server has to be opened again for `{0}`")]
+    NeedsRestart(String),
     #[error(transparent)]
     Sandbox(#[from] wasmi::Error),
 }
@@ -73,6 +90,7 @@ pub(crate) struct Compiled {
     pub(crate) events: BTreeSet<&'static str>,
     pub(crate) commands: Vec<Command>,
     pub(crate) options: Vec<OptionEntry>,
+    pub(crate) setup: PluginSetup,
 }
 
 pub(crate) struct Loaded {
@@ -93,7 +111,11 @@ impl Server for Nobody {
 
 impl Plugin {
     pub fn load(name: &str, code: &[u8]) -> Result<Self, PluginError> {
-        if code.len() > MAX_PLUGIN_BYTES {
+        if code.len() > MAX_PLUGIN_FILE_BYTES {
+            return Err(PluginError::TooLarge);
+        }
+        let (pack, pack_len) = extract_pack(name, code)?;
+        if code.len() - pack_len > MAX_PLUGIN_BYTES {
             return Err(PluginError::TooLarge);
         }
         let mut hasher = DefaultHasher::new();
@@ -126,7 +148,7 @@ impl Plugin {
             let known = event.and_then(|event| EVENTS.into_iter().find(|known| *known == event));
             events.insert(known.ok_or_else(|| PluginError::OtherVersion(export.to_owned()))?);
         }
-        if events.is_empty() && named.is_empty() {
+        if events.is_empty() && named.is_empty() && pack.is_none() {
             return Err(PluginError::Empty);
         }
         if named.len() > MAX_COMMANDS {
@@ -158,6 +180,12 @@ impl Plugin {
         } else {
             Vec::new()
         };
+        let setup = if events.contains(PREPARE_EVENT) {
+            let export = format!("{EXPORT_PREFIX}{EVENT}{PREPARE_EVENT}");
+            run_prepare(&mut sandbox, name, &export, pack)?
+        } else {
+            PluginSetup::with_pack(pack)
+        };
         let default_pairs: Vec<(&str, &OptionValue)> = options
             .iter()
             .map(|entry| (entry.name.as_str(), &entry.default))
@@ -171,6 +199,7 @@ impl Plugin {
             events,
             commands,
             options,
+            setup,
         });
         Ok(Self(Arc::new(Loaded {
             compiled,
@@ -192,6 +221,20 @@ impl Plugin {
     #[must_use]
     pub fn has_options(&self) -> bool {
         !self.0.compiled.options.is_empty()
+    }
+
+    #[must_use]
+    pub fn has_setup(&self) -> bool {
+        !self.0.compiled.setup.is_empty()
+    }
+
+    #[must_use]
+    pub fn same_setup(&self, other: &Self) -> bool {
+        self.0.compiled.setup.same(&other.0.compiled.setup)
+    }
+
+    pub(crate) fn setup(&self) -> &PluginSetup {
+        &self.0.compiled.setup
     }
 
     #[must_use]

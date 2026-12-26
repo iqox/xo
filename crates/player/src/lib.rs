@@ -185,16 +185,17 @@ pub use session::{
     RESYNC_DISTANCE, SNEAKING_HEIGHT, TICKS_BETWEEN_USES, WINDOW_ARMOUR, WINDOW_INTERFACE,
     WINDOW_INVENTORY, WINDOW_OFFHAND, block_updates,
 };
-pub use setup::{Feature, Setup, SetupError};
+pub use setup::{Feature, Setup, SetupError, read_pack};
 pub use sign::{MAX_SIGN_CHARACTERS, sign_block};
 pub use station::{Craft, Crafted, Craftwork, EnchantOffer, MAX_ENCHANT_OFFERS, Station};
 pub use structure::{
     MAX_STRUCTURE_BYTES, MAX_STRUCTURE_PALETTE, Mirror, Structure, StructureError,
 };
 pub use support::{attached_block, is_supported};
-pub use terrain::Terrain;
+pub use terrain::{PropertyValue, Terrain};
 pub use timer::{Cooldown, TimerId, seconds};
 pub use weather::{FIRST_LIGHTNING_ID, Weather};
+pub use xo_pack::{MAX_PACK_BYTES, Pack};
 pub use xo_protocol::{Enchantment, GameMode, ItemStack};
 pub use xo_world::WorldError;
 pub use zone::Zone;

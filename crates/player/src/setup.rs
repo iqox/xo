@@ -3,7 +3,7 @@ use std::error::Error;
 
 use bytes::Bytes;
 use serde::de::DeserializeOwned;
-use xo_pack::Pack;
+use xo_pack::{Pack, PackSet};
 use xo_protocol::SpawnCatalog;
 use xo_world::Generator;
 
@@ -138,6 +138,28 @@ impl Setup {
         Ok(())
     }
 
+    pub fn add_pack(&mut self, pack: Pack) {
+        self.packs.push(pack);
+    }
+
+    pub fn try_with(
+        &mut self,
+        work: impl FnOnce(&mut Self) -> Result<(), SetupError>,
+    ) -> Result<(), SetupError> {
+        let turned_off = self.turned_off.clone();
+        let packs = self.packs.len();
+        let are_packs_required = self.are_packs_required;
+        let content = self.content.clone();
+        if let Err(err) = work(self) {
+            self.turned_off = turned_off;
+            self.packs.truncate(packs);
+            self.are_packs_required = are_packs_required;
+            self.content = content;
+            return Err(err);
+        }
+        Ok(())
+    }
+
     pub fn item(&mut self, item: CustomItem) -> Result<(), SetupError> {
         self.content.add_item(item)
     }
@@ -160,6 +182,15 @@ impl Setup {
 
     pub fn complete(&self, catalog: &mut SpawnCatalog) -> Result<(), SetupError> {
         self.content.complete(catalog)
+    }
+
+    pub fn apply_packs(&mut self, catalog: &mut SpawnCatalog) -> Result<(), SetupError> {
+        if self.packs.is_empty() {
+            return Ok(());
+        }
+        let packs = PackSet::new(self.take_packs(), self.are_packs_required)?;
+        catalog.packs = std::sync::Arc::clone(packs.offer());
+        Ok(())
     }
 
     pub fn require_packs(&mut self) {
@@ -190,4 +221,8 @@ impl Setup {
     pub fn take_ledger(&mut self) -> Option<Box<dyn Ledger>> {
         self.ledger.take()
     }
+}
+
+pub fn read_pack(archive: &[u8]) -> Result<Pack, String> {
+    Pack::read(Bytes::copy_from_slice(archive)).map_err(|err| err.to_string())
 }

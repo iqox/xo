@@ -1,10 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::process::Command;
+use std::sync::OnceLock;
 
 use xo_nbt::NbtTag;
 use xo_player::{
     CustomBlock, CustomItem, Harvest, MAX_CUSTOM_BLOCKS, MAX_CUSTOM_ITEMS, MiningConditions,
     Module, Modules, PlayerRecord, Setup, SetupError, drops_of, progress_per_tick,
 };
+use xo_plugins::{Plugin, Plugins};
 use xo_protocol::{GameMode, SpawnCatalog};
 use xo_testing::{GROUND, TestServer, catalog};
 use xo_vanilla::network_block_hash;
@@ -167,8 +171,33 @@ fn wrong_items_stop_the_start() {
 const LAMP: &str = "ruby:lamp";
 const LIT: &str = "ruby:lit";
 
-fn example() -> Modules {
-    Modules::default().with(ruby::module)
+fn ruby_plugin() -> Plugin {
+    static PLUGIN: OnceLock<Plugin> = OnceLock::new();
+    let load = || {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ruby-plugin");
+        let manifest = root.join("examples/ruby-plugin/Cargo.toml");
+        let built = Command::new(env!("CARGO"))
+            .args(["build", "--release", "--locked"])
+            .args(["--target", "wasm32-wasip1"])
+            .arg("--manifest-path")
+            .arg(&manifest)
+            .arg("--target-dir")
+            .arg(&target)
+            .status();
+        assert!(built.is_ok_and(|status| status.success()));
+        let code = std::fs::read(target.join("wasm32-wasip1/release/ruby.wasm")).unwrap();
+        Plugin::load("ruby", &code).unwrap()
+    };
+    PLUGIN.get_or_init(load).clone()
+}
+
+fn both() -> [Modules; 2] {
+    let plugins: Plugins = [ruby_plugin()].into_iter().collect();
+    [
+        Modules::default().with(ruby::module),
+        plugins.add_to(Modules::default()),
+    ]
 }
 
 fn states(lit: i8) -> BTreeMap<String, NbtTag> {
@@ -182,102 +211,114 @@ fn field<'a>(tag: &'a NbtTag, path: &[&str]) -> &'a NbtTag {
 #[test]
 fn blocks_of_modules_are_added_to_the_whole_catalog() {
     let game = catalog().unwrap();
-    let catalog = completed(&example());
-    assert_eq!(catalog.blocks.len(), game.blocks.len() + 3);
-    let [dark, lit] = [0, 1].map(|lit| network_block_hash(LAMP, &states(lit)).unwrap());
-    assert_eq!(catalog.blocks.default_state(LAMP), Some(dark));
-    assert_eq!(catalog.blocks.hash(LAMP, &states(1)), Some(lit));
+    for modules in both() {
+        let mut setup = modules.prepare().unwrap();
+        assert!(setup.are_packs_required());
+        assert_eq!(setup.take_packs().len(), 1);
+        let catalog = completed(&modules);
+        assert_eq!(catalog.blocks.len(), game.blocks.len() + 3);
+        let [dark, lit] = [0, 1].map(|lit| network_block_hash(LAMP, &states(lit)).unwrap());
+        assert_eq!(catalog.blocks.default_state(LAMP), Some(dark));
+        assert_eq!(catalog.blocks.hash(LAMP, &states(1)), Some(lit));
 
-    let added = &catalog.items[game.items.len()..];
-    let added: Vec<_> = added
-        .iter()
-        .map(|item| {
-            let kind = (item.component_based, item.version);
-            (item.name.as_str(), item.runtime_id, kind)
-        })
-        .collect();
-    let expected = [
-        ("ruby:block", 1_000, (false, 2)),
-        ("ruby:gem", 1_001, (true, 1)),
-        (LAMP, 1_002, (false, 2)),
-    ];
-    assert_eq!(added, expected);
-    let created = catalog.creative.items.iter();
-    let lamp = created.map(|created| &created.item);
-    let lamp = lamp.filter(|item| item.network_id == 1_002);
-    let placed: Vec<u32> = lamp
-        .map(|item| item.block_runtime_id.cast_unsigned())
-        .collect();
-    assert_eq!(placed, [dark]);
+        let added = &catalog.items[game.items.len()..];
+        let added: Vec<_> = added
+            .iter()
+            .map(|item| {
+                let kind = (item.component_based, item.version);
+                (item.name.as_str(), item.runtime_id, kind)
+            })
+            .collect();
+        let expected = [
+            ("ruby:block", 1_000, (false, 2)),
+            ("ruby:gem", 1_001, (true, 1)),
+            (LAMP, 1_002, (false, 2)),
+        ];
+        assert_eq!(added, expected);
+        let created = catalog.creative.items.iter();
+        let lamp = created.map(|created| &created.item);
+        let lamp = lamp.filter(|item| item.network_id == 1_002);
+        let placed: Vec<u32> = lamp
+            .map(|item| item.block_runtime_id.cast_unsigned())
+            .collect();
+        assert_eq!(placed, [dark]);
 
-    let names: Vec<&str> = catalog
-        .custom_blocks
-        .iter()
-        .map(|block| block.name.as_str())
-        .collect();
-    assert_eq!(names, ["ruby:block", LAMP]);
-    let lamp = &catalog.custom_blocks[1].data;
-    let number = field(lamp, &["vanilla_block_data", "block_id"]);
-    assert_eq!(number.as_i32(), Some(10_001));
-    let NbtTag::List(properties) = field(lamp, &["properties"]) else {
-        unreachable!("{lamp:?}")
-    };
-    assert_eq!(field(&properties[0], &["name"]).as_str(), Some(LIT));
-    let values = NbtTag::List(vec![NbtTag::Byte(0), NbtTag::Byte(1)]);
-    assert_eq!(field(&properties[0], &["enum"]), &values);
-    let NbtTag::List(permutations) = field(lamp, &["permutations"]) else {
-        unreachable!("{lamp:?}")
-    };
-    let condition = field(&permutations[0], &["condition"]).as_str();
-    assert_eq!(condition, Some("query.block_state('ruby:lit')"));
-    let light = ["components", "minecraft:light_emission", "emission"];
-    assert_eq!(field(&permutations[0], &light), &NbtTag::Byte(15));
-    assert!(game.custom_blocks.is_empty());
+        let names: Vec<&str> = catalog
+            .custom_blocks
+            .iter()
+            .map(|block| block.name.as_str())
+            .collect();
+        assert_eq!(names, ["ruby:block", LAMP]);
+        let lamp = &catalog.custom_blocks[1].data;
+        let number = field(lamp, &["vanilla_block_data", "block_id"]);
+        assert_eq!(number.as_i32(), Some(10_001));
+        let NbtTag::List(properties) = field(lamp, &["properties"]) else {
+            unreachable!("{lamp:?}")
+        };
+        assert_eq!(field(&properties[0], &["name"]).as_str(), Some(LIT));
+        let values = NbtTag::List(vec![NbtTag::Byte(0), NbtTag::Byte(1)]);
+        assert_eq!(field(&properties[0], &["enum"]), &values);
+        let NbtTag::List(permutations) = field(lamp, &["permutations"]) else {
+            unreachable!("{lamp:?}")
+        };
+        let condition = field(&permutations[0], &["condition"]).as_str();
+        assert_eq!(condition, Some("query.block_state('ruby:lit')"));
+        let light = ["components", "minecraft:light_emission", "emission"];
+        assert_eq!(field(&permutations[0], &light), &NbtTag::Byte(15));
+        assert!(game.custom_blocks.is_empty());
+    }
 }
 
 #[test]
 fn a_block_of_a_module_is_placed_switched_and_broken() {
-    let mut server = TestServer::with_modules(GameMode::Survival, &example()).unwrap();
-    let ana = server.join("Ana");
-    assert!(server.hold(ana, LAMP, 1));
-    let floor = [2, GROUND, 0];
-    let lamp = [2, GROUND + 1, 0];
-    server.click_block(ana, floor);
-    assert_eq!(server.block_at(lamp), Some(LAMP));
-    let lit = |server: &TestServer| {
-        let level = server.level();
-        level.block_property(level.world().block(lamp).unwrap(), LIT)
-    };
-    assert_eq!(lit(&server), Some(0));
-    server.click_block(ana, lamp);
-    server.tick();
-    assert_eq!(lit(&server), Some(1));
+    for modules in both() {
+        let mut server = TestServer::with_modules(GameMode::Survival, &modules).unwrap();
+        let ana = server.join("Ana");
+        assert!(server.hold(ana, LAMP, 1));
+        let floor = [2, GROUND, 0];
+        let lamp = [2, GROUND + 1, 0];
+        server.click_block(ana, floor);
+        assert_eq!(server.block_at(lamp), Some(LAMP));
+        let lit = |server: &TestServer| {
+            let level = server.level();
+            level.block_property(level.world().block(lamp).unwrap(), LIT)
+        };
+        assert_eq!(lit(&server), Some(0));
+        server.click_block(ana, lamp);
+        server.tick();
+        assert_eq!(lit(&server), Some(1));
+        server.click_block(ana, lamp);
+        server.tick();
+        assert_eq!(lit(&server), Some(0));
+    }
 }
 
 #[test]
 fn a_block_of_a_module_takes_its_time_with_every_tool_and_drops_itself() {
-    let catalog = completed(&example());
-    let mining = catalog.mining.block(LAMP).unwrap();
-    let item = |name: &str| {
-        let mut items = catalog.items.iter();
-        i32::from(items.find(|item| item.name == name).unwrap().runtime_id)
-    };
-    let pickaxe = catalog.mining.tool(item("minecraft:diamond_pickaxe"));
-    assert!(pickaxe.is_some());
-    for tool in [None, pickaxe] {
-        let progress = progress_per_tick(mining, tool, MiningConditions::default());
-        assert!((progress - 0.1).abs() < 0.000_001, "{progress}");
+    for modules in both() {
+        let catalog = completed(&modules);
+        let mining = catalog.mining.block(LAMP).unwrap();
+        let item = |name: &str| {
+            let mut items = catalog.items.iter();
+            i32::from(items.find(|item| item.name == name).unwrap().runtime_id)
+        };
+        let pickaxe = catalog.mining.tool(item("minecraft:diamond_pickaxe"));
+        assert!(pickaxe.is_some());
+        for tool in [None, pickaxe] {
+            let progress = progress_per_tick(mining, tool, MiningConditions::default());
+            assert!((progress - 0.1).abs() < 0.000_001, "{progress}");
+        }
+        let state = catalog.blocks.hash(LAMP, &states(1)).unwrap();
+        let state = catalog.blocks.state(state).unwrap();
+        let harvest = Harvest {
+            tool: None,
+            has_silk_touch: false,
+            fortune: 0,
+        };
+        let drops = drops_of(&catalog.mining, state, harvest, &mut || 0.5);
+        assert_eq!(drops.len(), 1);
+        assert_eq!((drops[0].network_id, drops[0].count), (item(LAMP), 1));
     }
-    let state = catalog.blocks.hash(LAMP, &states(1)).unwrap();
-    let state = catalog.blocks.state(state).unwrap();
-    let harvest = Harvest {
-        tool: None,
-        has_silk_touch: false,
-        fortune: 0,
-    };
-    let drops = drops_of(&catalog.mining, state, harvest, &mut || 0.5);
-    assert_eq!(drops.len(), 1);
-    assert_eq!((drops[0].network_id, drops[0].count), (item(LAMP), 1));
 }
 
 fn saved(column: &Column, catalog: &SpawnCatalog) -> Vec<DiskRecord> {
@@ -297,23 +338,25 @@ fn loaded(records: &[DiskRecord], catalog: &SpawnCatalog) -> Column {
 #[test]
 fn blocks_wait_in_the_world_while_their_module_is_removed() {
     let game = catalog().unwrap();
-    let with = completed(&example());
-    let lit = with.blocks.hash(LAMP, &states(1)).unwrap();
-    let stone = game.blocks.default_state("minecraft:stone").unwrap();
-    let unknown = game.blocks.default_state("minecraft:unknown").unwrap();
-    let air = game.blocks.default_state("minecraft:air").unwrap();
-    let mut column = Column::empty(air);
-    column.set([1, 2, 3], lit);
-    let records = saved(&column, &with);
+    for modules in both() {
+        let with = completed(&modules);
+        let lit = with.blocks.hash(LAMP, &states(1)).unwrap();
+        let stone = game.blocks.default_state("minecraft:stone").unwrap();
+        let unknown = game.blocks.default_state("minecraft:unknown").unwrap();
+        let air = game.blocks.default_state("minecraft:air").unwrap();
+        let mut column = Column::empty(air);
+        column.set([1, 2, 3], lit);
+        let records = saved(&column, &with);
 
-    let mut without = loaded(&records, game);
-    assert_eq!(without.block([1, 2, 3]), unknown);
-    without.set([1, 3, 3], stone);
-    let records = saved(&without, game);
+        let mut without = loaded(&records, game);
+        assert_eq!(without.block([1, 2, 3]), unknown);
+        without.set([1, 3, 3], stone);
+        let records = saved(&without, game);
 
-    let again = loaded(&records, &with);
-    assert_eq!(again.block([1, 2, 3]), lit);
-    assert_eq!(again.block([1, 3, 3]), stone);
+        let again = loaded(&records, &with);
+        assert_eq!(again.block([1, 2, 3]), lit);
+        assert_eq!(again.block([1, 3, 3]), stone);
+    }
 }
 
 #[test]

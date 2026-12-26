@@ -8,12 +8,12 @@ use crate::module::Module;
 use crate::setup::{Setup, SetupError};
 
 type Install = Box<dyn Fn(&mut Level) -> Result<(), CommandSetError> + Send + Sync>;
-type Prepare = fn(&mut Setup) -> Result<(), SetupError>;
+type Prepare = Box<dyn Fn(&mut Setup) -> Result<(), SetupError> + Send + Sync>;
 
 #[derive(Default)]
 pub struct Modules {
     installs: Vec<Install>,
-    preparations: Vec<(&'static str, Prepare)>,
+    preparations: Vec<(String, Prepare)>,
 }
 
 impl Modules {
@@ -21,7 +21,18 @@ impl Modules {
     pub fn with<M: Module>(mut self, create: impl Fn() -> M + Send + Sync + 'static) -> Self {
         self.installs
             .push(Box::new(move |level| level.install(create())));
-        self.preparations.push((type_name::<M>(), M::prepare));
+        self.preparations
+            .push((type_name::<M>().to_owned(), Box::new(M::prepare)));
+        self
+    }
+
+    #[must_use]
+    pub fn with_setup(
+        mut self,
+        name: impl Into<String>,
+        prepare: impl Fn(&mut Setup) -> Result<(), SetupError> + Send + Sync + 'static,
+    ) -> Self {
+        self.preparations.push((name.into(), Box::new(prepare)));
         self
     }
 
@@ -41,7 +52,7 @@ impl Modules {
     #[must_use]
     pub fn contains<M: Module>(&self) -> bool {
         let mut names = self.preparations.iter();
-        names.any(|(name, _)| *name == type_name::<M>())
+        names.any(|(name, _)| name == type_name::<M>())
     }
 
     #[must_use]
