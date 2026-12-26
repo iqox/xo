@@ -237,10 +237,6 @@ fn refuses_definitions_that_cannot_work() {
         (vec![one("a"), one("a")], CommandSetError::RepeatedName("a")),
         (vec![one("A")], CommandSetError::InvalidName("A")),
         (vec![one("")], CommandSetError::InvalidName("")),
-        (
-            vec![command("a", Access::Player, vec![])],
-            CommandSetError::NoOverloads("a"),
-        ),
         (with(vec![word(true), word(false)]), misplaced("word")),
         (with(vec![text, word(false)]), misplaced("text")),
         (
@@ -250,4 +246,12 @@ fn refuses_definitions_that_cannot_work() {
     ] {
         assert_eq!(CommandSet::new(commands), Err(expected));
     }
+}
+
+#[test]
+fn a_command_without_parameters_is_called_alone() {
+    let hub = Command::new("hub", "Goes back").aliases(&["lobby"]);
+    let set = CommandSet::new(vec![hub]).unwrap();
+    assert!(set.parse("lobby", Access::Player).is_ok());
+    assert!(set.parse("hub now", Access::Player).is_err());
 }

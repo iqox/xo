@@ -76,6 +76,36 @@ pub struct Command {
 
 impl Command {
     #[must_use]
+    pub fn new(name: &'static str, description: &'static str) -> Self {
+        Self {
+            name,
+            aliases: &[],
+            description,
+            access: Access::Player,
+            overloads: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn aliases(self, aliases: &'static [&'static str]) -> Self {
+        Self { aliases, ..self }
+    }
+
+    #[must_use]
+    pub fn operator(self) -> Self {
+        Self {
+            access: Access::Operator,
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn with(mut self, parameters: impl Into<Vec<Parameter>>) -> Self {
+        self.overloads.push(parameters.into());
+        self
+    }
+
+    #[must_use]
     pub fn is_called(&self, name: &str) -> bool {
         self.names().any(|known| known.eq_ignore_ascii_case(name))
     }

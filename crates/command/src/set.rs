@@ -17,8 +17,6 @@ pub enum CommandSetError {
     RepeatedName(&'static str),
     #[error("two parameters called {0:?} have different values")]
     RepeatedChoice(&'static str),
-    #[error("the command {0:?} has no way to call it")]
-    NoOverloads(&'static str),
     #[error("the parameter {parameter:?} of {command:?} cannot be followed by another one")]
     MisplacedParameter {
         command: &'static str,
@@ -32,10 +30,13 @@ pub struct CommandSet {
 }
 
 impl CommandSet {
-    pub fn new(commands: Vec<Command>) -> Result<Self, CommandSetError> {
+    pub fn new(mut commands: Vec<Command>) -> Result<Self, CommandSetError> {
         let mut names = Vec::new();
         let mut choices = BTreeMap::new();
-        for command in &commands {
+        for command in &mut commands {
+            if command.overloads.is_empty() {
+                command.overloads.push(Vec::new());
+            }
             for name in command.names() {
                 let is_valid = |byte: u8| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'?');
                 if name.is_empty() || !name.bytes().all(is_valid) {
@@ -45,9 +46,6 @@ impl CommandSet {
                     return Err(CommandSetError::RepeatedName(name));
                 }
                 names.push(name);
-            }
-            if command.overloads.is_empty() {
-                return Err(CommandSetError::NoOverloads(command.name));
             }
             for overload in &command.overloads {
                 for parameter in overload {
