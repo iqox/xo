@@ -38,6 +38,7 @@ pub const SOUND_CHEST_OPEN: &str = "chest.open";
 pub const SOUND_CHEST_CLOSE: &str = "chest.closed";
 pub const SOUND_SHULKER_BOX_OPEN: &str = "shulkerbox.open";
 pub const SOUND_SHULKER_BOX_CLOSE: &str = "shulkerbox.closed";
+pub const SOUND_BERRIES_PICKED: &str = "block.sweet_berry_bush.pick";
 pub const SOUND_BARREL_OPEN: &str = "block.barrel.open";
 pub const SOUND_BARREL_CLOSE: &str = "block.barrel.close";
 pub const BLOCK_EVENT_LID: i32 = 1;

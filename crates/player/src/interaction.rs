@@ -2,12 +2,12 @@ use std::collections::BTreeMap;
 
 use xo_nbt::NbtTag;
 use xo_protocol::{
-    BlockPalette, BlockState, SOUND_BUTTON_PRESS, SOUND_BUTTON_RELEASE, SOUND_DOOR_CLOSE,
-    SOUND_DOOR_OPEN, SOUND_FENCE_GATE_CLOSE, SOUND_FENCE_GATE_OPEN, SOUND_POWER_OFF,
-    SOUND_POWER_ON, SOUND_TRAPDOOR_CLOSE, SOUND_TRAPDOOR_OPEN,
+    BlockPalette, BlockState, SOUND_BERRIES_PICKED, SOUND_BUTTON_PRESS, SOUND_BUTTON_RELEASE,
+    SOUND_DOOR_CLOSE, SOUND_DOOR_OPEN, SOUND_FENCE_GATE_CLOSE, SOUND_FENCE_GATE_OPEN,
+    SOUND_POWER_OFF, SOUND_POWER_ON, SOUND_TRAPDOOR_CLOSE, SOUND_TRAPDOOR_OPEN,
 };
 
-use crate::placement::{CARDINAL_DIRECTION, Direction, UPPER_HALF, is_door, text};
+use crate::placement::{CARDINAL_DIRECTION, Direction, UPPER_HALF, integer, is_door, text};
 use crate::support::is_set;
 
 pub const WOODEN_BUTTON_TICKS: u64 = 30;
@@ -16,6 +16,9 @@ pub const STONE_BUTTON_TICKS: u64 = 20;
 const OPEN: &str = "open_bit";
 const PRESSED: &str = "button_pressed_bit";
 const NO_SOUND_DATA: i32 = -1;
+const GROWTH: &str = "growth";
+const FIRST_BERRIES: i32 = 2;
+const PICKED_BUSH: i32 = 1;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct UsedBlock {
@@ -30,6 +33,9 @@ pub fn used_block(palette: &BlockPalette, block: u32, yaw: f32) -> Option<UsedBl
     let name = state.name.strip_prefix("minecraft:")?;
     if name.ends_with("_button") {
         return with_pressed(palette, state, true);
+    }
+    if is_berry_bush(name) {
+        return picked(palette, state);
     }
     let (opening, closing) = match name {
         "iron_door" | "iron_trapdoor" => return None,
@@ -53,6 +59,24 @@ pub fn used_block(palette: &BlockPalette, block: u32, yaw: f32) -> Option<UsedBl
         } else {
             block.cast_signed()
         },
+    })
+}
+
+pub(crate) fn is_berry_bush(name: &str) -> bool {
+    name.trim_start_matches("minecraft:") == "sweet_berry_bush"
+}
+
+fn picked(palette: &BlockPalette, bush: &BlockState) -> Option<UsedBlock> {
+    let mut states = bush.states.clone();
+    let growth = states.get_mut(GROWTH)?;
+    if integer(growth)? < FIRST_BERRIES {
+        return None;
+    }
+    *growth = NbtTag::Int(PICKED_BUSH);
+    Some(UsedBlock {
+        block: palette.hash(&bush.name, &states)?,
+        sound: SOUND_BERRIES_PICKED,
+        data: NO_SOUND_DATA,
     })
 }
 

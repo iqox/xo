@@ -2,7 +2,7 @@ use xo_player::{Click, Control, Level, Module, PlayerId, Sound};
 use xo_protocol::GameMode;
 use xo_world::BlockSet;
 
-use crate::bone_meal::{BONE_MEAL, fertilize};
+use crate::bone_meal::{BONE_MEAL, fertilize, pick};
 
 const PICKS_PER_SUB_CHUNK: u8 = 3;
 const CROPS: [&str; 4] = [
@@ -22,7 +22,23 @@ const RIPE_WART: i32 = 3;
 const OLD_STALK: i32 = 15;
 pub(crate) const TALLEST_STALK: i32 = 3;
 const WART_CHANCE: f64 = 0.1;
+const BUSH: &str = "minecraft:sweet_berry_bush";
+const RIPE_BUSH: i32 = 3;
+const BUSH_CHANCE: f64 = 1.0 / 3.0;
 const SLOWNESS: f64 = 25.0;
+const FACING: &str = "facing_direction";
+const FRUIT_SIDES: [(i32, i32, i32); 4] = [(2, 0, -1), (3, 0, 1), (4, -1, 0), (5, 1, 0)];
+const FRUIT_GROUND: [&str; 9] = [
+    "minecraft:dirt",
+    "minecraft:coarse_dirt",
+    "minecraft:dirt_with_roots",
+    "minecraft:farmland",
+    "minecraft:grass_block",
+    "minecraft:moss_block",
+    "minecraft:mud",
+    "minecraft:mycelium",
+    "minecraft:podzol",
+];
 const DIRT: &str = "minecraft:dirt";
 const WET: i32 = 7;
 const WATER_REACH: i32 = 4;
@@ -47,8 +63,12 @@ impl Module for Plants {
     type Player = ();
 
     fn started(&mut self, level: &mut Control<'_, Self>) {
-        self.growing = level
-            .blocks_named(|name| CROPS.contains(&name) || STALKS.contains(&name) || name == WART);
+        self.growing = level.blocks_named(|name| {
+            CROPS.contains(&name)
+                || STALKS.contains(&name)
+                || is_stem(name)
+                || [WART, BUSH].contains(&name)
+        });
         self.farmland = level.blocks_named(|name| name == FARMLAND);
     }
 
@@ -60,6 +80,7 @@ impl Module for Plants {
 
     fn settled(&mut self, level: &mut Control<'_, Self>, changed: &[[i32; 3]]) {
         for [x, y, z] in changed.iter().copied() {
+            free_stems(level, [x, y, z]);
             let ground = [x, y - 1, z];
             let above = level.world().block([x, y, z]);
             let is_covered = above.is_some_and(|above| level.is_full_block(above));
@@ -82,11 +103,17 @@ impl Module for Plants {
                 grow_stalk(level, position, block, &name);
                 continue;
             }
-            let (property, ripe, chance) = if name == WART {
-                (AGE, RIPE_WART, WART_CHANCE)
-            } else {
-                (GROWTH, FULLY_GROWN, growth_chance(level, position, &name))
+            let (property, ripe, chance) = match name.as_str() {
+                WART => (AGE, RIPE_WART, WART_CHANCE),
+                BUSH => (GROWTH, RIPE_BUSH, BUSH_CHANCE),
+                _ => (GROWTH, FULLY_GROWN, growth_chance(level, position, &name)),
             };
+            if is_stem(&name) && level.block_property(block, GROWTH) == Some(FULLY_GROWN) {
+                if level.roll() < chance {
+                    bear_fruit(level, position, block);
+                }
+                continue;
+            }
             let grown = level
                 .block_property(block, property)
                 .filter(|stage| *stage < ripe)
@@ -166,7 +193,7 @@ fn dampen(level: &mut Control<'_, Plants>, position: [i32; 3], block: u32) {
     };
     let [x, y, z] = position;
     let above = level.terrain().name_at([x, y + 1, z]);
-    let has_crop = above.is_some_and(|above| CROPS.contains(&above) || above.ends_with("_stem"));
+    let has_crop = above.is_some_and(|above| CROPS.contains(&above) || is_stem(above));
     let changed = if next >= 0 {
         level.with_block_property(block, MOISTURE, next)
     } else {
@@ -174,6 +201,61 @@ fn dampen(level: &mut Control<'_, Plants>, position: [i32; 3], block: u32) {
     };
     if let Some(changed) = changed.filter(|changed| *changed != block) {
         let _ = level.set_block(position, changed);
+    }
+}
+
+fn is_stem(name: &str) -> bool {
+    fruit_of(name).is_some()
+}
+
+fn fruit_of(name: &str) -> Option<&'static str> {
+    match name {
+        "minecraft:melon_stem" => Some("minecraft:melon_block"),
+        "minecraft:pumpkin_stem" => Some("minecraft:pumpkin"),
+        _ => None,
+    }
+}
+
+fn bear_fruit(level: &mut Control<'_, Plants>, [x, y, z]: [i32; 3], stem: u32) {
+    let side = pick(level, FRUIT_SIDES.len());
+    let terrain = level.terrain();
+    let Some(fruit) = terrain.name_of(stem).and_then(fruit_of) else {
+        return;
+    };
+    let beside = |(_, side_x, side_z): (i32, i32, i32)| [x + side_x, y, z + side_z];
+    let has_fruit = |side: &(i32, i32, i32)| terrain.name_at(beside(*side)) == Some(fruit);
+    if FRUIT_SIDES.iter().any(has_fruit) {
+        return;
+    }
+    let (face, ..) = FRUIT_SIDES[side];
+    let place = beside(FRUIT_SIDES[side]);
+    let is_free = level.world().block(place) == Some(level.world().air());
+    let ground = terrain.name_at([place[0], y - 1, place[2]]);
+    let is_soil = ground.is_some_and(|ground| FRUIT_GROUND.contains(&ground));
+    let turned = level.with_block_property(stem, FACING, face);
+    if let Some((fruit, turned)) = level.block(fruit).zip(turned)
+        && is_free
+        && is_soil
+    {
+        let _ = level.set_blocks(&[(place, fruit), ([x, y, z], turned)]);
+    }
+}
+
+fn free_stems(level: &mut Control<'_, Plants>, [x, y, z]: [i32; 3]) {
+    for (face, side_x, side_z) in FRUIT_SIDES {
+        let place = [x - side_x, y, z - side_z];
+        let terrain = level.terrain();
+        let Some(stem) = terrain.block(place) else {
+            continue;
+        };
+        let fruit = terrain.name_of(stem).and_then(fruit_of);
+        let is_picked = fruit.is_some() && terrain.name_at([x, y, z]) != fruit;
+        if is_picked
+            && level.block_property(stem, FACING) == Some(face)
+            && let Some(freed) = level.with_block_property(stem, FACING, 0)
+        {
+            let _ = level.set_block(place, freed);
+        }
     }
 }
 

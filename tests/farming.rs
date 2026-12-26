@@ -301,3 +301,103 @@ fn bone_meal_respects_protected_ground() {
     assert_eq!(server.block_at(PLANT), Some("minecraft:air"));
     assert_eq!(bone_meal(&server, ana), 64);
 }
+
+fn count(server: &TestServer, [x, y, z]: [i32; 3], name: &str) -> usize {
+    let cells = (-12..=12).flat_map(|side| (-12..=12).map(move |other| [x + side, y, z + other]));
+    let same = cells.filter(|place| server.block_at(*place) == Some(name));
+    same.count()
+}
+
+fn berries(server: &TestServer) -> u16 {
+    let level = server.level();
+    let items = level.dropped_items().iter().map(|(_, item)| item.stack());
+    let berries = items.filter(|item| level.item_name(item) == Some("minecraft:sweet_berries"));
+    berries.map(|item| item.count).sum()
+}
+
+#[test]
+fn a_melon_stem_bears_one_melon_at_a_time() {
+    bears_one_fruit_at_a_time("melon_stem", "minecraft:melon_block");
+}
+
+#[test]
+fn a_pumpkin_stem_bears_one_pumpkin_at_a_time() {
+    bears_one_fruit_at_a_time("pumpkin_stem", "minecraft:pumpkin");
+}
+
+fn bears_one_fruit_at_a_time(stem: &str, fruit: &str) {
+    let (mut server, ana) = garden("farmland", stem);
+    let [x, y, z] = NEAR;
+    fill(&mut server, [x - 1, y, z - 1], [x + 1, y, z + 1], "dirt");
+    fill(&mut server, NEAR, NEAR, "farmland");
+    fill(&mut server, PLANT, PLANT, stem);
+    let water = [x, y, z + 2];
+    fill(&mut server, water, water, "water");
+    for _ in 0..5 {
+        till(&mut server, ana, PLANT);
+    }
+    assert_eq!(property(&server, PLANT, "growth"), Some(7));
+    let bear = |server: &mut TestServer| {
+        for _ in 0..2_000 {
+            server.ticks(100);
+            if count(server, PLANT, fruit) > 0 {
+                break;
+            }
+        }
+        let facing = property(server, PLANT, "facing_direction");
+        assert!(facing > Some(0), "{stem}");
+        facing
+    };
+    let facing = bear(&mut server);
+    server.ticks(3_000);
+    assert_eq!(count(&server, PLANT, fruit), 1);
+    let (side_x, side_z) = match facing {
+        Some(2) => (0, -1),
+        Some(3) => (0, 1),
+        Some(4) => (-1, 0),
+        _ => (1, 0),
+    };
+    let place = [PLANT[0] + side_x, PLANT[1], PLANT[2] + side_z];
+    assert_eq!(server.block_at(place), Some(fruit));
+    fill(&mut server, place, place, "air");
+    server.ticks(2);
+    assert_eq!(property(&server, PLANT, "facing_direction"), Some(0));
+    bear(&mut server);
+}
+
+#[test]
+fn berry_bushes_grow_and_are_picked_without_placing_the_held_block() {
+    let (mut server, ana) = farm(None);
+    fill(&mut server, NEAR, NEAR, "grass_block");
+    fill(&mut server, PLANT, PLANT, "sweet_berry_bush");
+    assert!(server.hold(ana, "stone", 5));
+    for _ in 0..2_000 {
+        server.ticks(100);
+        if property(&server, PLANT, "growth") == Some(3) {
+            break;
+        }
+    }
+    assert_eq!(property(&server, PLANT, "growth"), Some(3));
+    let stones = count(&server, PLANT, "minecraft:stone");
+    server.click_block(ana, PLANT);
+    server.tick();
+    assert_eq!(property(&server, PLANT, "growth"), Some(1));
+    assert!((2..=3).contains(&berries(&server)));
+    assert_eq!(count(&server, PLANT, "minecraft:stone"), stones);
+    assert_eq!(bone_meal(&server, ana), 5);
+}
+
+#[test]
+fn a_ripe_bush_is_picked_with_bone_meal_in_the_hand() {
+    let (mut server, ana) = garden("grass_block", "sweet_berry_bush");
+    for growth in [1, 2, 3] {
+        till(&mut server, ana, PLANT);
+        assert_eq!(property(&server, PLANT, "growth"), Some(growth));
+    }
+    assert_eq!(berries(&server), 0);
+    server.click_block(ana, PLANT);
+    server.tick();
+    assert_eq!(property(&server, PLANT, "growth"), Some(1));
+    assert!((2..=3).contains(&berries(&server)));
+    assert_eq!(bone_meal(&server, ana), 61);
+}

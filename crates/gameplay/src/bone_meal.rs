@@ -1,5 +1,5 @@
 use xo_player::{Control, Level, Particle, PlayerId, Sound};
-use xo_protocol::GameMode;
+use xo_protocol::{GameMode, SOUND_BERRIES_PICKED};
 
 use crate::plants::{Plants, TALLEST_STALK, center};
 
@@ -30,6 +30,15 @@ const SPROUTING: [&str; 6] = [
 type Change = ([i32; 3], u32);
 
 pub(crate) fn fertilize(level: &mut Control<'_, Plants>, id: PlayerId, position: [i32; 3]) {
+    if let Some((bush, picked)) = ripe_bush(level, position) {
+        if plant(level, id, &[(position, picked)]) {
+            for berries in level.block_drops(bush) {
+                level.drop_item(position, berries);
+            }
+            level.play_sound(&Sound::new(SOUND_BERRIES_PICKED), center(position));
+        }
+        return;
+    }
     let is_meadow = level.terrain().name_at(position) == Some("minecraft:grass_block");
     let has_grown = if is_meadow {
         sprout(level, id, position)
@@ -50,6 +59,14 @@ pub(crate) fn fertilize(level: &mut Control<'_, Plants>, id: PlayerId, position:
     let center = center(position);
     level.play_sound(&Sound::new(USING_SOUND), center);
     level.show_effect(&Particle::growth(is_meadow), center);
+}
+
+fn ripe_bush(level: &Level, position: [i32; 3]) -> Option<(u32, u32)> {
+    let bush = level.world().block(position)?;
+    let is_ripe = level.terrain().name_of(bush) == Some("minecraft:sweet_berry_bush")
+        && level.block_property(bush, GROWTH) == Some(RIPE_BERRIES);
+    let picked = level.with_block_property(bush, GROWTH, 1)?;
+    is_ripe.then_some((bush, picked))
 }
 
 fn grown(level: &Level, position: [i32; 3], step: usize) -> Vec<Change> {
@@ -136,6 +153,6 @@ fn is_air(level: &Level, position: [i32; 3]) -> bool {
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
-fn pick(level: &mut Control<'_, Plants>, choices: usize) -> usize {
+pub(crate) fn pick(level: &mut Control<'_, Plants>, choices: usize) -> usize {
     ((level.roll() * choices as f64) as usize).min(choices - 1)
 }

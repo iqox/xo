@@ -60,7 +60,7 @@ use crate::furnace::Heat;
 use crate::health::{DEFAULT_MAX_HEALTH, Health};
 use crate::hit::Strike;
 use crate::hunger::{FULL_FOOD, Hunger};
-use crate::interaction::{is_other_half, opened_like, used_block};
+use crate::interaction::{is_berry_bush, is_other_half, opened_like, used_block};
 use crate::inventory::{ARMOUR_SLOTS, GRID_SLOTS, InventoryItems, ItemPlace, PlayerInventory};
 use crate::level::chunk_of;
 use crate::menu_window::{MenuWindow, clicked_slot};
@@ -127,6 +127,7 @@ const PREDICTED_SUCCESS: u8 = 1;
 const EYE_HEIGHT_RATIO: f32 = PLAYER_EYE_HEIGHT / PLAYER_HEIGHT;
 const STACK_REQUESTS_PER_TICK: u16 = 8;
 const MAX_SAVED_STACK_REQUESTS: u16 = 128;
+const BONE_MEAL: &str = "minecraft:bone_meal";
 const WHOLE_BLOCK_CRACKED: f64 = 65_535.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -3029,6 +3030,11 @@ impl PlaySession {
         else {
             return false;
         };
+        let clicked_state = self.blocks.state(clicked);
+        let has_berries = clicked_state.is_some_and(|state| is_berry_bush(&state.name));
+        if has_berries && self.held_name() == Some(BONE_MEAL) {
+            return false;
+        }
         let other = [0, 1]
             .into_iter()
             .filter_map(|face| neighbour(position, face))
@@ -3053,6 +3059,9 @@ impl PlaySession {
                 }
             }
             if !changed.is_empty() {
+                if has_berries {
+                    self.fallen.push((position, clicked));
+                }
                 self.effects.push(BlockEffect::Used {
                     position,
                     sound: used.sound,
