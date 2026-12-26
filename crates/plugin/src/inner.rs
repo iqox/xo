@@ -238,6 +238,15 @@ impl Outcome for &str {
     }
 }
 
+impl<T: Outcome> Outcome for Option<T> {
+    fn verdict(self) -> Verdict {
+        match self {
+            Some(done) => done.verdict(),
+            None => Verdict::Allow,
+        }
+    }
+}
+
 impl<T: Outcome, E: ToString> Outcome for Result<T, E> {
     fn verdict(self) -> Verdict {
         match self {

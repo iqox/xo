@@ -2562,8 +2562,8 @@ const ARSENAL: &str = r#"use xo::*;
 
 #[event]
 fn use_item(player: Player, item: String) {
-    if item == "snowball" && player.take_item("snowball", 1) {
-        player.throw(Projectile::snowball(), 1.5);
+    if item == "blaze_rod" && player.take_item("blaze_rod", 1) {
+        player.throw(Projectile::new("small_fireball"), 1.5);
     }
 }
 
@@ -2628,11 +2628,11 @@ fn a_plugin_makes_its_own_weapons() {
     server.tick();
     assert_eq!(server.messages(ana), ["you clicked Leo"]);
 
-    assert!(server.hold(ana, "snowball", 2));
+    assert!(server.hold(ana, "blaze_rod", 2));
     server.tick();
     server.click_air(ana);
     server.ticks(20);
-    assert_eq!(server.messages(ana), ["snowball hit Leo"]);
+    assert_eq!(server.messages(ana), ["small_fireball hit Leo"]);
     let held = server.player(ana).unwrap().inventory().held();
     assert_eq!(held.map(|stack| stack.count), Some(1));
     assert!(server.packets(leo).iter().any(|packet| {
@@ -2645,7 +2645,7 @@ fn a_plugin_makes_its_own_weapons() {
     server.ticks(20);
     let ground = server.messages(ana);
     assert_eq!(ground.len(), 1);
-    assert!(ground[0].starts_with("snowball hit ") && ground[0] != "snowball hit Leo");
+    assert!(ground[0].starts_with("small_fireball hit ") && ground[0] != "small_fireball hit Leo");
     server.input(ana, |input| input.pitch = 0.0);
 
     server.console("give Ana arrow 3");
@@ -2671,4 +2671,225 @@ fn a_plugin_makes_its_own_weapons() {
         .unwrap()
         .effect_level(Effect::Regeneration);
     assert_eq!(effect, 2);
+}
+
+const GUARD: &str = r#"use std::collections::BTreeSet;
+use xo::*;
+
+#[derive(Default)]
+struct Guard {
+    protected: Vec<[i32; 3]>,
+}
+
+#[event]
+fn start(guard: &mut Guard) {
+    guard.protected.push([2, 65, 2]);
+    guard.protected.push([2, 64, 5]);
+}
+
+#[command("Protects a block")]
+fn protect(x: i32, y: i32, z: i32, guard: &mut Guard) {
+    guard.protected.push([x, y, z]);
+}
+
+#[command("Checks block_at positions")]
+fn check_block(x: i32, y: i32, z: i32) -> String {
+    match block_at([x, y, z]) {
+        Some(block) => format!("{}:{:?}", block.name(), block.positions()),
+        None => "none".to_owned(),
+    }
+}
+
+#[event]
+fn break_block(player: Player, block: Block, guard: &mut Guard) -> Answer {
+    let positions = block.positions();
+    let unique: BTreeSet<[i32; 3]> = positions.iter().copied().collect();
+    if positions.first() != Some(&block.position()) || unique.len() != positions.len() {
+        return deny("bad positions");
+    }
+    if positions
+        .iter()
+        .any(|position| guard.protected.contains(position))
+    {
+        return deny("protected");
+    }
+    player.message(format!("broke:{}", positions.len()));
+    allow()
+}
+
+#[event]
+fn place_block(block: Block, guard: &mut Guard) -> Answer {
+    let positions = block.positions();
+    let unique: BTreeSet<[i32; 3]> = positions.iter().copied().collect();
+    if positions.first() != Some(&block.position()) || unique.len() != positions.len() {
+        return deny("bad positions");
+    }
+    if positions
+        .iter()
+        .any(|position| guard.protected.contains(position))
+    {
+        return deny("protected");
+    }
+    allow()
+}
+
+#[event]
+fn click_block(player: Player, block: Block) -> Answer {
+    player.message(format!("click:{:?}", block.positions()));
+    allow()
+}
+
+#[event]
+fn projectile_hit(thrower: Option<Player>, block: Option<Block>) {
+    if let (Some(thrower), Some(block)) = (thrower, block) {
+        thrower.message(format!("hit:{:?}", block.positions()));
+    }
+}
+"#;
+
+fn guard() -> &'static [u8] {
+    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    CODE.get_or_init(|| build(&written("guard", GUARD), "guard"))
+}
+
+#[test]
+fn block_positions_protect_multiblock_parts_and_attached_blocks() {
+    let mut server = server(GameMode::Creative, [plugin("guard", guard())]);
+    let ana = server.join("Ana");
+    server.tick();
+
+    assert!(server.hold(ana, "wooden_door", 1));
+    server.ticks(20);
+    server.messages(ana);
+    server.click_block(ana, [2, 63, 2]);
+    server.tick();
+    assert_eq!(server.block_at([2, 64, 2]), Some("minecraft:air"));
+    assert_eq!(server.block_at([2, 65, 2]), Some("minecraft:air"));
+    assert!(server.messages(ana).contains(&"protected".to_owned()));
+
+    assert!(server.hold(ana, "bed", 1));
+    server.ticks(20);
+    server.messages(ana);
+    server.click_block(ana, [2, 63, 4]);
+    server.tick();
+    assert_eq!(server.block_at([2, 64, 4]), Some("minecraft:air"));
+    assert_eq!(server.block_at([2, 64, 5]), Some("minecraft:air"));
+    assert!(server.messages(ana).contains(&"protected".to_owned()));
+
+    assert!(server.hold(ana, "wooden_door", 1));
+    server.click_block(ana, [4, 63, 2]);
+    server.tick();
+    assert_eq!(server.block_at([4, 64, 2]), Some("minecraft:wooden_door"));
+    assert_eq!(server.block_at([4, 65, 2]), Some("minecraft:wooden_door"));
+    assert!(server.run(ana, "/protect 4 65 2").is_empty());
+    server.ticks(20);
+    server.messages(ana);
+    server.break_block(ana, [4, 64, 2]);
+    server.tick();
+    assert!(server.messages(ana).contains(&"protected".to_owned()));
+    assert_eq!(server.block_at([4, 64, 2]), Some("minecraft:wooden_door"));
+    assert_eq!(server.block_at([4, 65, 2]), Some("minecraft:wooden_door"));
+
+    assert!(server.hold(ana, "bed", 1));
+    server.click_block(ana, [6, 63, 2]);
+    server.tick();
+    assert_eq!(server.block_at([6, 64, 2]), Some("minecraft:bed"));
+    assert_eq!(server.block_at([6, 64, 3]), Some("minecraft:bed"));
+    assert!(server.run(ana, "/protect 6 64 3").is_empty());
+    server.ticks(20);
+    server.messages(ana);
+    server.break_block(ana, [6, 64, 2]);
+    server.tick();
+    assert!(server.messages(ana).contains(&"protected".to_owned()));
+    assert_eq!(server.block_at([6, 64, 2]), Some("minecraft:bed"));
+    assert_eq!(server.block_at([6, 64, 3]), Some("minecraft:bed"));
+
+    server.console("fill 8 64 2 8 64 2 stone");
+    server.console("fill 8 64 -2 8 64 -2 stone");
+    assert!(server.hold(ana, "torch", 2));
+    server.click_block(ana, [8, 64, 2]);
+    server.click_face(ana, [8, 64, -2], 5);
+    server.tick();
+    assert_eq!(server.block_at([8, 65, 2]), Some("minecraft:torch"));
+    assert_eq!(server.block_at([9, 64, -2]), Some("minecraft:torch"));
+    assert!(server.run(ana, "/protect 8 65 2").is_empty());
+    assert!(server.run(ana, "/protect 9 64 -2").is_empty());
+
+    server.ticks(20);
+    server.messages(ana);
+    server.break_block(ana, [8, 64, 2]);
+    server.tick();
+    assert!(server.messages(ana).contains(&"protected".to_owned()));
+    assert_eq!(server.block_at([8, 64, 2]), Some("minecraft:stone"));
+    assert_eq!(server.block_at([8, 65, 2]), Some("minecraft:torch"));
+
+    server.ticks(20);
+    server.messages(ana);
+    server.break_block(ana, [8, 64, -2]);
+    server.tick();
+    assert!(server.messages(ana).contains(&"protected".to_owned()));
+    assert_eq!(server.block_at([8, 64, -2]), Some("minecraft:stone"));
+    assert_eq!(server.block_at([9, 64, -2]), Some("minecraft:torch"));
+
+    assert_eq!(
+        server.run(ana, "/check-block 8 64 2"),
+        ["stone:[[8, 64, 2]]"]
+    );
+    server.console("fill 4 64 -2 4 64 -2 chest");
+    server.tick();
+    server.ticks(20);
+    server.messages(ana);
+    server.click_block(ana, [4, 64, -2]);
+    server.tick();
+    assert!(
+        server
+            .messages(ana)
+            .contains(&"click:[[4, 64, -2]]".to_owned())
+    );
+    server.close_window(ana);
+    server.tick();
+
+    assert!(server.hold(ana, "snowball", 1));
+    server.tick();
+    server.input(ana, |input| input.pitch = 90.0);
+    server.ticks(20);
+    server.messages(ana);
+    server.click_air(ana);
+    server.ticks(20);
+    assert!(
+        server
+            .messages(ana)
+            .iter()
+            .any(|msg| msg == "hit:[[0, 63, 0]]")
+    );
+}
+
+#[test]
+fn break_block_refuses_more_than_64_positions_only_when_heard() {
+    let mut world = server(GameMode::Creative, [plugin("guard", guard())]);
+    let ana = world.join("Ana");
+    world.console("fill 3 64 -4 3 127 -4 white_carpet");
+    world.tick();
+    world.messages(ana);
+    world.break_block(ana, [3, 64, -4]);
+    world.tick();
+    assert_eq!(world.block_at([3, 64, -4]), Some("minecraft:air"));
+    assert!(world.messages(ana).contains(&"broke:64".to_owned()));
+
+    world.console("fill 5 64 -4 5 128 -4 white_carpet");
+    world.tick();
+    world.messages(ana);
+    world.break_block(ana, [5, 64, -4]);
+    world.tick();
+    assert_eq!(world.block_at([5, 64, -4]), Some("minecraft:white_carpet"));
+    assert_eq!(world.block_at([5, 128, -4]), Some("minecraft:white_carpet"));
+    assert!(!world.messages(ana).is_empty());
+
+    let mut plain = server(GameMode::Creative, [plugin("patient", patient())]);
+    let ana = plain.join("Ana");
+    plain.console("fill 5 64 -4 5 128 -4 white_carpet");
+    plain.tick();
+    plain.break_block(ana, [5, 64, -4]);
+    plain.tick();
+    assert_eq!(plain.block_at([5, 64, -4]), Some("minecraft:air"));
 }

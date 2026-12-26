@@ -48,6 +48,11 @@ impl Block {
     pub fn position(&self) -> [i32; 3] {
         self.0.position
     }
+
+    #[must_use]
+    pub fn positions(&self) -> &[[i32; 3]] {
+        &self.0.positions
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -105,7 +110,11 @@ pub fn broadcast(text: impl Into<String>) {
 #[must_use]
 pub fn block_at(position: [i32; 3]) -> Option<Block> {
     match ask(Question::Block(position)) {
-        Reply::Text(name) => Some(Block(BlockAt { position, name })),
+        Reply::Text(name) => Some(Block(BlockAt {
+            position,
+            name,
+            positions: vec![position],
+        })),
         _ => None,
     }
 }

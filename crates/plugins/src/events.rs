@@ -1,4 +1,4 @@
-use xo_contract::{BlockAt, Event, Verdict};
+use xo_contract::{BlockAt, Event, MAX_BLOCK_POSITIONS, Verdict};
 use xo_player::{
     BlockBreak, BlockPlacement, ChatLine, Control, Damage, Death, Decision, Impact, ItemStack,
     Level, Owner, PlayerId, PlayerProfile, PlayerView, Struck, Terrain,
@@ -139,7 +139,14 @@ impl RunningPlugin {
                     .name_at(position)
                     .unwrap_or_default()
                     .to_owned();
-                (None, Some(BlockAt { position, name }))
+                (
+                    None,
+                    Some(BlockAt {
+                        position,
+                        name,
+                        positions: vec![position],
+                    }),
+                )
             }
         };
         let event = Event::ProjectileHit {
@@ -173,9 +180,12 @@ impl RunningPlugin {
         if !self.hears("break_block") {
             return Decision::Allow;
         }
+        let Some(positions) = unique_positions(broken.position, &broken.positions) else {
+            return Decision::refuse("Too many blocks change at once");
+        };
         let event = Event::BreakBlock {
             player: player.id,
-            block: block_at(terrain, broken.position, broken.block),
+            block: block_at(terrain, broken.position, broken.block, positions),
         };
         match self.judge(player, None, Some(terrain), "break_block", event) {
             Verdict::AllowWithoutDrops => {
@@ -195,9 +205,12 @@ impl RunningPlugin {
         if !self.hears("place_block") {
             return Decision::Allow;
         }
+        let Some(positions) = unique_positions(placed.position, &placed.positions) else {
+            return Decision::refuse("Too many blocks change at once");
+        };
         let event = Event::PlaceBlock {
             player: player.id,
-            block: block_at(terrain, placed.position, placed.block),
+            block: block_at(terrain, placed.position, placed.block, positions),
         };
         decision(self.judge(player, None, Some(terrain), "place_block", event))
     }
@@ -214,7 +227,11 @@ impl RunningPlugin {
         let name = terrain.name_at(position).unwrap_or_default().to_owned();
         let event = Event::ClickBlock {
             player: player.id,
-            block: BlockAt { position, name },
+            block: BlockAt {
+                position,
+                name,
+                positions: vec![position],
+            },
         };
         decision(self.judge(player, None, Some(terrain), "click_block", event))
     }
@@ -263,9 +280,32 @@ fn decision(verdict: Verdict) -> Decision {
     }
 }
 
-fn block_at(terrain: &Terrain<'_>, position: [i32; 3], block: u32) -> BlockAt {
+fn unique_positions(clicked: [i32; 3], raw: &[[i32; 3]]) -> Option<Vec<[i32; 3]>> {
+    let mut positions = Vec::with_capacity(raw.len().min(MAX_BLOCK_POSITIONS));
+    positions.push(clicked);
+    for &position in raw {
+        if !positions.contains(&position) {
+            if positions.len() >= MAX_BLOCK_POSITIONS {
+                return None;
+            }
+            positions.push(position);
+        }
+    }
+    Some(positions)
+}
+
+fn block_at(
+    terrain: &Terrain<'_>,
+    position: [i32; 3],
+    block: u32,
+    positions: Vec<[i32; 3]>,
+) -> BlockAt {
     let name = terrain.name_of(block).unwrap_or_default().to_owned();
-    BlockAt { position, name }
+    BlockAt {
+        position,
+        name,
+        positions,
+    }
 }
 
 #[allow(clippy::cast_possible_truncation)]

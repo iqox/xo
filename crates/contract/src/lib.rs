@@ -9,6 +9,7 @@ pub const COMMAND: &str = "command:";
 pub const OPTIONS: &str = "options";
 pub const WIRE: &str = "/xo";
 pub const MAX_MESSAGE_BYTES: usize = 65_536;
+pub const MAX_BLOCK_POSITIONS: usize = 64;
 
 pub type PlayerNumber = u64;
 
@@ -16,6 +17,7 @@ pub type PlayerNumber = u64;
 pub struct BlockAt {
     pub position: [i32; 3],
     pub name: String,
+    pub positions: Vec<[i32; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
