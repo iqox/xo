@@ -125,6 +125,9 @@ pub enum Cause {
 
 pub(crate) const POISON: Cause = Cause::Other("poison");
 pub(crate) const WITHER: Cause = Cause::Other("wither");
+const CACTUS: Cause = Cause::Other("cactus");
+const DROWNING: Cause = Cause::Other("drowning");
+const SUFFOCATION: Cause = Cause::Other("suffocation");
 
 impl Cause {
     #[must_use]
@@ -134,6 +137,21 @@ impl Cause {
             Self::Projectile(attacker) | Self::Explosion(attacker) => attacker,
             Self::Fire | Self::Fall | Self::Void | Self::Other(_) => None,
         }
+    }
+
+    pub(crate) fn is_resisted(self) -> bool {
+        match self {
+            Self::Void => false,
+            Self::Other(_) => matches!(self, CACTUS | DROWNING | SUFFOCATION),
+            _ => true,
+        }
+    }
+
+    fn meets_armour(self) -> bool {
+        matches!(
+            self,
+            Self::Attack(_) | Self::Projectile(_) | Self::Explosion(_) | Self::Fire | CACTUS
+        )
     }
 }
 
@@ -177,14 +195,30 @@ pub(crate) enum Harm {
     Death,
 }
 
-pub(crate) fn resisted<'a>(
+pub(crate) fn blunted<'a>(
     amount: f32,
     cause: Cause,
     armour: impl Iterator<Item = &'a ItemStack>,
     table: &ArmourTable,
 ) -> f32 {
+    if !cause.meets_armour() {
+        return amount;
+    }
+    let pieces = armour.filter_map(|piece| table.piece(piece.network_id));
+    let points: f32 = pieces.map(|numbers| f32::from(numbers.defence)).sum();
+    amount * (1.0 - points.min(MOST_POINTS) * REDUCTION_PER_POINT)
+}
+
+pub(crate) fn warded<'a>(
+    amount: f32,
+    cause: Cause,
+    armour: impl Iterator<Item = &'a ItemStack>,
+    table: &ArmourTable,
+) -> f32 {
+    if !cause.is_resisted() {
+        return amount;
+    }
     let special = match cause {
-        Cause::Attack(_) => None,
         Cause::Projectile(_) => Some((
             Enchantment::ProjectileProtection,
             PROJECTILE_PROTECTION_WEIGHT,
@@ -192,16 +226,11 @@ pub(crate) fn resisted<'a>(
         Cause::Explosion(_) => Some((Enchantment::BlastProtection, BLAST_PROTECTION_WEIGHT)),
         Cause::Fire => Some((Enchantment::FireProtection, FIRE_PROTECTION_WEIGHT)),
         Cause::Fall => Some((Enchantment::FeatherFalling, FEATHER_FALLING_WEIGHT)),
-        Cause::Void | Cause::Other(_) => return amount,
+        Cause::Attack(_) | Cause::Void | Cause::Other(_) => None,
     };
     let weights = [(Enchantment::Protection, PROTECTION_WEIGHT)];
-    let mut points = 0.0;
     let mut protection = 0.0;
-    for piece in armour {
-        let Some(numbers) = table.piece(piece.network_id) else {
-            continue;
-        };
-        points += f32::from(numbers.defence);
+    for piece in armour.filter(|piece| table.piece(piece.network_id).is_some()) {
         for (enchantment, weight) in weights.into_iter().chain(special) {
             let level = f32::from(piece.enchantment_level(enchantment));
             if level > 0.0 {
@@ -209,13 +238,7 @@ pub(crate) fn resisted<'a>(
             }
         }
     }
-    let points = match cause {
-        Cause::Attack(_) | Cause::Projectile(_) | Cause::Explosion(_) => {
-            f32::min(points, MOST_POINTS)
-        }
-        _ => 0.0,
-    };
     let protection = (protection.min(PROTECTION_LIMIT) * AVERAGE_PROTECTION).ceil();
     let protection = protection.min(MOST_POINTS);
-    amount * (1.0 - points * REDUCTION_PER_POINT) * (1.0 - protection * REDUCTION_PER_POINT)
+    amount * (1.0 - protection * REDUCTION_PER_POINT)
 }

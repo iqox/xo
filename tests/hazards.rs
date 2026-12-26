@@ -105,6 +105,61 @@ fn each_block_hurts_what_it_hurts_in_the_game() {
     }
 }
 
+fn is_near(left: Option<f32>, right: f32) -> bool {
+    left.is_some_and(|left| (left - right).abs() < 0.001)
+}
+
+#[test]
+fn what_is_worn_and_resistance_soften_what_they_soften_in_the_game() {
+    let cases = [
+        ("minecraft:lava", 0, 2.24, 0.68),
+        ("minecraft:cactus", 0, 0.56, 0.68),
+        ("minecraft:stone", 1, 1.0, 0.68),
+    ];
+    for (name, up, through_armour, through_protection) in cases {
+        for (is_enchanted, resistance) in [(false, 0), (true, 0), (true, 2)] {
+            let (mut server, ana) = field(GameMode::Survival);
+            let mut armour = ["diamond_chestplate", "diamond_boots"]
+                .map(|piece| server.level().item(piece, 1).unwrap());
+            if is_enchanted {
+                armour = armour.map(|piece| piece.enchanted(Enchantment::Protection, 4));
+            }
+            change(&mut server, ana, move |player| {
+                let [chest, boots] = armour;
+                player.set_armour(1, Some(chest)).set_armour(3, Some(boots));
+                player.add_effect(Effect::Resistance, resistance, seconds(60));
+            });
+            put(&mut server, ana, up, name);
+            server.ticks(3);
+            let protected = if is_enchanted {
+                through_protection
+            } else {
+                1.0
+            };
+            let spared = 1.0 - 0.2 * f32::from(resistance);
+            let left = 20.0 - through_armour * protected * spared;
+            assert!(is_near(health(&server, ana), left), "{name} {left}");
+        }
+    }
+}
+
+#[test]
+fn armour_does_not_soften_burning_and_its_enchantments_do() {
+    for (enchantment, harm) in [(None, 1.0), (Some(Enchantment::Protection), 0.84)] {
+        let (mut server, ana) = field(GameMode::Survival);
+        let chest = server.level().item("diamond_chestplate", 1).unwrap();
+        let chest = match enchantment {
+            Some(enchantment) => chest.enchanted(enchantment, 4),
+            None => chest,
+        };
+        change(&mut server, ana, move |player| {
+            player.set_armour(1, Some(chest)).ignite(seconds(5));
+        });
+        server.ticks(110);
+        assert!(is_near(health(&server, ana), 20.0 - 5.0 * harm));
+    }
+}
+
 #[test]
 fn a_fireproof_player_is_still_hurt_by_the_rest() {
     let (mut server, ana) = field(GameMode::Survival);
@@ -187,7 +242,7 @@ fn fire_protection_shortens_a_fire() {
         player.ignite(seconds(8));
     });
     server.ticks(200);
-    assert_eq!(health(&server, ana), Some(16.0));
+    assert!(is_near(health(&server, ana), 20.0 - 4.0 * 0.72));
 }
 
 #[test]

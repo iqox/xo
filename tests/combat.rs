@@ -442,8 +442,8 @@ fn each_protection_resists_its_own_kind_of_harm() {
             10.0 * armour * special(9.0),
         ),
         (ProjectileProtection, Cause::Explosion(None), 10.0 * armour),
-        (FireProtection, Cause::Fire, 10.0 * special(7.0)),
-        (BlastProtection, Cause::Fire, 10.0),
+        (FireProtection, Cause::Fire, 10.0 * armour * special(7.0)),
+        (BlastProtection, Cause::Fire, 10.0 * armour),
         (Protection, Cause::Void, 10.0),
         (Protection, Cause::Other("magic"), 10.0),
     ] {

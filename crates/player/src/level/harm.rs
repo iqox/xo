@@ -483,7 +483,9 @@ impl Level {
     pub(super) fn pass_sickness(&mut self, out: &mut Events) {
         let sick = |(id, member): (&PlayerId, &Member)| {
             let session = member.session()?;
-            let burn = session.burns_now().then_some((BURN_DAMAGE, Cause::Fire));
+            let burn = session
+                .burns_now()
+                .then(|| (session.ward(BURN_DAMAGE, Cause::Fire), Cause::Fire));
             let (amount, cause) = session.sickness().or(burn)?;
             let harm = Harm::Given {
                 amount,

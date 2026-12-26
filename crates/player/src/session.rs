@@ -43,7 +43,7 @@ use crate::bed::{BED, Bedroom, bed_data, head_of_bed, lying_on};
 use crate::block_drops::{Harvest, drops_of, picked_item, with_design};
 use crate::chest_menu::ChestContent;
 use crate::chunks::ChunkView;
-use crate::combat::{Cause, POISON, WITHER, resisted};
+use crate::combat::{Cause, POISON, WITHER, blunted, warded};
 use crate::connection::connected_block;
 use crate::consumable::{EARLIEST_TICKS, consumable, is_releasable, needs_hunger};
 use crate::container::{
@@ -735,11 +735,18 @@ impl PlaySession {
     pub fn resist(&self, amount: f32, cause: Cause) -> f32 {
         let armour = self.inventory.armour();
         let pieces = armour.iter().map(|piece| &piece.stack);
-        let resistance = match cause {
-            Cause::Void | Cause::Other(_) => 1.0,
-            _ => self.active.resistance_factor(),
+        self.ward(blunted(amount, cause, pieces, &self.armour), cause)
+    }
+
+    pub(crate) fn ward(&self, amount: f32, cause: Cause) -> f32 {
+        let armour = self.inventory.armour();
+        let pieces = armour.iter().map(|piece| &piece.stack);
+        let resistance = if cause.is_resisted() {
+            self.active.resistance_factor()
+        } else {
+            1.0
         };
-        resisted(amount, cause, pieces, &self.armour) * resistance
+        warded(amount, cause, pieces, &self.armour) * resistance
     }
 
     pub(crate) fn respawn_point(&self) -> Option<[f32; 3]> {
