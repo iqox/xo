@@ -7,9 +7,9 @@ use xo_player::{
     PlayerRecord, Puppet, Sidebar, WINDOW_INTERFACE, clean_message,
 };
 use xo_protocol::{
-    Disconnect, GameMode, GamePacket, HudElement, ItemStack, PackResponse, PlayerList,
-    RESPAWN_READY, RequestChunkRadius, ResourcePackClientResponse, SetHud,
-    SetLocalPlayerAsInitialised, Skin, StackAction,
+    Disconnect, GameMode, GamePacket, HudElement, INPUT_START_SNEAKING, INPUT_STOP_SNEAKING,
+    ItemStack, PackResponse, PlayerList, RESPAWN_READY, RequestChunkRadius,
+    ResourcePackClientResponse, SetHud, SetLocalPlayerAsInitialised, Skin, StackAction,
 };
 use xo_testing::{GROUND, SPAWN, TestServer};
 
@@ -922,4 +922,25 @@ fn a_view_distance_asked_while_joining_reaches_the_next_world() {
     assert_eq!(server.whereabouts(ana), Some("arena"));
     let radius = server.player(ana).map(|session| session.chunks().radius());
     assert_eq!(radius, Some(4));
+}
+
+#[test]
+fn a_sneaking_player_is_still_sneaking_in_the_next_world() {
+    let (mut server, _) = server();
+    let ana = server.join("Ana");
+    server.ticks(20);
+    let sneaks = |server: &TestServer| server.player(ana).map(|session| session.pose().sneaking);
+    server.press(ana, INPUT_START_SNEAKING);
+    server.ticks(1);
+    assert_eq!(sneaks(&server), Some(true));
+
+    go(&mut server, ana, "arena");
+    assert_eq!(server.whereabouts(ana), Some("arena"));
+    assert_eq!(sneaks(&server), Some(true));
+
+    server.press(ana, INPUT_STOP_SNEAKING);
+    server.ticks(1);
+    assert_eq!(sneaks(&server), Some(false));
+    go(&mut server, ana, "main");
+    assert_eq!(sneaks(&server), Some(false));
 }

@@ -11,7 +11,7 @@ use crate::fact::{Fact, News};
 use crate::hunger::FULL_FOOD;
 use crate::module::Decision;
 use crate::record::PlayerRecord;
-use crate::session::{PlaySession, PlaySettings};
+use crate::session::{PlaySession, PlaySettings, Pose};
 
 impl Level {
     pub fn follow(&mut self, order: Order, out: &mut Events) {
@@ -178,6 +178,7 @@ impl Level {
         let stage = Stage::Playing {
             chunk_radius: session.chunks().radius(),
             sees_death_screen: session.sees_death_screen(),
+            pose: session.pose(),
         };
         let (profile, latency) = (profile.clone(), *latency);
         self.scores.hide_from(id, &mut packets);
@@ -247,8 +248,9 @@ impl Level {
             Stage::Playing {
                 chunk_radius,
                 sees_death_screen,
+                pose,
             } => {
-                self.settle_in(traveller.id, member, chunk_radius, out);
+                self.settle_in(traveller.id, member, chunk_radius, pose, out);
                 if let Some(session) = self.session_mut(traveller.id).filter(|_| sees_death_screen)
                 {
                     session.open_death_screen();
@@ -278,7 +280,14 @@ impl Level {
         self.forward(traveller);
     }
 
-    fn settle_in(&mut self, id: PlayerId, mut member: Member, chunk_radius: i32, out: &mut Events) {
+    fn settle_in(
+        &mut self,
+        id: PlayerId,
+        mut member: Member,
+        chunk_radius: i32,
+        pose: Pose,
+        out: &mut Events,
+    ) {
         let settings = PlaySettings {
             runtime_id: id,
             game_mode: self.settings.game_mode,
@@ -290,6 +299,7 @@ impl Level {
         let mut session = PlaySession::with_record(settings, &self.catalog, record);
         let is_operator = self.is_operator(&member);
         session.set_operator(is_operator);
+        session.keep_pose(pose);
         let mut packets = Vec::new();
         session.enter(&mut packets);
         packets.push(GamePacket::AvailableCommands(

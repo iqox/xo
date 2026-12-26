@@ -10,6 +10,7 @@ use crate::hall::HallNews;
 use crate::note::Note;
 use crate::record::PlayerRecord;
 use crate::reply::{Phrase, Reply};
+use crate::session::Pose;
 
 pub const MAX_OTHER_WORLDS: usize = 32;
 
@@ -42,6 +43,7 @@ pub enum Stage {
     Playing {
         chunk_radius: i32,
         sees_death_screen: bool,
+        pose: Pose,
     },
 }
 

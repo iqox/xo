@@ -869,6 +869,14 @@ impl PlaySession {
         self.sees_death_screen
     }
 
+    pub(crate) fn keep_pose(&mut self, pose: Pose) {
+        self.pose = Pose {
+            using_item: false,
+            burning: false,
+            ..pose
+        };
+    }
+
     pub(crate) fn open_death_screen(&mut self) {
         self.sees_death_screen = true;
     }
