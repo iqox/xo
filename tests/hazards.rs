@@ -161,6 +161,16 @@ fn armour_does_not_soften_burning_and_its_enchantments_do() {
 }
 
 #[test]
+fn a_sick_player_burns_too() {
+    let (mut server, ana) = field(GameMode::Survival);
+    change(&mut server, ana, |player| {
+        player.add_effect(Effect::Wither, 10, 4).ignite(1);
+    });
+    server.tick();
+    assert_eq!(health(&server, ana), Some(18.0));
+}
+
+#[test]
 fn a_fireproof_player_is_still_hurt_by_the_rest() {
     let (mut server, ana) = field(GameMode::Survival);
     change(&mut server, ana, |player| {

@@ -481,20 +481,24 @@ impl Level {
     }
 
     pub(super) fn pass_sickness(&mut self, out: &mut Events) {
-        let sick = |(id, member): (&PlayerId, &Member)| {
-            let session = member.session()?;
+        let mut sick = Vec::new();
+        for (&id, member) in &self.members {
+            let Some(session) = member.session() else {
+                continue;
+            };
             let burn = session
                 .burns_now()
                 .then(|| (session.ward(BURN_DAMAGE, Cause::Fire), Cause::Fire));
-            let (amount, cause) = session.sickness().or(burn)?;
-            let harm = Harm::Given {
-                amount,
-                cause,
-                weapon: None,
-            };
-            Some((*id, harm))
-        };
-        let sick: Vec<(PlayerId, Harm)> = self.members.iter().filter_map(sick).collect();
+            let harms = session.sickness().into_iter().chain(burn);
+            sick.extend(harms.map(|(amount, cause)| {
+                let harm = Harm::Given {
+                    amount,
+                    cause,
+                    weapon: None,
+                };
+                (id, harm)
+            }));
+        }
         for (id, harm) in sick {
             self.harm(id, harm, out);
         }
