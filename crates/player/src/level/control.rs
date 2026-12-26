@@ -296,6 +296,17 @@ impl<M: Module> Control<'_, M> {
         Ok(())
     }
 
+    pub fn once_loaded(
+        &mut self,
+        zone: Zone,
+        work: impl FnOnce(&mut M, &mut Control<'_, M>) + Send + 'static,
+    ) -> Result<(), EditError> {
+        self.keep_loaded(zone, move |module, level| {
+            work(module, level);
+            level.level.release(zone);
+        })
+    }
+
     pub fn release(&mut self, zone: Zone) {
         self.timers.stop_waiting(zone);
         self.level.release(zone);

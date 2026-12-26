@@ -114,7 +114,6 @@ impl Shelf {
         {
             plugin.finish_fill(level, zone);
         }
-        level.release(zone);
     }
 
     fn replace(&mut self, level: &Control<'_, Self>) {

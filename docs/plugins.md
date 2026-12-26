@@ -102,7 +102,7 @@ they finish eating or drinking.
 An event that can answer returns an `Answer`: `allow()` or `deny("the reason")`.
 `allow_if(is_right)` allows or refuses without a text. In `break_block`, `allow().without_drops()` breaks the block without dropping
 items; in other events it acts like `allow()`. Without an answer it is allowed.
-Orders given inside these events, such as `player.message`, happen on the next
+In `chat`, `drop_item` and `hurt`, `block_at` gives `None`. Orders given inside these events, such as `player.message`, happen on the next
 tick. In events that can answer, `player.take_item` takes nothing and returns
 `false`. `player.count_item` gives 0 there, and `player.is_cooling_down` gives
 `false`.

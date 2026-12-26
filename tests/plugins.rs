@@ -3336,3 +3336,33 @@ fn prepare() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn two_plugins_can_build_in_the_same_far_place() {
+    let builder = |name: &str, block: &str| {
+        let source = format!(
+            r#"use xo::*;
+#[command("Builds")]
+fn {name}() {{
+    fill([400, 70, 400], [402, 70, 402], "{block}");
+}}
+"#
+        );
+        plugin(name, &build(&written(name, &source), name))
+    };
+    let plugins = [
+        builder("first_one", "stone"),
+        builder("second_one", "gold_block"),
+    ];
+    let mut server = server(GameMode::Creative, plugins);
+    let ana = server.join("Ana");
+    server.run(ana, "/first-one");
+    server.run(ana, "/second-one");
+    server.ticks(5);
+    server.console("tp Ana 400 80 400");
+    server.ticks(5);
+    assert_eq!(
+        server.block_at([401, 70, 401]),
+        Some("minecraft:gold_block")
+    );
+}

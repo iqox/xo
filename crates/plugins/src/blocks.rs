@@ -172,7 +172,7 @@ fn queue(
         return;
     }
     let name = plugin.to_owned();
-    let kept = level.keep_loaded(zone, move |shelf, level| {
+    let kept = level.once_loaded(zone, move |shelf, level| {
         shelf.finish_fill(level, &name, start, zone);
     });
     match kept {
