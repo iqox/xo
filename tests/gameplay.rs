@@ -3,7 +3,7 @@ use xo_gameplay::with_features;
 use xo_player::{
     Combat, Control, Feature, Module, Modules, PlaySession, PlayerId, Setup, SetupError,
 };
-use xo_protocol::{GameMode, INPUT_START_JUMPING};
+use xo_protocol::{Enchantment, GameMode, INPUT_START_JUMPING};
 use xo_testing::{SPAWN, TestServer};
 
 struct Peace;
@@ -164,4 +164,64 @@ fn the_owner_chooses_how_much_a_fall_hurts() {
         server.write_options("combat", "safe_fall = \"high\"");
         assert!(server.reload_options().is_err());
     }
+}
+
+struct Dress {
+    ana: PlayerId,
+    leo: PlayerId,
+    weapon: Option<Enchantment>,
+    armour: Option<Enchantment>,
+}
+
+impl Module for Dress {
+    type Player = ();
+
+    fn started(&mut self, level: &mut Control<'_, Self>) {
+        let sword = level.item("diamond_sword", 1);
+        let shirt = level.item("diamond_chestplate", 1);
+        if let (Some(weapon), Some(mut player)) = (self.weapon, level.player(self.ana)) {
+            player.set_item(0, sword.map(|sword| sword.enchanted(weapon, 2)));
+        }
+        if let (Some(armour), Some(mut player)) = (self.armour, level.player(self.leo)) {
+            player.set_armour(1, shirt.map(|shirt| shirt.enchanted(armour, 7)));
+        }
+    }
+}
+
+fn dressed(
+    weapon: Option<Enchantment>,
+    armour: Option<Enchantment>,
+) -> (TestServer, PlayerId, PlayerId) {
+    let modules = complete(Modules::default(), |part| part == Feature::Combat);
+    let (mut server, ana, leo) = opened(&modules);
+    let dress = Dress {
+        ana,
+        leo,
+        weapon,
+        armour,
+    };
+    assert_eq!(server.level_mut().install(dress), Ok(()));
+    server.start();
+    server.select(ana, 0);
+    (server, ana, leo)
+}
+
+#[test]
+fn a_sword_with_fire_aspect_sets_on_fire() {
+    let (mut server, ana, leo) = dressed(Some(Enchantment::FireAspect), None);
+    server.attack(ana, leo);
+    server.tick();
+    assert!(server.player(leo).unwrap().pose().burning);
+    server.ticks(165);
+    assert!(!server.player(leo).unwrap().pose().burning);
+}
+
+#[test]
+fn thorns_hurt_who_attacks() {
+    let (mut server, ana, leo) = dressed(None, Some(Enchantment::Thorns));
+    server.attack(ana, leo);
+    server.tick();
+    let left = health(&server, ana);
+    assert!((16.0..=19.0).contains(&left), "{left}");
+    assert!(health(&server, leo) < 20.0);
 }
