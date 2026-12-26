@@ -25,7 +25,10 @@ const DIRT: &str = "minecraft:dirt";
 const WET: i32 = 7;
 const WATER_REACH: i32 = 4;
 const FACE_DOWN: u8 = 0;
+const GRASS_PATH: &str = "minecraft:grass_path";
 const TILLING_SOUND: &str = "use.gravel";
+const PATH_SOUND: &str = "use.grass";
+const STRIPPING_SOUND: &str = "use.wood";
 
 #[derive(Default)]
 pub struct Plants {
@@ -48,8 +51,20 @@ impl Module for Plants {
     }
 
     fn clicked(&mut self, level: &mut Control<'_, Self>, id: PlayerId, click: Click) {
-        if let Some(position) = click.block.filter(|_| click.face != FACE_DOWN) {
-            till(level, id, position);
+        if let Some(position) = click.block {
+            work(level, id, position, click.face);
+        }
+    }
+
+    fn settled(&mut self, level: &mut Control<'_, Self>, changed: &[[i32; 3]]) {
+        for [x, y, z] in changed.iter().copied() {
+            let ground = [x, y - 1, z];
+            let above = level.world().block([x, y, z]);
+            let is_covered = above.is_some_and(|above| level.is_full_block(above));
+            let is_soft = matches!(level.terrain().name_at(ground), Some(FARMLAND | GRASS_PATH));
+            if let Some(dirt) = level.block(DIRT).filter(|_| is_covered && is_soft) {
+                let _ = level.set_block(ground, dirt);
+            }
         }
     }
 
@@ -84,37 +99,49 @@ impl Module for Plants {
 }
 
 #[allow(clippy::cast_precision_loss)]
-fn till(level: &mut Control<'_, Plants>, id: PlayerId, position: [i32; 3]) {
+fn work(level: &mut Control<'_, Plants>, id: PlayerId, position: [i32; 3], face: u8) {
     let shared: &Level = level;
-    let has_hoe = shared.player(id).is_some_and(|session| {
-        let held = session.inventory().held();
-        let name = held.and_then(|held| shared.item_name(held));
-        matches!(session.game_mode(), GameMode::Survival | GameMode::Creative)
-            && session.is_alive()
-            && name.is_some_and(|name| name.ends_with("_hoe"))
-    });
-    let tilled = match level.terrain().name_at(position) {
-        Some(DIRT | "minecraft:grass_block" | "minecraft:grass_path") => FARMLAND,
-        Some("minecraft:coarse_dirt") => DIRT,
-        _ => return,
+    let Some(tool) = shared.player(id).and_then(|session| {
+        let is_able = matches!(session.game_mode(), GameMode::Survival | GameMode::Creative)
+            && session.is_alive();
+        let held = session.inventory().held().filter(|_| is_able)?;
+        shared.item_name(held)?.rsplit_once('_')
+    }) else {
+        return;
     };
-    let [x, y, z] = position;
-    let is_open = level.world().block([x, y + 1, z]) == Some(level.world().air());
-    let Some(tilled) = level.block(tilled).filter(|_| has_hoe && is_open) else {
+    let Some((worked, sound)) = worked(shared, position, face, tool.1) else {
         return;
     };
     let is_allowed = level
         .player(id)
-        .is_some_and(|mut player| player.may_break(position) && player.may_place(position, tilled));
-    if is_allowed && level.set_block(position, tilled).is_ok() {
-        level.play_sound(
-            &Sound::new(TILLING_SOUND),
-            position.map(|axis| axis as f32 + 0.5),
-        );
+        .is_some_and(|mut player| player.may_break(position) && player.may_place(position, worked));
+    if is_allowed && level.set_block(position, worked).is_ok() {
+        level.play_sound(&Sound::new(sound), position.map(|axis| axis as f32 + 0.5));
         if let Some(mut player) = level.player(id) {
             player.damage_held(1);
         }
     }
+}
+
+fn worked(level: &Level, position: [i32; 3], face: u8, tool: &str) -> Option<(u32, &'static str)> {
+    let block = level.world().block(position)?;
+    let name = level.terrain().name_of(block)?.strip_prefix("minecraft:")?;
+    if tool == "axe" {
+        let stripped = level.with_name(block, &format!("minecraft:stripped_{name}"))?;
+        return Some((stripped, STRIPPING_SOUND));
+    }
+    let (worked, sound) = match (tool, name) {
+        ("hoe", "dirt" | "grass_block" | "grass_path") => (FARMLAND, TILLING_SOUND),
+        ("hoe", "coarse_dirt") => (DIRT, TILLING_SOUND),
+        ("shovel", "dirt" | "grass_block" | "coarse_dirt" | "podzol" | "mycelium") => {
+            (GRASS_PATH, PATH_SOUND)
+        }
+        _ => return None,
+    };
+    let [x, y, z] = position;
+    let is_open = level.world().block([x, y + 1, z]) == Some(level.world().air());
+    let worked = level.block(worked)?;
+    (is_open && face != FACE_DOWN).then_some((worked, sound))
 }
 
 fn dampen(level: &mut Control<'_, Plants>, position: [i32; 3], block: u32) {

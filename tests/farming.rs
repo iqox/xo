@@ -62,7 +62,7 @@ fn a_hoe_tills_the_ground_and_wears_out() {
 fn ground_is_not_tilled_without_a_hoe_from_below_or_under_a_block() {
     let (mut server, ana) = farm(None);
     fill(&mut server, NEAR, NEAR, "dirt");
-    assert!(server.hold(ana, "iron_shovel", 1));
+    assert!(server.hold(ana, "iron_pickaxe", 1));
     till(&mut server, ana, NEAR);
     assert_eq!(server.block_at(NEAR), Some("minecraft:dirt"));
     assert!(server.hold(ana, "iron_hoe", 1));
@@ -74,6 +74,61 @@ fn ground_is_not_tilled_without_a_hoe_from_below_or_under_a_block() {
     till(&mut server, ana, NEAR);
     assert_eq!(server.block_at(NEAR), Some("minecraft:dirt"));
     assert_eq!(damage(&server, ana), Some(0));
+}
+
+#[test]
+fn a_shovel_makes_paths() {
+    let (mut server, ana) = farm(None);
+    assert!(server.hold(ana, "iron_shovel", 1));
+    for ground in ["grass_block", "dirt", "coarse_dirt", "podzol", "mycelium"] {
+        fill(&mut server, NEAR, NEAR, ground);
+        till(&mut server, ana, NEAR);
+        let made = server.block_at(NEAR);
+        assert_eq!(made, Some("minecraft:grass_path"), "{ground}");
+    }
+    till(&mut server, ana, NEAR);
+    assert_eq!(damage(&server, ana), Some(5));
+}
+
+#[test]
+fn an_axe_strips_logs_without_turning_them() {
+    let (mut server, ana) = farm(None);
+    let [x, y, z] = NEAR;
+    let (wall, log) = ([x, y + 1, z], [x + 1, y + 1, z]);
+    fill(&mut server, wall, wall, "stone");
+    let woods = ["oak_log", "crimson_stem", "warped_hyphae", "bamboo_block"];
+    for (wood, worn) in woods.into_iter().zip(1..) {
+        fill(&mut server, log, log, "air");
+        assert!(server.hold(ana, wood, 1));
+        server.click_face(ana, wall, 5);
+        server.ticks(6);
+        let level = server.level();
+        let lying = level.world().block(log);
+        let stripped = lying.and_then(|lying| level.with_name(lying, &format!("stripped_{wood}")));
+        assert!(stripped.is_some() && lying != level.block(wood), "{wood}");
+        assert!(server.hold(ana, "iron_axe", 1));
+        till(&mut server, ana, log);
+        assert_eq!(server.level().world().block(log), stripped, "{wood}");
+        till(&mut server, ana, log);
+        assert_eq!(damage(&server, ana), Some(worn));
+    }
+}
+
+#[test]
+fn soft_ground_turns_to_dirt_under_a_whole_block() {
+    let (mut server, _) = farm(None);
+    let above = [NEAR[0], NEAR[1] + 1, NEAR[2]];
+    for ground in ["farmland", "grass_path"] {
+        fill(&mut server, above, above, "air");
+        fill(&mut server, NEAR, NEAR, ground);
+        fill(&mut server, above, above, "torch");
+        server.ticks(3);
+        let kept = format!("minecraft:{ground}");
+        assert_eq!(server.block_at(NEAR), Some(kept.as_str()));
+        fill(&mut server, above, above, "stone");
+        server.ticks(3);
+        assert_eq!(server.block_at(NEAR), Some("minecraft:dirt"));
+    }
 }
 
 #[test]

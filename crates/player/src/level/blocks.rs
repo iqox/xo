@@ -4,7 +4,7 @@ use xo_protocol::{BlockPalette, CollisionBox, GamePacket, ItemStack, SpawnCatalo
 use xo_world::{BlockSet, MAX_Y, MIN_Y, WorldError, column_position};
 
 use super::control::EditError;
-use super::{JournalEntry, Level, LevelEvent, PlayerId, show_moving};
+use super::{JournalEntry, Level, LevelEvent, PlayerId, full_name, show_moving};
 use crate::blast::Blast;
 use crate::block_drops::{Harvest, drops_of, picked_item};
 use crate::container::new_block_data;
@@ -39,6 +39,12 @@ impl Level {
     #[must_use]
     pub fn with_block_property(&self, block: u32, name: &str, value: i32) -> Option<u32> {
         with_block_property(&self.catalog.blocks, block, name, value)
+    }
+
+    #[must_use]
+    pub fn with_name(&self, block: u32, name: &str) -> Option<u32> {
+        let palette = &self.catalog.blocks;
+        palette.hash(&full_name(name), &palette.state(block)?.states)
     }
 
     #[must_use]
