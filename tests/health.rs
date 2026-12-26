@@ -6,7 +6,7 @@ use xo_player::{
 };
 use xo_protocol::{
     Enchantment, GameMode, GamePacket, INPUT_START_JUMPING, PLAYER_EYE_HEIGHT, RESPAWN_READY,
-    RESPAWN_SEARCHING, Skin, Text,
+    RESPAWN_SEARCHING, Skin, StackAction, Text,
 };
 use xo_testing::{GROUND, SPAWN, TestServer};
 
@@ -488,6 +488,26 @@ fn a_death_can_have_its_own_message_or_none() {
             if key == "death.fell.accident.generic")
     });
     assert!(told);
+}
+
+#[test]
+fn a_dead_player_moves_no_items() {
+    let (mut server, ana) = arena(Arena {
+        combat: Some(Combat::default().keep_items(true)),
+        ..Arena::default()
+    });
+    assert!(server.hold(ana, "dirt", 7));
+    let throw = |server: &TestServer| StackAction::Drop {
+        count: 1,
+        source: server.inventory_slot(ana, 0),
+    };
+    let alive = throw(&server);
+    assert!(server.move_items(ana, vec![alive]));
+    server.fall(ana, 40.0);
+    assert!(!is_alive(&server, ana));
+    let dead = throw(&server);
+    assert!(!server.move_items(ana, vec![dead]));
+    assert_eq!(server.level().dropped_items().iter().count(), 1);
 }
 
 #[test]
