@@ -228,7 +228,7 @@ impl Level {
     fn name_in(&self, caller: Caller, target: &Target) -> Result<String, Reply> {
         match (target, caller) {
             (Target::Named(name), _) => Ok(clean_message(name)),
-            (Target::Caller, Caller::Player(_)) => Ok(self.name_of(caller)),
+            (Target::Caller, Caller::Player(_)) => Ok(self.caller_name(caller)),
             (Target::Caller, Caller::Console) => Err(Reply::failure(NO_TARGET, [])),
             (Target::Everyone, _) => Err(Reply::failure(TOO_MANY_TARGETS, [])),
         }

@@ -148,7 +148,7 @@ impl Module for Projectiles {
                 && self.is_same_life(level, Some(id), shot.token)
                 && let Some(mut player) = level.player(id)
             {
-                player.give(item);
+                player.give_or_drop(item);
             }
         }
     }

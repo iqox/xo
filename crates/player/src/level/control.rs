@@ -1022,6 +1022,23 @@ impl PlayerControl<'_> {
         self.level.give_item(self.id, stack)
     }
 
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn give_or_drop(&mut self, stack: ItemStack) {
+        let given = self.give(stack.clone());
+        let left = stack.count.saturating_sub(given);
+        let Some(position) = self.session().map(PlaySession::position) else {
+            return;
+        };
+        if left > 0 {
+            let rest = ItemStack {
+                count: left,
+                ..stack
+            };
+            self.level
+                .drop_item(position.map(|axis| axis.floor() as i32), rest);
+        }
+    }
+
     #[must_use]
     pub fn count_item(&self, name: &str) -> u32 {
         let item = self.level.item(name, 1);

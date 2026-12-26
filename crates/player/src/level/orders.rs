@@ -300,7 +300,7 @@ impl Level {
         let is_open = |command: &Command| command.name == call.command;
         if !self.commands.commands(Access::Player).any(is_open) {
             self.journal.push(JournalEntry::Ran {
-                name: self.name_of(caller),
+                name: self.caller_name(caller),
                 line: clean_message(line),
             });
         }
@@ -439,7 +439,7 @@ impl Level {
         }
     }
 
-    pub(super) fn name_of(&self, caller: Caller) -> String {
+    pub(super) fn caller_name(&self, caller: Caller) -> String {
         let member = match caller {
             Caller::Console => None,
             Caller::Player(id) => self.members.get(&id),
@@ -448,7 +448,7 @@ impl Level {
     }
 
     pub(super) fn member_name(&self, id: PlayerId) -> String {
-        self.name_of(Caller::Player(id))
+        self.caller_name(Caller::Player(id))
     }
 
     pub(super) fn targets(&self, caller: Caller, target: &Target) -> Result<Vec<PlayerId>, Reply> {
@@ -582,7 +582,7 @@ impl Level {
     }
 
     fn announce_text(&self, caller: Caller, message: &str, out: &mut Events) -> Vec<Reply> {
-        let said = [self.name_of(caller), clean_message(message)];
+        let said = [self.caller_name(caller), clean_message(message)];
         let text = Text::Translation {
             key: ANNOUNCEMENT,
             parameters: said.to_vec(),

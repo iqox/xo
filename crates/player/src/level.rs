@@ -696,6 +696,16 @@ impl Level {
     }
 
     #[must_use]
+    pub fn name_of(&self, id: PlayerId) -> Option<&str> {
+        self.profile(id).map(|profile| profile.name.as_str())
+    }
+
+    #[must_use]
+    pub fn position(&self, id: PlayerId) -> Option<[f32; 3]> {
+        self.player(id).map(PlaySession::position)
+    }
+
+    #[must_use]
     pub fn ping(&self, id: PlayerId) -> Option<Duration> {
         self.members.get(&id)?.latency
     }

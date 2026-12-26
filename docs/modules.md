@@ -111,16 +111,14 @@ fn count(&mut self, level: &mut Control<'_, Self>) {
 
 ```rust
 fn commands(&self) -> Vec<Command> {
-    vec![Command {
-        name: "pay",
-        aliases: &[],
-        description: "Gives coins to a player",
-        access: Access::Operator,
-        overloads: vec![vec![
-            Parameter::required("player", ParameterKind::Player),
-            Parameter::optional("coins", ParameterKind::Integer(1..=1000)),
-        ]],
-    }]
+    vec![
+        Command::new("pay", "Gives coins to a player")
+            .operator()
+            .with([
+                Parameter::required("player", ParameterKind::Player),
+                Parameter::optional("coins", ParameterKind::Integer(1..=1000)),
+            ]),
+    ]
 }
 
 fn run(&mut self, level: &mut Control<'_, Self>, caller: Caller, call: &Call) -> Result<Vec<Reply>, Reply> {
@@ -1080,14 +1078,9 @@ fn died(&mut self, level: &mut Control<'_, Self>, id: PlayerId, death: &Death) {
 ```rust
 fn hurt(&mut self, level: &mut Control<'_, Self>, id: PlayerId, damage: &Damage) {
     let weapon = damage.weapon.as_ref();
-    let burns = weapon.is_some_and(|item| item.enchantment_level(Enchantment::FireAspect) > 0);
-    if let Some(mut player) = level.player(id).filter(|_| burns) {
-        player.set_burning(true);
-        level.after(seconds(4), move |_, level| {
-            if let Some(mut player) = level.player(id) {
-                player.set_burning(false);
-            }
-        });
+    let slows = weapon.is_some_and(|item| item.enchantment_level(Enchantment::Smite) > 0);
+    if let Some(mut player) = level.player(id).filter(|_| slows) {
+        player.add_effect(Effect::Slowness, 1, seconds(4));
     }
 }
 ```
@@ -1095,6 +1088,8 @@ fn hurt(&mut self, level: &mut Control<'_, Self>, id: PlayerId, damage: &Damage)
 `player.ignite(seconds(8))` sets a player on fire: it hurts once a second, Fire Protection shortens it, and water, death, or `extinguish()` end it. `set_burning(true)` only shows the flames. `set_air(100)` changes the air left, out of `FULL_AIR`. The part `hazards` is the one that makes lava, fire, cactus, magma, campfires, water over the head, and solid blocks hurt, with the causes `Fire`, `Other("cactus")`, `Other("drowning")`, and `Other("suffocation")`.
 
 `Combat::default().falls(4.0, 0.5)` lets everyone fall 4 blocks unhurt and takes half a point for each block beyond, rounded up. The game uses 3.0 and 1.0. A module that wants to change one rule and keep the others starts from `level.combat()`.
+
+`level.name_of(id)` and `level.position(id)` answer the two most common questions about a player. `player.give(item)` tells how many fitted; `give_or_drop(item)` leaves at the feet of the player what did not fit, so nothing is lost.
 
 `player.hurt(4.0, Cause::Fire)` takes exactly 4 points, whatever the player wears, and `hurt_with` also says with which item. To let the armour, its enchantments, and the Resistance effect count, ask first with `session.resist(4.0, Cause::Fire)` and hurt with the answer. Each protection works against its own cause. Of the causes with a name of their own, only `Cause::Other("cactus")`, `Cause::Other("drowning")`, and `Cause::Other("suffocation")` are softened, as in the game: armour stops a cactus, and Protection and Resistance help against all three.
 

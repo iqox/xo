@@ -498,3 +498,32 @@ fn buckets_place_waterlog_and_scoop_in_survival() {
     );
     assert_eq!(held_name(&rig).as_deref(), Some("minecraft:water_bucket"));
 }
+
+#[test]
+fn a_filled_bucket_without_room_falls_to_the_ground() {
+    let mut rig = Rig::new(GameMode::Survival);
+    let ana = rig.ana();
+    rig.set_block([2, GROUND + 1, 2], "water");
+    let dirt = rig.server.level().item("dirt", 64);
+    let buckets = rig.server.level().item("bucket", 2);
+    rig.run(move |level| {
+        if let Some(mut player) = level.player(ana) {
+            for slot in 1..36 {
+                player.set_item(slot, dirt.clone());
+            }
+            player.set_item(0, buckets);
+        }
+    });
+    rig.server.select(ana, 0);
+    rig.server.click_block(ana, [2, GROUND + 1, 2]);
+    rig.server.ticks(3);
+    let held = rig.server.player(ana).unwrap().inventory().held();
+    assert_eq!(held.map(|held| held.count), Some(1));
+    let level = rig.server.level();
+    let fallen: Vec<_> = level
+        .dropped_items()
+        .iter()
+        .map(|(_, item)| level.item_name(item.stack()))
+        .collect();
+    assert_eq!(fallen, [Some("minecraft:water_bucket")]);
+}

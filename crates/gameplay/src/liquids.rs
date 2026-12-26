@@ -928,7 +928,7 @@ impl Liquids {
                     player.set_item(usize::from(slot), Some(filled));
                 } else {
                     player.set_item(usize::from(slot), rest);
-                    player.give(filled);
+                    player.give_or_drop(filled);
                 }
             }
         }
