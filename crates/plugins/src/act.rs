@@ -190,6 +190,7 @@ pub(crate) fn obey(
         Order::Menu(id, data) => {
             menu::show(level, ledger, plugin, start, id, data);
         }
+        Order::Sleep(timer) => ledger.timers.retain(|(_, waiting)| *waiting != timer),
     }
 }
 

@@ -4,6 +4,7 @@ use crate::check::Ledger;
 use crate::shelf::Shelf;
 
 const MAX_PENDING_FILLS: usize = 1_024;
+const MAX_PENDING_BLOCKS: u64 = 2 * MAX_FILLED_BLOCKS;
 
 pub(crate) fn fill(
     level: &mut Control<'_, Shelf>,
@@ -55,8 +56,18 @@ fn queue(
     zone: Zone,
     block: u32,
 ) {
-    let total: usize = ledger.pending_fills.values().map(Vec::len).sum();
-    if total >= MAX_PENDING_FILLS {
+    let pending = ledger.pending_fills.iter().fold(
+        (1, zone.volume()),
+        |(fills, volume), ((min, max), blocks)| {
+            let waiting = Zone::between(*min, *max).volume() * blocks.len() as u64;
+            (fills + blocks.len(), volume + waiting)
+        },
+    );
+    if pending.0 > MAX_PENDING_FILLS || pending.1 > MAX_PENDING_BLOCKS {
+        tracing::warn!(
+            plugin,
+            "a plugin has too many boxes waiting for their chunks, one was left out"
+        );
         return;
     }
     let key = (zone.min(), zone.max());

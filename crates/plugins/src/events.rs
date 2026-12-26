@@ -21,6 +21,7 @@ impl RunningPlugin {
         profile: &PlayerProfile,
     ) {
         self.last_block.remove(&player);
+        self.forget(player);
         self.close_open_menu(level, player);
         if self.hears("leave") {
             let name = profile.name.clone();

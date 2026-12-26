@@ -208,6 +208,7 @@ pub enum Order {
     ClearItems(PlayerNumber),
     Fill([i32; 3], [i32; 3], String),
     Menu(PlayerNumber, MenuData),
+    Sleep(u32),
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

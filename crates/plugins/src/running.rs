@@ -211,6 +211,7 @@ impl RunningPlugin {
         export: &str,
         happening: &Happening,
     ) -> Verdict {
+        self.start_if_needed(level);
         let mut ledger = std::mem::replace(&mut self.ledger, Ledger::new());
         let code = Arc::clone(&self.code);
         let mut acting = Acting {
@@ -232,11 +233,18 @@ impl RunningPlugin {
         verdict
     }
 
-    fn start(&mut self, level: &mut Control<'_, Shelf>) {
+    pub(crate) fn start_if_needed(&mut self, level: &mut Control<'_, Shelf>) {
+        if !self.must_start || self.sandbox.is_none() {
+            return;
+        }
         self.must_start = false;
         self.world = level.name().to_string();
         self.is_main_world = level.name().is_main();
         self.tell(level, "start", Event::Start);
+    }
+
+    pub(crate) fn forget(&mut self, player: PlayerId) {
+        self.crowd.remove(&player);
     }
 
     pub(crate) fn close_open_menu(&mut self, level: &mut Control<'_, Shelf>, player: PlayerId) {
@@ -406,18 +414,12 @@ impl RunningPlugin {
         }
     }
 
-    pub(crate) fn started(&mut self, level: &mut Control<'_, Shelf>) {
-        self.start(level);
-    }
-
     pub(crate) fn ticked(&mut self, level: &mut Control<'_, Shelf>) {
         self.ledger.blocks_left = MAX_FILLED_BLOCKS;
         if let Some(Err(error)) = self.sandbox.as_mut().map(Sandbox::rest) {
             self.fail(&error);
         }
-        if self.must_start && self.sandbox.is_some() {
-            self.start(level);
-        }
+        self.start_if_needed(level);
         for order in std::mem::take(&mut self.later) {
             act::obey(
                 level,

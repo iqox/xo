@@ -27,10 +27,13 @@ pub struct Timer(u32);
 
 impl Timer {
     pub fn cancel(self) {
-        TIMERS.with_borrow_mut(|timers| {
-            timers.waiting.remove(&self.0);
+        let is_waiting = TIMERS.with_borrow_mut(|timers| {
             timers.running.take_if(|running| *running == self.0);
+            timers.waiting.remove(&self.0).is_some()
         });
+        if is_waiting {
+            order(Order::Sleep(self.0));
+        }
     }
 }
 

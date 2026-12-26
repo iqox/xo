@@ -29,6 +29,10 @@ const EVENTS: [&str; 12] = [
     "respawn",
 ];
 
+pub const MAX_COMMANDS: usize = 256;
+const MAX_COMMAND_PARAMETERS: usize = 32;
+const MAX_COMMAND_TEXT_BYTES: usize = 256;
+
 #[derive(Debug, Error)]
 pub enum PluginError {
     #[error("it is larger than {MAX_PLUGIN_BYTES} bytes")]
@@ -43,6 +47,10 @@ pub enum PluginError {
     Stopped(String),
     #[error("it sent a message that xo does not know")]
     UnknownMessage,
+    #[error("it has more than {MAX_COMMANDS} commands")]
+    TooManyCommands,
+    #[error("its command `{0}` has texts that are too long or too many parameters")]
+    InvalidCommand(String),
     #[error("its options are not valid: {0}")]
     InvalidOptions(String),
     #[error(transparent)]
@@ -116,12 +124,21 @@ impl Plugin {
         if events.is_empty() && named.is_empty() {
             return Err(PluginError::Empty);
         }
+        if named.len() > MAX_COMMANDS {
+            return Err(PluginError::TooManyCommands);
+        }
         let mut sandbox = Sandbox::open(&engine, &code, name)?;
         let mut commands = Vec::new();
         for (export, command) in named {
             let entry = sandbox.entry(&export)?;
             match sandbox.call(entry, &Happening::Describe, &mut Nobody)? {
-                Verdict::Blueprint(blueprint) => commands.push(build(&command, blueprint)),
+                Verdict::Blueprint(blueprint) if is_short(&command, &blueprint) => {
+                    commands.push(build(&command, blueprint));
+                }
+                Verdict::Blueprint(_) => {
+                    let shown = command.chars().take(MAX_COMMAND_TEXT_BYTES).collect();
+                    return Err(PluginError::InvalidCommand(shown));
+                }
                 _ => return Err(PluginError::UnknownMessage),
             }
         }
@@ -192,6 +209,16 @@ impl Plugin {
             option_values: Some(values),
         })))
     }
+}
+
+fn is_short(name: &str, blueprint: &Blueprint) -> bool {
+    let names = blueprint
+        .parameters
+        .iter()
+        .map(|parameter| &*parameter.name);
+    let mut texts = names.chain([name, &blueprint.description]);
+    blueprint.parameters.len() <= MAX_COMMAND_PARAMETERS
+        && texts.all(|text| text.len() <= MAX_COMMAND_TEXT_BYTES)
 }
 
 fn lasting(text: &str) -> &'static str {

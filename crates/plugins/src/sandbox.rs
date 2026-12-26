@@ -15,7 +15,10 @@ pub const FUEL_PER_TICK: u64 = 50_000_000;
 pub const MAX_ASKS_PER_TICK: u32 = 10_000;
 pub const MAX_PLUGIN_MEMORY: usize = 64 * 1_024 * 1_024;
 const WASI: &str = "wasi_snapshot_preview1";
+const MAX_TABLE_ELEMENTS: usize = 65_536;
+const MAX_UNREAD_BYTES: usize = 2 * MAX_MESSAGE_BYTES;
 const MAX_LOG_BYTES: usize = 1_024;
+const MAX_LOG_LINES_PER_TICK: u32 = 64;
 const MAX_PIECES: u32 = 64;
 const OUTPUT: i32 = 1;
 const ERRORS: i32 = 2;
@@ -39,11 +42,32 @@ impl fmt::Display for Paused {
 
 impl HostError for Paused {}
 
+#[derive(Debug)]
+struct TooMuch;
+
+impl fmt::Display for TooMuch {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("the plugin asked for too much in one tick")
+    }
+}
+
+impl HostError for TooMuch {}
+
 struct Desk {
     name: String,
     inbox: VecDeque<u8>,
     asked: Vec<u8>,
     limits: StoreLimits,
+    asks_left: u32,
+    log_lines_left: u32,
+}
+
+impl Desk {
+    fn charge(&mut self) -> Result<(), Error> {
+        let left = self.asks_left.checked_sub(1);
+        self.asks_left = left.ok_or_else(|| Error::host(TooMuch))?;
+        Ok(())
+    }
 }
 
 type Guest<'a> = Caller<'a, Desk>;
@@ -56,7 +80,6 @@ pub(crate) trait Server {
 pub(crate) struct Sandbox {
     store: Store<Desk>,
     instance: Instance,
-    asks_left: u32,
 }
 
 pub(crate) type Entry = TypedFunc<(), ()>;
@@ -67,22 +90,22 @@ impl Sandbox {
             .memory_size(MAX_PLUGIN_MEMORY)
             .instances(1)
             .memories(1)
+            .tables(1)
+            .table_elements(MAX_TABLE_ELEMENTS)
             .build();
         let desk = Desk {
             name: name.to_owned(),
             inbox: VecDeque::new(),
             asked: Vec::new(),
             limits,
+            asks_left: MAX_ASKS_PER_TICK,
+            log_lines_left: MAX_LOG_LINES_PER_TICK,
         };
         let mut store = Store::new(engine, desk);
         store.limiter(|desk| &mut desk.limits);
         store.set_fuel(FUEL_PER_TICK)?;
         let instance = linker(engine)?.instantiate_and_start(&mut store, module)?;
-        let mut sandbox = Self {
-            store,
-            instance,
-            asks_left: MAX_ASKS_PER_TICK,
-        };
+        let mut sandbox = Self { store, instance };
         if let Ok(prepare) = sandbox.entry("_initialize") {
             prepare.call(&mut sandbox.store, ())?;
         }
@@ -91,7 +114,9 @@ impl Sandbox {
     }
 
     pub(crate) fn rest(&mut self) -> Result<(), PluginError> {
-        self.asks_left = MAX_ASKS_PER_TICK;
+        let desk = self.store.data_mut();
+        desk.asks_left = MAX_ASKS_PER_TICK;
+        desk.log_lines_left = MAX_LOG_LINES_PER_TICK;
         Ok(self.store.set_fuel(FUEL_PER_TICK)?)
     }
 
@@ -118,7 +143,6 @@ impl Sandbox {
             if paused.host_error().downcast_ref::<Paused>().is_none() {
                 return Err(PluginError::Stopped(paused.host_error().to_string()));
             }
-            self.asks_left = self.asks_left.checked_sub(1).ok_or(PluginError::Stuck)?;
             let asked = std::mem::take(&mut self.store.data_mut().asked);
             match xo_contract::read(&asked).ok_or(PluginError::UnknownMessage)? {
                 Ask::Order(order) => server.obey(order),
@@ -137,6 +161,9 @@ impl Sandbox {
         let message = message.ok_or(PluginError::UnknownMessage)?;
         let length = u32::try_from(message.len()).map_err(|_| PluginError::UnknownMessage)?;
         let inbox = &mut self.store.data_mut().inbox;
+        if inbox.len() + message.len() > MAX_UNREAD_BYTES {
+            return Err(PluginError::Stuck);
+        }
         inbox.extend(length.to_le_bytes());
         inbox.extend(message);
         Ok(())
@@ -198,6 +225,7 @@ fn fd_write(
     let Some(message) = gather(&guest, at, count) else {
         return Ok(INVALID);
     };
+    guest.data_mut().charge()?;
     let length = u32::try_from(message.len()).unwrap_or_default();
     if save(&mut guest, written, &length.to_le_bytes()).is_none() {
         return Ok(INVALID);
@@ -211,8 +239,10 @@ fn fd_write(
             let shown = message.get(..MAX_LOG_BYTES).unwrap_or(&message);
             let text = String::from_utf8_lossy(shown);
             let text = text.trim_end();
-            if !text.is_empty() {
-                tracing::info!(plugin = guest.data().name, "{}", text.escape_debug());
+            let desk = guest.data_mut();
+            if !text.is_empty() && desk.log_lines_left > 0 {
+                desk.log_lines_left -= 1;
+                tracing::info!(plugin = desk.name, "{}", text.escape_debug());
             }
             Ok(DONE)
         }
@@ -325,13 +355,14 @@ fn linker(engine: &Engine) -> Result<Linker<Desk>, Error> {
     linker.func_wrap(
         WASI,
         "random_get",
-        move |mut guest: Guest<'_>, at: u32, length: u32| {
+        move |mut guest: Guest<'_>, at: u32, length: u32| -> Result<i32, Error> {
+            guest.data_mut().charge()?;
             let length = usize::try_from(length).unwrap_or(usize::MAX);
             let mut bytes = vec![0; length.min(MAX_MESSAGE_BYTES)];
             if bytes.len() < length || getrandom::fill(&mut bytes).is_err() {
-                return INVALID;
+                return Ok(INVALID);
             }
-            done(save(&mut guest, at, &bytes))
+            Ok(done(save(&mut guest, at, &bytes)))
         },
     )?;
     linker.func_wrap(WASI, "proc_exit", |status: i32| -> Result<(), Error> {

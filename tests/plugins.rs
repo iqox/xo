@@ -1566,3 +1566,138 @@ options! {
         "{stderr}"
     );
 }
+
+#[test]
+fn a_plugin_cannot_take_memory_or_logs_without_a_limit() {
+    let table = handmade(
+        r#"(table 1000000 funcref)
+        (func (export "xo1:event:start"))"#,
+    );
+    assert!(Plugin::load("table", &table).is_err());
+
+    let noisy = handmade(
+        r#"(data (i32.const 16) "\40\00\00\00\02\00\00\00")
+        (data (i32.const 64) "hi")
+        (func (export "xo1:event:start"))
+        (func (export "_initialize")
+            (loop $again
+                (drop (call $write (i32.const 1) (i32.const 16) (i32.const 1) (i32.const 8)))
+                (br $again)))"#,
+    );
+    let error = Plugin::load("noisy", &noisy).err().unwrap().to_string();
+    assert!(error.contains("too much in one tick"), "{error}");
+
+    let long = "a".repeat(257);
+    let wordy = handmade(&format!(
+        r#"(func (export "xo1:event:start"))
+        (func (export "xo1:command:{long}") (call $send (i32.const 64) (i32.const 5)))
+        (data (i32.const 64) "\02\04\00\00\00")"#
+    ));
+    assert!(matches!(
+        Plugin::load("wordy", &wordy),
+        Err(PluginError::InvalidCommand(_))
+    ));
+}
+
+#[test]
+fn a_plugin_that_never_reads_its_answers_is_stopped() {
+    let text = "a".repeat(4_000);
+    let hoarder = |times: u32| {
+        let code = handmade(&format!(
+            r#"(data (i32.const 64) "\02\06\01\01x\02ok\06\a0\1f{text}")
+            (data (i32.const 8192) "\01\09")
+            (func (export "xo1:options") (call $send (i32.const 64) (i32.const 4011)))
+            (func (export "xo1:event:chat") (local $left i32)
+                (local.set $left (i32.const {times}))
+                (loop $again
+                    (call $send (i32.const 8192) (i32.const 2))
+                    (local.set $left (i32.sub (local.get $left) (i32.const 1)))
+                    (br_if $again (local.get $left))))"#
+        ));
+        let plugin = plugin("hoarder", &code);
+        let defaults = plugin.default_options().unwrap();
+        plugin.with_options(&defaults).unwrap()
+    };
+    let says = |times| {
+        let mut server = server(GameMode::Creative, [hoarder(times)]);
+        let ana = server.join("Ana");
+        server.say(ana, "hello");
+        server.messages(ana).join(" ")
+    };
+    assert!(says(20).contains("hello"));
+    assert!(says(100).contains("stopped working"));
+}
+
+const PATIENT: &str = r#"use xo::*;
+
+#[derive(Default)]
+struct Memory {
+    is_started: bool,
+    woken: u32,
+}
+
+#[event]
+fn start(memory: &mut Memory) {
+    memory.is_started = true;
+}
+
+#[command("Tells if it started")]
+fn ready(memory: &mut Memory) -> String {
+    format!("{} {}", memory.is_started, memory.woken)
+}
+
+#[command("Makes and cancels many timers")]
+fn many() {
+    for _ in 0..2000 {
+        after(minutes(5), || {}).cancel();
+    }
+    after(2, |memory: &mut Memory| memory.woken += 1);
+}
+"#;
+
+fn patient() -> &'static [u8] {
+    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    CODE.get_or_init(|| build(&written("patient", PATIENT), "patient"))
+}
+
+#[test]
+fn cancelled_timers_leave_their_place() {
+    let mut server = server(GameMode::Creative, [plugin("patient", patient())]);
+    let ana = server.join("Ana");
+    assert!(server.run(ana, "/many").is_empty());
+    server.ticks(20);
+    assert_eq!(server.run(ana, "/ready"), ["true 1"]);
+}
+
+static PATIENT_FOLDER: Mutex<Vec<Plugin>> = Mutex::new(Vec::new());
+
+struct PatientFolder;
+
+impl Module for PatientFolder {
+    type Player = ();
+
+    fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+        setup.options_from(|| {
+            let plugins = PATIENT_FOLDER
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            Ok(plugins.iter().cloned().collect::<Plugins>())
+        })
+    }
+}
+
+#[test]
+fn a_reloaded_plugin_starts_before_anything_else() {
+    let modules = Plugins::default().add_to(Modules::default().with(|| PatientFolder));
+    let mut server = match TestServer::with_modules(GameMode::Creative, &modules) {
+        Ok(server) => server,
+        Err(err) => unreachable!("{err}"),
+    };
+    server.start();
+    let ana = server.join("Ana");
+    *PATIENT_FOLDER
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = vec![plugin("patient", patient())];
+    assert!(server.reload_options().is_ok());
+    assert_eq!(server.run(ana, "/ready"), ["true 0"]);
+}

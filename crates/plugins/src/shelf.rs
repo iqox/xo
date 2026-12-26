@@ -149,12 +149,15 @@ impl Module for Shelf {
         self.item_names = Arc::new(names.collect());
         self.change(level);
         for plugin in &mut self.plugins {
-            plugin.started(level);
+            plugin.start_if_needed(level);
         }
     }
 
     fn reloaded(&mut self, level: &mut Control<'_, Self>) {
         self.change(level);
+        for plugin in &mut self.plugins {
+            plugin.start_if_needed(level);
+        }
     }
 
     fn ticked(&mut self, level: &mut Control<'_, Self>) {
