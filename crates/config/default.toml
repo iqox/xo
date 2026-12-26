@@ -1,4 +1,5 @@
-# Settings of the xo server. Restart the server to apply a change.
+# Settings of the xo server. Restart the server to apply a change, or type
+# `reload` for the name, the description, max_players, [backups], and [logs].
 # An option that is missing uses the value shown here.
 
 [server]

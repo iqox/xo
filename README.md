@@ -114,6 +114,8 @@ The server creates these files in the folder you run it from:
 | `data.redb` | What the modules save, such as coins. It is empty without modules that use it. |
 | `world.redb` | The world and its players. Do not copy it while the server runs, use `backup now`. |
 | `worlds` | The other worlds, one file for each. The players are always in the main one. |
+| `config` | The options of the modules, one file for each. Edit them and type `reload`. |
+| `modules.toml` | The modules in use. |
 | `backups` | The copies of the worlds, one folder for each backup. |
 | `logs` | What the terminal shows, one file for each day in UTC. The last 14 days are kept. They hold names and addresses of players, so do not publish them. |
 | `nethernet_identity.key` | The private key that identifies the server. Never share it. |
@@ -157,7 +159,7 @@ To restore a backup:
 
 To restore one world only, replace only its file. The players are in the main one, and what the modules save is in `data.redb`.
 
-Old backups are removed by themselves, but never the last copy of a world that newer backups do not have, nor files that you put there. The key `nethernet_identity.key` and `xo.toml` are not copied. The backups are on the same disk as the worlds, so copy them to another computer from time to time.
+Old backups are removed by themselves, but never the last copy of a world that newer backups do not have, nor files that you put there. The key `nethernet_identity.key`, `xo.toml`, and the folders `config`, `modules`, and `packs` are not copied. The backups are on the same disk as the worlds, so copy them to another computer from time to time.
 
 ### Importing a World
 
@@ -195,7 +197,7 @@ modules = ["xo-bots"]
 cargo run --release
 ```
 
-`xo` builds a server with the modules of the list and starts it. This takes a while the first time and a few seconds later. A folder that is not in the list is not even built, so removing its name is enough to stop using it. To update a module, replace its folder. Restart the server after each change.
+`xo` builds a server with the modules of the list and starts it. This takes a while the first time and a few seconds later. A folder that is not in the list is not even built, so removing its name is enough to stop using it. To update a module, replace its folder. Restart the server after each change. To update `xo` itself, see [starting a server](docs/starting.md#update-to-a-newer-version).
 
 Modules work in all the worlds, also in those created later. When two modules answer the same thing, the one written first is asked first.
 
@@ -205,7 +207,7 @@ If a module is missing or does not compile, the server does not start, and says 
 
 Games are written in Rust as modules. The [guide](docs/modules.md) starts with a small one, and the folder `examples` has complete modules that are installed like any other module: copy `examples/spleef` into `modules`, write `"spleef"` in `modules.toml`, start the server, and type `/spleef`. `examples/duel` shows combat between two players: type `/duel` in both games. `examples/arsenal` has snowballs, pearls, fireballs, and a bow: type `/arsenal`. `examples/ruby` adds an item and two blocks with their own pictures: look for them in the creative menu.
 
-Modules can be tested in milliseconds with simulated players, without opening the game.
+Modules can be [tested in milliseconds](docs/modules.md#testing-a-module) with simulated players, without opening the game.
 
 ## Project Structure
 
