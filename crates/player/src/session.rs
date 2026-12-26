@@ -47,8 +47,8 @@ use crate::combat::{Cause, POISON, WITHER, blunted, warded};
 use crate::connection::connected_block;
 use crate::consumable::{EARLIEST_TICKS, consumable, is_releasable, needs_hunger};
 use crate::container::{
-    ContainerKind, Containers, box_data, holds_items, is_marked, join_chest, new_block_data,
-    partner, separate_chest, skull_data,
+    ContainerKind, Containers, box_data, holds_items, is_marked, join_chest, name_container,
+    new_block_data, partner, separate_chest, skull_data,
 };
 use crate::dropped_item::{Body, DROPPED_ITEM_SIZE, DroppedItems, Terrain};
 use crate::effect::{ActiveEffect, Effect, Effects, LONGEST_EFFECT_TICKS, effect_packet};
@@ -3136,6 +3136,10 @@ impl PlaySession {
                 && let Some(held) = self.inventory.held()
             {
                 let _ = world.set_block_data(position, box_data(held, use_item.face));
+            }
+            let held = self.inventory.held();
+            if is_placed && let Some(title) = held.and_then(ItemStack::custom_name) {
+                name_container(&self.blocks, world, position, title);
             }
             if is_placed && self.has_name(block, BED) {
                 let colour = self.inventory.held().map_or(0, |held| held.metadata);

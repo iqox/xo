@@ -151,3 +151,46 @@ fn half_of_a_double_chest_replaced_by_a_module_frees_the_other() {
     assert_eq!(server.block_at(ABOVE), Some("minecraft:stone"));
     assert_eq!(is_joined(&server), Some(false));
 }
+
+struct Shop;
+
+impl Module for Shop {
+    type Player = ();
+
+    fn sneaked(&mut self, level: &mut Control<'_, Self>, id: PlayerId, _: bool) {
+        for name in ["chest", "furnace", "enchanting_table", "stone"] {
+            let Some(item) = level.item(name, 1) else {
+                continue;
+            };
+            if let Some(mut player) = level.player(id) {
+                player.give(item.named("Tools"));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_placed_container_keeps_the_name_of_its_item() {
+    let Ok(mut server) = TestServer::new(GameMode::Survival) else {
+        unreachable!("the game data is valid");
+    };
+    assert_eq!(server.level_mut().install(Shop), Ok(()));
+    let ana = server.join("Ana");
+    server.ticks(10);
+    server.press(ana, INPUT_START_SNEAKING);
+    server.ticks(2);
+    let title = |server: &TestServer, position| {
+        let data = server.level().world().block_data(position)?;
+        Some(data.get("CustomName")?.as_str()?.to_owned())
+    };
+    let expected = [Some("Tools"), Some("Tools"), Some("Tools"), None];
+    for ((slot, side), expected) in (0..).zip([-2, 2, -1, 1]).zip(expected) {
+        server.select(ana, slot);
+        let ground = [side, BESIDE[1], 2];
+        server.click_block(ana, ground);
+        server.ticks(6);
+        let above = [ground[0], ground[1] + 1, ground[2]];
+        assert_ne!(server.block_at(above), Some("minecraft:air"));
+        assert_eq!(title(&server, above).as_deref(), expected, "{side}");
+    }
+}

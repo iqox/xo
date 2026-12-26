@@ -808,6 +808,27 @@ pub(crate) fn new_block_data(name: &str) -> Option<NbtTag> {
         .or_else(|| is_skull(name).then(|| skull_data(0.0)))
 }
 
+pub(crate) fn name_container(
+    palette: &BlockPalette,
+    world: &mut World,
+    position: [i32; 3],
+    title: &str,
+) {
+    let data = match world.block_data(position) {
+        Some(data) => Some((**data).clone()),
+        None => world
+            .block(position)
+            .and_then(|block| ContainerKind::of(palette, block))
+            .map(|kind| empty_data(kind.id())),
+    };
+    if let Some(NbtTag::Compound(mut fields)) = data
+        && fields.contains_key(ITEMS)
+    {
+        fields.insert(CUSTOM_NAME.to_owned(), NbtTag::String(title.to_owned()));
+        let _ = world.set_block_data(position, NbtTag::Compound(fields));
+    }
+}
+
 pub(crate) fn skull_data(yaw: f32) -> NbtTag {
     let turn = (yaw / SKULL_TURN).round() * SKULL_TURN;
     NbtTag::Compound(
