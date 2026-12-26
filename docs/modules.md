@@ -1,5 +1,16 @@
 # Writing a Module
 
+Start with [your first module](first-module.md) if you have not made one yet. This page is long: read the first five parts, and come back for the others when you need them.
+
+- Basics: [installing](#installing-it), [what a module hears](#what-a-module-hears), [commands](#commands), [protected places](#protected-places), [asking and showing](#asking-and-showing)
+- Players: [fighting](#fighting), [the camera](#the-camera), [saving data](#saving-data), [options](#texts-and-options)
+- Several worlds: [worlds](#several-worlds), [copies](#a-copy-of-a-world-for-each-match), [notes](#notes-between-worlds-and-modules), [halls](#one-place-for-the-whole-server)
+- Blocks and items: [blocks that react](#blocks-that-react), [stations and recipes](#stations-and-recipes), [your own items](#items-of-your-own), [your own blocks](#blocks-of-your-own), [land](#land-of-your-own), [buildings](#copying-and-pasting-buildings)
+- Things to look at: [floating things and characters](#floating-things-and-characters), [fireworks and particles](#fireworks-and-particles), [maps](#maps), [replays](#replays), [resource packs](#resource-packs)
+- [Parts of the server](#parts-of-the-server) that you can change or replace, and [testing a module](#testing-a-module)
+
+To see every function with its types, type `cargo doc --no-deps -p xo-player -p xo-command -p xo-server --open` in the folder of `xo`. Look for `Control`, which is the world, `PlayerControl`, which changes a player, and `PlaySession`, which tells how a player is.
+
 A module is a type with the state of your game. This one gives a gold block to whoever breaks a block, at most once every ten seconds:
 
 ```rust
@@ -53,6 +64,108 @@ Write the name of the folder in `modules.toml` and start the server with `cargo 
 ```toml
 modules = ["reward"]
 ```
+
+## What a module hears
+
+All the methods of `Module` have an answer of their own, so write only those you need. Questions come before something happens. Except for `may_craft`, `may_send`, and `may_join`, they receive a `PlayerView` with the `profile`, the `session`, `is_operator`, and the `data` of the player:
+
+| Question | Asked before a player |
+| --- | --- |
+| `may_join` | Enters the world. It only has the profile |
+| `may_say`, `may_run` | Writes in the chat, or uses a command. `may_say` can change the text |
+| `may_break`, `may_place`, `may_use` | Breaks, places, or clicks a block. `may_break` can change the `drops` |
+| `may_drop`, `may_pick_up`, `may_move_items` | Drops, picks up, or moves items |
+| `may_consume`, `may_craft` | Eats or drinks, or [crafts](#stations-and-recipes) |
+| `may_hurt`, `may_die` | Is hurt or dies. Both can change the numbers |
+| `may_edit` | It is not about a player: another module or part of the server changes blocks |
+| `may_receive`, `may_send` | A packet arrives from a player, or goes to one |
+
+Answer with `Decision::Allow` or `Decision::refuse("why")`. The player reads the reason, and an empty one says nothing. If any module refuses, it does not happen.
+
+| What happened | Methods |
+| --- | --- |
+| The world | `started`, `reloaded`, `ticked` (20 times a second), `stopping`, `settled`, `due`, `edited` |
+| Coming and going | `joined`, `left`, `respawned`, `changed_mode` |
+| Moving | `moved`, `jumped`, `sneaked`, `sprinted`, `flew`, `swung`, `emoted` |
+| Talking | `said`, `wrote_sign`, `heard` |
+| Blocks | `broke`, `placed`, `used`, `applied`, `opened`, `closed`, `clicked` |
+| Items | `held`, `dropped`, `picked_up`, `consumed`, `released`, `crafted`, `collected`, `laid` |
+| Others | `hurt`, `died`, `clicked_player`, `touched`, `projectile_hit`, `camera_returned`, `copy_failed` |
+
+`moved` runs up to 20 times a second for each player. To know who is inside a place, `level.every(seconds(1), ...)` with `Zone::contains_point` costs much less:
+
+```rust
+fn count(&mut self, level: &mut Control<'_, Self>) {
+    for id in level.players() {
+        let position = level.player(id).and_then(|player| Some(player.session()?.position()));
+        if position.is_some_and(|position| self.hill.contains_point(position)) {
+            level.set_score(id, level.score(id) + 1);
+        }
+    }
+}
+```
+
+## Commands
+
+`commands` lists the commands and `run` answers all of them: `call.command` is the name of the one that was used. Each list in `overloads` is one way to write it, and the server checks the types and completes the words while the player writes:
+
+```rust
+fn commands(&self) -> Vec<Command> {
+    vec![Command {
+        name: "pay",
+        aliases: &[],
+        description: "Gives coins to a player",
+        access: Access::Operator,
+        overloads: vec![vec![
+            Parameter::required("player", ParameterKind::Player),
+            Parameter::optional("coins", ParameterKind::Integer(1..=1000)),
+        ]],
+    }]
+}
+
+fn run(&mut self, level: &mut Control<'_, Self>, caller: Caller, call: &Call) -> Result<Vec<Reply>, Reply> {
+    let (target, coins) = match call.arguments.as_slice() {
+        [Argument::Player(target)] => (target, 1),
+        [Argument::Player(target), Argument::Integer(coins)] => (target, *coins),
+        _ => return Err(Reply::failed("Write a player")),
+    };
+    for id in level.targets(caller, target)? {
+        self.pay(level, id, coins);
+    }
+    Ok(vec![Reply::done("Paid")])
+}
+```
+
+- `Access::Player` is for everyone, and `Access::Operator` for the operators and the terminal.
+- `caller` is `Caller::Player(id)` or `Caller::Console`. `level.targets` finds the players of a `Player` parameter, also `@s` and `@a`, and its error is ready to be returned.
+- An optional parameter that was not written is missing from `arguments`, and only the last ones can be optional.
+- The kinds are `Integer`, `Decimal`, `Player`, `Position`, `Item`, `Choice` for a fixed list of words, `Word`, and `Text` for the rest of the line. Each one gives the `Argument` with the same name.
+- Names have small letters, digits, and `-`. If two modules, or a module and the server, use the same name, the server does not start and says which one.
+
+## Protected places
+
+`Zones` is a module ready to use. This is a whole protected spawn:
+
+```rust
+use xo_server::api::*;
+
+pub fn module() -> impl Module {
+    let spawn = Zone::between([-16, MIN_Y, -16], [16, MAX_Y, 16]);
+    let rules = ZoneRules {
+        using: true,
+        refusal: "§cThe spawn is protected".to_owned(),
+        ..ZoneRules::protected()
+    };
+    Zones::default().with(spawn, rules)
+}
+```
+
+- `ZoneRules::protected()` refuses everything, and `ZoneRules::default()` allows everything. The rules are `breaking`, `placing`, `using`, `dropping`, `picking_up`, and `fighting`, and `refusal` is what the player reads.
+- `Breaking::OnlyPlaced` lets players break only what they placed, as in a game of bed wars.
+- Operators can do everything. Where two zones cross, the last one counts.
+- `fighting` is about other players. Falls and fire still hurt.
+- Zones also refuse the changes of water, plants, explosions, and other modules, because they answer `may_edit`.
+- It works in every world, at the same coordinates. A folder of `modules` gives one module, so protected zones for your game go in a second folder, or in your own `may_break` and `may_place`, as [`spleef`](../examples/spleef) does.
 
 ## Several worlds
 
@@ -530,7 +643,31 @@ fn show_score(player: &mut PlayerControl<'_>, alive: usize) {
 }
 ```
 
-`Confirm` asks a question with two buttons, and `ChestMenu` shows items that run code when clicked. Show the sidebar and the boss bar again whenever something changes: only the difference is sent.
+`Confirm` asks a question with two buttons, and `ChestMenu` shows items that run code when clicked:
+
+```rust
+fn open_shop(level: &mut Control<'_, Arena>, id: PlayerId) {
+    let sword = level.item("iron_sword", 1).map(|sword| sword.named("§b5 gold"));
+    let menu = ChestMenu::<Arena>::new("Shop", Rows::Three).item(13, sword, |_, level, id| {
+        let sword = level.item("iron_sword", 1);
+        let (Some(sword), Some(mut player)) = (sword, level.player(id)) else {
+            return;
+        };
+        if player.count_item("gold_ingot") < 5 {
+            player.tell("You need 5 gold ingots");
+        } else if player.give(sword) == 0 {
+            player.tell("Your inventory is full");
+        } else {
+            player.take_item("gold_ingot", 5);
+        }
+    });
+    level.show_chest(id, menu);
+}
+```
+
+`give` returns how many items fitted, and the others are lost. Look at it when the items cost something, and leave the rest on the floor with `level.drop_item`.
+
+`show_title`, `show_action_bar`, `show_tip`, `show_popup`, `show_toast`, and `play_sound` of `PlayerControl` show a message for a moment. `each_player` runs the same code for everybody in the world. Show the sidebar and the boss bar again whenever something changes: only the difference is sent.
 
 A module can also fill the chests of the map, write on its signs, and clean the floor:
 
@@ -728,6 +865,22 @@ fn touched(&mut self, level: &mut Control<'_, Self>, id: PlayerId, display: u64,
 `move_display` takes it somewhere else, `change_display(id, |display| display.labelled("Sold"))` changes anything of it, and `remove_display` takes it away. With `only_for(id)` one player sees it and the others do not, until that player leaves the world. Whoever arrives later sees what is there at that moment.
 
 Items turn on their own, and nobody can pick them up. `scaled` is for blocks and characters. A character cannot be hurt, pushed, or found in the player list, and it does not count as a player. `facing` chooses where it looks, `watching(8.0)` makes it look at the nearest player within 8 blocks, and `holding` puts an item in its hand. `touched` says whether it was a `Touch::Click` or a `Touch::Hit`. Use a puppet instead when it has to walk or fight.
+
+A puppet is a player controlled by code. It is in the player list, can be hit, and holds items, and `Level::is_puppet(id)` tells it apart from a person:
+
+```rust
+fn add_rival(&mut self, level: &mut Control<'_, Self>, skin: Arc<Skin>) {
+    let rival = Puppet::new("Rival", skin).at([0.5, 65.0, 0.5]);
+    if let Ok(id) = level.add_puppet(rival) {
+        level.steer(id, Steering { forward: 1.0, sprint: true, ..Steering::default() });
+        level.after(seconds(5), move |_, level| {
+            level.remove_puppet(id);
+        });
+    }
+}
+```
+
+`steer` holds the keys until the next call, and `click` hits what is in front. `Skin::from_pixels(64, 64, pixels, false)` makes a skin of RGBA bytes, and `level.profile(id)` has the one of a player.
 
 A level holds up to 1,024 of these, texts included, and `show_display` gives `None` when there is no room or something in it is not valid. They are not saved: show them again in `started`.
 
@@ -1067,3 +1220,36 @@ fn record_match(level: &mut Control<'_, Arena>, zone: Zone) {
 - `play_replay` shows the players as characters that nobody can hit. Use `set_replay_speed` (0 pauses it, 16 is the fastest), `jump_replay`, and `stop_replay`; `replay_tick` tells where it is, and `None` means that it ended.
 - **A replay changes the real blocks of the zone.** They come back when it ends, when you stop it, or when the world closes, but not if the server is killed in the middle. Play it in a copy of the world when that matters, and keep players from building there meanwhile.
 - `from_bytes` checks everything, so the bytes can come from a file. Blocks and items are kept by number: play a replay with the same version of the game that recorded it.
+
+## Testing a module
+
+`xo-testing` has a server without network, with simulated players, whose time runs only when you ask. Add it to the `Cargo.toml` of the module:
+
+```toml
+[dev-dependencies]
+xo-testing = { path = "../../crates/testing" }
+```
+
+Write the test in `tests/hello.rs`, in the folder of the module. This one tests [your first module](first-module.md):
+
+```rust
+use xo_server::api::*;
+use xo_testing::TestServer;
+
+#[test]
+fn it_says_hello() {
+    let modules = Modules::default().with(hello::module);
+    let mut server = TestServer::with_modules(GameMode::Survival, &modules).unwrap();
+    server.start();
+    let ana = server.join("Ana");
+    assert_eq!(server.run(ana, "/hello"), ["Hello!"]);
+}
+```
+
+Run it in the folder of `xo`:
+
+```sh
+cargo test --manifest-path modules/hello/Cargo.toml --target-dir target
+```
+
+`ticks` lets time pass, `console` types in the terminal, `press_button` answers a menu, `messages` gives what the player has read, and `break_block`, `walk_to`, and `attack` do what their names say. The [tests of the examples](../tests/spleef.rs) play whole matches.

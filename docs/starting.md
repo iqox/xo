@@ -61,6 +61,19 @@ To use NetherNet without `--network host`, set `public_address` and `peer_ports`
 - `docker attach xo` lets you type commands. Leave with `Ctrl+P` and then `Ctrl+Q`. `Ctrl+C` stops the server.
 - `docker stop xo` saves the world and stops.
 
+## Update to a newer version
+
+Your worlds, players, settings, and modules are not part of the program, so an update does not touch them.
+
+1. Type `backup now`, wait for `finished`, and then `stop`. Copy the folder `config` too, if you have changed it.
+2. Get the new version:
+   - Download: unpack it and replace only the program, `xo.exe` or `xo`.
+   - From source: type `git pull` in the folder of `xo`.
+   - Docker: type `git pull`, build the image again, `docker rm xo`, and start it with the same `docker run`. The volume keeps everything.
+3. Start the server and read the first lines. If a [module](first-module.md) does not compile, update it too, or take its name out of `modules.toml`.
+
+New options do not appear in your `xo.toml`: they use their defaults, and [settings](settings.md) lists them. To go back, use the old program with the backup, because an older version may not open a world that a newer one has saved.
+
 ## Join
 
 The server is ready when it prints `nethernet signaling listening`. In Minecraft, add a server with the address of the computer and port `19132`.
