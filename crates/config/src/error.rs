@@ -21,6 +21,10 @@ pub enum ConfigError {
     #[error("`{0}` contains a line break or another control character")]
     ControlCharacter(&'static str),
     #[error(
+        "`server.listen_address` is \"{0}\", but it must be an IPv4 or IPv6 address, not a name"
+    )]
+    InvalidListenAddress(String),
+    #[error(
         "`server.public_address` is \"{0}\", but it must be an IPv4 or IPv6 address, not a name"
     )]
     InvalidPublicAddress(String),

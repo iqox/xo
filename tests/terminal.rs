@@ -10,7 +10,7 @@ fn free_port() -> u16 {
     loop {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        if UdpSocket::bind(("0.0.0.0", port)).is_ok() {
+        if UdpSocket::bind(("127.0.0.1", port)).is_ok() {
             return port;
         }
     }
@@ -21,7 +21,9 @@ fn a_terminal_that_stops_reading_does_not_stop_the_server() {
     let folder = std::env::temp_dir().join(format!("xo-terminal-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let port = free_port();
-    let settings = format!("[server]\nport = {port}\nxbox_auth = false\nlan = false\n");
+    let settings = format!(
+        "[server]\nport = {port}\nlisten_address = \"127.0.0.1\"\nxbox_auth = false\nlan = false\n"
+    );
     std::fs::write(folder.join("xo.toml"), settings).unwrap();
     let mut server = Command::new(env!("CARGO_BIN_EXE_xo"))
         .current_dir(&folder)

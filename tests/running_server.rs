@@ -16,7 +16,10 @@ impl RunningServer {
     fn start(name: &str) -> Self {
         let folder = std::env::temp_dir().join(format!("xo-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let settings = format!("[server]\nport = {}\nxbox_auth = false\n", free_port());
+        let settings = format!(
+            "[server]\nport = {}\nlisten_address = \"127.0.0.1\"\nxbox_auth = false\n",
+            free_port()
+        );
         std::fs::write(folder.join("xo.toml"), settings).unwrap();
         std::fs::write(folder.join("access.toml"), "").unwrap();
         let open_to_all = std::fs::Permissions::from_mode(0o644);
@@ -69,9 +72,9 @@ impl Drop for RunningServer {
 
 fn free_port() -> u16 {
     loop {
-        let tcp = TcpListener::bind("0.0.0.0:0").unwrap();
+        let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = tcp.local_addr().unwrap().port();
-        if UdpSocket::bind(("0.0.0.0", port)).is_ok() {
+        if UdpSocket::bind(("127.0.0.1", port)).is_ok() {
             return port;
         }
     }

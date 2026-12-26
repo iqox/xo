@@ -9,6 +9,10 @@ name = "A xo server"
 description = "https://github.com/iqox/xo"
 # Port used for both TCP and UDP.
 port = 19132
+# IPv4 or IPv6 address of this computer that the server listens on.
+# Leave empty to listen on all addresses, or write "127.0.0.1" to let in only
+# players on this computer without Windows Firewall asking.
+listen_address = ""
 # Public IPv4 or IPv6 address that your router forwards to this server.
 # Leave empty if players only join on the same network, or only use RakNet.
 public_address = ""

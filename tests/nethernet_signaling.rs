@@ -150,6 +150,7 @@ async fn start_server_with(
             identity: Arc::new(ServerIdentity::new(&scalar(3), "self").unwrap()),
             require_identity,
             max_connections_per_ip: MAX_CONNECTIONS_PER_IP,
+            listen_address: None,
             public_address,
             peer_ports,
             accept,

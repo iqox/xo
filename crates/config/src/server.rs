@@ -98,6 +98,7 @@ pub struct ServerConfig {
     pub name: String,
     pub description: String,
     pub port: u16,
+    pub listen_address: Option<IpAddr>,
     pub public_address: Option<IpAddr>,
     pub peer_ports: Option<RangeInclusive<u16>>,
     pub max_players: u16,
@@ -168,6 +169,7 @@ impl ServerConfig {
                 &DESCRIPTION_CHARACTERS,
             )?,
             port,
+            listen_address: listen_address(server.listen_address)?,
             public_address: public_address(server.public_address)?,
             peer_ports: peer_ports(server.peer_ports, port)?,
             max_players: number("server.max_players", server.max_players, &PLAYERS)?,
@@ -271,17 +273,27 @@ pub(crate) fn text(
     Ok(value)
 }
 
+fn listen_address(value: String) -> Result<Option<IpAddr>, ConfigError> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    match value.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
+        Ok(ip) if !is_unusable_address(ip) => Ok(Some(ip)),
+        _ => Err(ConfigError::InvalidListenAddress(value)),
+    }
+}
+
 fn public_address(value: String) -> Result<Option<IpAddr>, ConfigError> {
     if value.is_empty() {
         return Ok(None);
     }
     match value.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
-        Ok(ip) if !is_unusable_public(ip) => Ok(Some(ip)),
+        Ok(ip) if !is_unusable_address(ip) => Ok(Some(ip)),
         _ => Err(ConfigError::InvalidPublicAddress(value)),
     }
 }
 
-fn is_unusable_public(ip: IpAddr) -> bool {
+fn is_unusable_address(ip: IpAddr) -> bool {
     ip.is_unspecified() || ip.is_multicast() || matches!(ip, IpAddr::V4(v4) if v4.is_broadcast())
 }
 

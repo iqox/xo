@@ -27,6 +27,7 @@ fn the_default_file_holds_the_default_values() {
     assert_eq!(config, parse(""));
     assert_eq!(config.name, "A xo server");
     assert_eq!((config.port, config.max_players), (19_132, 20));
+    assert_eq!(config.listen_address, None);
     assert_eq!(config.public_address, None);
     assert_eq!(config.peer_ports, None);
     assert!(config.require_xbox_auth);
@@ -49,7 +50,7 @@ fn the_default_file_names_every_option() {
     let options = DEFAULT_FILE
         .lines()
         .filter(|line| !line.starts_with('#') && line.contains(" = "));
-    assert_eq!(options.count(), 34);
+    assert_eq!(options.count(), 35);
 }
 
 #[test]
@@ -60,6 +61,7 @@ fn every_option_can_be_changed() {
         name = "\u00a7aCasa; de Ana"
         description = ""
         port = 65535
+        listen_address = "127.0.0.1"
         public_address = "203.0.113.10"
         peer_ports = "20000-20099"
         max_players = 256
@@ -93,6 +95,7 @@ fn every_option_can_be_changed() {
         name: "\u{a7}aCasa; de Ana".to_owned(),
         description: String::new(),
         port: 65_535,
+        listen_address: Some("127.0.0.1".parse().unwrap()),
         public_address: Some("203.0.113.10".parse().unwrap()),
         peer_ports: Some(20_000..=20_099),
         max_players: 256,
@@ -123,6 +126,44 @@ fn every_option_can_be_changed() {
         },
     };
     assert_eq!(config, expected);
+}
+
+#[test]
+fn listen_address_is_validated() {
+    assert_eq!(
+        parse("[server]\nlisten_address = \"127.0.0.1\"").listen_address,
+        Some("127.0.0.1".parse::<IpAddr>().unwrap())
+    );
+    assert_eq!(
+        parse("[server]\nlisten_address = \"::1\"").listen_address,
+        Some("::1".parse::<IpAddr>().unwrap())
+    );
+    assert_eq!(
+        parse("[server]\nlisten_address = \"2001:db8::1\"").listen_address,
+        Some("2001:db8::1".parse::<IpAddr>().unwrap())
+    );
+    assert_eq!(
+        parse("[server]\nlisten_address = \"::ffff:127.0.0.1\"").listen_address,
+        Some("127.0.0.1".parse::<IpAddr>().unwrap())
+    );
+    for bad in [
+        "localhost",
+        "127.0.0.1:19132",
+        "0.0.0.0",
+        "::",
+        "224.0.0.1",
+        "255.255.255.255",
+    ] {
+        assert_eq!(
+            ServerConfig::parse(&format!("[server]\nlisten_address = \"{bad}\"")),
+            Err(ConfigError::InvalidListenAddress(bad.to_owned())),
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        refused("[server]\nlisten_address = \"localhost\""),
+        "`server.listen_address` is \"localhost\", but it must be an IPv4 or IPv6 address, not a name"
+    );
 }
 
 #[test]
@@ -408,6 +449,11 @@ fn a_reload_changes_only_what_can_change_while_players_are_in() {
     assert!(needs_restart);
     assert_eq!(reloaded.public_address, None);
     assert_eq!(reloaded.peer_ports, None);
+
+    let local = parse("[server]\nlisten_address = \"127.0.0.1\"");
+    let (reloaded, needs_restart) = running.reload(local);
+    assert!(needs_restart);
+    assert_eq!(reloaded.listen_address, None);
 }
 
 #[test]

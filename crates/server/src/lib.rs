@@ -25,7 +25,7 @@ mod worlds;
 use std::error::Error;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::pin::{Pin, pin};
 use std::process::ExitCode;
@@ -371,10 +371,13 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
 
     let mut listener_config = ListenerConfig::new(advertisement.clone());
     listener_config.max_connections_per_ip = max_connections_per_ip;
-    let bind_addr = SocketAddr::from(([0, 0, 0, 0], config.port));
+    let bind_ip = config
+        .listen_address
+        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    let bind_addr = SocketAddr::new(bind_ip, config.port);
     let mut listener = RakNetListener::bind(bind_addr, listener_config)
         .await
-        .map_err(|err| port_error(config.port, &err))?;
+        .map_err(|err| port_error(bind_addr, &err))?;
 
     tracing::info!(addr = %listener.local_addr(), "raknet listening");
 
@@ -397,17 +400,26 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     if let Some(public_address) = config.public_address
         && public_address.is_ipv6() != bind_addr.is_ipv6()
     {
+        let family = if bind_addr.is_ipv6() { "IPv6" } else { "IPv4" };
         tracing::warn!(
             %public_address,
             %bind_addr,
-            "public_address will not be advertised because the server listens on IPv4"
+            "public_address will not be advertised because the server listens on {family}"
         );
     }
     let signaling = xo_nethernet::bind(bind_addr)
         .await
-        .map_err(|err| port_error(config.port, &err))?;
+        .map_err(|err| port_error(bind_addr, &err))?;
     tracing::info!(addr = %signaling.local_addr()?, "nethernet signaling listening");
-    let lan_sockets = if config.lan {
+    let lan_sockets = if !config.lan {
+        None
+    } else if bind_ip.is_loopback() {
+        tracing::info!(
+            addr = %bind_ip,
+            "nethernet lan discovery is off because listen_address is loopback"
+        );
+        None
+    } else {
         match bind_lan().await {
             Ok(sockets) => {
                 tracing::info!(addr = %sockets.local_addr(), "nethernet lan discovery listening");
@@ -418,8 +430,6 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
                 None
             }
         }
-    } else {
-        None
     };
     let nethernet = Signaling {
         status,
@@ -427,6 +437,7 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         identity: Arc::new(server_identity),
         require_identity: config.require_xbox_auth,
         max_connections_per_ip,
+        listen_address: config.listen_address,
         public_address: config.public_address,
         peer_ports: config.peer_ports,
         accept: nethernet_tx,
@@ -633,10 +644,16 @@ fn read_settings(path: &Path, max_bytes: u64) -> Result<String, io::Error> {
     Ok(source)
 }
 
-fn port_error(port: u16, err: &io::Error) -> io::Error {
+fn port_error(addr: SocketAddr, err: &io::Error) -> io::Error {
+    let port = addr.port();
     if err.kind() == io::ErrorKind::AddrInUse {
         io::Error::other(format!(
             "port {port} is used by another program, often another copy of xo. Close it, or change `port` in {CONFIG_PATH}"
+        ))
+    } else if err.kind() == io::ErrorKind::AddrNotAvailable {
+        io::Error::other(format!(
+            "address {} is not on this computer. Change `listen_address` in {CONFIG_PATH}",
+            addr.ip()
         ))
     } else {
         io::Error::other(format!("port {port} cannot be used: {err}"))

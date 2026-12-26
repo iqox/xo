@@ -36,6 +36,7 @@ pub struct Signaling<V> {
     pub identity: Arc<ServerIdentity>,
     pub require_identity: bool,
     pub max_connections_per_ip: usize,
+    pub listen_address: Option<IpAddr>,
     pub public_address: Option<IpAddr>,
     pub peer_ports: Option<RangeInclusive<u16>>,
     pub accept: mpsc::Sender<NetherNetConnection>,
@@ -49,6 +50,7 @@ impl<V> Clone for Signaling<V> {
             identity: Arc::clone(&self.identity),
             require_identity: self.require_identity,
             max_connections_per_ip: self.max_connections_per_ip,
+            listen_address: self.listen_address,
             public_address: self.public_address,
             peer_ports: self.peer_ports.clone(),
             accept: self.accept.clone(),
@@ -212,6 +214,7 @@ where
     let socket = bind_peer_socket(
         local_ip,
         &offer.host_addresses,
+        signaling.listen_address,
         signaling.peer_ports.as_ref(),
     )
     .await
@@ -265,13 +268,15 @@ enum BindFailure {
 async fn bind_peer_socket(
     local_ip: IpAddr,
     client_hosts: &[IpAddr],
+    listen_address: Option<IpAddr>,
     peer_ports: Option<&RangeInclusive<u16>>,
 ) -> Result<UdpSocket, BindFailure> {
-    let preferred = candidate_ip(local_ip, client_hosts);
+    let fallback = listen_address.unwrap_or(local_ip);
+    let preferred = listen_address.unwrap_or_else(|| candidate_ip(local_ip, client_hosts));
     let Some(range) = peer_ports else {
         return match UdpSocket::bind(SocketAddr::new(preferred, 0)).await {
             Ok(socket) => Ok(socket),
-            Err(_) if preferred != local_ip => UdpSocket::bind(SocketAddr::new(local_ip, 0))
+            Err(_) if preferred != fallback => UdpSocket::bind(SocketAddr::new(fallback, 0))
                 .await
                 .map_err(BindFailure::Other),
             Err(err) => Err(BindFailure::Other(err)),
@@ -284,8 +289,8 @@ async fn bind_peer_socket(
     for port in start..=*range.end() {
         match UdpSocket::bind(SocketAddr::new(ip, port)).await {
             Ok(socket) => return Ok(socket),
-            Err(err) if ip != local_ip && is_unusable_address(&err) => {
-                ip = local_ip;
+            Err(err) if ip != fallback && is_unusable_address(&err) => {
+                ip = fallback;
                 match UdpSocket::bind(SocketAddr::new(ip, port)).await {
                     Ok(socket) => return Ok(socket),
                     Err(err) if is_unusable_address(&err) => return Err(BindFailure::Other(err)),

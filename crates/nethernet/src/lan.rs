@@ -226,7 +226,11 @@ where
                             per_ip.insert(ip, held + 1);
                             let shared = Arc::clone(&shared);
                             negotiations.spawn(async move {
-                                let local_ip = local_ip_for(from).unwrap_or(from.ip());
+                                let local_ip = shared
+                                    .signaling
+                                    .listen_address
+                                    .or_else(|| local_ip_for(from))
+                                    .unwrap_or(from.ip());
                                 let route = if is_on_this_network(from.ip()) {
                                     Route::Lan
                                 } else {
