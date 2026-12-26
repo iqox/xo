@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 getrandom = { version = "0.3", features = ["std"] }
 thiserror = "2"
+toml = { version = "0.8", default-features = false, features = ["parse"] }
 tracing = "0.1"
 wasmi = { version = "2", default-features = false, features = ["auto-dispatch", "stable", "std", "validate"] }
 xo-command = { path = "../command" }

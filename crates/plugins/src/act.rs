@@ -1,4 +1,4 @@
-use xo_contract::{Order, Question, Reply};
+use xo_contract::{OptionValue, Order, Question, Reply};
 use xo_player::{
     Control, HOTBAR_SLOTS, INVENTORY_SLOTS, MAX_GIVEN_ITEMS, MAX_SIDEBAR_LINES, Sidebar, Sound,
     Title, Zone,
@@ -193,7 +193,11 @@ pub(crate) fn obey(
     }
 }
 
-pub(crate) fn answer(level: &Control<'_, Shelf>, question: &Question) -> Reply {
+pub(crate) fn answer(
+    level: &Control<'_, Shelf>,
+    options: Option<&[(String, OptionValue)]>,
+    question: &Question,
+) -> Reply {
     let shared: &xo_player::Level = level;
     let told = match question {
         Question::Players => Some(Reply::Players(level.players())),
@@ -216,6 +220,7 @@ pub(crate) fn answer(level: &Control<'_, Shelf>, question: &Question) -> Reply {
             .and_then(|stack| item_data(stack, shared.item_name(stack)))
             .map(Reply::Item),
         Question::IsMainWorld => Some(Reply::Bool(shared.name().is_main())),
+        Question::Options => options.map(|values| Reply::Options(values.to_vec())),
     };
     told.unwrap_or(Reply::Nothing)
 }

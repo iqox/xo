@@ -4,6 +4,7 @@
 pub mod inner;
 mod item;
 mod menu;
+mod options;
 mod player;
 mod show;
 mod state;

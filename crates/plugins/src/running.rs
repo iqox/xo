@@ -4,14 +4,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use xo_command::{Argument, Call, Target};
 use xo_contract::{
-    Event, Happening, ItemData, Mode, Order, Question, Reply as Told, Value, Verdict,
+    Event, Happening, ItemData, Mode, OptionValue, Order, Question, Reply as Told, Value, Verdict,
 };
 use xo_player::{Caller, Control, MAX_FILLED_BLOCKS, PlayerId, PlayerView, Reply, Terrain, Zone};
 
 use crate::act;
 use crate::blocks;
 use crate::check::{Ledger, contract_mode, is_valid_block_pos, item_data};
-use crate::plugin::{Loaded, PluginError};
+use crate::plugin::{Compiled, Loaded, PluginError};
 use crate::sandbox::{Sandbox, Server};
 use crate::shelf::Shelf;
 
@@ -72,6 +72,7 @@ struct Acting<'a, 'b> {
     ledger: &'a mut Ledger,
     plugin: &'a str,
     start: u64,
+    options: Option<&'a [(String, OptionValue)]>,
 }
 
 struct Judging<'a> {
@@ -80,6 +81,7 @@ struct Judging<'a> {
     terrain: Option<&'a Terrain<'a>>,
     crowd: &'a BTreeMap<PlayerId, Seen>,
     later: &'a mut Vec<Order>,
+    options: Option<&'a [(String, OptionValue)]>,
 }
 
 impl Server for Acting<'_, '_> {
@@ -88,7 +90,7 @@ impl Server for Acting<'_, '_> {
     }
 
     fn answer(&mut self, question: &Question) -> Told {
-        act::answer(self.level, question)
+        act::answer(self.level, self.options, question)
     }
 }
 
@@ -116,6 +118,7 @@ impl Server for Judging<'_> {
             Question::GameMode(id) => seen(id).map(|seen| Told::GameMode(seen.game_mode)),
             Question::HeldItem(id) => seen(id).and_then(|seen| seen.held.clone()).map(Told::Item),
             Question::IsMainWorld => Some(Told::Bool(self.is_main_world)),
+            Question::Options => self.options.map(|values| Told::Options(values.to_vec())),
         };
         told.unwrap_or(Told::Nothing)
     }
@@ -152,18 +155,18 @@ impl RunningPlugin {
     }
 
     pub(crate) fn is_instance(&self, name: &str, start: u64) -> bool {
-        self.code.name == name && self.start == start
+        self.code.compiled.name == name && self.start == start
     }
 
     pub(crate) fn hears(&self, event: &str) -> bool {
-        self.sandbox.is_some() && self.code.events.contains(event)
+        self.sandbox.is_some() && self.code.compiled.events.contains(event)
     }
 
     fn open(&mut self) {
         self.start = NEXT_START.fetch_add(1, Ordering::Relaxed);
-        let Loaded {
+        let Compiled {
             engine, code, name, ..
-        } = self.code.as_ref();
+        } = self.code.compiled.as_ref();
         match Sandbox::open(engine, code, name) {
             Ok(sandbox) => self.sandbox = Some(sandbox),
             Err(error) => {
@@ -193,7 +196,7 @@ impl RunningPlugin {
         self.ledger.clear_state();
         self.last_block.clear();
         self.must_start = true;
-        let name = &self.code.name;
+        let name = &self.code.compiled.name;
         if self.failures < MAX_FAILURES {
             tracing::error!(plugin = name, %error, "the plugin failed and starts again");
             self.open();
@@ -213,8 +216,9 @@ impl RunningPlugin {
         let mut acting = Acting {
             level,
             ledger: &mut ledger,
-            plugin: &code.name,
+            plugin: &code.compiled.name,
             start: self.start,
+            options: code.option_values.as_deref(),
         };
         let failures = self.failures;
         let verdict = self.call(export, happening, &mut acting);
@@ -283,7 +287,7 @@ impl RunningPlugin {
     }
 
     pub(crate) fn finish_fill(&mut self, level: &mut Control<'_, Shelf>, zone: Zone) {
-        blocks::finish(level, &mut self.ledger, &self.code.name, zone);
+        blocks::finish(level, &mut self.ledger, &self.code.compiled.name, zone);
     }
 
     pub(crate) fn tell(
@@ -316,12 +320,14 @@ impl RunningPlugin {
         }
         let mut later = std::mem::take(&mut self.later);
         let world = std::mem::take(&mut self.world);
+        let code = Arc::clone(&self.code);
         let mut judging = Judging {
             world: &world,
             is_main_world: self.is_main_world,
             terrain,
             crowd: &crowd,
             later: &mut later,
+            options: code.option_values.as_deref(),
         };
         let export = format!("xo1:event:{event}");
         let failures = self.failures;
@@ -335,8 +341,8 @@ impl RunningPlugin {
     }
 
     fn any_export(&self) -> Option<String> {
-        let event = self.code.events.first();
-        let command = self.code.commands.first();
+        let event = self.code.compiled.events.first();
+        let command = self.code.compiled.commands.first();
         event
             .map(|event| format!("xo1:event:{event}"))
             .or_else(|| command.map(|command| command_export(command.name)))
@@ -393,7 +399,10 @@ impl RunningPlugin {
         match self.act(level, &export, &happening) {
             Verdict::Say(text) => Ok(vec![Reply::done(text)]),
             Verdict::Fail(text) | Verdict::Deny(text) => Err(Reply::failed(text)),
-            Verdict::Allow | Verdict::AllowWithoutDrops | Verdict::Blueprint(_) => Ok(Vec::new()),
+            Verdict::Allow
+            | Verdict::AllowWithoutDrops
+            | Verdict::Blueprint(_)
+            | Verdict::Options(_) => Ok(Vec::new()),
         }
     }
 
@@ -410,7 +419,13 @@ impl RunningPlugin {
             self.start(level);
         }
         for order in std::mem::take(&mut self.later) {
-            act::obey(level, &mut self.ledger, &self.code.name, self.start, order);
+            act::obey(
+                level,
+                &mut self.ledger,
+                &self.code.compiled.name,
+                self.start,
+                order,
+            );
         }
         self.drain_closed_menus(level);
         while let Some(&(due, timer)) = self.ledger.timers.first() {
@@ -423,7 +438,10 @@ impl RunningPlugin {
             }
         }
         self.crowd.clear();
-        if !JUDGED.iter().any(|event| self.code.events.contains(event)) {
+        if !JUDGED
+            .iter()
+            .any(|event| self.code.compiled.events.contains(event))
+        {
             return;
         }
         for id in level.players() {

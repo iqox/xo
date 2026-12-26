@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 pub const EXPORT_PREFIX: &str = "xo1:";
 pub const EVENT: &str = "event:";
 pub const COMMAND: &str = "command:";
+pub const OPTIONS: &str = "options";
 pub const WIRE: &str = "/xo";
 pub const MAX_MESSAGE_BYTES: usize = 65_536;
 
@@ -150,6 +151,24 @@ pub struct Blueprint {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub enum OptionValue {
+    Bool(bool),
+    U8(u8),
+    U16(u16),
+    U32(u32),
+    I32(i32),
+    F32(f32),
+    Text(String),
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct OptionEntry {
+    pub name: String,
+    pub comment: String,
+    pub default: OptionValue,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub enum Ask {
     Order(Order),
     Question(Question),
@@ -164,6 +183,7 @@ pub enum Verdict {
     Fail(String),
     Blueprint(Blueprint),
     AllowWithoutDrops,
+    Options(Vec<OptionEntry>),
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -201,6 +221,7 @@ pub enum Question {
     GameMode(PlayerNumber),
     HeldItem(PlayerNumber),
     IsMainWorld,
+    Options,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -213,6 +234,7 @@ pub enum Reply {
     GameMode(Mode),
     Item(ItemData),
     Bool(bool),
+    Options(Vec<(String, OptionValue)>),
 }
 
 pub fn write<T: Serialize>(message: &T) -> Option<Vec<u8>> {

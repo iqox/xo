@@ -6,9 +6,11 @@ use thiserror::Error;
 use wasmi::{Config, Engine, Module};
 use xo_command::{Access, Command, Parameter, ParameterKind};
 use xo_contract::{
-    Blueprint, COMMAND, EVENT, EXPORT_PREFIX, Happening, Kind, Order, Question, Reply, Verdict,
+    Blueprint, COMMAND, EVENT, EXPORT_PREFIX, Happening, Kind, OPTIONS, OptionEntry, OptionValue,
+    Order, Question, Reply, Verdict,
 };
 
+use crate::options::{OptionError, format_toml, hash_fingerprint, parse_options, validate_entries};
 use crate::sandbox::{Sandbox, Server};
 
 pub const MAX_PLUGIN_BYTES: usize = 16 * 1_024 * 1_024;
@@ -41,6 +43,8 @@ pub enum PluginError {
     Stopped(String),
     #[error("it sent a message that xo does not know")]
     UnknownMessage,
+    #[error("its options are not valid: {0}")]
+    InvalidOptions(String),
     #[error(transparent)]
     Sandbox(#[from] wasmi::Error),
 }
@@ -48,13 +52,20 @@ pub enum PluginError {
 #[derive(Clone)]
 pub struct Plugin(pub(crate) Arc<Loaded>);
 
-pub(crate) struct Loaded {
+pub(crate) struct Compiled {
     pub(crate) name: String,
-    pub(crate) fingerprint: u64,
+    pub(crate) code_fingerprint: u64,
     pub(crate) engine: Engine,
     pub(crate) code: Module,
     pub(crate) events: BTreeSet<&'static str>,
     pub(crate) commands: Vec<Command>,
+    pub(crate) options: Vec<OptionEntry>,
+}
+
+pub(crate) struct Loaded {
+    pub(crate) compiled: Arc<Compiled>,
+    pub(crate) fingerprint: u64,
+    pub(crate) option_values: Option<Vec<(String, OptionValue)>>,
 }
 
 struct Nobody;
@@ -74,13 +85,14 @@ impl Plugin {
         }
         let mut hasher = DefaultHasher::new();
         code.hash(&mut hasher);
-        let fingerprint = hasher.finish();
+        let code_fingerprint = hasher.finish();
         let mut config = Config::default();
         config.consume_fuel(true);
         let engine = Engine::new(&config);
         let code = Module::new(&engine, code)?;
         let mut events = BTreeSet::new();
         let mut named = Vec::new();
+        let mut has_options = false;
         for export in code.exports() {
             let export = export.name();
             let Some(own) = export.strip_prefix(EXPORT_PREFIX) else {
@@ -89,6 +101,10 @@ impl Plugin {
                 }
                 continue;
             };
+            if own == OPTIONS {
+                has_options = true;
+                continue;
+            }
             if let Some(command) = own.strip_prefix(COMMAND) {
                 named.push((export.to_owned(), command.to_owned()));
                 continue;
@@ -109,24 +125,72 @@ impl Plugin {
                 _ => return Err(PluginError::UnknownMessage),
             }
         }
-        Ok(Self(Arc::new(Loaded {
+        let options = if has_options {
+            let entry = sandbox.entry(&format!("{EXPORT_PREFIX}{OPTIONS}"))?;
+            match sandbox.call(entry, &Happening::Describe, &mut Nobody)? {
+                Verdict::Options(entries) => {
+                    validate_entries(entries).map_err(PluginError::InvalidOptions)?
+                }
+                _ => return Err(PluginError::UnknownMessage),
+            }
+        } else {
+            Vec::new()
+        };
+        let default_pairs: Vec<(&str, &OptionValue)> = options
+            .iter()
+            .map(|entry| (entry.name.as_str(), &entry.default))
+            .collect();
+        let fingerprint = hash_fingerprint(code_fingerprint, &default_pairs);
+        let compiled = Arc::new(Compiled {
             name: name.to_owned(),
-            fingerprint,
+            code_fingerprint,
             engine,
             code,
             events,
             commands,
+            options,
+        });
+        Ok(Self(Arc::new(Loaded {
+            compiled,
+            fingerprint,
+            option_values: None,
         })))
     }
 
     #[must_use]
     pub fn name(&self) -> &str {
-        &self.0.name
+        &self.0.compiled.name
     }
 
     #[must_use]
     pub fn commands(&self) -> &[Command] {
-        &self.0.commands
+        &self.0.compiled.commands
+    }
+
+    #[must_use]
+    pub fn has_options(&self) -> bool {
+        !self.0.compiled.options.is_empty()
+    }
+
+    #[must_use]
+    pub fn default_options(&self) -> Option<String> {
+        self.has_options()
+            .then(|| format_toml(&self.0.compiled.options))
+    }
+
+    pub fn with_options(&self, written: &str) -> Result<Self, OptionError> {
+        let compiled = &self.0.compiled;
+        let values = parse_options(&compiled.name, &compiled.options, written)?;
+        let pairs: Vec<(&str, &OptionValue)> = values
+            .iter()
+            .map(|(name, value)| (name.as_str(), value))
+            .collect();
+        let fingerprint = hash_fingerprint(compiled.code_fingerprint, &pairs);
+        Ok(Self(Arc::new(Loaded {
+            compiled: Arc::clone(compiled),
+            fingerprint,
+            option_values: Some(values),
+        })))
     }
 }
 

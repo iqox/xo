@@ -96,6 +96,11 @@ impl Setup {
         self.options.add_source(read)
     }
 
+    #[must_use]
+    pub fn option_names(&self) -> Vec<&'static str> {
+        self.options.file_names()
+    }
+
     pub fn take_options(&mut self) -> OptionPlans {
         std::mem::take(&mut self.options)
     }

@@ -118,10 +118,21 @@ operator)]` keeps the command for operators.
 - `player.sidebar("Spleef", ["Players: 3", "Time: 20"])` shows up to 15 lines on
   the side of the screen, and `player.hide_sidebar()` removes it.
 - `player.sound("random.click")` plays a sound to the player.
-- `Menu::new("Spleef").text("Players waiting: 3").button("Play", enter).button_with_image("Play", "textures/items/diamond_shovel", enter).button("Not now", |_| {})`
-  builds a menu, and `player.show_menu(menu)` shows it. Each button takes a
-  function or closure `fn(Player)` or `fn(Player, &mut State)`. A player has one
-  open menu at a time, and a menu has up to 64 buttons.
+- `player.show_menu(menu)` shows a menu with up to 64 buttons. Each button runs
+  a function of yours, which takes the player and, if it wants, what the plugin
+  remembers:
+
+  ```rust
+  let menu = Menu::new("Spleef")
+      .text("Players waiting: 3")
+      .button("Play", enter)
+      .button("Not now", |_| {});
+  player.show_menu(menu);
+  ```
+
+  `button_with_image("Play", "textures/items/diamond_shovel", enter)` adds a
+  picture. In a closure write the type: `|player: Player| player.message("Hi")`.
+  A new menu replaces the one that is open.
 
 ## Game mode, state and items
 
@@ -179,6 +190,36 @@ fn leave(player: Player, game: &mut Match) {
 A function can ask for one struct. Each world has its own, and it is lost when
 the server stops or the plugin changes. `examples/countdown` uses one with a
 timer.
+
+## Options
+
+To let the owner of the server change values in a file, list them with
+`options!`:
+
+```rust
+options! {
+    "Seconds before a match begins"
+    countdown: u32 = 5,
+    "What everyone reads when it starts, {player} is the name"
+    go: String = "Go!",
+    "If the winner gets a prize"
+    prize: bool = true,
+}
+
+#[event]
+fn join(player: Player) {
+    player.message(options().go.replace("{player}", &player.name()));
+}
+```
+
+The text before each option becomes its comment in `config/<plugin>.toml` when
+the file is missing; an existing file is never changed. The allowed types are
+`bool`, `u8`, `u16`, `u32`, `i32`, `f32`, and `String`.
+
+An option missing from the file keeps its default. An unknown name, a wrong
+type, or a number out of range stops the server from starting, or is refused on
+`reload` without changing anything. A `reload` that changes a value restarts
+only that plugin. A plugin cannot use the same options name as a module.
 
 ## Limits
 

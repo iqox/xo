@@ -5,6 +5,10 @@ use xo_contract::{BlockAt, Blueprint, Happening, Kind, Parameter, PlayerNumber, 
 
 pub use crate::item::SlotItem;
 use crate::menu;
+pub use crate::options::{
+    OptionDefault, OptionKind, describe_options, option_default, option_entry, read_options,
+    take_option,
+};
 use crate::player::Player;
 pub use crate::state::with_state;
 use crate::timer;

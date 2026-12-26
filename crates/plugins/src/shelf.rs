@@ -94,7 +94,8 @@ impl Shelf {
         for plugin in plugins.iter() {
             let is_same = |running: &RunningPlugin| {
                 let code = running.code();
-                code.name == plugin.0.name && code.fingerprint == plugin.0.fingerprint
+                code.compiled.name == plugin.0.compiled.name
+                    && code.fingerprint == plugin.0.fingerprint
             };
             let kept = old.iter().position(is_same);
             let running = kept.map_or_else(|| open(plugin), |index| old.swap_remove(index));
@@ -123,7 +124,7 @@ impl Module for Shelf {
         let commands = self
             .plugins
             .iter()
-            .flat_map(|plugin| &plugin.code().commands);
+            .flat_map(|plugin| &plugin.code().compiled.commands);
         commands.cloned().collect()
     }
 
@@ -134,7 +135,7 @@ impl Module for Shelf {
         call: &Call,
     ) -> Result<Vec<Reply>, Reply> {
         let owns = |plugin: &&mut RunningPlugin| {
-            let mut commands = plugin.code().commands.iter();
+            let mut commands = plugin.code().compiled.commands.iter();
             commands.any(|command| command.name == call.command)
         };
         match self.plugins.iter_mut().find(owns) {

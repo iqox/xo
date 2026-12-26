@@ -14,6 +14,10 @@ struct RunningServer {
 
 impl RunningServer {
     fn start(name: &str) -> Self {
+        Self::start_with(name, |_| {})
+    }
+
+    fn start_with(name: &str, prepare: impl FnOnce(&Path)) -> Self {
         let folder = std::env::temp_dir().join(format!("xo-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let settings = format!(
@@ -24,6 +28,7 @@ impl RunningServer {
         std::fs::write(folder.join("access.toml"), "").unwrap();
         let open_to_all = std::fs::Permissions::from_mode(0o644);
         std::fs::set_permissions(folder.join("access.toml"), open_to_all).unwrap();
+        prepare(&folder);
         let mut process = Command::new(env!("CARGO_BIN_EXE_xo"))
             .current_dir(&folder)
             .env("RUST_LOG", "info")
@@ -133,4 +138,43 @@ fn a_backup_is_made_while_the_server_runs() {
     ] {
         assert!(backup.join(file).is_file(), "{file}");
     }
+}
+
+#[test]
+fn a_plugin_creates_its_options_file_and_reloads_changes() {
+    let plugin_wasm = wat::parse_str(
+        r#"(module
+            (import "wasi_snapshot_preview1" "fd_write"
+                (func $write (param i32 i32 i32 i32) (result i32)))
+            (memory (export "memory") 1)
+            (data (i32.const 64) "\02\06\01\09countdown\07Seconds\03\05")
+            (func (export "xo1:event:start"))
+            (func (export "xo1:options")
+                (i32.store (i32.const 0) (i32.const 64))
+                (i32.store (i32.const 4) (i32.const 23))
+                (drop (call $write (i32.const 4) (i32.const 0) (i32.const 1) (i32.const 8)))))"#,
+    )
+    .unwrap();
+    let mut server = RunningServer::start_with("plugin-options", |folder| {
+        std::fs::create_dir_all(folder.join("plugins")).unwrap();
+        std::fs::write(folder.join("plugins/arena.wasm"), &plugin_wasm).unwrap();
+    });
+    let options_path = server.folder.join("config/arena.toml");
+    let created = std::fs::read_to_string(&options_path).unwrap();
+    assert_eq!(created, "# Seconds\ncountdown = 5\n");
+
+    let edited = "# Custom\ncountdown = 12\n";
+    std::fs::write(&options_path, edited).unwrap();
+    server.type_line("reload");
+    let applied = server.wait_for("applied");
+    assert!(applied.contains("plugins"), "{applied}");
+    assert_eq!(std::fs::read_to_string(&options_path).unwrap(), edited);
+
+    std::fs::write(&options_path, "countdown = \"ten\"\n").unwrap();
+    server.type_line("reload");
+    let refused = server.wait_for("Nothing changed");
+    assert!(
+        refused.contains("config/arena.toml") && refused.contains("countdown"),
+        "{refused}"
+    );
 }

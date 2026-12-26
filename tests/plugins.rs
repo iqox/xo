@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -22,6 +22,25 @@ fn welcome() -> &'static [u8] {
 fn example(name: &str) -> Vec<u8> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     build(&root.join("examples").join(name), name)
+}
+
+fn written(name: &str, source: &str) -> PathBuf {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let welcome = root.join("examples/welcome");
+    let kit = root.join("crates/plugin");
+    let kit = kit.to_string_lossy().replace('\\', "/");
+    let manifest = std::fs::read_to_string(welcome.join("Cargo.toml")).unwrap();
+    let manifest = manifest
+        .replace("../../crates/plugin", &kit)
+        .replace("\"welcome\"", &format!("\"{name}\""));
+    let lock = std::fs::read_to_string(welcome.join("Cargo.lock")).unwrap();
+    let lock = lock.replace("\"welcome\"", &format!("\"{name}\""));
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::write(folder.join("Cargo.toml"), manifest).unwrap();
+    std::fs::write(folder.join("Cargo.lock"), lock).unwrap();
+    std::fs::write(folder.join("src/lib.rs"), source).unwrap();
+    folder
 }
 
 fn build(folder: &Path, name: &str) -> Vec<u8> {
@@ -537,23 +556,7 @@ fn a_plugin_fills_a_limited_number_of_blocks_in_one_tick() {
     assert_eq!(server.block_at([0, 64, 0]), Some("minecraft:air"));
 }
 
-fn hearing() -> &'static [u8] {
-    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
-    CODE.get_or_init(|| {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hearing");
-        let plugin_crate = root
-            .join("crates/plugin")
-            .to_string_lossy()
-            .replace('\\', "/");
-        let manifest = format!(
-            "[package]\nname = \"hearing\"\nversion = \"0.0.1\"\nedition = \"2024\"\n\n\
-            [lib]\ncrate-type = [\"cdylib\"]\n\n\
-            [dependencies]\nxo = {{ package = \"xo-plugin\", path = \"{plugin_crate}\" }}\n\n\
-            [profile.release]\nopt-level = \"s\"\nlto = true\nstrip = true\npanic = \"abort\"\n\n\
-            [workspace]\n"
-        );
-        let source = r#"use xo::*;
+const HEARING: &str = r#"use xo::*;
 
 #[event]
 fn break_block(block: Block) -> Answer {
@@ -620,14 +623,10 @@ fn respawn(player: Player) {
     player.message("respawned");
 }
 "#;
-        std::fs::create_dir_all(dir.join("src")).unwrap();
-        std::fs::write(dir.join("Cargo.toml"), manifest).unwrap();
-        let lock = std::fs::read_to_string(root.join("examples/welcome/Cargo.lock")).unwrap();
-        let lock = lock.replace("\"welcome\"", "\"hearing\"");
-        std::fs::write(dir.join("Cargo.lock"), lock).unwrap();
-        std::fs::write(dir.join("src/lib.rs"), source).unwrap();
-        build(&dir, "hearing")
-    })
+
+fn hearing() -> &'static [u8] {
+    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    CODE.get_or_init(|| build(&written("hearing", HEARING), "hearing"))
 }
 
 #[test]
@@ -870,23 +869,7 @@ fn a_failed_plugin_only_blocks_the_call_where_it_failed() {
     );
 }
 
-fn arena() -> &'static [u8] {
-    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
-    CODE.get_or_init(|| {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("arena");
-        let plugin_crate = root
-            .join("crates/plugin")
-            .to_string_lossy()
-            .replace('\\', "/");
-        let manifest = format!(
-            "[package]\nname = \"arena\"\nversion = \"0.0.1\"\nedition = \"2024\"\n\n\
-            [lib]\ncrate-type = [\"cdylib\"]\n\n\
-            [dependencies]\nxo = {{ package = \"xo-plugin\", path = \"{plugin_crate}\" }}\n\n\
-            [profile.release]\nopt-level = \"s\"\nlto = true\nstrip = true\npanic = \"abort\"\n\n\
-            [workspace]\n"
-        );
-        let source = r#"use std::cell::Cell;
+const ARENA: &str = r#"use std::cell::Cell;
 use xo::*;
 
 thread_local! {
@@ -936,7 +919,7 @@ fn menu(player: Player, arena: &mut Arena) {
         .text(format!("Players waiting: {}", arena.entered))
         .button("Plain", plain_enter)
         .button_with_image("Play", "textures/items/diamond_shovel", state_enter)
-        .button("Closure", move |who| {
+        .button("Closure", move |who: Player| {
             let _keep = &watch;
             who.message("closure");
         })
@@ -946,7 +929,7 @@ fn menu(player: Player, arena: &mut Arena) {
 
 #[command("Opens another menu")]
 fn replace_menu(player: Player) {
-    let menu = Menu::new("Second").button("Fresh", |who| who.message("fresh"));
+    let menu = Menu::new("Second").button("Fresh", |who: Player| who.message("fresh"));
     player.show_menu(menu);
 }
 
@@ -970,7 +953,7 @@ fn bad_menu(player: Player, kind: String) {
 }
 
 #[command("Reports plugin state")]
-fn status(arena: &mut Arena) -> String {
+fn arena_state(arena: &mut Arena) -> String {
     let dropped = DROPPED.with(Cell::get);
     format!(
         "entered:{} dropped:{dropped} main:{}",
@@ -986,14 +969,10 @@ fn bad_edits() {
     fill([0, 120, 0], [16400, 120, 0], "snow");
 }
 "#;
-        std::fs::create_dir_all(dir.join("src")).unwrap();
-        std::fs::write(dir.join("Cargo.toml"), manifest).unwrap();
-        let lock = std::fs::read_to_string(root.join("examples/welcome/Cargo.lock")).unwrap();
-        let lock = lock.replace("\"welcome\"", "\"arena\"");
-        std::fs::write(dir.join("Cargo.lock"), lock).unwrap();
-        std::fs::write(dir.join("src/lib.rs"), source).unwrap();
-        build(&dir, "arena")
-    })
+
+fn arena() -> &'static [u8] {
+    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    CODE.get_or_init(|| build(&written("arena", ARENA), "arena"))
 }
 
 static MENU_FOLDER: Mutex<Vec<Plugin>> = Mutex::new(Vec::new());
@@ -1022,6 +1001,7 @@ fn menus_run_each_button_change_state_replace_close_and_drop_on_leave() {
     let ben = server.join("Ben");
     server.tick();
 
+    server.ticks(20);
     assert!(server.run(ana, "/menu").is_empty());
     let form = server.form(ana).unwrap();
     assert_eq!(form["title"], "Spleef");
@@ -1036,59 +1016,65 @@ fn menus_run_each_button_change_state_replace_close_and_drop_on_leave() {
     assert!(server.press_button(ana, "Plain"));
     assert_eq!(server.messages(ana), ["plain"]);
     assert_eq!(
-        server.run(ana, "/status"),
+        server.run(ana, "/arena-state"),
         ["entered:0 dropped:1 main:true"]
     );
 
+    server.ticks(20);
     assert!(server.run(ana, "/menu").is_empty());
     assert!(server.press_button(ana, "Play"));
     assert_eq!(server.messages(ana), ["entered:1"]);
     assert_eq!(
-        server.run(ana, "/status"),
+        server.run(ana, "/arena-state"),
         ["entered:1 dropped:2 main:true"]
     );
 
+    server.ticks(20);
     assert!(server.run(ana, "/menu").is_empty());
     assert_eq!(server.form(ana).unwrap()["content"], "Players waiting: 1");
     assert!(server.press_button(ana, "Closure"));
     assert_eq!(server.messages(ana), ["closure"]);
     assert_eq!(
-        server.run(ana, "/status"),
+        server.run(ana, "/arena-state"),
         ["entered:1 dropped:3 main:true"]
     );
 
+    server.ticks(20);
     assert!(server.run(ana, "/menu").is_empty());
     assert!(server.press_button(ana, "Not now"));
     assert!(server.messages(ana).is_empty());
     assert_eq!(
-        server.run(ana, "/status"),
+        server.run(ana, "/arena-state"),
         ["entered:1 dropped:4 main:true"]
     );
 
+    server.ticks(20);
     assert!(server.run(ana, "/menu").is_empty());
     server.close_form(ana);
     assert_eq!(
-        server.run(ana, "/status"),
+        server.run(ana, "/arena-state"),
         ["entered:1 dropped:5 main:true"]
     );
 
+    server.ticks(20);
     assert!(server.run(ana, "/menu").is_empty());
     assert!(server.run(ana, "/replace-menu").is_empty());
     assert_eq!(server.form(ana).unwrap()["title"], "Second");
     assert_eq!(
-        server.run(ana, "/status"),
+        server.run(ana, "/arena-state"),
         ["entered:1 dropped:6 main:true"]
     );
     assert!(!server.press_button(ana, "Play"));
     assert!(server.press_button(ana, "Fresh"));
     assert_eq!(server.messages(ana), ["fresh"]);
 
+    server.ticks(20);
     assert!(server.run(ana, "/menu").is_empty());
     assert!(server.form(ana).is_some());
     server.leave(ana);
     server.tick();
     assert_eq!(
-        server.run(ben, "/status"),
+        server.run(ben, "/arena-state"),
         ["entered:1 dropped:7 main:true"]
     );
 
@@ -1099,7 +1085,7 @@ fn menus_run_each_button_change_state_replace_close_and_drop_on_leave() {
     assert!(server.run(ben, "/bad-edits").is_empty());
     server.ticks(3);
     assert_eq!(
-        server.run(ben, "/status"),
+        server.run(ben, "/arena-state"),
         ["entered:1 dropped:7 main:true"]
     );
 }
@@ -1129,7 +1115,7 @@ fn a_replaced_plugin_ignores_answers_to_its_previous_menu() {
     assert!(server.press_button(ana, "Play"));
     assert!(server.messages(ana).is_empty());
     assert_eq!(
-        server.run(ana, "/status"),
+        server.run(ana, "/arena-state"),
         ["entered:0 dropped:0 main:true"]
     );
 
@@ -1137,7 +1123,7 @@ fn a_replaced_plugin_ignores_answers_to_its_previous_menu() {
     assert!(server.press_button(ana, "Play"));
     assert_eq!(server.messages(ana), ["entered:1"]);
     assert_eq!(
-        server.run(ana, "/status"),
+        server.run(ana, "/arena-state"),
         ["entered:1 dropped:1 main:true"]
     );
 }
@@ -1170,7 +1156,7 @@ fn a_refused_menu_delivers_the_closed_answer_to_the_plugin() {
     assert!(server.run(ana, "/menu").is_empty());
     assert_eq!(server.form(ana).unwrap()["title"], "Busy");
     assert_eq!(
-        server.run(ana, "/status"),
+        server.run(ana, "/arena-state"),
         ["entered:0 dropped:1 main:true"]
     );
 }
@@ -1211,7 +1197,7 @@ fn start_fills_unloaded_boxes_and_is_main_world_distinguishes_worlds() {
     let ana = server.join("Ana");
     server.tick();
     assert_eq!(
-        server.run(ana, "/status"),
+        server.run(ana, "/arena-state"),
         ["entered:0 dropped:0 main:true"]
     );
     server.messages(ana);
@@ -1223,7 +1209,7 @@ fn start_fills_unloaded_boxes_and_is_main_world_distinguishes_worlds() {
     server.ticks(5);
     assert_eq!(server.whereabouts(ana), Some("sky"));
     assert_eq!(
-        server.run(ana, "/status"),
+        server.run(ana, "/arena-state"),
         ["entered:0 dropped:0 main:false"]
     );
     server.messages(ana);
@@ -1233,5 +1219,350 @@ fn start_fills_unloaded_boxes_and_is_main_world_distinguishes_worlds() {
         server
             .messages(ana)
             .contains(&"judge_main:false".to_owned())
+    );
+}
+
+const CONFIGURED: &str = r#"use xo::*;
+
+options! {
+    "If the winner gets a prize"
+    prize: bool = true,
+    "Small count"
+    small: u8 = 7,
+    "Medium count"
+    medium: u16 = 500,
+    "Seconds before a match begins"
+    countdown: u32 = 5,
+    "Signed offset"
+    offset: i32 = -12,
+    "Speed multiplier"
+    speed: f32 = 1.5,
+    "Message with special characters"
+    note: String = "Line 1\nLine \"2\" \\ tab\there",
+}
+
+#[derive(Default)]
+struct Runs {
+    starts: u32,
+    calls: u32,
+}
+
+#[event]
+fn start(runs: &mut Runs) {
+    runs.starts += 1;
+}
+
+#[command("Shows the current options")]
+fn show(runs: &mut Runs) -> String {
+    runs.calls += 1;
+    let o = options();
+    format!(
+        "{}|{}|{}|{}|{}|{}|{}|{},{}",
+        o.prize, o.small, o.medium, o.countdown, o.offset, o.speed, o.note, runs.starts, runs.calls
+    )
+}
+
+#[event]
+fn chat(message: String) -> Answer {
+    if message == "check" {
+        return deny(format!("{}:{}", options().countdown, options().prize));
+    }
+    allow()
+}
+"#;
+
+fn configured() -> &'static [u8] {
+    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    CODE.get_or_init(|| build(&written("configured", CONFIGURED), "configured"))
+}
+
+#[test]
+fn plugin_options_use_defaults_written_file_and_changed_values() {
+    let base = plugin("configured", configured());
+    assert!(base.has_options());
+    let expected_default = "true|7|500|5|-12|1.5|Line 1\nLine \"2\" \\ tab\there|1,1";
+
+    let mut world = server(GameMode::Creative, [base.clone()]);
+    let ana = world.join("Ana");
+    assert_eq!(world.run(ana, "/show"), [expected_default]);
+    world.messages(ana);
+    world.say(ana, "check");
+    assert_eq!(world.messages(ana), ["5:true"]);
+
+    let written = base.default_options().unwrap();
+    assert!(written.contains("# Seconds before a match begins\ncountdown = 5\n"));
+    assert!(written.contains("# Message with special characters\n"));
+    let from_written = base.with_options(&written).unwrap();
+    let mut world = server(GameMode::Creative, [from_written]);
+    let ana = world.join("Ana");
+    assert_eq!(world.run(ana, "/show"), [expected_default]);
+
+    let changed = base
+        .with_options(
+            "prize = false\n\
+            small = 255\n\
+            medium = 65535\n\
+            countdown = 4294967295\n\
+            offset = -2147483648\n\
+            speed = -2.25\n\
+            note = \"Hi!\\nNext \\\"line\\\" \\\\ ok\"\n",
+        )
+        .unwrap();
+    let mut world = server(GameMode::Creative, [changed]);
+    let ana = world.join("Ana");
+    assert_eq!(
+        world.run(ana, "/show"),
+        ["false|255|65535|4294967295|-2147483648|-2.25|Hi!\nNext \"line\" \\ ok|1,1"]
+    );
+    world.messages(ana);
+    world.say(ana, "check");
+    assert_eq!(world.messages(ana), ["4294967295:false"]);
+
+    let partial = base.with_options("countdown = 12\nspeed = 2\n").unwrap();
+    let mut world = server(GameMode::Creative, [partial]);
+    let ana = world.join("Ana");
+    assert_eq!(
+        world.run(ana, "/show"),
+        ["true|7|500|12|-12|2|Line 1\nLine \"2\" \\ tab\there|1,1"]
+    );
+}
+
+#[test]
+fn plugin_options_errors_name_file_option_and_expected() {
+    let base = plugin("configured", configured());
+    let cases = [
+        ("extra = 1", "extra", "countdown"),
+        ("prize = \"yes\"", "prize", "true or false"),
+        ("small = \"ten\"", "small", "255"),
+        ("small = 256", "small", "255"),
+        ("small = -1", "small", "255"),
+        ("medium = true", "medium", "65535"),
+        ("medium = 65536", "medium", "65535"),
+        ("medium = -1", "medium", "65535"),
+        ("countdown = 1.5", "countdown", "4294967295"),
+        ("countdown = -1", "countdown", "4294967295"),
+        ("countdown = 4294967296", "countdown", "4294967295"),
+        ("offset = \"no\"", "offset", "-2147483648"),
+        ("offset = 2147483648", "offset", "2147483647"),
+        ("offset = -2147483649", "offset", "-2147483648"),
+        ("speed = true", "speed", "decimal"),
+        ("speed = nan", "speed", "finite"),
+        ("speed = inf", "speed", "finite"),
+        ("speed = 1e300", "speed", "finite"),
+        ("note = 42", "note", "text"),
+    ];
+    for (input, option, expected) in cases {
+        let err = base.with_options(input).err().unwrap().to_string();
+        assert!(
+            err.contains("config/configured.toml")
+                && err.contains(option)
+                && err.contains(expected),
+            "{input} -> {err}"
+        );
+    }
+    let long_text = format!("note = \"{}\"", "a".repeat(4_097));
+    let err = base.with_options(&long_text).err().unwrap().to_string();
+    assert!(
+        err.contains("config/configured.toml") && err.contains("note") && err.contains("4096"),
+        "{err}"
+    );
+    let syntax = base.with_options("countdown = ").err().unwrap().to_string();
+    assert!(syntax.contains("config/configured.toml"), "{syntax}");
+}
+
+static CONFIGURED_FOLDER: Mutex<Vec<Plugin>> = Mutex::new(Vec::new());
+
+fn change_configured_folder(plugins: Vec<Plugin>) {
+    *CONFIGURED_FOLDER
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = plugins;
+}
+
+struct ConfiguredFolder;
+
+impl Module for ConfiguredFolder {
+    type Player = ();
+
+    fn prepare(setup: &mut Setup) -> Result<(), SetupError> {
+        setup.options_from(|| {
+            let plugins = CONFIGURED_FOLDER
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            Ok(plugins.iter().cloned().collect::<Plugins>())
+        })
+    }
+}
+
+#[test]
+fn a_reload_changing_one_option_restarts_only_that_plugin() {
+    let base = plugin("configured", configured());
+    let initial = base.with_options("countdown = 5\n").unwrap();
+    change_configured_folder(vec![plugin("welcome", welcome()), initial]);
+    let modules = Plugins::default().add_to(Modules::default().with(|| ConfiguredFolder));
+    let mut world = match TestServer::with_modules(GameMode::Creative, &modules) {
+        Ok(world) => world,
+        Err(err) => unreachable!("{err}"),
+    };
+    world.start();
+    let ana = world.join("Ana");
+    assert_eq!(world.run(ana, "/visits"), ["1 visits"]);
+    assert_eq!(
+        world.run(ana, "/show"),
+        ["true|7|500|5|-12|1.5|Line 1\nLine \"2\" \\ tab\there|1,1"]
+    );
+
+    let updated = base.with_options("countdown = 9\n").unwrap();
+    change_configured_folder(vec![plugin("welcome", welcome()), updated]);
+    assert!(world.reload_options().is_ok());
+    world.tick();
+    assert_eq!(world.run(ana, "/visits"), ["1 visits"]);
+    assert_eq!(
+        world.run(ana, "/show"),
+        ["true|7|500|9|-12|1.5|Line 1\nLine \"2\" \\ tab\there|1,1"]
+    );
+
+    let same_value = base.with_options("# still nine\ncountdown = 9\n").unwrap();
+    change_configured_folder(vec![plugin("welcome", welcome()), same_value]);
+    assert!(world.reload_options().is_ok());
+    world.tick();
+    assert_eq!(world.run(ana, "/visits"), ["1 visits"]);
+    assert_eq!(
+        world.run(ana, "/show"),
+        ["true|7|500|9|-12|1.5|Line 1\nLine \"2\" \\ tab\there|1,2"]
+    );
+}
+
+#[test]
+fn untrusted_plugin_option_descriptions_are_checked() {
+    let options_wasm = |bytes: &str, length: usize| {
+        handmade(&format!(
+            r#"(data (i32.const 64) "{bytes}")
+            (func (export "xo1:event:start"))
+            (func (export "xo1:options") (call $send (i32.const 64) (i32.const {length})))"#
+        ))
+    };
+
+    let wrong_verdict = options_wasm(r"\02\00", 2);
+    assert!(matches!(
+        Plugin::load("wrong", &wrong_verdict),
+        Err(PluginError::UnknownMessage)
+    ));
+
+    let bad_name = options_wasm(r"\02\06\01\03Bad\02ok\00\01", 12);
+    assert!(matches!(
+        Plugin::load("bad", &bad_name),
+        Err(PluginError::InvalidOptions(_))
+    ));
+
+    let empty_name = options_wasm(r"\02\06\01\00\02ok\00\01", 9);
+    assert!(matches!(
+        Plugin::load("empty_name", &empty_name),
+        Err(PluginError::InvalidOptions(_))
+    ));
+
+    let long_name_bytes = format!(r"\02\06\01\41{}\02ok\00\01", "a".repeat(65));
+    let long_name = options_wasm(&long_name_bytes, 4 + 65 + 5);
+    assert!(matches!(
+        Plugin::load("long_name", &long_name),
+        Err(PluginError::InvalidOptions(_))
+    ));
+
+    let duplicate = options_wasm(r"\02\06\02\01a\02ok\00\01\01a\02ok\00\00", 17);
+    assert!(matches!(
+        Plugin::load("dup", &duplicate),
+        Err(PluginError::InvalidOptions(_))
+    ));
+
+    let nan_default = options_wasm(r"\02\06\01\01x\02ok\05\00\00\c0\7f", 13);
+    assert!(matches!(
+        Plugin::load("nan", &nan_default),
+        Err(PluginError::InvalidOptions(_))
+    ));
+
+    let long_comment_bytes = format!(r"\02\06\01\01x\81\04{}\00\01", "a".repeat(513));
+    let long_comment = options_wasm(&long_comment_bytes, 7 + 513 + 2);
+    assert!(matches!(
+        Plugin::load("long_comment", &long_comment),
+        Err(PluginError::InvalidOptions(_))
+    ));
+
+    let long_text_bytes = format!(r"\02\06\01\01x\02ok\06\81\20{}", "a".repeat(4_097));
+    let long_text = options_wasm(&long_text_bytes, 11 + 4_097);
+    assert!(matches!(
+        Plugin::load("long_text", &long_text),
+        Err(PluginError::InvalidOptions(_))
+    ));
+
+    let mut too_many_bytes = String::from(r"\02\06\81\01");
+    for index in 0..129 {
+        too_many_bytes.push_str(&format!(r"\04a{index:03}\01c\00\01"));
+    }
+    let too_many = options_wasm(&too_many_bytes, 4 + 129 * 9);
+    assert!(matches!(
+        Plugin::load("too_many", &too_many),
+        Err(PluginError::InvalidOptions(_))
+    ));
+}
+
+#[test]
+fn plugin_options_files_are_created_kept_and_checked_against_modules() {
+    let root = std::env::temp_dir().join(format!("xo-plugin-opts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let plugins_dir = root.join("plugins");
+    let config_dir = root.join("config");
+    std::fs::create_dir_all(&plugins_dir).unwrap();
+    std::fs::write(plugins_dir.join("configured.wasm"), configured()).unwrap();
+
+    let loaded = xo_server::read_plugins(&plugins_dir, &config_dir, &["combat"]).unwrap();
+    assert_eq!(loaded.iter().count(), 1);
+    let file = config_dir.join("configured.toml");
+    let created = std::fs::read_to_string(&file).unwrap();
+    assert!(created.contains("# Seconds before a match begins\ncountdown = 5\n"));
+
+    let edited = "# owned by server\ncountdown = 42\n";
+    std::fs::write(&file, edited).unwrap();
+    let reloaded = xo_server::read_plugins(&plugins_dir, &config_dir, &["combat"]).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+    let mut world = server(GameMode::Creative, reloaded.iter().cloned());
+    let ana = world.join("Ana");
+    assert_eq!(
+        world.run(ana, "/show"),
+        ["true|7|500|42|-12|1.5|Line 1\nLine \"2\" \\ tab\there|1,1"]
+    );
+
+    let collision = xo_server::read_plugins(&plugins_dir, &config_dir, &["configured"])
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(collision.contains("configured"), "{collision}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn unsupported_option_kind_fails_to_compile_with_clear_message() {
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("plugins");
+    let source = r#"use xo::*;
+
+options! {
+    "Not allowed"
+    huge: u64 = 5,
+}
+"#;
+    let folder = written("bad_option_kind", source);
+
+    let output = Command::new(env!("CARGO"))
+        .args(["check", "--locked", "--target", "wasm32-wasip1"])
+        .arg("--manifest-path")
+        .arg(folder.join("Cargo.toml"))
+        .arg("--target-dir")
+        .arg(&target)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("bool, u8, u16, u32, i32, f32, String"),
+        "{stderr}"
     );
 }

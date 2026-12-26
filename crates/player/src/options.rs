@@ -82,6 +82,11 @@ impl OptionPlans {
         !self.files.is_empty()
     }
 
+    #[must_use]
+    pub fn file_names(&self) -> Vec<&'static str> {
+        self.files.iter().map(|plan| plan.name).collect()
+    }
+
     pub fn read<E: fmt::Display>(
         &self,
         mut written: impl FnMut(&str, &str) -> Result<String, E>,

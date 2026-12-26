@@ -66,13 +66,13 @@ pub use halls::{Halls, MAX_WAITING_MESSAGES, OpenHalls};
 pub use ledger::{DATA_PATH, LedgerOrder, LedgerThread};
 pub use logs::{LogFolder, MAX_LOG_BYTES, one_entry, start_logs};
 pub use packs::{MAX_PACKS_FOLDER_FILES, PACKS_FOLDER, read_packs};
+pub use plugins::{PLUGINS_FOLDER, read_plugins};
 pub use status::{TickSummary, TickTimes, WorldStatus, uptime};
 
 use crate::import::WorldToImport;
 use crate::level::{Events, Hub, LEVEL_COMMANDS, LevelCommand, Route, start_main};
-use crate::options::read_options;
+use crate::options::{OPTIONS_FOLDER, read_options};
 use crate::packs::Download;
-use crate::plugins::{PLUGINS_FOLDER, read_plugins};
 use crate::upkeep::{Upkeep, WAITING_REQUESTS};
 use crate::worlds::WorldOpener;
 
@@ -279,12 +279,19 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     }
     let modules = Plugins::default().add_to(modules);
     let mut setup = modules.prepare().map_err(io::Error::other)?;
-    let plugins = setup.options_from(|| Ok(read_plugins(Path::new(PLUGINS_FOLDER))?));
-    plugins.map_err(io::Error::other)?;
     let is_wanted = |feature| is_wanted(&config.gameplay, feature);
     let modules = with_features(modules, &mut setup, is_wanted).map_err(io::Error::other)?;
     let packs = read_packs(Path::new(PACKS_FOLDER), &config.packs, &mut setup)?;
     let packs = Arc::new(packs);
+    let taken_options = setup.option_names();
+    let plugins = setup.options_from(move || {
+        Ok(read_plugins(
+            Path::new(PLUGINS_FOLDER),
+            Path::new(OPTIONS_FOLDER),
+            &taken_options,
+        )?)
+    });
+    plugins.map_err(io::Error::other)?;
     let ledger = LedgerThread::start(Path::new(DATA_PATH), setup.take_ledger())?;
     let option_files = Arc::new(setup.take_options());
     let (options_tx, options) = watch::channel(read_options(&option_files)?);
