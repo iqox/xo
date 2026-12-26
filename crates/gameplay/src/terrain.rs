@@ -1,7 +1,8 @@
 mod land;
 mod noise;
 
-use land::{Cover, Ground, SEA_LEVEL, Tree};
+pub(crate) use land::Tree;
+use land::{Cover, Ground, SEA_LEVEL};
 use xo_player::{GeneratorBlocks, Module, Setup, SetupError};
 use xo_world::{Column, Generator, MAX_Y, MIN_Y};
 

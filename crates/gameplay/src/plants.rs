@@ -3,6 +3,7 @@ use xo_protocol::GameMode;
 use xo_world::BlockSet;
 
 use crate::bone_meal::{BONE_MEAL, fertilize, pick};
+use crate::trees::{self, is_sapling, tree};
 
 const PICKS_PER_SUB_CHUNK: u8 = 3;
 const CROPS: [&str; 4] = [
@@ -25,6 +26,7 @@ const WART_CHANCE: f64 = 0.1;
 const BUSH: &str = "minecraft:sweet_berry_bush";
 const RIPE_BUSH: i32 = 3;
 const BUSH_CHANCE: f64 = 1.0 / 3.0;
+const SAPLING_CHANCE: f64 = 1.0 / 7.0;
 const SLOWNESS: f64 = 25.0;
 const FACING: &str = "facing_direction";
 const FRUIT_SIDES: [(i32, i32, i32); 4] = [(2, 0, -1), (3, 0, 1), (4, -1, 0), (5, 1, 0)];
@@ -39,7 +41,7 @@ const FRUIT_GROUND: [&str; 9] = [
     "minecraft:mycelium",
     "minecraft:podzol",
 ];
-const DIRT: &str = "minecraft:dirt";
+pub(crate) const DIRT: &str = "minecraft:dirt";
 const WET: i32 = 7;
 const WATER_REACH: i32 = 4;
 const FACE_DOWN: u8 = 0;
@@ -67,6 +69,7 @@ impl Module for Plants {
             CROPS.contains(&name)
                 || STALKS.contains(&name)
                 || is_stem(name)
+                || is_sapling(name)
                 || [WART, BUSH].contains(&name)
         });
         self.farmland = level.blocks_named(|name| name == FARMLAND);
@@ -101,6 +104,12 @@ impl Module for Plants {
             };
             if STALKS.contains(&name.as_str()) {
                 grow_stalk(level, position, block, &name);
+                continue;
+            }
+            if is_sapling(&name) {
+                if level.roll() < SAPLING_CHANCE {
+                    grow_sapling(level, position, block);
+                }
                 continue;
             }
             let (property, ripe, chance) = match name.as_str() {
@@ -280,6 +289,19 @@ fn finds_water(level: &Level, [x, y, z]: [i32; 3]) -> Option<bool> {
         }
     }
     is_known.then_some(false)
+}
+
+fn grow_sapling(level: &mut Control<'_, Plants>, position: [i32; 3], sapling: u32) {
+    let is_young = level.block_property(sapling, trees::AGE) == Some(0);
+    let older = level.with_block_property(sapling, trees::AGE, 1);
+    let changes = if is_young {
+        older.map(|older| vec![(position, older)])
+    } else {
+        tree(level, position)
+    };
+    if let Some(changes) = changes {
+        let _ = level.set_blocks(&changes);
+    }
 }
 
 fn grow_stalk(level: &mut Control<'_, Plants>, position: [i32; 3], block: u32, name: &str) {

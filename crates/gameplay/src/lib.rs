@@ -20,6 +20,7 @@ pub mod plants;
 mod potions;
 pub mod projectiles;
 pub mod terrain;
+mod trees;
 
 use xo_player::{Feature, Module, Modules, Setup, SetupError};
 

@@ -401,3 +401,82 @@ fn a_ripe_bush_is_picked_with_bone_meal_in_the_hand() {
     assert!((2..=3).contains(&berries(&server)));
     assert_eq!(bone_meal(&server, ana), 61);
 }
+
+fn tree_blocks(server: &TestServer, ending: &str) -> Vec<[i32; 3]> {
+    let [x, y, z] = PLANT;
+    let cells = (-6..=6).flat_map(|side_x| (0..14).map(move |up| (side_x, up)));
+    let cells =
+        cells.flat_map(|(side_x, up)| (-6..=6).map(move |side_z| [x + side_x, y + up, z + side_z]));
+    let same = cells.filter(|place| {
+        let name = server.block_at(*place);
+        name.is_some_and(|name| name.ends_with(ending))
+    });
+    same.collect()
+}
+
+#[test]
+fn every_sapling_grows_into_its_own_tree_with_bone_meal() {
+    for (wood, trunks) in [
+        ("oak", 4..=6),
+        ("birch", 5..=7),
+        ("jungle", 4..=6),
+        ("cherry", 4..=6),
+        ("poplar", 6..=8),
+        ("spruce", 6..=8),
+        ("acacia", 5..=7),
+        ("dark_oak", 24..=32),
+        ("pale_oak", 24..=32),
+    ] {
+        let sapling = format!("{wood}_sapling");
+        let (mut server, ana) = garden("grass_block", &sapling);
+        if wood.ends_with("_oak") {
+            let [x, y, z] = NEAR;
+            till(&mut server, ana, PLANT);
+            assert_eq!(bone_meal(&server, ana), 64, "{wood} needs four saplings");
+            fill(&mut server, NEAR, [x + 1, y, z + 1], "grass_block");
+            fill(&mut server, PLANT, [x + 1, y + 1, z + 1], &sapling);
+        }
+        for _ in 0..40 {
+            if server.block_at(PLANT) != Some(&format!("minecraft:{sapling}")) {
+                break;
+            }
+            till(&mut server, ana, PLANT);
+        }
+        let logs = tree_blocks(&server, &format!("{wood}_log"));
+        let leaves = tree_blocks(&server, &format!("{wood}_leaves"));
+        assert!(trunks.contains(&logs.len()), "{wood}: {}", logs.len());
+        assert!(leaves.len() > 15, "{wood}: {}", leaves.len());
+        assert!(tree_blocks(&server, "_sapling").is_empty(), "{wood}");
+        assert_eq!(server.block_at(NEAR), Some("minecraft:dirt"));
+        assert!(bone_meal(&server, ana) < 64);
+    }
+}
+
+#[test]
+fn a_sapling_without_room_stays_and_wastes_no_bone_meal() {
+    let (mut server, ana) = garden("grass_block", "oak_sapling");
+    let roof = [PLANT[0], PLANT[1] + 3, PLANT[2]];
+    fill(&mut server, roof, roof, "stone");
+    for _ in 0..10 {
+        till(&mut server, ana, PLANT);
+    }
+    assert_eq!(server.block_at(PLANT), Some("minecraft:oak_sapling"));
+    assert_eq!(server.block_at(roof), Some("minecraft:stone"));
+    assert_eq!(bone_meal(&server, ana), 64);
+}
+
+#[test]
+fn a_sapling_becomes_a_tree_by_itself_around_what_was_built() {
+    let (mut server, _) = garden("grass_block", "oak_sapling");
+    let wall = [PLANT[0] + 1, PLANT[1], PLANT[2]];
+    let top = [wall[0], wall[1] + 5, wall[2]];
+    fill(&mut server, wall, top, "stone");
+    for _ in 0..2_000 {
+        server.ticks(100);
+        if server.block_at(PLANT) == Some("minecraft:oak_log") {
+            break;
+        }
+    }
+    assert_eq!(server.block_at(PLANT), Some("minecraft:oak_log"));
+    assert_eq!(tree_blocks(&server, "minecraft:stone").len(), 6);
+}

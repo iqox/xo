@@ -2,6 +2,7 @@ use xo_player::{Control, Level, Particle, PlayerId, Sound};
 use xo_protocol::{GameMode, SOUND_BERRIES_PICKED};
 
 use crate::plants::{Plants, TALLEST_STALK, center};
+use crate::trees::tree;
 
 pub(crate) const BONE_MEAL: &str = "minecraft:bone_meal";
 const USING_SOUND: &str = "item.bone_meal.use";
@@ -16,6 +17,7 @@ const CROPS: [&str; 6] = [
 const GROWTH: &str = "growth";
 const RIPE_CROP: i32 = 7;
 const RIPE_BERRIES: i32 = 3;
+const TREE_CHANCE: f64 = 0.45;
 const SPROUTS: usize = 14;
 const SPROUT_SIDES: [i32; 7] = [-3, -2, -1, 0, 1, 2, 3];
 const SPROUTING: [&str; 6] = [
@@ -27,7 +29,7 @@ const SPROUTING: [&str; 6] = [
     "minecraft:poppy",
 ];
 
-type Change = ([i32; 3], u32);
+pub(crate) type Change = ([i32; 3], u32);
 
 pub(crate) fn fertilize(level: &mut Control<'_, Plants>, id: PlayerId, position: [i32; 3]) {
     if let Some((bush, picked)) = ripe_bush(level, position) {
@@ -42,6 +44,17 @@ pub(crate) fn fertilize(level: &mut Control<'_, Plants>, id: PlayerId, position:
     let is_meadow = level.terrain().name_at(position) == Some("minecraft:grass_block");
     let has_grown = if is_meadow {
         sprout(level, id, position)
+    } else if let Some(tree) = tree(level, position) {
+        if level.roll() < TREE_CHANCE {
+            plant(level, id, &tree)
+        } else {
+            let mut player = level.player(id);
+            let mut parts = tree.iter();
+            parts.all(|(place, block)| {
+                let player = player.as_mut();
+                player.is_some_and(|player| player.may_place(*place, *block))
+            })
+        }
     } else {
         let step = pick(level, 4);
         let changes = grown(level, position, step);
