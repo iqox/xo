@@ -647,6 +647,7 @@ fn items_wake_when_a_block_beside_them_changes() {
     server.walk(1, [17.0, FLOOR, 0.5]);
     server.walk(1, [8.0, FLOOR, 4.5]);
     server.break_block(1, [8.0, FLOOR, 4.5], [4, 64, 4]);
+    server.tick();
     assert!(!server.only_item().is_resting());
     server.settle();
     assert!(near(server.only_item().position()[1], FLOOR));

@@ -85,6 +85,7 @@ pub struct DroppedItems {
     other_entities: BTreeMap<[i32; 2], Vec<Arc<NbtTag>>>,
     changes: Vec<ItemChange>,
     unsaved: BTreeSet<[i32; 2]>,
+    stirred: BTreeMap<[i32; 3], Vec<[i32; 3]>>,
     next_id: u64,
     scatter: u64,
 }
@@ -322,6 +323,7 @@ impl DroppedItems {
             other_entities: BTreeMap::new(),
             changes: Vec::new(),
             unsaved: BTreeSet::new(),
+            stirred: BTreeMap::new(),
             next_id: FIRST_DROPPED_ITEM_ID,
             scatter: FIRST_SCATTER,
         }
@@ -614,27 +616,43 @@ impl DroppedItems {
     }
 
     pub(crate) fn wake(&mut self, position: [i32; 3]) {
-        let around = [-1, 1].map(|side| {
-            let [x, y, z] = position.map(|axis| axis.saturating_add(side));
-            column_position([x, y, z])
-        });
-        for x in around[0][0]..=around[1][0] {
-            for z in around[0][1]..=around[1][1] {
-                for id in self.chunks.get(&[x, z]).into_iter().flatten() {
-                    if let Some(item) = self.items.get_mut(id)
-                        && item.position.iter().zip(position).all(|(axis, block)| {
-                            (axis - f64::from(block) - 0.5).abs()
-                                <= 1.0 + f64::from(DROPPED_ITEM_SIZE)
-                        })
-                    {
-                        item.is_resting = false;
-                    }
+        if self.items.is_empty() {
+            return;
+        }
+        let [low, high] = [-1, 1].map(|side| cell(position.map(|axis| axis.saturating_add(side))));
+        for x in low[0]..=high[0] {
+            for y in low[1]..=high[1] {
+                for z in low[2]..=high[2] {
+                    self.stirred.entry([x, y, z]).or_default().push(position);
                 }
             }
         }
     }
 
+    #[allow(clippy::cast_possible_truncation)]
+    fn wake_stirred(&mut self) {
+        let stirred = std::mem::take(&mut self.stirred);
+        let chunks: BTreeSet<_> = stirred.keys().map(|[x, _, z]| [x >> 2, z >> 2]).collect();
+        for id in chunks
+            .iter()
+            .filter_map(|chunk| self.chunks.get(chunk))
+            .flatten()
+        {
+            let Some(item) = self.items.get_mut(id).filter(|item| item.is_resting) else {
+                continue;
+            };
+            let near = stirred.get(&cell(item.position.map(|axis| axis.floor() as i32)));
+            let is_touched = near.into_iter().flatten().any(|block| {
+                item.position.iter().zip(block).all(|(axis, block)| {
+                    (axis - f64::from(*block) - 0.5).abs() <= 1.0 + f64::from(DROPPED_ITEM_SIZE)
+                })
+            });
+            item.is_resting = !is_touched;
+        }
+    }
+
     pub(crate) fn tick(&mut self, world: &World, is_active: &dyn Fn([i32; 2]) -> bool) {
+        self.wake_stirred();
         let active = self.chunks.iter().filter(|(chunk, _)| is_active(**chunk));
         let active: Vec<u64> = active.flat_map(|(_, ids)| ids).copied().collect();
         for id in active {
@@ -912,4 +930,8 @@ fn read_vector(stored: &NbtTag) -> Option<[f64; 3]> {
         }
         _ => None,
     }
+}
+
+fn cell(position: [i32; 3]) -> [i32; 3] {
+    position.map(|axis| axis >> 2)
 }

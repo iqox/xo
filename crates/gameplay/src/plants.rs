@@ -111,7 +111,10 @@ impl Module for Plants {
             let above = level.world().block([x, y, z]);
             let is_covered = above.is_some_and(|above| level.is_full_block(above));
             let is_soft = matches!(level.terrain().name_at(ground), Some(FARMLAND | GRASS_PATH));
-            if let Some(dirt) = level.block(DIRT).filter(|_| is_covered && is_soft) {
+            if is_covered
+                && is_soft
+                && let Some(dirt) = level.block(DIRT)
+            {
                 let _ = level.set_block(ground, dirt);
             }
         }

@@ -36,8 +36,7 @@ pub(crate) fn loosen_around(level: &mut Control<'_, Plants>, position: [i32; 3])
         let is_wild = level.terrain().name_of(leaves).is_some_and(is_leaves)
             && level.block_property(leaves, IS_PLACED) == Some(0)
             && level.block_property(leaves, IS_LOOSE) == Some(0);
-        let loose = level.with_block_property(leaves, IS_LOOSE, 1);
-        if let Some(loose) = loose.filter(|_| is_wild) {
+        if is_wild && let Some(loose) = level.with_block_property(leaves, IS_LOOSE, 1) {
             let _ = level.set_block(place, loose);
         }
     }
