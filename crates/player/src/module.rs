@@ -98,6 +98,15 @@ pub trait Module: Send + Sized + 'static {
         Decision::Allow
     }
 
+    fn may_click(
+        &mut self,
+        _player: &mut PlayerView<'_, Self::Player>,
+        _terrain: &Terrain<'_>,
+        _position: [i32; 3],
+    ) -> Decision {
+        Decision::Allow
+    }
+
     fn may_use(
         &mut self,
         _player: &mut PlayerView<'_, Self::Player>,
@@ -547,6 +556,7 @@ impl<M: Module> Installed for Installation<M> {
             Attempt::Run(line) => module.may_run(player, line),
             Attempt::Break(broken) => module.may_break(player, terrain, broken),
             Attempt::Place(placed) => module.may_place(player, terrain, placed),
+            Attempt::Click(position) => module.may_click(player, terrain, *position),
             Attempt::Use(position) => module.may_use(player, terrain, *position),
             Attempt::Drop(stack) => module.may_drop(player, stack),
             Attempt::Consume(stack) => module.may_consume(player, stack),

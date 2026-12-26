@@ -32,6 +32,7 @@ pub enum Attempt<'a> {
     Run(&'a str),
     Break(&'a mut BlockBreak),
     Place(&'a BlockPlacement),
+    Click([i32; 3]),
     Use([i32; 3]),
     Drop(&'a ItemStack),
     Consume(&'a ItemStack),

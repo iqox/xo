@@ -377,6 +377,7 @@ pub struct PlaySession {
     worn: Option<(u8, i32)>,
     facts: Vec<Fact>,
     last_click: u8,
+    is_click_refused: bool,
     last_actor_click: u8,
     using: Option<(i32, u8)>,
     cooldowns: BTreeMap<i32, (String, u32)>,
@@ -458,6 +459,7 @@ impl PlaySession {
             worn: None,
             facts: Vec::new(),
             last_click: 0,
+            is_click_refused: false,
             last_actor_click: 0,
             using: None,
             cooldowns: BTreeMap::new(),
@@ -2711,6 +2713,9 @@ impl PlaySession {
                 if let Ok(hotbar_slot) = u8::try_from(use_item.hotbar_slot) {
                     self.select(hotbar_slot);
                 }
+                if self.refuses_click(world, around, use_item, out) {
+                    return;
+                }
                 let click = self.click(use_item);
                 let is_answered = self
                     .use_container(world, containers, dropped, around, use_item, out)
@@ -2735,6 +2740,32 @@ impl PlaySession {
             }
             _ => {}
         }
+    }
+
+    fn refuses_click(
+        &mut self,
+        world: &World,
+        around: &mut dyn Surroundings,
+        use_item: &UseItem,
+        out: &mut Vec<GamePacket>,
+    ) -> bool {
+        let position = use_item.position;
+        if use_item.trigger != TRIGGER_SIMULATION_TICK {
+            self.is_click_refused = self.within_reach(position)
+                && !around.allows(self, world, Attempt::Click(position));
+        }
+        if !self.is_click_refused {
+            return false;
+        }
+        self.last_click = TICKS_BETWEEN_USES;
+        self.inventory_outdated = true;
+        for position in [Some(position), neighbour(position, use_item.face)]
+            .into_iter()
+            .flatten()
+        {
+            send_block(world, position, out);
+        }
+        true
     }
 
     fn click(&mut self, use_item: &UseItem) -> Option<usize> {

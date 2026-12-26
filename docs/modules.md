@@ -73,7 +73,7 @@ All the methods of `Module` have an answer of their own, so write only those you
 | --- | --- |
 | `may_join` | Enters the world. It only has the profile |
 | `may_say`, `may_run` | Writes in the chat, or uses a command. `may_say` can change the text |
-| `may_break`, `may_place`, `may_use` | Breaks, places, or clicks a block. `may_break` can change the `drops` |
+| `may_break`, `may_place`, `may_click`, `may_use` | Breaks, places, clicks any block, or clicks one that opens or does something. `may_break` can change the `drops` |
 | `may_drop`, `may_pick_up`, `may_move_items` | Drops, picks up, or moves items |
 | `may_consume`, `may_craft` | Eats or drinks, or [crafts](#stations-and-recipes) |
 | `may_hurt`, `may_die` | Is hurt or dies. Both can change the numbers |
