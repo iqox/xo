@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -258,7 +259,15 @@ fn run_apart(
         .spawn(move || {
             let storage = ClosingStorage(Some(storage));
             let mut task = task;
-            runtime.block_on(task.run(commands, orders, replies));
+            let mut replies = replies;
+            let run = task.run(commands, orders, &mut replies);
+            if catch_unwind(AssertUnwindSafe(|| runtime.block_on(run))).is_err() {
+                tracing::error!(world = %task.level.name(), "the world failed, saving what it had");
+                let rescue = task.rescue(&mut replies);
+                if catch_unwind(AssertUnwindSafe(|| runtime.block_on(rescue))).is_err() {
+                    tracing::error!("the latest changes of the world could not be saved");
+                }
+            }
             drop(task);
             drop(storage);
             let _ = ended.send(());
@@ -351,7 +360,7 @@ impl LevelTask {
         &mut self,
         mut commands: mpsc::Receiver<LevelCommand>,
         mut orders: mpsc::Receiver<Instruction>,
-        mut replies: mpsc::Receiver<StorageReply>,
+        replies: &mut mpsc::Receiver<StorageReply>,
     ) {
         let mut ticker = interval(TICK_INTERVAL);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -403,6 +412,17 @@ impl LevelTask {
             if self.is_closing && !self.level.is_saving() {
                 return;
             }
+        }
+    }
+
+    async fn rescue(&mut self, replies: &mut mpsc::Receiver<StorageReply>) {
+        self.is_closing = true;
+        self.level.request_save();
+        while self.ask_storage() && self.level.is_saving() {
+            let Some(reply) = replies.recv().await else {
+                break;
+            };
+            self.hear_storage(reply).await;
         }
     }
 
