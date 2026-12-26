@@ -1,18 +1,21 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use xo_player::{
-    Cause, Click, Control, Death, INVENTORY_SLOTS, Impact, Level, MAX_PROJECTILES, Module,
+    Cause, Click, Control, Death, Display, INVENTORY_SLOTS, Impact, Level, MAX_PROJECTILES, Module,
     PROJECTILE_LIFE_TICKS, Particle, PlaySession, PlayerControl, PlayerId, Projectile, Sound,
     Struck, seconds,
 };
 use xo_protocol::{Enchantment, GameMode, ItemStack};
 
-use crate::potions::{apply_action, potion_spec};
+use crate::experience::points_between;
+use crate::potions::{PotionAction, apply_action, apply_lingering, potion_spec};
 
 const VANILLA_PEARL_DAMAGE: f32 = 5.0;
 const VANILLA_PEARL_COOLDOWN: u32 = 20;
+const WIND_CHARGE_COOLDOWN: u32 = 10;
 const THROW_SPEED: f32 = 1.5;
 const SPLASH_SPEED: f32 = 0.5;
+const XP_BOTTLE_SPEED: f32 = 0.7;
 const ARROW_SPEED: f32 = 3.0;
 const CROSSBOW_SPEED: f32 = 3.15;
 const TRIDENT_SPEED: f32 = 2.5;
@@ -31,6 +34,23 @@ const PUNCH_PUSH: f32 = 0.5;
 const BALL_PIECES: u8 = 6;
 const RISE: f32 = 0.4;
 const SPLASH_RADIUS: f32 = 4.0;
+const XP_BOTTLE_RADIUS: f32 = 8.0;
+const XP_MIN: u8 = 3;
+const XP_MAX: u8 = 11;
+const WIND_CHARGE_DAMAGE: f32 = 1.0;
+const WIND_CHARGE_RADIUS: f32 = 2.4;
+const WIND_CHARGE_PUSH: f32 = 1.22;
+const WIND_BURST_OFFSET: f32 = 0.25;
+const WIND_BURST_SOUND: &str = "wind_charge.burst";
+const MAX_CLOUDS: usize = 64;
+const CLOUD_DURATION: u64 = 600;
+const CLOUD_CHECK_TICKS: u64 = 10;
+const CLOUD_PLAYER_COOLDOWN: u64 = 40;
+const CLOUD_START_RADIUS: f32 = 3.0;
+const CLOUD_MIN_RADIUS: f32 = 0.5;
+const CLOUD_SHRINK_PER_TICK: f32 = 0.005;
+const CLOUD_SHRINK_PER_PICKUP: f32 = 0.5;
+const CLOUD_HEIGHT: f32 = 0.5;
 const TIPPED_DIVISOR: f32 = 8.0;
 const EYE_HEIGHT_RATIO: f32 = 0.9;
 const PLAYER_HALF_WIDTH: f32 = 0.3;
@@ -60,6 +80,9 @@ enum ShotKind {
     },
     Pearl,
     SplashPotion(u32),
+    LingeringPotion(u32),
+    ExperienceBottle,
+    WindCharge,
     Ball(Particle),
 }
 
@@ -71,10 +94,23 @@ struct Shot {
 }
 
 #[derive(Clone, Debug)]
+struct Cloud {
+    display_id: u64,
+    position: [f32; 3],
+    action: Option<PotionAction>,
+    thrower: Option<PlayerId>,
+    radius: f32,
+    age: u64,
+    cooldowns: BTreeMap<PlayerId, u64>,
+}
+
+#[derive(Clone, Debug)]
 pub struct Projectiles {
     pearl_damage: f32,
     pearl_cooldown: u32,
     shots: BTreeMap<u64, Shot>,
+    clouds: VecDeque<Cloud>,
+    gives_experience: bool,
     next_token: u64,
 }
 
@@ -84,6 +120,8 @@ impl Default for Projectiles {
             pearl_damage: VANILLA_PEARL_DAMAGE,
             pearl_cooldown: VANILLA_PEARL_COOLDOWN,
             shots: BTreeMap::new(),
+            clouds: VecDeque::new(),
+            gives_experience: true,
             next_token: 0,
         }
     }
@@ -115,6 +153,13 @@ pub fn module() -> Projectiles {
     Projectiles::default()
 }
 
+pub(crate) fn without_experience() -> Projectiles {
+    Projectiles {
+        gives_experience: false,
+        ..Projectiles::default()
+    }
+}
+
 impl Module for Projectiles {
     type Player = Shooter;
 
@@ -126,9 +171,69 @@ impl Module for Projectiles {
             return;
         };
         match name.as_str() {
-            "minecraft:ender_pearl" => self.throw_pearl(level, id),
-            "minecraft:splash_potion" => self.throw_potion(level, id),
-            "minecraft:snowball" | "minecraft:egg" => self.throw_ball(level, id),
+            "minecraft:ender_pearl" => self.launch_held(
+                level,
+                id,
+                "minecraft:ender_pearl",
+                Some(("ender_pearl", self.pearl_cooldown)),
+                |_| Projectile::ender_pearl(),
+                THROW_SPEED,
+                |_| ShotKind::Pearl,
+            ),
+            "minecraft:splash_potion" => self.launch_held(
+                level,
+                id,
+                "minecraft:splash_potion",
+                None,
+                |held| Projectile::splash_potion().with_variant(held.metadata.cast_signed()),
+                SPLASH_SPEED,
+                |held| ShotKind::SplashPotion(held.metadata),
+            ),
+            "minecraft:lingering_potion" => self.launch_held(
+                level,
+                id,
+                "minecraft:lingering_potion",
+                None,
+                |held| Projectile::lingering_potion().with_variant(held.metadata.cast_signed()),
+                SPLASH_SPEED,
+                |held| ShotKind::LingeringPotion(held.metadata),
+            ),
+            "minecraft:experience_bottle" => self.launch_held(
+                level,
+                id,
+                "minecraft:experience_bottle",
+                None,
+                |_| Projectile::xp_bottle(),
+                XP_BOTTLE_SPEED,
+                |_| ShotKind::ExperienceBottle,
+            ),
+            "minecraft:wind_charge" => self.launch_held(
+                level,
+                id,
+                "minecraft:wind_charge",
+                Some(("wind_charge", WIND_CHARGE_COOLDOWN)),
+                |_| Projectile::wind_charge(),
+                THROW_SPEED,
+                |_| ShotKind::WindCharge,
+            ),
+            "minecraft:snowball" => self.launch_held(
+                level,
+                id,
+                "minecraft:snowball",
+                None,
+                |_| Projectile::snowball(),
+                THROW_SPEED,
+                |_| ShotKind::Ball(Particle::snowball()),
+            ),
+            "minecraft:egg" => self.launch_held(
+                level,
+                id,
+                "minecraft:egg",
+                None,
+                |_| Projectile::egg(),
+                THROW_SPEED,
+                |held| ShotKind::Ball(Particle::broken_item(held)),
+            ),
             "minecraft:crossbow" => self.fire_crossbow(level, id),
             _ => {}
         }
@@ -141,6 +246,7 @@ impl Module for Projectiles {
             self.shots
                 .retain(|_, shot| now.saturating_sub(shot.launched) <= life);
         }
+        self.tick_clouds(level);
     }
 
     fn stopping(&mut self, level: &mut Control<'_, Self>) {
@@ -156,6 +262,9 @@ impl Module for Projectiles {
             {
                 player.give_or_drop(item);
             }
+        }
+        for cloud in std::mem::take(&mut self.clouds) {
+            level.remove_display(cloud.display_id);
         }
     }
 
@@ -197,6 +306,9 @@ impl Module for Projectiles {
             ShotKind::Trident { .. } => self.land_trident(level, impact, shot.token),
             ShotKind::Arrow(arrow) => strike_arrow(level, impact, arrow),
             ShotKind::SplashPotion(metadata) => splash(level, impact, metadata),
+            ShotKind::LingeringPotion(metadata) => self.spawn_cloud(level, impact, metadata),
+            ShotKind::ExperienceBottle => self.break_xp_bottle(level, impact),
+            ShotKind::WindCharge => burst_wind_charge(level, impact),
             ShotKind::Ball(particle) => burst(level, impact, &particle),
         }
     }
@@ -262,11 +374,21 @@ impl Projectiles {
         );
     }
 
-    fn throw_pearl(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
+    #[allow(clippy::too_many_arguments)]
+    fn launch_held(
+        &mut self,
+        level: &mut Control<'_, Self>,
+        id: PlayerId,
+        expected: &str,
+        cooldown: Option<(&str, u32)>,
+        build: impl FnOnce(&ItemStack) -> Projectile,
+        speed: f32,
+        kind: impl FnOnce(&ItemStack) -> ShotKind,
+    ) {
         let Some(token) = self.token(level, id) else {
             return;
         };
-        let is_creative = {
+        let (held, is_creative) = {
             let shared: &Level = level;
             let Some(session) = shared.player(id) else {
                 return;
@@ -274,98 +396,152 @@ impl Projectiles {
             if !session.is_alive() || session.game_mode() == GameMode::Spectator {
                 return;
             }
-            let Some(held) = session.inventory().held() else {
+            let Some(held) = session.inventory().held().cloned() else {
                 return;
             };
-            if level.item_name(held) != Some("minecraft:ender_pearl") {
+            if level.item_name(&held) != Some(expected) {
                 return;
             }
-            session.game_mode() == GameMode::Creative
+            (held, session.game_mode() == GameMode::Creative)
         };
         let Some(mut player) = level.player(id) else {
             return;
         };
-        if player.is_cooling_down("ender_pearl") {
+        if let Some((item, _)) = cooldown
+            && player.is_cooling_down(item)
+        {
             return;
         }
-        let Some(proj_id) = player.throw(Projectile::ender_pearl(), THROW_SPEED) else {
+        let Some(proj_id) = player.throw(build(&held), speed) else {
             return;
         };
         if !is_creative {
             take_held_one(&mut player);
         }
         player.play_sound(&Sound::new("random.bow"));
-        if self.pearl_cooldown > 0 {
-            player.cool_down("ender_pearl", self.pearl_cooldown);
+        if let Some((item, ticks)) = cooldown
+            && ticks > 0
+        {
+            player.cool_down(item, ticks);
         }
-        self.record_shot(level, proj_id, ShotKind::Pearl, token);
+        self.record_shot(level, proj_id, kind(&held), token);
     }
 
-    fn throw_potion(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
-        let Some(token) = self.token(level, id) else {
+    fn break_xp_bottle(&self, level: &mut Control<'_, Self>, impact: &Impact) {
+        level.show_effect(&Particle::splash(potion_spec(0).colour), impact.position);
+        level.play_sound(&Sound::new("random.glass"), impact.position);
+        if !self.gives_experience {
             return;
-        };
-        let (metadata, is_creative) = {
-            let shared: &Level = level;
-            let Some(session) = shared.player(id) else {
-                return;
-            };
-            if !session.is_alive() || session.game_mode() == GameMode::Spectator {
-                return;
-            }
-            let Some(held) = session.inventory().held() else {
-                return;
-            };
-            if level.item_name(held) != Some("minecraft:splash_potion") {
-                return;
-            }
-            (held.metadata, session.game_mode() == GameMode::Creative)
-        };
-        let projectile = Projectile::splash_potion().with_variant(metadata.cast_signed());
-        let Some(mut player) = level.player(id) else {
-            return;
-        };
-        let Some(proj_id) = player.throw(projectile, SPLASH_SPEED) else {
-            return;
-        };
-        if !is_creative {
-            take_held_one(&mut player);
         }
-        player.play_sound(&Sound::new("random.bow"));
-        self.record_shot(level, proj_id, ShotKind::SplashPotion(metadata), token);
+        let nearest = level
+            .players()
+            .into_iter()
+            .filter_map(|id| {
+                let shared: &Level = level;
+                let session = shared.player(id)?;
+                if !session.is_alive()
+                    || !matches!(
+                        session.game_mode(),
+                        GameMode::Survival | GameMode::Adventure
+                    )
+                {
+                    return None;
+                }
+                let distance = distance_to_player(impact.position, session);
+                (distance <= XP_BOTTLE_RADIUS).then_some((id, distance))
+            })
+            .min_by(|(_, left), (_, right)| left.total_cmp(right));
+        let Some((target, _)) = nearest else {
+            return;
+        };
+        let points = points_between(XP_MIN, XP_MAX, level.roll());
+        if let Some(mut player) = level.player(target)
+            && let Some(experience) = player.session().map(PlaySession::experience)
+        {
+            player.set_experience(experience.plus(points));
+            player.play_sound(&Sound::new("random.orb"));
+        }
     }
 
-    fn throw_ball(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
-        let Some(token) = self.token(level, id) else {
+    fn spawn_cloud(&mut self, level: &mut Control<'_, Self>, impact: &Impact, metadata: u32) {
+        let spec = potion_spec(metadata);
+        level.show_effect(&Particle::splash(spec.colour), impact.position);
+        level.play_sound(&Sound::new("random.glass"), impact.position);
+        if self.clouds.len() >= MAX_CLOUDS
+            && let Some(oldest) = self.clouds.pop_front()
+        {
+            level.remove_display(oldest.display_id);
+        }
+        let display = Display::cloud(spec.colour)
+            .scaled(CLOUD_START_RADIUS)
+            .at(impact.position);
+        let Some(display_id) = level.show_display(display) else {
             return;
         };
-        let shared: &Level = level;
-        let Some(session) = shared.player(id) else {
-            return;
-        };
-        if !session.is_alive() || session.game_mode() == GameMode::Spectator {
+        self.clouds.push_back(Cloud {
+            display_id,
+            position: impact.position,
+            action: spec.action,
+            thrower: impact.thrower,
+            radius: CLOUD_START_RADIUS,
+            age: 0,
+            cooldowns: BTreeMap::new(),
+        });
+    }
+
+    fn tick_clouds(&mut self, level: &mut Control<'_, Self>) {
+        if self.clouds.is_empty() {
             return;
         }
-        let is_creative = session.game_mode() == GameMode::Creative;
-        let Some(held) = session.inventory().held() else {
-            return;
-        };
-        let (projectile, particle) = match shared.item_name(held) {
-            Some("minecraft:snowball") => (Projectile::snowball(), Particle::snowball()),
-            Some("minecraft:egg") => (Projectile::egg(), Particle::broken_item(held)),
-            _ => return,
-        };
-        let Some(mut player) = level.player(id) else {
-            return;
-        };
-        let Some(ball) = player.throw(projectile, THROW_SPEED) else {
-            return;
-        };
-        if !is_creative {
-            take_held_one(&mut player);
-        }
-        player.play_sound(&Sound::new("random.bow"));
-        self.record_shot(level, ball, ShotKind::Ball(particle), token);
+        let now = level.now();
+        let players = level.players();
+        let mut clouds = std::mem::take(&mut self.clouds);
+        clouds.retain_mut(|cloud| {
+            cloud.age += 1;
+            cloud.radius -= CLOUD_SHRINK_PER_TICK;
+            if cloud.age >= CLOUD_DURATION || cloud.radius < CLOUD_MIN_RADIUS {
+                level.remove_display(cloud.display_id);
+                return false;
+            }
+            if !cloud.age.is_multiple_of(CLOUD_CHECK_TICKS) {
+                return true;
+            }
+            cloud.cooldowns.retain(|_, until| *until > now);
+            if let Some(action) = cloud.action {
+                for &id in &players {
+                    if cloud.cooldowns.contains_key(&id) {
+                        continue;
+                    }
+                    let in_cloud = {
+                        let shared: &Level = level;
+                        shared.player(id).is_some_and(|session| {
+                            session.is_alive()
+                                && session.game_mode() != GameMode::Spectator
+                                && in_cloud_range(cloud.position, cloud.radius, session.position())
+                        })
+                    };
+                    if !in_cloud {
+                        continue;
+                    }
+                    if let Some(mut player) = level.player(id) {
+                        apply_lingering(&mut player, Cause::Projectile(cloud.thrower), action);
+                        cloud.cooldowns.insert(id, now + CLOUD_PLAYER_COOLDOWN);
+                        cloud.radius -= CLOUD_SHRINK_PER_PICKUP;
+                        if cloud.radius < CLOUD_MIN_RADIUS {
+                            break;
+                        }
+                    }
+                }
+            }
+            if cloud.radius < CLOUD_MIN_RADIUS {
+                level.remove_display(cloud.display_id);
+                return false;
+            }
+            let radius = cloud.radius;
+            level.change_display(cloud.display_id, |display| display.scaled(radius));
+            true
+        });
+        self.clouds = clouds;
     }
 
     fn shoot_bow(&mut self, level: &mut Control<'_, Self>, id: PlayerId, ticks: u8) {
@@ -813,21 +989,104 @@ fn drop_at_impact(level: &mut Control<'_, Projectiles>, impact: &Impact, item: I
     level.drop_item(place, item);
 }
 
+fn face_offset(face: u8) -> Option<[i8; 3]> {
+    match face {
+        0 => Some([0, -1, 0]),
+        1 => Some([0, 1, 0]),
+        2 => Some([0, 0, -1]),
+        3 => Some([0, 0, 1]),
+        4 => Some([-1, 0, 0]),
+        5 => Some([1, 0, 0]),
+        _ => None,
+    }
+}
+
 fn adjacent_block([x, y, z]: [i32; 3], face: u8) -> Option<[i32; 3]> {
-    let offset = match face {
-        0 => [0, -1, 0],
-        1 => [0, 1, 0],
-        2 => [0, 0, -1],
-        3 => [0, 0, 1],
-        4 => [-1, 0, 0],
-        5 => [1, 0, 0],
-        _ => return None,
-    };
+    let offset = face_offset(face)?;
     Some([
-        x.checked_add(offset[0])?,
-        y.checked_add(offset[1])?,
-        z.checked_add(offset[2])?,
+        x.checked_add(i32::from(offset[0]))?,
+        y.checked_add(i32::from(offset[1]))?,
+        z.checked_add(i32::from(offset[2]))?,
     ])
+}
+
+fn offset_by_face(position: [f32; 3], face: u8, distance: f32) -> [f32; 3] {
+    let Some(offset) = face_offset(face) else {
+        return position;
+    };
+    std::array::from_fn(|axis| position[axis] + f32::from(offset[axis]) * distance)
+}
+
+fn burst_wind_charge(level: &mut Control<'_, Projectiles>, impact: &Impact) {
+    let burst = match impact.struck {
+        Struck::Block { face, .. } => offset_by_face(impact.position, face, WIND_BURST_OFFSET),
+        Struck::Player(_) => impact.position,
+    };
+    level.show_effect(&Particle::wind_burst(), burst);
+    level.play_sound(&Sound::new(WIND_BURST_SOUND), burst);
+    if let Struck::Player(victim) = impact.struck
+        && let Some(mut player) = level.player(victim)
+        && player.session().is_some_and(is_targetable)
+    {
+        let cause = Cause::Projectile(impact.thrower);
+        let damage = player.session().map_or(WIND_CHARGE_DAMAGE, |session| {
+            session.resist(WIND_CHARGE_DAMAGE, cause)
+        });
+        player.hurt(damage, cause);
+    }
+    for id in level.players() {
+        let push = {
+            let shared: &Level = level;
+            let Some(session) = shared.player(id) else {
+                continue;
+            };
+            if !session.is_alive()
+                || session.game_mode() == GameMode::Spectator
+                || session.is_flying()
+            {
+                continue;
+            }
+            let distance = point_distance(burst, session.position());
+            if distance >= WIND_CHARGE_RADIUS {
+                continue;
+            }
+            let exposure = shared.blast_exposure(burst, id);
+            let strength = (1.0 - distance / WIND_CHARGE_RADIUS) * WIND_CHARGE_PUSH * exposure;
+            if strength <= 0.0 {
+                continue;
+            }
+            let (eyes, _) = session.aim();
+            let away: [f32; 3] = std::array::from_fn(|axis| eyes[axis] - burst[axis]);
+            let length = point_distance([0.0; 3], away);
+            let direction = if length > 0.0 {
+                away.map(|axis| axis / length)
+            } else {
+                [0.0, 1.0, 0.0]
+            };
+            direction.map(|axis| axis * strength)
+        };
+        if let Some(mut player) = level.player(id) {
+            if push[1] > 0.0 {
+                player.lift(push);
+            } else {
+                player.push(push);
+            }
+        }
+    }
+}
+
+fn point_distance(left: [f32; 3], right: [f32; 3]) -> f32 {
+    left.iter()
+        .zip(right)
+        .map(|(a, b)| (a - b) * (a - b))
+        .sum::<f32>()
+        .sqrt()
+}
+
+fn in_cloud_range(center: [f32; 3], radius: f32, feet: [f32; 3]) -> bool {
+    let dx = feet[0] - center[0];
+    let dz = feet[2] - center[2];
+    dx * dx + dz * dz <= radius * radius && (feet[1] - center[1]).abs() <= CLOUD_HEIGHT
 }
 
 #[allow(clippy::cast_possible_truncation)]

@@ -1,7 +1,8 @@
 use serde_json::{Value, json};
 use xo_protocol::{
     BlockPalette, GamePacket, ItemStack, SpawnParticle, WORLD_EVENT_CROP_GROWTH,
-    WORLD_EVENT_DESTROY_BLOCK_SILENTLY, WORLD_EVENT_PARTICLE, WORLD_EVENT_SPLASH, WorldEvent,
+    WORLD_EVENT_DESTROY_BLOCK_SILENTLY, WORLD_EVENT_PARTICLE, WORLD_EVENT_SPLASH,
+    WORLD_EVENT_WIND_BURST, WorldEvent,
 };
 
 pub const MAX_PARTICLE_NAME_BYTES: usize = 256;
@@ -10,7 +11,7 @@ pub const MAX_PARTICLE_VARIABLES: usize = 16;
 const BROKEN_ITEM: i32 = 14;
 const SNOWBALL: i32 = 15;
 const DUST: i32 = 33;
-const POTION: i32 = 34;
+pub(crate) const POTION: i32 = 34;
 const FLAME: i32 = 57;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,6 +62,11 @@ impl Particle {
     }
 
     #[must_use]
+    pub fn wind_burst() -> Self {
+        Self(Kind::Event(WORLD_EVENT_WIND_BURST, 0))
+    }
+
+    #[must_use]
     pub fn snowball() -> Self {
         Self(Kind::Event(WORLD_EVENT_PARTICLE | SNOWBALL, 0))
     }
@@ -96,11 +102,8 @@ impl Particle {
         self.with(name, value, true)
     }
 
-    fn coloured(event: i32, [red, green, blue]: [u8; 3]) -> Self {
-        Self(Kind::Event(
-            event,
-            i32::from_be_bytes([u8::MAX, red, green, blue]),
-        ))
+    fn coloured(event: i32, colour: [u8; 3]) -> Self {
+        Self(Kind::Event(event, argb(colour)))
     }
 
     fn with(mut self, name: &str, value: Variable, is_valid: bool) -> Self {
@@ -144,6 +147,10 @@ impl Particle {
             })),
         }
     }
+}
+
+pub(crate) fn argb([red, green, blue]: [u8; 3]) -> i32 {
+    i32::from_be_bytes([u8::MAX, red, green, blue])
 }
 
 pub(crate) fn is_valid_name(name: &str) -> bool {

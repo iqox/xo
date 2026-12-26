@@ -47,7 +47,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Health, armour, fall damage, and combat between players
 - Hunger, healing with food, cakes, starvation, and experience
 - Effects, such as poison and regeneration, from golden apples, potions, milk, and bad food
-- Bows, crossbows, tridents, pearls, splash potions, snowballs, and eggs
+- Bows, crossbows, tridents, pearls, splash potions, lingering potions, wind charges, experience bottles, snowballs, and eggs
 - Crafting by hand and at the crafting table, furnaces, blast furnaces, and smokers, with the recipes of the game
 - Enchanting tables with bookshelves, and anvils that repair, combine, and rename
 - Water and lava that flow, buckets, sand that falls, and crops that grow

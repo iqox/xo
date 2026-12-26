@@ -584,6 +584,10 @@ impl PlaySession {
         self.fall.distance()
     }
 
+    pub(crate) fn lift(&mut self) {
+        self.fall = Fall::lifted_from(self.position[1]);
+    }
+
     pub(crate) fn vitals(&self) -> &Health {
         &self.health
     }
@@ -2629,9 +2633,9 @@ impl PlaySession {
                 self.facts.push(Fact::Landed(self.fall.distance()));
             }
             let softness = softness(&terrain, floor, self.pose.sneaking);
-            let blocks = self.fall.distance() * softness - jump_level;
+            let blocks = self.fall.harmful_distance() * softness - jump_level;
             self.landing = (blocks > 0.0).then_some(blocks);
-            self.fall = Fall::from(height);
+            self.fall.stand(height);
         }
     }
 

@@ -108,7 +108,7 @@ impl Module for Rewards {
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn points_between(low: u8, high: u8, roll: f64) -> u32 {
+pub(crate) fn points_between(low: u8, high: u8, roll: f64) -> u32 {
     let choices = f64::from(high - low) + 1.0;
     u32::from(high).min(u32::from(low) + (roll * choices) as u32)
 }

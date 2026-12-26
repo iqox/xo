@@ -20,6 +20,7 @@ use xo_protocol::{
 use xo_world::{BlockUpgrades, Column, MIN_Y, SavedColumn, UnsavedColumn, World};
 
 use crate::attempt::{Attempt, Surroundings};
+use crate::blast::exposure;
 use crate::camera::{Camera, camera_presets};
 use crate::chat::{CHAT_BURST, CHAT_PER_SECOND, COMMAND_BURST, COMMANDS_PER_SECOND};
 use crate::combat::{Combat, Harm};
@@ -1809,6 +1810,7 @@ impl Level {
                 }
                 packets.extend(change.has_moved.then(|| shown.movement(display)));
                 packets.extend(change.is_relabelled.then(|| shown.relabel(display)));
+                packets.extend(change.is_resized.then(|| shown.resize(display)));
                 packets.extend(change.is_dressed.then(|| shown.dress(display, shield)));
                 packets.extend(
                     change
@@ -1828,6 +1830,25 @@ impl Level {
             if !packets.is_empty() {
                 views.entry(id).or_default().extend(packets);
             }
+        }
+    }
+
+    #[must_use]
+    pub fn blast_exposure(&self, center: [f32; 3], id: PlayerId) -> f32 {
+        if !center.iter().all(|axis| axis.is_finite()) {
+            return 0.0;
+        }
+        let Some(body) = self.player(id).and_then(PlaySession::target) else {
+            return 0.0;
+        };
+        let terrain = SolidTerrain {
+            world: &self.world,
+            blocks: &self.catalog.blocks,
+            collision: &self.catalog.collision,
+        };
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            exposure(terrain, center.map(f64::from), body) as f32
         }
     }
 

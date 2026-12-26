@@ -42,7 +42,16 @@ pub fn with_features(
                 before = unless_brought(before, &modules, combat::module);
                 after
             }
-            Feature::Projectiles => unless_brought(after, &modules, projectiles::module),
+            Feature::Projectiles => {
+                let has_experience =
+                    is_wanted(Feature::Experience) && !setup.is_off(Feature::Experience);
+                let create = if has_experience {
+                    projectiles::module
+                } else {
+                    projectiles::without_experience
+                };
+                unless_brought(after, &modules, create)
+            }
             Feature::Hunger => unless_brought(after, &modules, hunger::module),
             Feature::Hazards => unless_brought(after, &modules, hazards::module),
             Feature::Meals => unless_brought(after, &modules, meals::module),

@@ -77,6 +77,16 @@ pub(crate) fn blocks_reached(
     reached
 }
 
+#[allow(clippy::cast_precision_loss)]
+pub(crate) fn exposure(terrain: Terrain<'_>, center: [f64; 3], body: Body) -> f64 {
+    let Body { low, high } = body;
+    let seen = SAMPLES.iter().filter(|sample| {
+        let point = std::array::from_fn(|axis| low[axis] + (high[axis] - low[axis]) * sample[axis]);
+        is_clear(terrain, center, point)
+    });
+    seen.count() as f64 / SAMPLES.len() as f64
+}
+
 pub(crate) fn players_reached(
     terrain: Terrain<'_>,
     targets: &[Target],
@@ -91,13 +101,7 @@ pub(crate) fn players_reached(
         if distance >= reach {
             return None;
         }
-        let seen = SAMPLES.iter().filter(|sample| {
-            let point =
-                std::array::from_fn(|axis| low[axis] + (high[axis] - low[axis]) * sample[axis]);
-            is_clear(terrain, center, point)
-        });
-        #[allow(clippy::cast_precision_loss)]
-        let exposure = seen.count() as f64 / SAMPLES.len() as f64;
+        let exposure = exposure(terrain, center, target.body);
         let impact = (1.0 - distance / reach) * exposure;
         if impact <= 0.0 {
             return None;

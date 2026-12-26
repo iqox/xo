@@ -959,6 +959,10 @@ impl PlayerControl<'_> {
         self.show(|session, out| session.push(velocity, out))
     }
 
+    pub fn lift(&mut self, velocity: [f32; 3]) -> &mut Self {
+        self.show(|session, _| session.lift()).push(velocity)
+    }
+
     pub fn add_effect(&mut self, effect: Effect, level: u8, ticks: u64) -> &mut Self {
         let active = ActiveEffect {
             effect,

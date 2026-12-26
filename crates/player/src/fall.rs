@@ -2,10 +2,19 @@ use crate::dropped_item::Terrain;
 
 const FEET: f32 = 0.05;
 
+const LIFT_TICKS_ON_FLOOR: u8 = 40;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Fall {
     highest: f32,
     distance: f32,
+    lift: Option<Lift>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Lift {
+    height: f32,
+    ticks_on_floor: u8,
 }
 
 impl Fall {
@@ -13,7 +22,39 @@ impl Fall {
         Self {
             highest: height,
             distance: 0.0,
+            lift: None,
         }
+    }
+
+    pub(crate) fn lifted_from(height: f32) -> Self {
+        let lift = Lift {
+            height,
+            ticks_on_floor: LIFT_TICKS_ON_FLOOR,
+        };
+        Self {
+            lift: Some(lift),
+            ..Self::from(height)
+        }
+    }
+
+    pub(crate) fn stand(&mut self, height: f32) {
+        let lift = self.lift.and_then(|lift| {
+            Some(Lift {
+                ticks_on_floor: lift.ticks_on_floor.checked_sub(1)?,
+                ..lift
+            })
+        });
+        *self = Self {
+            lift,
+            ..Self::from(height)
+        };
+    }
+
+    pub(crate) fn harmful_distance(self) -> f32 {
+        let height = self.highest - self.distance;
+        self.lift.map_or(self.distance, |lift| {
+            self.distance.min((lift.height - height).max(0.0))
+        })
     }
 
     pub(crate) fn distance(self) -> f32 {

@@ -5,14 +5,17 @@ use xo_protocol::{
     ABILITY_ALL, ABILITY_LAYER_BASE, ACTOR_FLAG_ALWAYS_SHOW_NAME, ACTOR_FLAG_BREATHING,
     ACTOR_FLAG_IMMOBILE, ACTOR_FLAG_SHOW_NAME, AbilityLayer, ActorMetadata, AddActor, AddItemActor,
     AddPlayer, GameMode, GamePacket, HeldItemUpdate, ItemInstance, ItemStack,
-    METADATA_ALWAYS_SHOW_NAME, METADATA_HEIGHT, METADATA_NAME, METADATA_SCALE, METADATA_VARIANT,
-    METADATA_WIDTH, MetadataValue, MobArmourEquipment, MoveActorAbsolute, PLAYER_EYE_HEIGHT,
-    PlayerList, PlayerListEntry, SetActorData, Skin, UpdateAbilities,
+    METADATA_ALWAYS_SHOW_NAME, METADATA_CLOUD_DURATION, METADATA_CLOUD_PARTICLE,
+    METADATA_CLOUD_RADIUS, METADATA_CLOUD_RADIUS_ON_PICKUP, METADATA_CLOUD_RADIUS_PER_TICK,
+    METADATA_CLOUD_WAITING, METADATA_EFFECT_COLOUR, METADATA_HEIGHT, METADATA_NAME, METADATA_SCALE,
+    METADATA_VARIANT, METADATA_WIDTH, MetadataValue, MobArmourEquipment, MoveActorAbsolute,
+    PLAYER_EYE_HEIGHT, PlayerList, PlayerListEntry, SetActorData, Skin, UpdateAbilities,
 };
 
 use crate::dropped_item::DROPPED_ITEM_SIZE;
 use crate::inventory::ARMOUR_SLOTS;
 use crate::level::PlayerId;
+use crate::particle::{POTION, argb};
 use crate::session::{PLAYER_HALF_WIDTH, PLAYER_HEIGHT};
 
 pub const FIRST_DISPLAY_ID: u64 = 1 << 42;
@@ -21,6 +24,8 @@ pub const MAX_DISPLAY_TEXT_BYTES: usize = 4_096;
 pub const MAX_DISPLAY_SCALE: f32 = 16.0;
 
 const KIND: &str = "minecraft:falling_block";
+const CLOUD_KIND: &str = "minecraft:area_effect_cloud";
+const CLOUD_HEIGHT: f32 = 0.5;
 const TEXT_SCALE: f32 = 0.01;
 const BLOCK_SIZE: f32 = 0.98;
 const CHARACTER_UUID: [u8; 8] = *b"xo\0\0\0\0\x80\x01";
@@ -38,6 +43,7 @@ enum Look {
     Item(Box<ItemStack>),
     Block(u32),
     Character(Arc<Skin>, Option<Box<ItemStack>>),
+    Cloud([u8; 3]),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -84,6 +90,11 @@ impl Display {
     #[must_use]
     pub fn character(skin: impl Into<Arc<Skin>>) -> Self {
         Self::new(Look::Character(skin.into(), None))
+    }
+
+    #[must_use]
+    pub fn cloud(colour: [u8; 3]) -> Self {
+        Self::new(Look::Cloud(colour))
     }
 
     #[must_use]
@@ -160,7 +171,7 @@ impl Display {
     pub(crate) fn shown_block(&self) -> Option<u32> {
         match self.look {
             Look::Block(block) => Some(block),
-            Look::Text | Look::Item(_) | Look::Character(..) => None,
+            Look::Text | Look::Item(_) | Look::Character(..) | Look::Cloud(_) => None,
         }
     }
 
@@ -173,7 +184,7 @@ impl Display {
             && self.scale <= MAX_DISPLAY_SCALE
             && match &self.look {
                 Look::Item(item) | Look::Character(_, Some(item)) => item.count > 0,
-                Look::Text | Look::Block(_) | Look::Character(_, None) => true,
+                Look::Text | Look::Block(_) | Look::Character(_, None) | Look::Cloud(_) => true,
             }
     }
 
@@ -310,7 +321,8 @@ impl Display {
             (Look::Character(skin, _), Look::Character(other, _)) => skin == other,
             (look, other) => look == other,
         };
-        !is_same_look || (self.scale, self.viewer) != (other.scale, other.viewer)
+        let same_scale = matches!(self.look, Look::Cloud(_)) || self.scale == other.scale;
+        !is_same_look || !same_scale || self.viewer != other.viewer
     }
 
     pub(crate) fn dress(&self, id: u64, shield_runtime_id: i32) -> GamePacket {
@@ -329,17 +341,17 @@ impl Display {
     }
 
     fn spawn(&self, id: u64, air: u32, shield_runtime_id: i32) -> GamePacket {
-        let (size, block) = match &self.look {
-            Look::Character(..) => (0.0, air),
-            Look::Text => (0.0, air),
-            Look::Item(_) => (DROPPED_ITEM_SIZE, air),
-            Look::Block(block) => (BLOCK_SIZE * self.scale, *block),
+        let (width, height, block) = match &self.look {
+            Look::Character(..) | Look::Text => (0.0, 0.0, air),
+            Look::Item(_) => (DROPPED_ITEM_SIZE, DROPPED_ITEM_SIZE, air),
+            Look::Block(block) => (BLOCK_SIZE * self.scale, BLOCK_SIZE * self.scale, *block),
+            Look::Cloud(_) => (self.scale * 2.0, CLOUD_HEIGHT, air),
         };
         let mut metadata = ActorMetadata::default();
         metadata.set_flag(ACTOR_FLAG_IMMOBILE);
         metadata.0.extend([
-            (METADATA_WIDTH, MetadataValue::Float(size)),
-            (METADATA_HEIGHT, MetadataValue::Float(size)),
+            (METADATA_WIDTH, MetadataValue::Float(width)),
+            (METADATA_HEIGHT, MetadataValue::Float(height)),
         ]);
         if !self.text.is_empty() {
             metadata.0.extend(self.label());
@@ -354,6 +366,25 @@ impl Display {
                 shield_runtime_id,
                 position: self.position,
                 velocity: [0.0; 3],
+                metadata,
+            }));
+        }
+        if let Look::Cloud(colour) = self.look {
+            metadata.0.extend([
+                (METADATA_EFFECT_COLOUR, MetadataValue::Int(argb(colour))),
+                (METADATA_CLOUD_RADIUS, MetadataValue::Float(self.scale)),
+                (METADATA_CLOUD_WAITING, MetadataValue::Int(0)),
+                (METADATA_CLOUD_PARTICLE, MetadataValue::Int(POTION)),
+                (METADATA_CLOUD_DURATION, MetadataValue::Int(i32::MAX)),
+                (METADATA_CLOUD_RADIUS_PER_TICK, MetadataValue::Float(0.0)),
+                (METADATA_CLOUD_RADIUS_ON_PICKUP, MetadataValue::Float(0.0)),
+            ]);
+            return GamePacket::AddActor(Box::new(AddActor {
+                runtime_id: id,
+                kind: CLOUD_KIND.to_owned(),
+                position: self.position,
+                velocity: [0.0; 3],
+                rotation: [0.0; 3],
                 metadata,
             }));
         }
@@ -393,10 +424,21 @@ impl Display {
         })
     }
 
+    pub(crate) fn resize(&self, id: u64) -> GamePacket {
+        GamePacket::SetActorData(SetActorData {
+            runtime_id: id,
+            metadata: ActorMetadata(BTreeMap::from([
+                (METADATA_CLOUD_RADIUS, MetadataValue::Float(self.scale)),
+                (METADATA_WIDTH, MetadataValue::Float(self.scale * 2.0)),
+            ])),
+            tick: 0,
+        })
+    }
+
     fn centre(&self) -> [f32; 3] {
         let [x, y, z] = self.position;
         let above = match self.look {
-            Look::Text => 0.0,
+            Look::Text | Look::Cloud(_) => 0.0,
             Look::Item(_) => DROPPED_ITEM_SIZE / 2.0,
             Look::Block(_) => BLOCK_SIZE * self.scale / 2.0,
             Look::Character(..) => PLAYER_EYE_HEIGHT,
@@ -425,6 +467,7 @@ pub(crate) struct DisplayChange {
     pub(crate) is_new: bool,
     pub(crate) has_moved: bool,
     pub(crate) is_relabelled: bool,
+    pub(crate) is_resized: bool,
     pub(crate) is_dressed: bool,
     pub(crate) is_armed: bool,
 }
@@ -464,6 +507,7 @@ impl Displays {
             let change = self.changes.entry(id).or_default();
             change.has_moved |= (shown.position, shown.rotation) != (next.position, next.rotation);
             change.is_relabelled |= shown.text != next.text;
+            change.is_resized |= matches!(shown.look, Look::Cloud(_)) && shown.scale != next.scale;
             change.is_dressed |= shown.armour != next.armour;
             change.is_armed |= shown.look != next.look;
             change.is_new |= shown.has_other_body(&next);

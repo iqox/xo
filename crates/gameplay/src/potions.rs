@@ -18,7 +18,10 @@ const WITHER_COLOUR: [u8; 3] = [53, 42, 39];
 const TURTLE_MASTER_COLOUR: [u8; 3] = [153, 69, 166];
 const SLOW_FALLING_COLOUR: [u8; 3] = [255, 239, 209];
 
-#[derive(Clone, Copy)]
+const LINGERING_DURATION_SCALE: f32 = 0.25;
+const LINGERING_INSTANT_SCALE: f32 = 0.5;
+
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum PotionAction {
     Effects(&'static [(Effect, u8, u16)]),
     Heal(f32),
@@ -201,27 +204,47 @@ pub(crate) const fn potion_spec(id: u32) -> PotionSpec {
     }
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub(crate) fn apply_action(
     player: &mut PlayerControl<'_>,
     cause: Cause,
     action: Option<PotionAction>,
     scale: f32,
 ) {
+    apply_scaled(player, cause, action, scale, scale);
+}
+
+pub(crate) fn apply_lingering(player: &mut PlayerControl<'_>, cause: Cause, action: PotionAction) {
+    apply_scaled(
+        player,
+        cause,
+        Some(action),
+        LINGERING_DURATION_SCALE,
+        LINGERING_INSTANT_SCALE,
+    );
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn apply_scaled(
+    player: &mut PlayerControl<'_>,
+    cause: Cause,
+    action: Option<PotionAction>,
+    duration_scale: f32,
+    instant_scale: f32,
+) {
     match action {
         Some(PotionAction::Effects(effects)) => {
             for &(effect, amplifier, ticks) in effects {
-                let duration = (f32::from(ticks) * scale).round().max(0.0) as u64;
+                let duration = (f32::from(ticks) * duration_scale).round().max(0.0) as u64;
                 if duration > 0 {
                     strengthen(player, effect, amplifier, duration);
                 }
             }
         }
         Some(PotionAction::Heal(amount)) => {
-            player.heal(amount * scale);
+            player.heal(amount * instant_scale);
         }
         Some(PotionAction::Harm(amount)) => {
-            player.hurt(amount * scale, cause);
+            player.hurt(amount * instant_scale, cause);
         }
         None => {}
     }

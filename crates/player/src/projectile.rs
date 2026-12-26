@@ -23,6 +23,7 @@ const PLAYER_MARGIN: f64 = 0.3;
 const SIZE: f32 = 0.25;
 const DEFAULT_GRAVITY: f32 = 0.03;
 const ARROW_GRAVITY: f32 = 0.05;
+const XP_BOTTLE_GRAVITY: f32 = 0.07;
 const DEFAULT_DRAG: f32 = 0.01;
 const ROCKET_VOLUME: f32 = 3.0;
 const ROCKET_LIFT: f32 = 0.04;
@@ -85,6 +86,23 @@ impl Projectile {
     #[must_use]
     pub fn splash_potion() -> Self {
         Self::new("splash_potion").with_gravity(ARROW_GRAVITY)
+    }
+
+    #[must_use]
+    pub fn lingering_potion() -> Self {
+        Self::new("lingering_potion").with_gravity(ARROW_GRAVITY)
+    }
+
+    #[must_use]
+    pub fn xp_bottle() -> Self {
+        Self::new("xp_bottle").with_gravity(XP_BOTTLE_GRAVITY)
+    }
+
+    #[must_use]
+    pub fn wind_charge() -> Self {
+        Self::new("wind_charge_projectile")
+            .with_gravity(0.0)
+            .with_drag(0.0)
     }
 
     pub(crate) fn rocket(firework: Firework) -> Self {
@@ -373,7 +391,7 @@ impl Moving for Flying {
             metadata.0.insert(METADATA_FIREWORK, content);
         } else {
             metadata.set_flag(ACTOR_FLAG_HAS_COLLISION);
-            if self.stuck.is_none() {
+            if self.stuck.is_none() && self.projectile.gravity != 0.0 {
                 metadata.set_flag(ACTOR_FLAG_HAS_GRAVITY);
             }
         }
