@@ -222,6 +222,7 @@ pub struct SlotInfo {
     pub slot: u8,
     pub count: u8,
     pub stack_id: i32,
+    pub damage: i32,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -664,7 +665,7 @@ fn write_containers(
             }
             writer.write_str("")?;
             writer.write_bool(false);
-            writer.write_var_i32(0);
+            writer.write_var_i32(slot.damage.clamp(0, i16::MAX.into()));
         }
     }
     Ok(())

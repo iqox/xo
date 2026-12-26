@@ -1180,11 +1180,13 @@ impl Transaction<'_> {
                     slot: reference.slot,
                     count: u8::try_from(slot.item.count).unwrap_or(DEFAULT_MAX_STACK_SIZE),
                     stack_id: slot.id,
+                    damage: slot.item.damage(),
                 },
                 None => SlotInfo {
                     slot: reference.slot,
                     count: 0,
                     stack_id: 0,
+                    damage: 0,
                 },
             };
             match containers.iter_mut().find(|container| {

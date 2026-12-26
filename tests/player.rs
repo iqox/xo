@@ -191,6 +191,7 @@ fn info(slot: u8, count: u8, stack_id: i32) -> SlotInfo {
         slot,
         count,
         stack_id,
+        damage: 0,
     }
 }
 

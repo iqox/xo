@@ -157,11 +157,13 @@ fn server_inventory_packets_match_gophertunnel_bytes() {
                                     slot: 2,
                                     count: 64,
                                     stack_id: 5,
+                                    damage: 700,
                                 },
                                 SlotInfo {
                                     slot: 3,
                                     count: 0,
                                     stack_id: 0,
+                                    damage: 0,
                                 },
                             ],
                         },
@@ -172,6 +174,7 @@ fn server_inventory_packets_match_gophertunnel_bytes() {
                                 slot: 0,
                                 count: 0,
                                 stack_id: 0,
+                                damage: 0,
                             }],
                         },
                     ]),
@@ -185,7 +188,7 @@ fn server_inventory_packets_match_gophertunnel_bytes() {
                     outcome: StackOutcome::Accepted(Vec::new()),
                 },
             ]),
-            "940103000501021c0002020240010a000000030300000000003b01090000000100000000000000010900000d00",
+            "940103000501021c0002020240010a0000f80a030300000000003b01090000000100000000000000010900000d00",
         ),
     ];
     for (packet, expected) in cases {
