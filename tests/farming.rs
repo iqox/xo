@@ -1,6 +1,6 @@
 use xo_gameplay::plants;
 use xo_player::{PlayerId, Zone, ZoneRules, Zones};
-use xo_protocol::GameMode;
+use xo_protocol::{GameMode, GamePacket, WORLD_EVENT_CROP_GROWTH};
 use xo_testing::{GROUND, TestServer};
 
 const NEAR: [i32; 3] = [2, GROUND, 2];
@@ -136,10 +136,10 @@ fn protected_ground_is_not_tilled() {
     let all = Zone::between([-20, GROUND - 5, -20], [20, GROUND + 5, 20]);
     let zones = Zones::default().with(all, ZoneRules::protected());
     let (mut server, ana) = farm(Some(zones));
-    let before = server.block_at(NEAR).map(str::to_owned);
+    fill(&mut server, NEAR, NEAR, "grass_block");
     assert!(server.hold(ana, "iron_hoe", 1));
     till(&mut server, ana, NEAR);
-    assert_eq!(server.block_at(NEAR), before.as_deref());
+    assert_eq!(server.block_at(NEAR), Some("minecraft:grass_block"));
     assert_eq!(damage(&server, ana), Some(0));
 }
 
@@ -179,4 +179,125 @@ fn farmland_drinks_water_within_four_blocks_and_dries_without_it() {
     assert_eq!(named(near, "minecraft:farmland"), 24);
     assert!(named(far, "minecraft:dirt") > 8);
     assert_eq!(named(sown, "minecraft:farmland"), 24);
+}
+
+const PLANT: [i32; 3] = [NEAR[0], NEAR[1] + 1, NEAR[2]];
+
+fn property(server: &TestServer, position: [i32; 3], name: &str) -> Option<i32> {
+    let level = server.level();
+    level.block_property(level.world().block(position)?, name)
+}
+
+fn bone_meal(server: &TestServer, id: PlayerId) -> u16 {
+    let held = server
+        .player(id)
+        .and_then(|session| session.inventory().held());
+    held.map_or(0, |held| held.count)
+}
+
+fn garden(ground: &str, plant: &str) -> (TestServer, PlayerId) {
+    let (mut server, ana) = farm(None);
+    fill(&mut server, NEAR, NEAR, ground);
+    fill(&mut server, PLANT, PLANT, plant);
+    assert!(server.hold(ana, "bone_meal", 64));
+    (server, ana)
+}
+
+#[test]
+fn bone_meal_ripens_crops_and_is_not_wasted_on_ripe_ones() {
+    for (crop, fewest, most) in [("wheat", 2, 4), ("pumpkin_stem", 2, 4)] {
+        let (mut server, ana) = garden("farmland", crop);
+        let mut uses = 0;
+        while property(&server, PLANT, "growth") < Some(7) {
+            let before = property(&server, PLANT, "growth");
+            till(&mut server, ana, PLANT);
+            assert!(property(&server, PLANT, "growth") > before);
+            uses += 1;
+        }
+        assert!((fewest..=most).contains(&uses), "{crop}: {uses}");
+        till(&mut server, ana, PLANT);
+        assert_eq!(bone_meal(&server, ana), 64 - uses, "{crop}");
+    }
+}
+
+#[test]
+fn bone_meal_grows_berries_by_one_and_doubles_grass() {
+    let (mut server, ana) = garden("grass_block", "sweet_berry_bush");
+    till(&mut server, ana, PLANT);
+    assert_eq!(property(&server, PLANT, "growth"), Some(1));
+
+    let above = [PLANT[0], PLANT[1] + 1, PLANT[2]];
+    fill(&mut server, PLANT, PLANT, "fern");
+    till(&mut server, ana, PLANT);
+    let halves = [PLANT, above].map(|place| {
+        let half = server.block_at(place).map(str::to_owned);
+        (half, property(&server, place, "upper_block_bit"))
+    });
+    let fern = Some("minecraft:large_fern".to_owned());
+    assert_eq!(halves, [(fern.clone(), Some(0)), (fern, Some(1))]);
+    assert_eq!(bone_meal(&server, ana), 62);
+}
+
+#[test]
+fn bone_meal_grows_cane_to_three_blocks() {
+    let (mut server, ana) = farm(None);
+    let water = [NEAR[0], NEAR[1], NEAR[2] + 1];
+    fill(&mut server, water, water, "water");
+    fill(&mut server, NEAR, NEAR, "dirt");
+    fill(&mut server, PLANT, PLANT, "reeds");
+    assert!(server.hold(ana, "bone_meal", 64));
+    till(&mut server, ana, PLANT);
+    let [x, y, z] = PLANT;
+    let height = (y..y + 6).filter(|y| server.block_at([x, *y, z]) == Some("minecraft:reeds"));
+    assert_eq!(height.count(), 3);
+    till(&mut server, ana, [x, y + 1, z]);
+    assert_eq!(bone_meal(&server, ana), 63);
+}
+
+#[test]
+fn bone_meal_covers_a_meadow_and_shows_it() {
+    let (mut server, ana) = farm(None);
+    let [x, y, z] = NEAR;
+    let (near, far) = ([x - 4, y, z - 4], [x + 4, y, z + 4]);
+    fill(&mut server, near, far, "grass_block");
+    fill(&mut server, [x, y, z + 1], [x, y, z + 1], "stone");
+    assert!(server.hold(ana, "bone_meal", 64));
+    server.packets(ana);
+    till(&mut server, ana, NEAR);
+    let plants = |server: &TestServer| {
+        let cells = (-8..=8).flat_map(|side| (-8..=8).map(move |other| (side, other)));
+        let grown = cells.filter(|(side, other)| {
+            server.block_at([x + side, y + 1, z + other]) != Some("minecraft:air")
+        });
+        grown.collect::<Vec<_>>()
+    };
+    let grown = plants(&server);
+    let is_close = |(side, other): &(i32, i32)| side.abs() <= 3 && other.abs() <= 3;
+    assert!((3..=14).contains(&grown.len()) && grown.iter().all(is_close));
+    assert!(!grown.contains(&(0, 1)));
+    let is_growth = |packet: &GamePacket| {
+        matches!(packet, GamePacket::WorldEvent(effect)
+            if effect.event == WORLD_EVENT_CROP_GROWTH && effect.data == 1)
+    };
+    assert_eq!(
+        server
+            .packets(ana)
+            .iter()
+            .filter(|packet| is_growth(packet))
+            .count(),
+        1
+    );
+    assert_eq!(bone_meal(&server, ana), 63);
+}
+
+#[test]
+fn bone_meal_respects_protected_ground() {
+    let all = Zone::between([-20, GROUND - 5, -20], [20, GROUND + 5, 20]);
+    let zones = Zones::default().with(all, ZoneRules::protected());
+    let (mut server, ana) = farm(Some(zones));
+    fill(&mut server, NEAR, NEAR, "grass_block");
+    assert!(server.hold(ana, "bone_meal", 64));
+    till(&mut server, ana, NEAR);
+    assert_eq!(server.block_at(PLANT), Some("minecraft:air"));
+    assert_eq!(bone_meal(&server, ana), 64);
 }

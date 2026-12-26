@@ -2,6 +2,8 @@ use xo_player::{Click, Control, Level, Module, PlayerId, Sound};
 use xo_protocol::GameMode;
 use xo_world::BlockSet;
 
+use crate::bone_meal::{BONE_MEAL, fertilize};
+
 const PICKS_PER_SUB_CHUNK: u8 = 3;
 const CROPS: [&str; 4] = [
     "minecraft:wheat",
@@ -18,7 +20,7 @@ const MOISTURE: &str = "moisturized_amount";
 const FULLY_GROWN: i32 = 7;
 const RIPE_WART: i32 = 3;
 const OLD_STALK: i32 = 15;
-const TALLEST_STALK: i32 = 3;
+pub(crate) const TALLEST_STALK: i32 = 3;
 const WART_CHANCE: f64 = 0.1;
 const SLOWNESS: f64 = 25.0;
 const DIRT: &str = "minecraft:dirt";
@@ -99,24 +101,33 @@ impl Module for Plants {
 }
 
 #[allow(clippy::cast_precision_loss)]
+pub(crate) fn center(position: [i32; 3]) -> [f32; 3] {
+    position.map(|axis| axis as f32 + 0.5)
+}
+
 fn work(level: &mut Control<'_, Plants>, id: PlayerId, position: [i32; 3], face: u8) {
     let shared: &Level = level;
     let Some(tool) = shared.player(id).and_then(|session| {
         let is_able = matches!(session.game_mode(), GameMode::Survival | GameMode::Creative)
             && session.is_alive();
         let held = session.inventory().held().filter(|_| is_able)?;
-        shared.item_name(held)?.rsplit_once('_')
+        shared.item_name(held)
     }) else {
         return;
     };
-    let Some((worked, sound)) = worked(shared, position, face, tool.1) else {
+    if tool == BONE_MEAL {
+        fertilize(level, id, position);
+        return;
+    }
+    let kind = tool.rsplit_once('_').map_or(tool, |(_, kind)| kind);
+    let Some((worked, sound)) = worked(shared, position, face, kind) else {
         return;
     };
     let is_allowed = level
         .player(id)
         .is_some_and(|mut player| player.may_break(position) && player.may_place(position, worked));
     if is_allowed && level.set_block(position, worked).is_ok() {
-        level.play_sound(&Sound::new(sound), position.map(|axis| axis as f32 + 0.5));
+        level.play_sound(&Sound::new(sound), center(position));
         if let Some(mut player) = level.player(id) {
             player.damage_held(1);
         }

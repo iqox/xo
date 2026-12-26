@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use xo_protocol::{
-    BlockPalette, GamePacket, SpawnParticle, WORLD_EVENT_DESTROY_BLOCK_SILENTLY,
-    WORLD_EVENT_PARTICLE, WORLD_EVENT_SPLASH, WorldEvent,
+    BlockPalette, GamePacket, SpawnParticle, WORLD_EVENT_CROP_GROWTH,
+    WORLD_EVENT_DESTROY_BLOCK_SILENTLY, WORLD_EVENT_PARTICLE, WORLD_EVENT_SPLASH, WorldEvent,
 };
 
 pub const MAX_PARTICLE_NAME_BYTES: usize = 256;
@@ -51,6 +51,11 @@ impl Particle {
     #[must_use]
     pub fn splash(colour: [u8; 3]) -> Self {
         Self::coloured(WORLD_EVENT_SPLASH, colour)
+    }
+
+    #[must_use]
+    pub fn growth(is_wide: bool) -> Self {
+        Self(Kind::Event(WORLD_EVENT_CROP_GROWTH, i32::from(is_wide)))
     }
 
     #[must_use]

@@ -427,7 +427,7 @@ fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
 
 `random_blocks` picks a few random places in each loaded part of the world and returns those that hold a wanted block, 4,096 at most. Make the set once, in `started`, with `blocks_named`. `block_property` and `with_block_property` read and change a number of a block, such as the `growth` of wheat, `with_name` gives the block of another name turned the same way, such as a stripped log, and `roll` gives a random number from 0 to 1.
 
-The parts `gravity` (sand, gravel, and concrete powder) and `plants` (tilling, paths, stripping, farmland, crops, nether wart, sugar cane, and cactus) of the server are made with this.
+The parts `gravity` (sand, gravel, and concrete powder) and `plants` (tilling, paths, stripping, bone meal, farmland, crops, nether wart, sugar cane, and cactus) of the server are made with this.
 
 ### Beds
 
@@ -900,7 +900,7 @@ fn celebrate(level: &mut Control<'_, Arena>, place: [f32; 3]) {
 
 A firework carries up to `MAX_FIREWORK_BURSTS` explosions, each with up to `MAX_BURST_COLOURS` colours and fades, and flies for 1 to `MAX_FIREWORK_FLIGHT` ticks. What does not fit is left out. The rocket bursts earlier when it touches a block, passes through players, and never calls `projectile_hit`; `remove_projectile` takes it away without a burst.
 
-`level.show_particle("minecraft:heart_particle", place)` shows a particle of the game to everyone nearby, and `player.show_particle` shows it to one player. `show_effect` on `Control` or `PlayerControl` takes a `Particle` when it needs variables (`Particle::named(...).number(...).vector(...).colour(...)`), a tinted dust/flame/potion/splash effect, or `Particle::broken_block`.
+`level.show_particle("minecraft:heart_particle", place)` shows a particle of the game to everyone nearby, and `player.show_particle` shows it to one player. `show_effect` on `Control` or `PlayerControl` takes a `Particle` when it needs variables (`Particle::named(...).number(...).vector(...).colour(...)`), a tinted dust/flame/potion/splash effect, `Particle::broken_block`, or the green sparks of `Particle::growth`.
 
 ## Resource packs
 

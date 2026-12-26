@@ -3,6 +3,7 @@
 
 pub mod anvils;
 pub mod beds;
+mod bone_meal;
 pub mod combat;
 pub mod crafting;
 pub mod enchanting;
