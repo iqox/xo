@@ -13,6 +13,7 @@ mod level;
 mod logs;
 mod options;
 mod packs;
+mod panel;
 mod private_file;
 mod shutdown;
 mod stamp;
@@ -32,6 +33,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::{Bytes, BytesMut};
+use tokio::net::TcpListener;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
@@ -64,6 +66,7 @@ pub use halls::{Halls, MAX_WAITING_MESSAGES, OpenHalls};
 pub use ledger::{DATA_PATH, LedgerOrder, LedgerThread};
 pub use logs::{LogFolder, MAX_LOG_BYTES, one_entry, start_logs};
 pub use packs::{MAX_PACKS_FOLDER_FILES, PACKS_FOLDER, read_packs};
+pub use panel::{Health, HealthReport, MAX_HEALTH_SAMPLES, MAX_PANEL_REQUEST_BYTES};
 pub use status::{TickSummary, TickTimes, WorldStatus, uptime};
 
 use crate::import::WorldToImport;
@@ -331,6 +334,11 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     let (requests_tx, requests) = mpsc::channel(WAITING_REQUESTS);
     let (closing, is_closing) = watch::channel(false);
     let (settings_tx, mut settings) = watch::channel(config.clone());
+    let panel = open_panel(config.panel_port).await;
+    let panel = panel.map(|listener| {
+        let health = panel::show_health(listener, level.downgrade(), is_closing.clone());
+        tokio::spawn(health)
+    });
     let upkeep = Upkeep {
         level: level.downgrade(),
         opener: Arc::clone(&opener),
@@ -570,6 +578,9 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         if access_task.await.is_err() {
             tracing::error!("the access list may not be saved");
         }
+        if let Some(panel) = panel {
+            panel.abort();
+        }
         if timeout(UPKEEP_GRACE, upkeep_task).await.is_err() {
             tracing::error!("closing before the backup stopped");
         }
@@ -586,6 +597,20 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         }
     }
     outcome
+}
+
+async fn open_panel(port: Option<u16>) -> Option<TcpListener> {
+    let port = port?;
+    match panel::open(port).await {
+        Ok(listener) => {
+            tracing::info!("health panel at http:\x2f/localhost:{port}");
+            Some(listener)
+        }
+        Err(err) => {
+            tracing::warn!(%err, port, "health panel unavailable, continuing without it");
+            None
+        }
+    }
 }
 
 fn read_config(path: &Path) -> Result<ServerConfig, io::Error> {

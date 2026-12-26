@@ -102,6 +102,12 @@ keep = 10
 # no files, only the terminal.
 keep = 14
 
+[panel]
+# A page with the health of the server: players, lag, memory, and worlds. Open
+# http://localhost:19190 in a browser of this computer. No other computer can
+# see it. 0 turns it off.
+port = 19190
+
 [packs]
 # Resource packs are the .mcpack and .zip files in the folder `packs`.
 # If this is true, a player who does not accept them cannot join.

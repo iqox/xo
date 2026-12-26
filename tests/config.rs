@@ -38,6 +38,7 @@ fn the_default_file_holds_the_default_values() {
     assert_eq!(config.max_chunk_radius, 8);
     assert_eq!((config.backup_minutes, config.backups_kept), (360, 10));
     assert_eq!(config.logs_kept, 14);
+    assert_eq!(config.panel_port, Some(19_190));
 }
 
 #[test]
@@ -49,7 +50,7 @@ fn the_default_file_names_every_option() {
     let options = DEFAULT_FILE
         .lines()
         .filter(|line| !line.starts_with('#') && line.contains(" = "));
-    assert_eq!(options.count(), 34);
+    assert_eq!(options.count(), 35);
 }
 
 #[test]
@@ -82,6 +83,8 @@ fn every_option_can_be_changed() {
         keep = 1000
         [logs]
         keep = 0
+        [panel]
+        port = 0
         [packs]
         required = true
         order = ["b.zip"]
@@ -116,6 +119,7 @@ fn every_option_can_be_changed() {
         backup_minutes: 0,
         backups_kept: 1_000,
         logs_kept: 0,
+        panel_port: None,
         packs: PacksConfig {
             is_required: true,
             order: vec!["b.zip".to_owned()],

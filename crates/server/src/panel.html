@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xo health</title>
+<style>
+:root { color-scheme: light dark; --page: #f9f9f9; --card: #fff; --ink: #191919; --soft: #666; --line: #257de0; --grid: #e7e7e7; --axis: #c2c2c2; --bad: #dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --page: #0b0b0b; --card: #191919; --ink: #efefef; --soft: #9c9c9c; --line: #338ced; --grid: #303030; --axis: #474747 } }
+* { box-sizing: border-box }
+body { margin: 0 auto; padding: 24px 16px; max-width: 960px; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, sans-serif }
+h1 { margin: 0; font-size: 20px }
+h2 { margin: 0 0 8px; font-size: 15px }
+p { margin: 4px 0 20px }
+section { margin-top: 16px; padding: 16px; border-radius: 8px; background: var(--card) }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px }
+.tiles section { margin: 0 }
+.tiles b { display: block; font-size: 26px; line-height: 1.3 }
+.soft, th, text { color: var(--soft); fill: var(--soft); font-weight: 400 }
+.scroll { overflow-x: auto }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums }
+th, td { padding: 6px 12px 6px 0; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid) }
+th:first-child, td:first-child { text-align: left }
+svg { display: block; width: 100%; height: 180px; font-size: 12px; outline-offset: 4px }
+.series { fill: none; stroke: var(--line); stroke-width: 2; stroke-linejoin: round }
+</style>
+</head>
+<body>
+<h1>Server health</h1>
+<p id="verdict" role="status">Waiting for the first measure…</p>
+<div class="tiles">
+<section><span class="soft">Players</span><b id="players">–</b></section>
+<section><span class="soft">Slowest tick, last minute</span><b id="worst">–</b></section>
+<section><span class="soft">Memory</span><b id="memory">–</b></section>
+<section><span class="soft">Running for</span><b id="running">–</b></section>
+</div>
+<section><h2>Slowest tick, in milliseconds</h2><svg id="ticks" tabindex="0" role="img" aria-label="Slowest tick during the last hour"></svg><div class="soft" id="ticks-at">A tick over 50 ms is lag that players can feel.</div></section>
+<section><h2>Players connected</h2><svg id="crowd" tabindex="0" role="img" aria-label="Players connected during the last hour"></svg><div class="soft" id="crowd-at">The last hour, one measure every ten seconds.</div></section>
+<section><h2>Worlds</h2><div class="scroll"><table><thead><tr><th>World</th><th>Players</th><th>Ticks per second</th><th>Usual tick</th><th>Slowest tick</th><th>Chunks</th></tr></thead><tbody id="worlds"></tbody></table></div></section>
+<script>
+const LIMIT = 50
+const WINDOW = 3600
+const HEIGHT = 180
+const LEFT = 40
+const BOTTOM = 24
+const byId = id => document.getElementById(id)
+const say = (id, text) => { byId(id).textContent = text }
+const millis = value => value == null ? '–' : value.toFixed(value < 10 ? 2 : 0) + ' ms'
+const span = seconds => {
+  const minutes = Math.floor(seconds / 60)
+  const parts = [[Math.floor(minutes / 1440), 'd'], [Math.floor(minutes / 60) % 24, 'h'], [minutes % 60, 'min']]
+  const first = parts.findIndex(([count]) => count > 0)
+  return parts.slice(first < 0 ? 2 : first).map(part => part.join(' ')).join(' ')
+}
+const add = (parent, name, attributes, text) => {
+  const node = document.createElementNS('http:\u002f/www.w3.org/2000/svg', name)
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value)
+  if (text !== undefined) node.textContent = text
+  parent.append(node)
+}
+const roundTop = value => {
+  const step = 10 ** Math.floor(Math.log10(value))
+  return [1, 2, 4, 5, 10].map(times => times * step).find(top => top >= value)
+}
+const charts = {
+  ticks: { pick: sample => sample[2], floor: 60, tell: millis, limit: LIMIT },
+  crowd: { pick: sample => sample[1], floor: 4, tell: value => value + (value === 1 ? ' player' : ' players') },
+}
+let samples = []
+const draw = (id, pointed) => {
+  const { pick, floor, tell, limit } = charts[id]
+  const svg = byId(id)
+  const width = svg.clientWidth
+  svg.replaceChildren()
+  if (!samples.length) return
+  const now = samples.at(-1)[0]
+  const top = roundTop(Math.max(floor, ...samples.map(sample => pick(sample) ?? 0)))
+  const x = at => LEFT + (width - LEFT - 8) * (1 - (now - at) / WINDOW)
+  const y = value => 8 + (HEIGHT - BOTTOM - 8) * (1 - value / top)
+  for (const value of [0, top / 2, top]) {
+    add(svg, 'line', { x1: LEFT, x2: width, y1: y(value), y2: y(value), stroke: value ? 'var(--grid)' : 'var(--axis)' })
+    add(svg, 'text', { x: LEFT - 8, y: y(value) + 4, 'text-anchor': 'end' }, value)
+  }
+  for (const [ago, anchor] of [[60, 'start'], [30, 'middle'], [0, 'end']]) {
+    add(svg, 'text', { x: x(now - ago * 60), y: HEIGHT - 6, 'text-anchor': anchor }, ago ? ago + ' min ago' : 'now')
+  }
+  if (limit) {
+    add(svg, 'line', { x1: LEFT, x2: width, y1: y(limit), y2: y(limit), stroke: 'var(--bad)', 'stroke-dasharray': '4 4' })
+    add(svg, 'text', { x: LEFT + 6, y: y(limit) - 5 }, 'limit ' + limit + ' ms')
+  }
+  let path = ''
+  let isDrawing = false
+  for (const sample of samples) {
+    const value = pick(sample)
+    if (value != null) path += (isDrawing ? 'L' : 'M') + x(sample[0]).toFixed(1) + ' ' + y(value).toFixed(1)
+    isDrawing = value != null
+  }
+  add(svg, 'path', { d: path, class: 'series' })
+  const last = samples[pointed ?? samples.length - 1]
+  if (!last || pick(last) == null) return
+  if (pointed != null) {
+    add(svg, 'line', { x1: x(last[0]), x2: x(last[0]), y1: 8, y2: HEIGHT - BOTTOM, stroke: 'var(--axis)' })
+    say(id + '-at', (now === last[0] ? 'Now' : span(now - last[0]) + ' ago') + ': ' + tell(pick(last)))
+  }
+  add(svg, 'circle', { cx: x(last[0]), cy: y(pick(last)), r: 4, fill: 'var(--line)', stroke: 'var(--card)', 'stroke-width': 2 })
+}
+for (const id of Object.keys(charts)) {
+  const svg = byId(id)
+  const hint = byId(id + '-at').textContent
+  let pointed = null
+  const forget = () => { pointed = null; say(id + '-at', hint); draw(id) }
+  svg.addEventListener('pointermove', event => {
+    if (!samples.length) return
+    const share = (event.offsetX - LEFT) / (svg.clientWidth - LEFT - 8)
+    const at = samples.at(-1)[0] - WINDOW * (1 - share)
+    const far = index => Math.abs(samples[index][0] - at)
+    pointed = samples.reduce((best, _, index) => far(index) < far(best) ? index : best, 0)
+    draw(id, pointed)
+  })
+  svg.addEventListener('pointerleave', forget)
+  svg.addEventListener('blur', forget)
+  svg.addEventListener('keydown', event => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key]
+    if (!step || !samples.length) return
+    pointed = Math.min(samples.length - 1, Math.max(0, (pointed ?? samples.length - 1) + step))
+    draw(id, pointed)
+  })
+}
+const show = health => {
+  samples = health.samples.filter(sample => sample[0] > health.running - WINDOW)
+  if (!samples.length) return
+  const [, players, worst] = samples.at(-1)
+  const silent = health.worlds.filter(world => world.players === undefined).map(world => world.name)
+  say('players', players)
+  say('worst', millis(worst))
+  say('memory', health.memory == null ? '–' : Math.round(health.memory / 1048576) + ' MB')
+  say('running', span(health.running))
+  const slow = health.worlds.filter(world => world.rate < 19).map(world => world.name)
+  say('verdict', !health.worlds.length ? '✖ The main world does not answer'
+    : silent.length ? '✖ These worlds do not answer: ' + silent.join(', ')
+    : slow.length ? '⚠ These worlds run slowly: ' + slow.join(', ')
+    : worst > LIMIT ? '⚠ There was a slow moment in the last minute'
+    : '✔ Everything runs well')
+  byId('worlds').replaceChildren(...health.worlds.map(world => {
+    const row = document.createElement('tr')
+    const cells = world.players === undefined ? [world.name, 'does not answer', '', '', '', '']
+      : [world.name, world.players, world.rate?.toFixed(1) ?? '–', millis(world.median), millis(world.worst), world.chunks]
+    for (const text of cells) row.insertCell().textContent = text
+    return row
+  }))
+  for (const id of Object.keys(charts)) if (!byId(id).matches(':hover, :focus')) draw(id)
+}
+const refresh = async () => {
+  try {
+    const answer = await fetch('/health')
+    show(await answer.json())
+  } catch {
+    say('verdict', '✖ The server does not answer. It may be closed.')
+  }
+  setTimeout(refresh, 5000)
+}
+addEventListener('resize', () => Object.keys(charts).forEach(id => draw(id)))
+refresh()
+</script>
+</body>
+</html>

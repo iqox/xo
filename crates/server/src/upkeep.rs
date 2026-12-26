@@ -16,6 +16,7 @@ use crate::backup_folder::{BackupFolder, NewBackup, can_be_listed, is_inside};
 use crate::ledger::{DATA_PATH, LedgerOrder};
 use crate::level::{Answers, LevelCommand};
 use crate::options::{OPTIONS_FOLDER, read_options};
+use crate::status::WorldStatus;
 use crate::worlds::WorldOpener;
 use crate::{
     CONFIG_PATH, MAX_CONFIG_BYTES, logs, parse_config, private_file, read_settings, status,
@@ -367,17 +368,15 @@ async fn tell_status(level: &mpsc::WeakSender<LevelCommand>, running: Duration) 
     };
     let running = status::uptime(running);
     let mut replies = vec![Reply::done(format!("Running for {running}{memory}"))];
-    let answers = timeout(STATUS_PATIENCE, ask(level, LevelCommand::Measure)).await;
-    let Ok(Some(answers)) = answers else {
+    let Some(measured) = measure_worlds(level).await else {
         replies.push(Reply::failed("The main world does not answer"));
         return replies;
     };
-    let deadline = Instant::now() + STATUS_PATIENCE;
     let mut worlds = Vec::new();
-    for (name, answer) in answers {
-        match timeout_at(deadline, answer).await {
-            Ok(Ok(status)) => worlds.push((name, status)),
-            _ => replies.push(Reply::failed(format!("{name}: {NO_ANSWER}"))),
+    for (name, status) in measured {
+        match status {
+            Some(status) => worlds.push((name, status)),
+            None => replies.push(Reply::failed(format!("{name}: {NO_ANSWER}"))),
         }
     }
     worlds.sort_by_key(|(_, world)| Reverse(world.ticks.map(|ticks| ticks.median)));
@@ -390,6 +389,19 @@ async fn tell_status(level: &mpsc::WeakSender<LevelCommand>, running: Duration) 
         )));
     }
     replies
+}
+
+pub(crate) async fn measure_worlds(
+    level: &mpsc::WeakSender<LevelCommand>,
+) -> Option<Vec<(WorldName, Option<WorldStatus>)>> {
+    let answers = timeout(STATUS_PATIENCE, ask(level, LevelCommand::Measure)).await;
+    let deadline = Instant::now() + STATUS_PATIENCE;
+    let mut worlds = Vec::new();
+    for (name, answer) in answers.ok()?? {
+        let status = timeout_at(deadline, answer).await.ok();
+        worlds.push((name, status.and_then(Result::ok)));
+    }
+    Some(worlds)
 }
 
 async fn ask<T>(

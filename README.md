@@ -59,7 +59,7 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Coins, records, and top lists that modules save apart from the worlds, and halls: parts of a module that live once for the whole server
 - Saving the world and the players every 30 seconds and on shutdown
 - Backups of every world while the server runs
-- A log file for each day, and `status` with the memory in use and the speed of each world
+- A log file for each day, and `status` with the memory in use and the speed of each world, also as a page with charts at `http://localhost:19190`
 
 **What does not exist yet**
 
