@@ -26,7 +26,7 @@ xo-launcher = { path = "crates/launcher" }
 
 [dev-dependencies]
 base64 = "0.22"
-flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 p384 = "0.14"
 redb = "4.6"
 serde = { version = "1", features = ["derive"] }
