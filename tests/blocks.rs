@@ -654,6 +654,32 @@ fn random_blocks_are_only_the_wanted_ones() {
 }
 
 #[test]
+fn random_blocks_follow_every_change_of_the_world() {
+    let watcher = Watcher::default();
+    let mut server = server_with(&[&watcher]);
+    let sets = ["wheat", "carrots"].map(|crop| {
+        let is_crop = |name: &str| name.ends_with(crop);
+        server.level().blocks_named(is_crop)
+    });
+    let mut found = |crop: &str| {
+        let block = named(&server, crop);
+        let changes: Vec<_> = field().into_iter().map(|place| (place, block)).collect();
+        let sets = sets.clone();
+        watcher.run(&mut server, move |level| {
+            assert!(level.set_blocks(&changes).is_ok());
+            sets.map(|set| {
+                let mut picks = (0..20).flat_map(|_| level.random_blocks(255, &set));
+                picks.next().map(|(_, picked)| picked == block)
+            })
+        })
+    };
+    assert_eq!(found("air"), [None, None]);
+    assert_eq!(found("wheat"), [Some(true), None]);
+    assert_eq!(found("carrots"), [None, Some(true)]);
+    assert_eq!(found("air"), [None, None]);
+}
+
+#[test]
 fn a_block_tells_and_changes_its_properties() {
     let watcher = Watcher::default();
     let server = server_with(&[&watcher]);

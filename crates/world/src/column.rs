@@ -23,6 +23,7 @@ pub struct Column {
     unconnected: Vec<[i32; 3]>,
     protected: bool,
     packet: OnceLock<LevelChunk>,
+    holders: OnceLock<(BlockSet, u32)>,
 }
 
 impl Column {
@@ -38,6 +39,7 @@ impl Column {
             unconnected: Vec::new(),
             protected: false,
             packet: OnceLock::new(),
+            holders: OnceLock::new(),
         }
     }
 
@@ -216,14 +218,22 @@ impl Column {
         next: &mut dyn FnMut() -> usize,
     ) -> Vec<([i32; 3], u32)> {
         let mut picked = Vec::new();
-        for (sub_chunk, base) in self.sub_chunks.iter().zip((MIN_Y..).step_by(16)) {
-            let Some(sub_chunk) = sub_chunk else {
+        let (known, holders) = self
+            .holders
+            .get_or_init(|| (wanted.clone(), self.sub_chunks_with(wanted)));
+        let holders = if known.is_same(wanted) {
+            *holders
+        } else {
+            self.sub_chunks_with(wanted)
+        };
+        if holders == 0 {
+            return picked;
+        }
+        let bases = (MIN_Y..).step_by(16);
+        for (index, (sub_chunk, base)) in self.sub_chunks.iter().zip(bases).enumerate() {
+            let Some(sub_chunk) = sub_chunk.as_ref().filter(|_| holders >> index & 1 == 1) else {
                 continue;
             };
-            let mut placed = sub_chunk.palette().flatten();
-            if !placed.any(|placed| wanted.contains(placed.block)) {
-                continue;
-            }
             for _ in 0..per_sub_chunk {
                 let slot = next() % BLOCKS_PER_SUB_CHUNK;
                 let block = sub_chunk.block(slot);
@@ -235,6 +245,15 @@ impl Column {
             }
         }
         picked
+    }
+
+    fn sub_chunks_with(&self, wanted: &BlockSet) -> u32 {
+        let holds = |sub_chunk: &Option<Arc<SubChunk>>| {
+            let placed = sub_chunk.iter().flat_map(|sub_chunk| sub_chunk.palette());
+            placed.flatten().any(|placed| wanted.contains(placed.block))
+        };
+        let found = self.sub_chunks.iter().map(holds).enumerate();
+        found.fold(0, |all, (index, holds)| all | u32::from(holds) << index)
     }
 
     pub(crate) fn add_unconnected(&mut self, layer: &SubChunk, base: i32, completed: &[bool]) {
@@ -266,6 +285,7 @@ impl Column {
             self.sub_chunks[index] = None;
         }
         self.packet = OnceLock::new();
+        self.holders = OnceLock::new();
         true
     }
 
