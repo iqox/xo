@@ -939,6 +939,8 @@ fn hurt(&mut self, level: &mut Control<'_, Self>, id: PlayerId, damage: &Damage)
 }
 ```
 
+`player.ignite(seconds(8))` sets a player on fire: it hurts once a second, Fire Protection shortens it, and water, death, or `extinguish()` end it. `set_burning(true)` only shows the flames. `set_air(100)` changes the air left, out of `FULL_AIR`. The part `hazards` is the one that makes lava, fire, cactus, magma, campfires, water over the head, and solid blocks hurt, with the causes `Fire`, `Other("cactus")`, `Other("drowning")`, and `Other("suffocation")`.
+
 `Combat::default().falls(4.0, 0.5)` lets everyone fall 4 blocks unhurt and takes half a point for each block beyond, rounded up. The game uses 3.0 and 1.0. A module that wants to change one rule and keep the others starts from `level.combat()`.
 
 `player.hurt(4.0, Cause::Fire)` takes exactly 4 points, whatever the player wears, and `hurt_with` also says with which item. To let the armour, its enchantments, and the Resistance effect count, ask first with `session.resist(4.0, Cause::Fire)` and hurt with the answer. Each protection works against its own cause.

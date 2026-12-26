@@ -31,7 +31,9 @@ pub(crate) fn is_held(terrain: &Terrain<'_>, position: [f32; 3]) -> bool {
         || terrain.name_at(position).is_some_and(|name| {
             matches!(
                 name,
-                "minecraft:ladder"
+                "minecraft:lava"
+                    | "minecraft:flowing_lava"
+                    | "minecraft:ladder"
                     | "minecraft:vine"
                     | "minecraft:weeping_vines"
                     | "minecraft:twisting_vines"

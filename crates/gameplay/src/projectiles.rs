@@ -39,7 +39,6 @@ const FLAME_TICKS: u64 = seconds(5);
 #[derive(Default)]
 pub struct Shooter {
     token: u64,
-    burn_until: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -180,7 +179,6 @@ impl Module for Projectiles {
         if let Some(shooter) = level.data(id) {
             *next += 1;
             shooter.token = *next;
-            shooter.burn_until = 0;
         }
     }
 
@@ -742,20 +740,7 @@ fn strike_arrow(level: &mut Control<'_, Projectiles>, impact: &Impact, arrow: Ar
         .hurt(damage, cause)
         .push([x / across * push_speed, RISE, z / across * push_speed]);
     if arrow.flame {
-        player.set_burning(true);
-        let until = level.now().saturating_add(FLAME_TICKS);
-        if let Some(shooter) = level.data(victim) {
-            shooter.burn_until = shooter.burn_until.max(until);
-        }
-        level.after(FLAME_TICKS, move |_, level| {
-            let now = level.now();
-            let done = level
-                .data(victim)
-                .is_none_or(|shooter| now >= shooter.burn_until);
-            if done && let Some(mut player) = level.player(victim) {
-                player.set_burning(false);
-            }
-        });
+        player.ignite(FLAME_TICKS);
     }
     if let Some(potion_id) = arrow.tipped.and_then(|meta| meta.checked_sub(1))
         && let Some(mut player) = level.player(victim)

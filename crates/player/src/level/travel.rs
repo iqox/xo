@@ -161,6 +161,7 @@ impl Level {
             session.show_experience(0, 0.0, &mut packets);
         }
         session.set_burning(false, &mut packets);
+        session.extinguish(&mut packets);
         session.get_up(&self.world, &mut packets);
         session.show_hud(&mut packets);
         session.show_sidebar(None, &mut packets);

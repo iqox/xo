@@ -1028,6 +1028,7 @@ fn is_wanted(gameplay: &GameplayConfig, feature: Feature) -> bool {
         Feature::Combat => gameplay.combat,
         Feature::Projectiles => gameplay.projectiles,
         Feature::Hunger => gameplay.hunger,
+        Feature::Hazards => gameplay.hazards,
         Feature::Meals => gameplay.meals,
         Feature::Experience => gameplay.experience,
         Feature::Crafting => gameplay.crafting,

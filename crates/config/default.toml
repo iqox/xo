@@ -57,6 +57,8 @@ combat = true
 projectiles = true
 # Running and jumping tire, food feeds, and a full bar heals.
 hunger = true
+# Lava, fire, cactus, drowning, and being buried hurt.
+hazards = true
 # Golden apples, potions, milk, and bad food do what they do in the game.
 meals = true
 # Ores, furnaces, and beaten players give experience.

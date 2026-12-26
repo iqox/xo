@@ -17,13 +17,13 @@ use xo_protocol::{
     BLOCK_EVENT_LID, BlockAction, BlockActorData, BlockEvent, BlockPalette, COMMAND_PERMISSION_ANY,
     COMMAND_PERMISSION_GAME_DIRECTORS, CONTAINER_TYPE_CHEST, CONTAINER_TYPE_INVENTORY,
     ChunkRadiusUpdated, CollisionBox, CollisionShapes, ContainerClose, ContainerOpen, EffectChange,
-    EnchantOption, GameMode, GamePacket, HeldItemUpdate, HudElement, INPUT_MISSED_SWING,
-    INPUT_START_CRAWLING, INPUT_START_FLYING, INPUT_START_GLIDING, INPUT_START_JUMPING,
-    INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING, INPUT_STOP_CRAWLING,
-    INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING, INPUT_STOP_SPRINTING,
-    INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent, InventorySlot,
-    InventoryTransaction, ItemCooldown, ItemDrop, ItemEntry, ItemInstance, ItemStack,
-    METADATA_AIR_SUPPLY, METADATA_BED_POSITION, METADATA_FLAGS_TWO, METADATA_HEIGHT,
+    EnchantOption, Enchantment, GameMode, GamePacket, HeldItemUpdate, HudElement,
+    INPUT_MISSED_SWING, INPUT_START_CRAWLING, INPUT_START_FLYING, INPUT_START_GLIDING,
+    INPUT_START_JUMPING, INPUT_START_SNEAKING, INPUT_START_SPRINTING, INPUT_START_SWIMMING,
+    INPUT_STOP_CRAWLING, INPUT_STOP_FLYING, INPUT_STOP_GLIDING, INPUT_STOP_SNEAKING,
+    INPUT_STOP_SPRINTING, INPUT_STOP_SWIMMING, INTERACT_OPEN_INVENTORY, InventoryContent,
+    InventorySlot, InventoryTransaction, ItemCooldown, ItemDrop, ItemEntry, ItemInstance,
+    ItemStack, METADATA_AIR_SUPPLY, METADATA_BED_POSITION, METADATA_FLAGS_TWO, METADATA_HEIGHT,
     METADATA_MAX_AIR_SUPPLY, METADATA_PLAYER_FLAGS, METADATA_WIDTH, MOVE_MODE_RESET, MetadataValue,
     MiningTable, MovePlayer, NetworkChunkPublisherUpdate, OpenSign, PERMISSION_MEMBER,
     PERMISSION_OPERATOR, PLAYER_ACTION_STOP_SLEEPING, PLAYER_EYE_HEIGHT, PLAYER_FLAG_SLEEPING,
@@ -102,6 +102,10 @@ pub const RESYNC_DISTANCE: f32 = 1.0;
 const FROZEN_DISTANCE: f32 = 1.0;
 pub const INPUTS_BEFORE_ANOTHER_CORRECTION: u8 = 60;
 pub const MAX_AIR_SUPPLY: i16 = 300;
+pub const FULL_AIR: u16 = MAX_AIR_SUPPLY.unsigned_abs();
+const AIR_PER_BUBBLE: u16 = 30;
+const TICKS_BETWEEN_BURNS: u32 = 20;
+const PUT_OUT_PER_LEVEL: f32 = 0.15;
 pub const TICKS_BETWEEN_USES: u8 = 2;
 pub const MAX_CLICK_DRIFT: f32 = 1.0;
 pub const REMEMBERED_POSITIONS: usize = 10;
@@ -379,6 +383,8 @@ pub struct PlaySession {
     is_hunger_paused: bool,
     stack_requests: u16,
     burning: bool,
+    fire_ticks: u32,
+    air: u16,
     experience: Experience,
     shown_experience: Experience,
     hidden_hud: BTreeSet<HudElement>,
@@ -458,6 +464,8 @@ impl PlaySession {
             is_hunger_paused: false,
             stack_requests: MAX_SAVED_STACK_REQUESTS,
             burning: false,
+            fire_ticks: 0,
+            air: FULL_AIR,
             experience: Experience::default(),
             shown_experience: Experience::default(),
             hidden_hud: BTreeSet::new(),
@@ -823,6 +831,8 @@ impl PlaySession {
         self.health.die(now);
         self.using = None;
         self.burning = false;
+        self.fire_ticks = 0;
+        self.air = FULL_AIR;
         self.respawn_place = respawn;
         self.inventory_open = false;
         self.pose = Pose::default();
@@ -904,7 +914,7 @@ impl PlaySession {
     pub fn pose(&self) -> Pose {
         Pose {
             using_item: self.using.is_some(),
-            burning: self.burning,
+            burning: self.burning || self.fire_ticks > 0,
             ..self.pose
         }
     }
@@ -1310,6 +1320,66 @@ impl PlaySession {
     pub(crate) fn set_burning(&mut self, is_burning: bool, out: &mut Vec<GamePacket>) {
         if is_burning != self.burning && self.is_alive() {
             self.burning = is_burning;
+            out.push(GamePacket::SetActorData(self.actor_data()));
+        }
+    }
+
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        clippy::cast_sign_loss
+    )]
+    pub(crate) fn ignite(&mut self, ticks: u32, out: &mut Vec<GamePacket>) {
+        if !self.is_vulnerable() || self.active.has(Effect::FireResistance) {
+            return;
+        }
+        let pieces = self.inventory.armour().into_iter();
+        let levels = pieces.map(|piece| piece.stack.enchantment_level(Enchantment::FireProtection));
+        let spared = f32::from(levels.max().unwrap_or(0)) * PUT_OUT_PER_LEVEL;
+        let ticks = (ticks as f32 * (1.0 - spared).max(0.0)) as u32;
+        let was_burning = self.pose().burning;
+        self.fire_ticks = self.fire_ticks.max(ticks);
+        if self.pose().burning != was_burning {
+            out.push(GamePacket::SetActorData(self.actor_data()));
+        }
+    }
+
+    pub(crate) fn extinguish(&mut self, out: &mut Vec<GamePacket>) {
+        if std::mem::take(&mut self.fire_ticks) > 0 {
+            out.push(GamePacket::SetActorData(self.actor_data()));
+        }
+    }
+
+    pub(crate) fn burns_now(&self) -> bool {
+        self.fire_ticks % TICKS_BETWEEN_BURNS == 1
+    }
+
+    pub(crate) fn tick_fire(&mut self, world: &World, out: &mut Vec<GamePacket>) {
+        let terrain = Terrain {
+            world,
+            blocks: &self.blocks,
+            collision: &self.collision,
+        };
+        let is_put_out = self.fire_ticks == 1
+            || !self.is_vulnerable()
+            || terrain.submerges(self.position)
+            || self.active.has(Effect::FireResistance);
+        if self.fire_ticks > 0 && is_put_out {
+            self.extinguish(out);
+        }
+        self.fire_ticks = self.fire_ticks.saturating_sub(1);
+    }
+
+    #[must_use]
+    pub fn air(&self) -> u16 {
+        self.air
+    }
+
+    pub(crate) fn set_air(&mut self, air: u16, out: &mut Vec<GamePacket>) {
+        let before = std::mem::replace(&mut self.air, air.min(FULL_AIR));
+        let bubbles = |air: u16| air.div_ceil(AIR_PER_BUBBLE);
+        let is_full = |air: u16| air == FULL_AIR;
+        if bubbles(before) != bubbles(self.air) || is_full(before) != is_full(self.air) {
             out.push(GamePacket::SetActorData(self.actor_data()));
         }
     }
@@ -2190,12 +2260,11 @@ impl PlaySession {
         metadata
             .0
             .insert(METADATA_FLAGS_TWO, MetadataValue::Long(0));
-        for flag in [
-            ACTOR_FLAG_HAS_GRAVITY,
-            ACTOR_FLAG_CLIMB,
-            ACTOR_FLAG_BREATHING,
-        ] {
+        for flag in [ACTOR_FLAG_HAS_GRAVITY, ACTOR_FLAG_CLIMB] {
             metadata.set_flag(flag);
+        }
+        if self.air == FULL_AIR {
+            metadata.set_flag(ACTOR_FLAG_BREATHING);
         }
         for flag in actor_flags(self.pose(), self.is_invisible()) {
             metadata.set_flag(flag);
@@ -2204,7 +2273,10 @@ impl PlaySession {
             metadata.set_flag(ACTOR_FLAG_IMMOBILE);
         }
         metadata.0.extend([
-            (METADATA_AIR_SUPPLY, MetadataValue::Short(MAX_AIR_SUPPLY)),
+            (
+                METADATA_AIR_SUPPLY,
+                MetadataValue::Short(i16::try_from(self.air).unwrap_or(MAX_AIR_SUPPLY)),
+            ),
             player_flags(self.bed),
             (
                 METADATA_MAX_AIR_SUPPLY,

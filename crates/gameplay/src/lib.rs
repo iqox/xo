@@ -10,6 +10,7 @@ pub mod experience;
 pub mod frames;
 pub mod furnaces;
 pub mod gravity;
+pub mod hazards;
 pub mod hunger;
 pub mod liquids;
 pub mod meals;
@@ -39,6 +40,7 @@ pub fn with_features(
             }
             Feature::Projectiles => unless_brought(after, &modules, projectiles::module),
             Feature::Hunger => unless_brought(after, &modules, hunger::module),
+            Feature::Hazards => unless_brought(after, &modules, hazards::module),
             Feature::Meals => unless_brought(after, &modules, meals::module),
             Feature::Experience => unless_brought(after, &modules, experience::module),
             Feature::Crafting => unless_brought(after, &modules, crafting::module),

@@ -17,6 +17,7 @@ use crate::module::{Author, Decision};
 pub const VOID_DEPTH: f32 = 16.0;
 
 const VOID_DAMAGE: f32 = 10.0;
+const BURN_DAMAGE: f32 = 1.0;
 const BIG_FALL_DAMAGE: f32 = 4.0;
 const DEATH_VISIBLE_TICKS: u64 = 22;
 
@@ -264,6 +265,9 @@ impl Level {
             Cause::Fire => ("death.attack.onFire", vec![name]),
             Cause::Fall => ("death.fell.accident.generic", vec![name]),
             Cause::Void => ("death.attack.outOfWorld", vec![name]),
+            Cause::Other("cactus") => ("death.attack.cactus", vec![name]),
+            Cause::Other("drowning") => ("death.attack.drown", vec![name]),
+            Cause::Other("suffocation") => ("death.attack.inWall", vec![name]),
             WITHER => ("death.attack.wither", vec![name]),
             Cause::Projectile(None) | Cause::Other(_) => ("death.attack.generic", vec![name]),
         };
@@ -478,7 +482,9 @@ impl Level {
 
     pub(super) fn pass_sickness(&mut self, out: &mut Events) {
         let sick = |(id, member): (&PlayerId, &Member)| {
-            let (amount, cause) = member.session()?.sickness()?;
+            let session = member.session()?;
+            let burn = session.burns_now().then_some((BURN_DAMAGE, Cause::Fire));
+            let (amount, cause) = session.sickness().or(burn)?;
             let harm = Harm::Given {
                 amount,
                 cause,

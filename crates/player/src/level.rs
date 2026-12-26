@@ -1595,6 +1595,7 @@ impl Level {
                 let mut windows = Vec::new();
                 member.forms.retry(self.ticks, &mut windows);
                 member.touched |= session.tick_effects(&mut windows);
+                session.tick_fire(&self.world, &mut windows);
                 session.step_on_terrain(&mut windows);
                 session.tick_menu(&mut windows);
                 session.check_container(

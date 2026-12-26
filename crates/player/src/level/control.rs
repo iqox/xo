@@ -872,6 +872,19 @@ impl PlayerControl<'_> {
         self.show(|session, out| session.heal(amount, out))
     }
 
+    pub fn ignite(&mut self, ticks: u64) -> &mut Self {
+        let ticks = u32::try_from(ticks).unwrap_or(u32::MAX);
+        self.change(|session, out| session.ignite(ticks, out))
+    }
+
+    pub fn extinguish(&mut self) -> &mut Self {
+        self.change(PlaySession::extinguish)
+    }
+
+    pub fn set_air(&mut self, air: u16) -> &mut Self {
+        self.change(|session, out| session.set_air(air, out))
+    }
+
     pub fn set_burning(&mut self, is_burning: bool) -> &mut Self {
         self.change(|session, out| session.set_burning(is_burning, out))
     }

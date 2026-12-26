@@ -56,6 +56,7 @@ Parts of the game that come with the server. All of them are on. `false` turns o
 | `combat` | Falls, the void, and other players hurt |
 | `projectiles` | Bows, crossbows, tridents, pearls, and splash potions |
 | `hunger` | Running and jumping tire, food feeds, and a full bar heals |
+| `hazards` | Lava, fire, cactus, drowning, and being buried hurt |
 | `meals` | Golden apples, potions, milk, and bad food give or take away effects |
 | `experience` | Ores, furnaces, and beaten players give experience |
 | `crafting` | Recipes of the game, by hand and at the crafting table |
