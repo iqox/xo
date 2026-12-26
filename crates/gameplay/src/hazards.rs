@@ -14,7 +14,7 @@ const CONTACT: Cause = Cause::Other("cactus");
 const DROWNING: Cause = Cause::Other("drowning");
 const SUFFOCATION: Cause = Cause::Other("suffocation");
 const DROWNING_DAMAGE: f32 = 2.0;
-const SEE_THROUGH: [&str; 3] = ["glass", "leaves", "ice"];
+pub(crate) const SEE_THROUGH: [&str; 3] = ["glass", "leaves", "ice"];
 
 pub struct Hazards;
 

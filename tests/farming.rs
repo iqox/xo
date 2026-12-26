@@ -523,3 +523,67 @@ fn leaves_placed_by_a_player_stay() {
     server.ticks(30_000);
     assert_eq!(tree_blocks(&server, "oak_leaves"), [PLANT]);
 }
+
+fn roofed(light: &str) -> TestServer {
+    let (mut server, _) = farm(None);
+    let [x, y, z] = NEAR;
+    let (from, to) = ([x - 8, y + 1, z - 8], [x + 8, y + 4, z + 8]);
+    fill(&mut server, from, to, "stone");
+    fill(
+        &mut server,
+        [x - 7, y + 1, z - 7],
+        [x + 7, y + 3, z + 7],
+        "air",
+    );
+    fill(&mut server, NEAR, NEAR, "farmland");
+    fill(&mut server, [x, y, z + 2], [x, y, z + 2], "water");
+    fill(&mut server, PLANT, PLANT, "wheat");
+    let lamp = [x, y + 3, z + 3];
+    fill(&mut server, lamp, lamp, light);
+    server.ticks(20_000);
+    server
+}
+
+#[test]
+fn crops_need_light_from_the_sky_or_a_lamp() {
+    assert_eq!(property(&roofed("air"), PLANT, "growth"), Some(0));
+    assert_eq!(property(&roofed("soul_lantern"), PLANT, "growth"), Some(0));
+    assert!(property(&roofed("glowstone"), PLANT, "growth") > Some(0));
+}
+
+#[test]
+fn rain_wets_the_farmland_it_reaches() {
+    let (mut server, _) = farm(None);
+    let [x, y, z] = NEAR;
+    let covered = [x + 3, y, z];
+    for place in [NEAR, covered] {
+        fill(&mut server, place, place, "farmland");
+    }
+    fill(&mut server, [x + 3, y + 3, z], [x + 3, y + 3, z], "stone");
+    for place in [PLANT, [x + 3, y + 1, z]] {
+        fill(&mut server, place, place, "wheat");
+    }
+    server.console("weather rain");
+    server.ticks(12_000);
+    assert_eq!(moisture(&server, NEAR), Some(7));
+    assert_eq!(moisture(&server, covered), Some(0));
+}
+
+#[test]
+fn landing_on_farmland_ruins_it_and_the_crop() {
+    let (mut server, ana) = farm(None);
+    let Some([x, y, z]) = server.player(ana).map(|session| session.position()) else {
+        unreachable!("Ana is playing");
+    };
+    let ground = [x, y - 0.1, z].map(|axis| axis.floor() as i32);
+    let soil = [x, y - 0.0625, z];
+    fill(&mut server, ground, ground, "farmland");
+    server.fall(ana, 0.4);
+    server.walk_to(ana, soil);
+    server.ticks(2);
+    assert_eq!(server.block_at(ground), Some("minecraft:farmland"));
+    server.fall(ana, 3.0);
+    server.walk_to(ana, soil);
+    server.ticks(2);
+    assert_eq!(server.block_at(ground), Some("minecraft:dirt"));
+}

@@ -14,6 +14,7 @@ pub mod gravity;
 pub mod hazards;
 pub mod hunger;
 mod leaves;
+mod light;
 pub mod liquids;
 pub mod meals;
 pub mod paintings;

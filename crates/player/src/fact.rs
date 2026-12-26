@@ -22,6 +22,7 @@ pub(crate) enum Fact {
     Said(ChatLine),
     Moved([f32; 3]),
     Jumped,
+    Landed(f32),
     Sneaked(bool),
     Sprinted(bool),
     Flew(bool),

@@ -209,6 +209,8 @@ pub trait Module: Send + Sized + 'static {
 
     fn jumped(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId) {}
 
+    fn landed(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _blocks: f32) {}
+
     fn sneaked(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _is_sneaking: bool) {}
 
     fn sprinted(&mut self, _level: &mut Control<'_, Self>, _id: PlayerId, _is_sprinting: bool) {}
@@ -476,6 +478,7 @@ impl<M: Module> Installation<M> {
             Fact::Said(line) => module.said(control, id, line),
             Fact::Moved(from) => module.moved(control, id, *from),
             Fact::Jumped => module.jumped(control, id),
+            Fact::Landed(blocks) => module.landed(control, id, *blocks),
             Fact::Sneaked(is_sneaking) => module.sneaked(control, id, *is_sneaking),
             Fact::Sprinted(is_sprinting) => module.sprinted(control, id, *is_sprinting),
             Fact::Flew(is_flying) => module.flew(control, id, *is_flying),

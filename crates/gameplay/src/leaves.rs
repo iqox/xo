@@ -7,7 +7,7 @@ use crate::plants::Plants;
 const LONGEST_BRANCH: usize = 5;
 const IS_LOOSE: &str = "update_bit";
 const IS_PLACED: &str = "persistent_bit";
-const SIDES: [[i32; 3]; 6] = [
+pub(crate) const SIDES: [[i32; 3]; 6] = [
     [0, -1, 0],
     [0, 1, 0],
     [0, 0, -1],
@@ -87,6 +87,6 @@ fn hangs_from_wood(level: &Level, position: [i32; 3]) -> Option<bool> {
     Some(false)
 }
 
-fn beside([x, y, z]: [i32; 3], [side_x, side_y, side_z]: [i32; 3]) -> [i32; 3] {
+pub(crate) fn beside([x, y, z]: [i32; 3], [side_x, side_y, side_z]: [i32; 3]) -> [i32; 3] {
     [x + side_x, y + side_y, z + side_z]
 }

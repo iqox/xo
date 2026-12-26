@@ -76,7 +76,7 @@ anvils = true
 liquids = true
 # Sand, gravel, and concrete powder fall.
 gravity = true
-# Hoes till, shovels make paths, axes strip logs, bone meal works, water wets farmland, leaves without a tree wither, and crops, trees, melons, pumpkins, berries, nether wart, sugar cane, and cactus grow.
+# Hoes till, shovels make paths, axes strip logs, bone meal works, water and rain wet farmland and landing on it ruins it, crops need light, leaves without a tree wither, and crops, trees, melons, pumpkins, berries, nether wart, sugar cane, and cactus grow.
 plants = true
 # Beds: sleeping skips the night and sets where a player appears after dying.
 beds = true

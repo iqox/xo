@@ -1,9 +1,10 @@
-use xo_player::{Click, Control, Level, Module, PlayerId, Sound};
+use xo_player::{Click, Control, Level, Module, PlayerId, Sound, Weather};
 use xo_protocol::GameMode;
 use xo_world::BlockSet;
 
 use crate::bone_meal::{BONE_MEAL, fertilize, pick};
 use crate::leaves::{is_leaves, loosen_around, wither};
+use crate::light::{is_bright, sees_sky};
 use crate::trees::{self, is_sapling, tree};
 
 const PICKS_PER_SUB_CHUNK: u8 = 3;
@@ -44,6 +45,8 @@ const FRUIT_GROUND: [&str; 9] = [
 ];
 pub(crate) const DIRT: &str = "minecraft:dirt";
 const WET: i32 = 7;
+const FEET: f32 = 0.1;
+const SAFE_LANDING: f64 = 0.5;
 const WATER_REACH: i32 = 4;
 const FACE_DOWN: u8 = 0;
 const GRASS_PATH: &str = "minecraft:grass_path";
@@ -81,6 +84,25 @@ impl Module for Plants {
         }
     }
 
+    #[allow(clippy::cast_possible_truncation)]
+    fn landed(&mut self, level: &mut Control<'_, Self>, id: PlayerId, blocks: f32) {
+        let Some([x, y, z]) = level.position(id) else {
+            return;
+        };
+        let ground = [x, y - FEET, z].map(|axis| axis.floor() as i32);
+        let is_farmland = level.terrain().name_at(ground) == Some(FARMLAND);
+        if !is_farmland || level.roll() >= f64::from(blocks) - SAFE_LANDING {
+            return;
+        }
+        let dirt = level.block(DIRT);
+        let is_allowed = level
+            .player(id)
+            .is_some_and(|mut player| player.may_break(ground));
+        if let Some(dirt) = dirt.filter(|_| is_allowed) {
+            let _ = level.set_block(ground, dirt);
+        }
+    }
+
     fn settled(&mut self, level: &mut Control<'_, Self>, changed: &[[i32; 3]]) {
         for [x, y, z] in changed.iter().copied() {
             free_stems(level, [x, y, z]);
@@ -114,7 +136,7 @@ impl Module for Plants {
                 continue;
             }
             if is_sapling(&name) {
-                if level.roll() < SAPLING_CHANCE {
+                if level.roll() < SAPLING_CHANCE && is_bright(level, position) {
                     grow_sapling(level, position, block);
                 }
                 continue;
@@ -125,7 +147,7 @@ impl Module for Plants {
                 _ => (GROWTH, FULLY_GROWN, growth_chance(level, position, &name)),
             };
             if is_stem(&name) && level.block_property(block, GROWTH) == Some(FULLY_GROWN) {
-                if level.roll() < chance {
+                if level.roll() < chance && is_bright(level, position) {
                     bear_fruit(level, position, block);
                 }
                 continue;
@@ -136,6 +158,7 @@ impl Module for Plants {
                 .and_then(|stage| level.with_block_property(block, property, stage + 1));
             if let Some(grown) = grown
                 && level.roll() < chance
+                && (name == WART || is_bright(level, position))
             {
                 let _ = level.set_block(position, grown);
             }
@@ -202,7 +225,13 @@ fn dampen(level: &mut Control<'_, Plants>, position: [i32; 3], block: u32) {
     let Some(moisture) = level.block_property(block, MOISTURE) else {
         return;
     };
-    let next = match finds_water(level, position) {
+    let is_rained_on = level.weather() != Weather::Clear && sees_sky(level, position);
+    let is_wet = if is_rained_on {
+        Some(true)
+    } else {
+        finds_water(level, position)
+    };
+    let next = match is_wet {
         Some(true) => WET,
         Some(false) => moisture - 1,
         None => return,

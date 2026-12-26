@@ -127,6 +127,7 @@ const PREDICTED_SUCCESS: u8 = 1;
 const EYE_HEIGHT_RATIO: f32 = PLAYER_EYE_HEIGHT / PLAYER_HEIGHT;
 const STACK_REQUESTS_PER_TICK: u16 = 8;
 const MAX_SAVED_STACK_REQUESTS: u16 = 128;
+const SMALLEST_FALL: f32 = 0.5;
 const BONE_MEAL: &str = "minecraft:bone_meal";
 const WHOLE_BLOCK_CRACKED: f64 = 65_535.0;
 
@@ -2622,6 +2623,9 @@ impl PlaySession {
         };
         if let Some(floor) = floor {
             self.fall.pass(floor[1]);
+            if self.fall.distance() > SMALLEST_FALL {
+                self.facts.push(Fact::Landed(self.fall.distance()));
+            }
             let softness = softness(&terrain, floor, self.pose.sneaking);
             let blocks = self.fall.distance() * softness - jump_level;
             self.landing = (blocks > 0.0).then_some(blocks);

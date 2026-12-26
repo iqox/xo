@@ -86,7 +86,7 @@ Answer with `Decision::Allow` or `Decision::refuse("why")`. The player reads the
 | --- | --- |
 | The world | `started`, `reloaded`, `ticked` (20 times a second), `stopping`, `settled`, `due`, `edited` |
 | Coming and going | `joined`, `left`, `respawned`, `changed_mode` |
-| Moving | `moved`, `jumped`, `sneaked`, `sprinted`, `flew`, `swung`, `emoted` |
+| Moving | `moved`, `jumped`, `landed` (with the blocks fallen, more than half of one), `sneaked`, `sprinted`, `flew`, `swung`, `emoted` |
 | Talking | `said`, `wrote_sign`, `heard` |
 | Blocks | `broke`, `placed`, `used`, `applied`, `opened`, `closed`, `clicked` |
 | Items | `held`, `dropped`, `picked_up`, `consumed`, `released`, `crafted`, `collected`, `laid` |
