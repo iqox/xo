@@ -183,6 +183,7 @@ pub(crate) enum Harm {
         amount: f32,
         cause: Cause,
         weapon: Option<ItemStack>,
+        push: Option<[f32; 3]>,
     },
     Suffered {
         base: f32,

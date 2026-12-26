@@ -13,6 +13,7 @@ use crate::zone::Zone;
 pub struct Click {
     pub block: Option<[i32; 3]>,
     pub face: u8,
+    pub is_answered: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

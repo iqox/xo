@@ -28,6 +28,7 @@ const CRIT_BONUS_DAMAGE: f32 = 2.0;
 const TRIDENT_DAMAGE: f32 = 8.0;
 const BASE_ARROW_PUSH: f32 = 0.35;
 const PUNCH_PUSH: f32 = 0.5;
+const BALL_PIECES: u8 = 6;
 const RISE: f32 = 0.4;
 const SPLASH_RADIUS: f32 = 4.0;
 const TIPPED_DIVISOR: f32 = 8.0;
@@ -59,6 +60,7 @@ enum ShotKind {
     },
     Pearl,
     SplashPotion(u32),
+    Ball(Particle),
 }
 
 #[derive(Clone, Debug)]
@@ -116,13 +118,17 @@ pub fn module() -> Projectiles {
 impl Module for Projectiles {
     type Player = Shooter;
 
-    fn clicked(&mut self, level: &mut Control<'_, Self>, id: PlayerId, _: Click) {
+    fn clicked(&mut self, level: &mut Control<'_, Self>, id: PlayerId, click: Click) {
+        if click.is_answered {
+            return;
+        }
         let Some(name) = held_name(level, id) else {
             return;
         };
         match name.as_str() {
             "minecraft:ender_pearl" => self.throw_pearl(level, id),
             "minecraft:splash_potion" => self.throw_potion(level, id),
+            "minecraft:snowball" | "minecraft:egg" => self.throw_ball(level, id),
             "minecraft:crossbow" => self.fire_crossbow(level, id),
             _ => {}
         }
@@ -191,6 +197,7 @@ impl Module for Projectiles {
             ShotKind::Trident { .. } => self.land_trident(level, impact, shot.token),
             ShotKind::Arrow(arrow) => strike_arrow(level, impact, arrow),
             ShotKind::SplashPotion(metadata) => splash(level, impact, metadata),
+            ShotKind::Ball(particle) => burst(level, impact, &particle),
         }
     }
 }
@@ -326,6 +333,39 @@ impl Projectiles {
         }
         player.play_sound(&Sound::new("random.bow"));
         self.record_shot(level, proj_id, ShotKind::SplashPotion(metadata), token);
+    }
+
+    fn throw_ball(&mut self, level: &mut Control<'_, Self>, id: PlayerId) {
+        let Some(token) = self.token(level, id) else {
+            return;
+        };
+        let shared: &Level = level;
+        let Some(session) = shared.player(id) else {
+            return;
+        };
+        if !session.is_alive() || session.game_mode() == GameMode::Spectator {
+            return;
+        }
+        let is_creative = session.game_mode() == GameMode::Creative;
+        let Some(held) = session.inventory().held() else {
+            return;
+        };
+        let (projectile, particle) = match shared.item_name(held) {
+            Some("minecraft:snowball") => (Projectile::snowball(), Particle::snowball()),
+            Some("minecraft:egg") => (Projectile::egg(), Particle::broken_item(held)),
+            _ => return,
+        };
+        let Some(mut player) = level.player(id) else {
+            return;
+        };
+        let Some(ball) = player.throw(projectile, THROW_SPEED) else {
+            return;
+        };
+        if !is_creative {
+            take_held_one(&mut player);
+        }
+        player.play_sound(&Sound::new("random.bow"));
+        self.record_shot(level, ball, ShotKind::Ball(particle), token);
     }
 
     fn shoot_bow(&mut self, level: &mut Control<'_, Self>, id: PlayerId, ticks: u8) {
@@ -598,13 +638,8 @@ impl Projectiles {
                     let damage = player.session().map_or(TRIDENT_DAMAGE, |session| {
                         session.resist(TRIDENT_DAMAGE, cause)
                     });
-                    let [x, _, z] = impact.velocity;
-                    let across = x.hypot(z).max(f32::EPSILON);
-                    player.hurt_with(damage, cause, impact.item.clone()).push([
-                        x / across * BASE_ARROW_PUSH,
-                        RISE,
-                        z / across * BASE_ARROW_PUSH,
-                    ]);
+                    let push = away(impact.velocity, BASE_ARROW_PUSH);
+                    player.strike(damage, cause, impact.item.clone(), push);
                 }
                 level.play_sound(&Sound::new("item.trident.hit"), impact.position);
             }
@@ -717,7 +752,6 @@ fn strike_arrow(level: &mut Control<'_, Projectiles>, impact: &Impact, arrow: Ar
     };
     let [x, y, z] = impact.velocity;
     let speed = x.hypot(y).hypot(z);
-    let across = x.hypot(z).max(f32::EPSILON);
     let mut base = (speed * ARROW_DAMAGE_PER_SPEED).ceil();
     if arrow.is_crit {
         base += CRIT_BONUS_DAMAGE;
@@ -736,9 +770,7 @@ fn strike_arrow(level: &mut Control<'_, Projectiles>, impact: &Impact, arrow: Ar
     let damage = player
         .session()
         .map_or(base, |session| session.resist(base, cause));
-    player
-        .hurt(damage, cause)
-        .push([x / across * push_speed, RISE, z / across * push_speed]);
+    player.strike(damage, cause, None, away(impact.velocity, push_speed));
     if arrow.flame {
         player.ignite(FLAME_TICKS);
     }
@@ -752,6 +784,24 @@ fn strike_arrow(level: &mut Control<'_, Projectiles>, impact: &Impact, arrow: Ar
             spec.action,
             1.0 / TIPPED_DIVISOR,
         );
+    }
+}
+
+fn away([x, _, z]: [f32; 3], speed: f32) -> [f32; 3] {
+    let across = x.hypot(z).max(f32::EPSILON);
+    [x / across * speed, RISE, z / across * speed]
+}
+
+fn burst(level: &mut Control<'_, Projectiles>, impact: &Impact, particle: &Particle) {
+    for _ in 0..BALL_PIECES {
+        level.show_effect(particle, impact.position);
+    }
+    if let Struck::Player(victim) = impact.struck
+        && let Some(mut player) = level.player(victim)
+        && player.session().is_some_and(is_targetable)
+    {
+        let push = away(impact.velocity, BASE_ARROW_PUSH);
+        player.strike(0.0, Cause::Projectile(impact.thrower), None, push);
     }
 }
 

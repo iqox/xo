@@ -3,12 +3,13 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use xo_gameplay::projectiles;
 use xo_gameplay::projectiles::Projectiles;
 use xo_player::{
-    Control, Effect, FIRST_PROJECTILE_ID, Impact, InventoryItems, MAX_PROJECTILE_STAY_TICKS,
-    MAX_PROJECTILES, Module, PlaySession, PlayerId, Projectile,
+    Control, Damage, Decision, Effect, FIRST_PROJECTILE_ID, Impact, InventoryItems,
+    MAX_PROJECTILE_STAY_TICKS, MAX_PROJECTILES, Module, PlaySession, PlayerId, PlayerView,
+    Projectile,
 };
 use xo_protocol::{
     ACTOR_FLAG_ON_FIRE, Enchantment, GameMode, GamePacket, InventoryTransaction, ItemStack,
-    METADATA_FLAGS, METADATA_VARIANT, MetadataValue, WORLD_EVENT_SPLASH,
+    METADATA_FLAGS, METADATA_VARIANT, MetadataValue, WORLD_EVENT_PARTICLE, WORLD_EVENT_SPLASH,
 };
 use xo_testing::{GROUND, SPAWN, TestServer};
 
@@ -806,4 +807,77 @@ fn splash_potions_colour_particle_and_apply_area_effects() {
     server.click_air(ana);
     server.ticks(15);
     assert!(health(&server, leo) > hurt);
+}
+
+struct Shield;
+
+impl Module for Shield {
+    type Player = ();
+
+    fn may_hurt(
+        &mut self,
+        _: &mut PlayerView<'_, ()>,
+        _: Option<&mut PlayerView<'_, ()>>,
+        _: &mut Damage,
+    ) -> Decision {
+        Decision::refuse("")
+    }
+}
+
+fn is_pushed(packets: &[GamePacket], id: PlayerId) -> bool {
+    packets.iter().any(|packet| {
+        matches!(packet, GamePacket::SetActorMotion(motion)
+            if motion.runtime_id == id && motion.velocity[2] > 0.0)
+    })
+}
+
+#[test]
+fn snowballs_and_eggs_push_without_hurting_and_break_in_pieces() {
+    let (mut server, ana, leo) = server_with(projectiles::module(), GameMode::Survival);
+    let egg = item(&server, "egg", 1);
+    for (name, particle, data) in [("snowball", 15, 0), ("egg", 14, egg.network_id << 16)] {
+        assert!(server.hold(ana, name, 3));
+        server.tick();
+        server.packets(leo);
+        server.click_air(ana);
+        server.ticks(15);
+        assert_eq!(count_slot(&server, ana, 0), 2, "{name}");
+        assert_eq!(health(&server, leo), 20.0, "{name}");
+        let packets = server.packets(leo);
+        assert!(is_pushed(&packets, leo), "{name}");
+        let pieces = packets.iter().filter(|packet| {
+            matches!(packet, GamePacket::WorldEvent(event)
+                if event.event == WORLD_EVENT_PARTICLE | particle && event.data == data)
+        });
+        assert_eq!(pieces.count(), 6, "{name}");
+    }
+}
+
+#[test]
+fn a_refused_shot_does_not_push() {
+    let (mut server, ana, leo) = server_with(projectiles::module(), GameMode::Survival);
+    assert_eq!(server.level_mut().install(Shield), Ok(()));
+    server.start();
+    assert!(server.hold(ana, "snowball", 1));
+    server.tick();
+    server.click_air(ana);
+    server.ticks(15);
+    assert_eq!(count_slot(&server, ana, 0), 0);
+    assert!(!is_pushed(&server.packets(leo), leo));
+}
+
+#[test]
+fn opening_a_chest_keeps_the_pearl_in_the_hand() {
+    let (mut server, ana, _) = server_with(projectiles::module(), GameMode::Survival);
+    server.console("fill 2 64 0 2 64 0 chest");
+    assert!(server.hold(ana, "ender_pearl", 2));
+    server.tick();
+    server.click_block(ana, [2, 64, 0]);
+    server.ticks(3);
+    assert_eq!(count_slot(&server, ana, 0), 2);
+    server.close_window(ana);
+    server.ticks(10);
+    server.click_block(ana, [2, 63, 2]);
+    server.ticks(3);
+    assert_eq!(count_slot(&server, ana, 0), 1);
 }

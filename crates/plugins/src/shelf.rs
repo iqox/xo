@@ -215,7 +215,10 @@ impl Module for Shelf {
         }
     }
 
-    fn clicked(&mut self, level: &mut Control<'_, Self>, player: PlayerId, _: Click) {
+    fn clicked(&mut self, level: &mut Control<'_, Self>, player: PlayerId, click: Click) {
+        if click.is_answered {
+            return;
+        }
         for plugin in &mut self.plugins {
             plugin.used_item(level, player);
         }

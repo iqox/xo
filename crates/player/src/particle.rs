@@ -1,12 +1,14 @@
 use serde_json::{Value, json};
 use xo_protocol::{
-    BlockPalette, GamePacket, SpawnParticle, WORLD_EVENT_CROP_GROWTH,
+    BlockPalette, GamePacket, ItemStack, SpawnParticle, WORLD_EVENT_CROP_GROWTH,
     WORLD_EVENT_DESTROY_BLOCK_SILENTLY, WORLD_EVENT_PARTICLE, WORLD_EVENT_SPLASH, WorldEvent,
 };
 
 pub const MAX_PARTICLE_NAME_BYTES: usize = 256;
 pub const MAX_PARTICLE_VARIABLES: usize = 16;
 
+const BROKEN_ITEM: i32 = 14;
+const SNOWBALL: i32 = 15;
 const DUST: i32 = 33;
 const POTION: i32 = 34;
 const FLAME: i32 = 57;
@@ -56,6 +58,18 @@ impl Particle {
     #[must_use]
     pub fn growth(is_wide: bool) -> Self {
         Self(Kind::Event(WORLD_EVENT_CROP_GROWTH, i32::from(is_wide)))
+    }
+
+    #[must_use]
+    pub fn snowball() -> Self {
+        Self(Kind::Event(WORLD_EVENT_PARTICLE | SNOWBALL, 0))
+    }
+
+    #[must_use]
+    pub fn broken_item(item: &ItemStack) -> Self {
+        let event = WORLD_EVENT_PARTICLE | BROKEN_ITEM;
+        let metadata = i32::from(item.metadata.to_le_bytes()[0]);
+        Self(Kind::Event(event, item.network_id << 16 | metadata))
     }
 
     #[must_use]

@@ -2711,13 +2711,17 @@ impl PlaySession {
                 if let Ok(hotbar_slot) = u8::try_from(use_item.hotbar_slot) {
                     self.select(hotbar_slot);
                 }
-                self.click(use_item);
-                if !self.use_container(world, containers, dropped, around, use_item, out)
-                    && !self.use_sign(world, around, use_item, out)
-                    && !self.use_told_block(world, around, use_item, out)
-                    && !self.use_frame(world, around, use_item, out)
-                    && !self.use_block(world, around, use_item, out)
-                {
+                let click = self.click(use_item);
+                let is_answered = self
+                    .use_container(world, containers, dropped, around, use_item, out)
+                    || self.use_sign(world, around, use_item, out)
+                    || self.use_told_block(world, around, use_item, out)
+                    || self.use_frame(world, around, use_item, out)
+                    || self.use_block(world, around, use_item, out);
+                if let Some(Fact::Clicked(click)) = click.and_then(|at| self.facts.get_mut(at)) {
+                    click.is_answered = is_answered;
+                }
+                if !is_answered {
                     self.place_block(world, around, use_item, out);
                 }
             }
@@ -2733,18 +2737,23 @@ impl PlaySession {
         }
     }
 
-    fn click(&mut self, use_item: &UseItem) {
+    fn click(&mut self, use_item: &UseItem) -> Option<usize> {
         let block = (use_item.action == USE_ITEM_CLICK_BLOCK).then_some(use_item.position);
         let is_near = block.is_none_or(|block| self.within_reach(block));
         let is_same_press = match block {
             Some(_) => use_item.trigger == TRIGGER_SIMULATION_TICK,
             None => self.last_click > 0,
         };
-        if is_near && !is_same_press {
-            let face = use_item.face;
-            self.facts.push(Fact::Clicked(Click { block, face }));
+        let is_heard = is_near && !is_same_press;
+        if is_heard {
+            self.facts.push(Fact::Clicked(Click {
+                block,
+                face: use_item.face,
+                is_answered: false,
+            }));
         }
         self.last_click = TICKS_BETWEEN_USES;
+        is_heard.then(|| self.facts.len() - 1)
     }
 
     pub(crate) fn begin_actor_click(&mut self) -> bool {
@@ -3115,6 +3124,7 @@ impl PlaySession {
             self.facts.push(Fact::Applied(Click {
                 block: Some(use_item.position),
                 face: use_item.face,
+                is_answered: true,
             }));
         }
         let held_data = self.inventory.held().and_then(|held| held.nbt.as_ref());

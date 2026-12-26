@@ -47,14 +47,14 @@ This project is not driven by money. Nothing is being sold here, and there is no
 - Health, armour, fall damage, and combat between players
 - Hunger, healing with food, cakes, starvation, and experience
 - Effects, such as poison and regeneration, from golden apples, potions, milk, and bad food
-- Bows, crossbows, tridents, pearls, and splash potions
+- Bows, crossbows, tridents, pearls, splash potions, snowballs, and eggs
 - Crafting by hand and at the crafting table, furnaces, blast furnaces, and smokers, with the recipes of the game
 - Enchanting tables with bookshelves, and anvils that repair, combine, and rename
 - Water and lava that flow, buckets, sand that falls, and crops that grow
 - Beds, where everyone sleeping skips the night and where players appear after dying
 - Item frames, glow item frames, and paintings
 - Flat land, or mountains, forests, deserts, snow, and seas with `generator = "terrain"`
-- Snowballs, fireballs, explosions, floating texts, and the weather, for the modules that use them
+- Fireballs, explosions, floating texts, and the weather, for the modules that use them
 - Modules in Rust that change the rules, react to what players do, and add commands, timers, protected zones, menus, forms, scoreboards, and players controlled by code
 - Coins, records, and top lists that modules save apart from the worlds, and halls: parts of a module that live once for the whole server
 - Saving the world and the players every 30 seconds and on shutdown

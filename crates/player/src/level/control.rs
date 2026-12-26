@@ -851,11 +851,26 @@ impl PlayerControl<'_> {
         cause: Cause,
         weapon: impl Into<Option<ItemStack>>,
     ) -> &mut Self {
-        let weapon = weapon.into();
         self.harm(Harm::Given {
             amount,
             cause,
-            weapon,
+            weapon: weapon.into(),
+            push: None,
+        })
+    }
+
+    pub fn strike(
+        &mut self,
+        amount: f32,
+        cause: Cause,
+        weapon: impl Into<Option<ItemStack>>,
+        push: [f32; 3],
+    ) -> &mut Self {
+        self.harm(Harm::Given {
+            amount,
+            cause,
+            weapon: weapon.into(),
+            push: Some(push),
         })
     }
 

@@ -67,13 +67,14 @@ impl Level {
                 amount,
                 cause,
                 weapon,
+                push,
             } => {
                 let damage = Damage {
                     amount,
                     cause,
                     weapon,
                     is_critical: false,
-                    push: None,
+                    push,
                     immunity: 0,
                 };
                 (None, damage, true)
@@ -495,6 +496,7 @@ impl Level {
                     amount,
                     cause,
                     weapon: None,
+                    push: None,
                 };
                 (id, harm)
             }));
