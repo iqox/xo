@@ -5,6 +5,7 @@ const HALF_WIDTH: f32 = 0.3;
 const INSET: f32 = 0.001;
 const UNDER_THE_FEET: f32 = 0.05;
 const EYES_FROM_THE_TOP: f32 = 0.18;
+const ASLEEP_HEIGHT: f32 = 0.2;
 const TICKS_BETWEEN_HURTS: u8 = 10;
 const TICKS_WITHOUT_AIR: u8 = 20;
 const AIR_PER_TICK: u16 = 5;
@@ -97,25 +98,26 @@ fn touch(level: &mut Control<'_, Hazards>, id: PlayerId) {
 
 fn worst(level: &Level, session: &PlaySession, is_still: bool) -> Option<Harm> {
     let [x, y, z] = session.position();
-    let pose = session.pose();
-    let low = [x - HALF_WIDTH + INSET, y, z - HALF_WIDTH + INSET].map(cell);
+    let low = [x - HALF_WIDTH, y, z - HALF_WIDTH].map(|axis| cell(axis + INSET));
     let high = [
         x + HALF_WIDTH - INSET,
-        y + pose.height() - INSET,
+        y + height(session) - INSET,
         z + HALF_WIDTH - INSET,
     ]
     .map(cell);
     let columns = (low[0]..=high[0]).flat_map(|x| (low[2]..=high[2]).map(move |z| (x, z)));
     let inside = columns.flat_map(|(x, z)| (low[1]..=high[1]).map(move |y| [x, y, z]));
     let touched = inside.filter_map(|place| harm_inside(level, place, is_still));
-    let has_cold_feet = pose.sneaking || has_frost_walker(session);
+    let has_cold_feet = session.pose().sneaking || has_frost_walker(session);
     let floor = [x, y - UNDER_THE_FEET, z].map(cell);
     let burnt = (!has_cold_feet && level.terrain().name_at(floor) == Some("minecraft:magma"))
         .then_some(Harm::new(1.0, Cause::Fire));
     let buried = is_buried(level, eyes(session)).then_some(Harm::new(1.0, SUFFOCATION));
+    let is_fireproof = session.effect_level(Effect::FireResistance) > 0;
     touched
         .chain(burnt)
         .chain(buried)
+        .filter(|harm| !is_fireproof || harm.cause != Cause::Fire)
         .max_by(|one, other| one.amount.total_cmp(&other.amount))
 }
 
@@ -143,8 +145,7 @@ fn breathe(level: &mut Control<'_, Hazards>, id: PlayerId) {
     };
     let is_mortal = is_mortal(session);
     let air = session.air();
-    let name = level.terrain().name_at(eyes(session));
-    let is_under = matches!(name, Some("minecraft:water" | "minecraft:flowing_water"));
+    let is_under = is_water(level, eyes(session));
     if !is_mortal || !is_under || session.effect_level(Effect::WaterBreathing) > 0 {
         if air < FULL_AIR
             && let Some(mut player) = level.player(id)
@@ -200,9 +201,27 @@ fn is_buried(level: &Level, place: [i32; 3]) -> bool {
     level.is_full_block(block) && !SEE_THROUGH.iter().any(|clear| name.contains(clear))
 }
 
+fn is_water(level: &Level, place: [i32; 3]) -> bool {
+    let world = level.world();
+    let layers = [world.block(place), world.second_layer(place)];
+    let mut names = layers
+        .into_iter()
+        .flatten()
+        .filter_map(|block| level.terrain().name_of(block));
+    names.any(|name| matches!(name, "minecraft:water" | "minecraft:flowing_water"))
+}
+
 fn eyes(session: &PlaySession) -> [i32; 3] {
     let [x, y, z] = session.position();
-    [x, y + session.pose().height() - EYES_FROM_THE_TOP, z].map(cell)
+    [x, y + height(session) - EYES_FROM_THE_TOP, z].map(cell)
+}
+
+fn height(session: &PlaySession) -> f32 {
+    if session.bed().is_some() {
+        ASLEEP_HEIGHT
+    } else {
+        session.pose().height()
+    }
 }
 
 #[allow(clippy::cast_possible_truncation)]

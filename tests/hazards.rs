@@ -106,6 +106,42 @@ fn each_block_hurts_what_it_hurts_in_the_game() {
 }
 
 #[test]
+fn a_fireproof_player_is_still_hurt_by_the_rest() {
+    let (mut server, ana) = field(GameMode::Survival);
+    change(&mut server, ana, |player| {
+        player.add_effect(Effect::FireResistance, 1, seconds(60));
+    });
+    put(&mut server, ana, 0, "minecraft:lava");
+    put(&mut server, ana, 1, "minecraft:stone");
+    server.ticks(3);
+    assert_eq!(health(&server, ana), Some(19.0));
+}
+
+#[test]
+fn a_player_beside_lava_is_not_in_it() {
+    let (mut server, ana) = field(GameMode::Survival);
+    put(&mut server, ana, -1, "minecraft:lava");
+    let [x, y, z] = SPAWN;
+    server.walk_to(ana, [x + 0.6, y - 0.0004, z]);
+    server.ticks(3);
+    assert_eq!(health(&server, ana), Some(20.0));
+    assert_eq!(burns(&server, ana), Some(false));
+}
+
+#[test]
+fn a_waterlogged_block_gives_no_air() {
+    let (mut server, ana) = field(GameMode::Survival);
+    put(&mut server, ana, 1, "minecraft:kelp");
+    with(&mut server, ana, |level, _| {
+        let [x, y, z] = feet();
+        let water = level.block("minecraft:water").unwrap();
+        assert_eq!(level.set_second_layer([x, y + 1, z], water), Ok(()));
+    });
+    server.ticks(100);
+    assert!(air(&server, ana) < Some(210));
+}
+
+#[test]
 fn a_block_hurts_twice_a_second() {
     let (mut server, ana) = field(GameMode::Survival);
     put(&mut server, ana, 0, "minecraft:cactus");

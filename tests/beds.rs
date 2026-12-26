@@ -239,6 +239,27 @@ fn everyone_sees_who_sleeps_and_who_wakes() {
 }
 
 #[test]
+fn a_low_ceiling_does_not_hurt_who_sleeps_under_it() {
+    let modules = Modules::default().with(|| Gift).with(beds::module);
+    let modules = modules.with(xo_gameplay::hazards::module);
+    let mut server = TestServer::with_modules(GameMode::Survival, &modules).unwrap();
+    server.start();
+    let ana = server.join("Ana");
+    let _awake = server.join("Leo");
+    server.tick();
+    server.select(ana, 0);
+    server.click_block(ana, [2, GROUND, 1]);
+    server.ticks(u32::from(TICKS_BETWEEN_USES) + 1);
+    server.console(&format!("time set {NIGHT}"));
+    let [x, y, z] = HEAD;
+    server.console(&format!("fill {x} {0} {z} {x} {0} {z} stone", y + 2));
+    click_bed(&mut server, ana, FOOT);
+    server.ticks(30);
+    assert_eq!(server.player(ana).unwrap().health(), 20.0);
+    assert_eq!(bed_of(&server, ana), Some(HEAD));
+}
+
+#[test]
 fn a_taken_blocked_or_far_bed_is_refused() {
     let (mut server, ana) = at_night();
     let leo = server.join("Leo");
