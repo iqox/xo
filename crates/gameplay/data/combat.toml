@@ -1,8 +1,8 @@
 # Combat reads this file when the server starts and each time you type `reload`.
 
 # Blocks that a player can fall without being hurt. They count from the highest
-# point, so jumping adds a bit more than one. The game uses 3.0.
-safe_fall = 3.0
+# point, so jumping adds a bit more than one. The game itself uses 3.0.
+safe_fall = 4.0
 
 # Health that each block beyond those takes away, where 1.0 is half a heart.
 # The total is rounded up. The game uses 1.0, and 0.0 turns the harm off.

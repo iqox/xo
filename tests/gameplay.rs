@@ -78,7 +78,7 @@ fn everything_is_on_without_any_module() {
     let modules = complete(Modules::default(), |_| true);
     let (mut server, ana, leo) = opened(&modules);
     server.fall(ana, 10.0);
-    assert_eq!(health(&server, ana), 13.0);
+    assert_eq!(health(&server, ana), 14.0);
     server.attack(ana, leo);
     assert!(health(&server, leo) < 20.0);
     assert!(throws_pearls(&modules));

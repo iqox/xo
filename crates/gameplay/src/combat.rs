@@ -1,6 +1,7 @@
 use serde::Deserialize;
-use xo_player::{Combat, Control, HARM_PER_BLOCK, Module, SAFE_FALL, Setup, SetupError};
+use xo_player::{Combat, Control, HARM_PER_BLOCK, Module, Setup, SetupError};
 
+const GENTLE_FALL: f32 = 4.0;
 const DEFAULT_OPTIONS: &str = include_str!("../data/combat.toml");
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -13,7 +14,7 @@ struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
-            safe_fall: SAFE_FALL,
+            safe_fall: GENTLE_FALL,
             fall_damage: HARM_PER_BLOCK,
         }
     }
