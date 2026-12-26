@@ -4,6 +4,7 @@
 mod act;
 mod blocks;
 mod check;
+mod combat;
 mod events;
 mod menu;
 mod options;

@@ -1,5 +1,6 @@
 use xo_contract::{Order, PlayerNumber, Question, Reply};
 
+use crate::combat::{Armour, Effect, Projectile};
 use crate::item::{Item, SlotItem};
 use crate::menu::{self, Menu};
 use crate::show::{GameMode, MAX_SIDEBAR_LINES, Title};
@@ -138,6 +139,78 @@ impl Player {
         match ask(Question::Health(self.0)) {
             Reply::Number(health) => health,
             _ => 0.0,
+        }
+    }
+
+    pub fn set_armour(self, piece: Armour, item: impl SlotItem) {
+        order(Order::SetArmour(self.0, piece as u8, item.into_slot()));
+    }
+
+    pub fn add_effect(self, effect: Effect, level: u8, ticks: u32) {
+        order(Order::AddEffect(
+            self.0,
+            effect.name().to_owned(),
+            level,
+            ticks,
+        ));
+    }
+
+    pub fn clear_effects(self) {
+        order(Order::ClearEffects(self.0));
+    }
+
+    pub fn set_food(self, food: u8) {
+        order(Order::SetFood(self.0, food));
+    }
+
+    pub fn push(self, velocity: [f32; 3]) {
+        order(Order::Push(self.0, velocity));
+    }
+
+    pub fn hurt(self, amount: impl Into<f64>) {
+        order(Order::Hurt(self.0, amount.into() as f32));
+    }
+
+    pub fn take_item(self, item: impl Into<String>, count: u32) -> bool {
+        matches!(
+            ask(Question::TakeItem(self.0, item.into(), count)),
+            Reply::Bool(true)
+        )
+    }
+
+    #[must_use]
+    pub fn count_item(self, item: impl Into<String>) -> u32 {
+        match ask(Question::CountItem(self.0, item.into())) {
+            Reply::Count(count) => count,
+            _ => 0,
+        }
+    }
+
+    pub fn cool_down(self, item: impl Into<String>, ticks: u32) {
+        order(Order::CoolDown(self.0, item.into(), ticks));
+    }
+
+    #[must_use]
+    pub fn is_cooling_down(self, item: impl Into<String>) -> bool {
+        matches!(
+            ask(Question::IsCoolingDown(self.0, item.into())),
+            Reply::Bool(true)
+        )
+    }
+
+    pub fn throw(self, projectile: Projectile, speed: impl Into<f64>) {
+        order(Order::Throw(self.0, projectile.wire(), speed.into() as f32));
+    }
+
+    pub fn set_score(self, score: i32) {
+        order(Order::SetScore(self.0, score));
+    }
+
+    #[must_use]
+    pub fn look_direction(self) -> Option<[f32; 3]> {
+        match ask(Question::LookDirection(self.0)) {
+            Reply::Direction(direction) => Some(direction),
+            _ => None,
         }
     }
 }

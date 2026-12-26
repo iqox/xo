@@ -1,14 +1,15 @@
 use xo_contract::{OptionValue, Order, Question, Reply};
 use xo_player::{
-    Control, HOTBAR_SLOTS, INVENTORY_SLOTS, MAX_GIVEN_ITEMS, MAX_SIDEBAR_LINES, Sidebar, Sound,
-    Title, Zone,
+    Control, FULL_FOOD, HOTBAR_SLOTS, INVENTORY_SLOTS, MAX_GIVEN_ITEMS, MAX_SIDEBAR_LINES, Sidebar,
+    Sound, Title, Zone,
 };
 
 use crate::blocks;
 use crate::check::{
     Ledger, MAX_SCREEN_TEXT_BYTES, MAX_STACK_COUNT, MAX_TEXT_BYTES, build_item, contract_mode,
-    game_mode, is_valid_block_pos, is_valid_sound, item_data, resolve_block,
+    game_mode, is_valid_block_pos, is_valid_sound, item_data, resolve_block, resolve_item,
 };
+use crate::combat;
 use crate::menu;
 use crate::saved;
 use crate::shelf::Shelf;
@@ -195,11 +196,59 @@ pub(crate) fn obey(
         Order::Data(data) => {
             saved::request(level, ledger, plugin, start, data);
         }
+        Order::SetArmour(id, piece, item) => {
+            combat::set_armour(level, ledger, plugin, id, piece, item);
+        }
+        Order::AddEffect(id, name, amplifier, ticks) => {
+            combat::add_effect(level, ledger, plugin, id, &name, amplifier, ticks);
+        }
+        Order::ClearEffects(id) => {
+            if let Some(mut player) = level.player(id) {
+                player.clear_effects();
+            }
+        }
+        Order::SetFood(id, food) => {
+            if food <= FULL_FOOD
+                && let Some(mut player) = level.player(id)
+            {
+                player.set_food(food);
+            }
+        }
+        Order::Push(id, velocity) => combat::push(level, id, velocity),
+        Order::Hurt(id, amount) => combat::hurt(level, id, amount),
+        Order::CoolDown(id, name, ticks) => {
+            if level.player(id).is_none() {
+                return;
+            }
+            if resolve_item(level, plugin, &mut ledger.unknowns, &name).is_some()
+                && let Some(mut player) = level.player(id)
+            {
+                player.cool_down(&name, ticks);
+            }
+        }
+        Order::Throw(id, projectile, speed) => {
+            combat::throw(level, ledger, plugin, id, projectile, speed);
+        }
+        Order::SetScore(id, score) => level.set_score(id, score),
+        Order::Explode(position, power) => combat::explode(level, ledger, plugin, position, power),
+        Order::ShowHealthBelowNames(label) => {
+            if label.len() <= MAX_SCREEN_TEXT_BYTES {
+                level.show_health_below_names(label);
+            }
+        }
+        Order::ShowScoresInList(title) => {
+            if title.len() <= MAX_SCREEN_TEXT_BYTES {
+                level.show_scores_in_list(title);
+            }
+        }
+        Order::SetCombat(rules) => combat::set_combat(level, rules),
     }
 }
 
 pub(crate) fn answer(
-    level: &Control<'_, Shelf>,
+    level: &mut Control<'_, Shelf>,
+    ledger: &mut Ledger,
+    plugin: &str,
     options: Option<&[(String, OptionValue)]>,
     question: &Question,
 ) -> Reply {
@@ -226,6 +275,44 @@ pub(crate) fn answer(
             .map(Reply::Item),
         Question::IsMainWorld => Some(Reply::Bool(shared.name().is_main())),
         Question::Options => options.map(|values| Reply::Options(values.to_vec())),
+        Question::TakeItem(id, name, count) => {
+            if level.player(*id).is_none()
+                || resolve_item(level, plugin, &mut ledger.unknowns, name).is_none()
+            {
+                return Reply::Bool(false);
+            }
+            let taken = level
+                .player(*id)
+                .is_some_and(|mut player| player.take_item(name, *count));
+            Some(Reply::Bool(taken))
+        }
+        Question::CountItem(id, name) => {
+            if shared.player(*id).is_none() {
+                return Reply::Count(0);
+            }
+            let Some(stack) = resolve_item(level, plugin, &mut ledger.unknowns, name) else {
+                return Reply::Count(0);
+            };
+            let count = shared
+                .player(*id)
+                .map_or(0, |player| player.inventory().count_item(stack.network_id));
+            Some(Reply::Count(count))
+        }
+        Question::IsCoolingDown(id, name) => {
+            if shared.player(*id).is_none() {
+                return Reply::Bool(false);
+            }
+            let Some(stack) = resolve_item(level, plugin, &mut ledger.unknowns, name) else {
+                return Reply::Bool(false);
+            };
+            let cooling = shared
+                .player(*id)
+                .is_some_and(|player| player.is_cooling_down(stack.network_id));
+            Some(Reply::Bool(cooling))
+        }
+        Question::LookDirection(id) => shared
+            .player(*id)
+            .map(|player| Reply::Direction(player.aim().1)),
     };
     told.unwrap_or(Reply::Nothing)
 }

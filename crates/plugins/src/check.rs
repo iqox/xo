@@ -6,6 +6,7 @@ use xo_player::{
     WorldError, enchantment_name, enchantment_named,
 };
 
+use crate::combat::{MAX_EXPLOSIONS, MAX_THROWN_PROJECTILES};
 use crate::shelf::Shelf;
 
 pub(crate) const MAX_TEXT_BYTES: usize = 4_096;
@@ -26,6 +27,8 @@ pub(crate) struct Ledger {
     pub(crate) timers: BTreeSet<(u64, u32)>,
     pub(crate) unknowns: Unknowns,
     pub(crate) blocks_left: u64,
+    pub(crate) projectiles_left: u32,
+    pub(crate) explosions_left: u32,
     pub(crate) open_menus: BTreeMap<PlayerId, u32>,
     pub(crate) closed_menus: Vec<(PlayerId, u32)>,
     pub(crate) pending_fills: BTreeMap<([i32; 3], [i32; 3]), Vec<u32>>,
@@ -40,6 +43,8 @@ impl Ledger {
             timers: BTreeSet::new(),
             unknowns: Unknowns::default(),
             blocks_left: MAX_FILLED_BLOCKS,
+            projectiles_left: MAX_THROWN_PROJECTILES,
+            explosions_left: MAX_EXPLOSIONS,
             open_menus: BTreeMap::new(),
             closed_menus: Vec::new(),
             pending_fills: BTreeMap::new(),
@@ -91,6 +96,15 @@ impl Unknowns {
         }
     }
 
+    pub(crate) fn note_limit(&mut self, plugin: &str, kind: &'static str, limit: u32) {
+        if self.0.len() < MAX_LOGGED_UNKNOWNS && self.0.insert(("limit", kind.to_owned())) {
+            tracing::warn!(
+                plugin,
+                "a plugin did more than {limit} {kind} in one tick, one was left out"
+            );
+        }
+    }
+
     pub(crate) fn note_edit(&mut self, plugin: &str, error: EditError) {
         if self.0.len() >= MAX_LOGGED_UNKNOWNS {
             return;
@@ -123,6 +137,37 @@ pub(crate) fn is_valid_sound(name: &str) -> bool {
                 .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_'))
     };
     name.len() <= MAX_NAME_BYTES && name.split('.').all(is_word)
+}
+
+pub(crate) fn is_valid_entity(name: &str) -> bool {
+    let is_part = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_'))
+    };
+    if name.len() > MAX_NAME_BYTES {
+        return false;
+    }
+    match name.split_once(':') {
+        Some((space, short)) => is_part(space) && is_part(short),
+        None => is_part(name),
+    }
+}
+
+pub(crate) fn resolve_item(
+    level: &Control<'_, Shelf>,
+    plugin: &str,
+    unknowns: &mut Unknowns,
+    name: &str,
+) -> Option<ItemStack> {
+    let item = (name.len() <= MAX_NAME_BYTES)
+        .then(|| level.item(name, 1))
+        .flatten();
+    if item.is_none() {
+        unknowns.note(plugin, "item", name);
+    }
+    item
 }
 
 pub(crate) fn resolve_block(

@@ -1,5 +1,6 @@
 use xo_contract::{BlockAt, Order, Question, Reply, Verdict};
 
+use crate::combat::Combat;
 use crate::wire::{ask, order};
 
 const NAMESPACE: &str = "minecraft:";
@@ -128,4 +129,21 @@ pub fn world_name() -> String {
 #[must_use]
 pub fn is_main_world() -> bool {
     matches!(ask(Question::IsMainWorld), Reply::Bool(true))
+}
+
+pub fn explode(position: impl Into<Position>, power: impl Into<f64>) {
+    let Position { x, y, z } = position.into();
+    order(Order::Explode([x, y, z], power.into() as f32));
+}
+
+pub fn show_health_below_names(label: impl Into<String>) {
+    order(Order::ShowHealthBelowNames(label.into()));
+}
+
+pub fn show_scores_in_list(title: impl Into<String>) {
+    order(Order::ShowScoresInList(title.into()));
+}
+
+pub fn set_combat(combat: impl Into<Option<Combat>>) {
+    order(Order::SetCombat(combat.into().map(Combat::wire)));
 }

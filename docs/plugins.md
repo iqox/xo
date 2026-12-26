@@ -90,7 +90,9 @@ An event that can answer returns an `Answer`: `allow()` or `deny("the reason")`.
 `allow_if(is_right)` allows or refuses without a text. In `break_block`, `allow().without_drops()` breaks the block without dropping
 items; in other events it acts like `allow()`. Without an answer it is allowed.
 Orders given inside these events, such as `player.message`, happen on the next
-tick.
+tick. In events that can answer, `player.take_item` takes nothing and returns
+`false`. `player.count_item` gives 0 there, and `player.is_cooling_down` gives
+`false`.
 
 `drop_item` gives the short name of the item, such as `"diamond"`. `moved` only
 runs when the player enters a different block.
@@ -149,6 +151,18 @@ operator)]` keeps the command for operators.
   `None`), `player.hold(slot)` chooses the hotbar slot, `player.clear_items()`
   empties the inventory, and `player.held_item()` returns `Option<Item>` with
   `name()` and `is("diamond_shovel")`.
+- `player.set_armour(Armour::Head, "iron_helmet")` equips `Armour::{Head,
+  Chest, Legs, Feet}` (or clears with `None`).
+- `player.count_item("arrow")` counts matching items, `player.take_item("arrow",
+  1)` takes them and returns `bool`, and `player.cool_down("ender_pearl",
+  seconds(3))` / `player.is_cooling_down("ender_pearl")` manage cooldowns.
+- `player.add_effect(Effect::Regeneration, 2, seconds(5))` adds an `Effect`,
+  `player.clear_effects()` removes all effects, and `player.set_food(19)` sets
+  food up to 20.
+- `player.hurt(4.0)` deals normal damage, `player.push([x, y, z])` pushes the
+  player, `player.throw(Projectile::arrow(), 1.5)` throws a `Projectile` (up
+  to 64 per tick), `player.set_score(5)` sets the score, and
+  `player.look_direction()` returns `Option<[f32; 3]>`.
 
 ## Blocks, positions and worlds
 
@@ -157,11 +171,16 @@ operator)]` keeps the command for operators.
   for the edit and releasing them after. Errors such as positions outside the
   world height or too many kept columns are written once in the server log with
   the name of the plugin.
+- `explode(position, power)` breaks blocks and hurts nearby players with power
+  between 0 and 10 (up to 8 explosions per tick).
+- `set_combat(Combat::new().fall_damage(false).instant_respawn(true).keep_items(true))`
+  sets combat rules, `show_health_below_names("text")` shows health below names,
+  and `show_scores_in_list("Duels won")` shows scores in the player list.
 - `is_main_world()` returns `true` in the main world and `false` in other worlds.
 - `Position` can be built from both `[f32; 3]` and `[i32; 3]`, so
   `player.teleport([4, 64, 4])` works directly.
-- Unknown item, block, enchantment or sound names do nothing and are written once
-  in the server log with the name of the plugin.
+- Unknown item, block, enchantment, effect, projectile or sound names do nothing
+  and are written once in the server log with the name of the plugin.
 
 ## Timers
 

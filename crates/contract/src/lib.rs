@@ -42,6 +42,24 @@ pub struct ItemData {
     pub enchantments: Vec<(String, u8)>,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct ProjectileData {
+    pub kind: String,
+    pub gravity: f32,
+    pub drag: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct CombatRules {
+    pub delay: Option<u32>,
+    pub push: Option<[f32; 2]>,
+    pub reach: Option<f32>,
+    pub has_fall_damage: Option<bool>,
+    pub falls: Option<[f32; 2]>,
+    pub keeps_items: Option<bool>,
+    pub respawns_at_once: Option<bool>,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct MenuButton {
     pub text: String,
@@ -269,6 +287,19 @@ pub enum Order {
     Menu(PlayerNumber, MenuData),
     Sleep(u32),
     Data(DataOrder),
+    SetArmour(PlayerNumber, u8, Option<ItemData>),
+    AddEffect(PlayerNumber, String, u8, u32),
+    ClearEffects(PlayerNumber),
+    SetFood(PlayerNumber, u8),
+    Push(PlayerNumber, [f32; 3]),
+    Hurt(PlayerNumber, f32),
+    CoolDown(PlayerNumber, String, u32),
+    Throw(PlayerNumber, ProjectileData, f32),
+    SetScore(PlayerNumber, i32),
+    Explode([f32; 3], f32),
+    ShowHealthBelowNames(String),
+    ShowScoresInList(String),
+    SetCombat(Option<CombatRules>),
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -283,6 +314,10 @@ pub enum Question {
     HeldItem(PlayerNumber),
     IsMainWorld,
     Options,
+    TakeItem(PlayerNumber, String, u32),
+    CountItem(PlayerNumber, String),
+    IsCoolingDown(PlayerNumber, String),
+    LookDirection(PlayerNumber),
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -296,6 +331,8 @@ pub enum Reply {
     Item(ItemData),
     Bool(bool),
     Options(Vec<(String, OptionValue)>),
+    Count(u32),
+    Direction([f32; 3]),
 }
 
 pub fn write<T: Serialize>(message: &T) -> Option<Vec<u8>> {

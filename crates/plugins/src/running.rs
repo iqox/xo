@@ -14,6 +14,7 @@ use xo_player::{
 use crate::act;
 use crate::blocks;
 use crate::check::{Ledger, contract_mode, is_valid_block_pos, item_data};
+use crate::combat::{MAX_EXPLOSIONS, MAX_THROWN_PROJECTILES};
 use crate::plugin::{Compiled, Loaded, PluginError};
 use crate::sandbox::{Sandbox, Server};
 use crate::shelf::Shelf;
@@ -50,6 +51,7 @@ pub(crate) struct RunningPlugin {
 struct Seen {
     name: String,
     position: [f32; 3],
+    look_direction: [f32; 3],
     health: f32,
     game_mode: Mode,
     held: Option<ItemData>,
@@ -64,6 +66,7 @@ impl Seen {
         Self {
             name: player.profile.name.clone(),
             position: player.session.position(),
+            look_direction: player.session.aim().1,
             health: player.session.health(),
             game_mode: contract_mode(player.session.game_mode()),
             held,
@@ -94,7 +97,7 @@ impl Server for Acting<'_, '_> {
     }
 
     fn answer(&mut self, question: &Question) -> Told {
-        act::answer(self.level, self.options, question)
+        act::answer(self.level, self.ledger, self.plugin, self.options, question)
     }
 }
 
@@ -123,6 +126,11 @@ impl Server for Judging<'_> {
             Question::HeldItem(id) => seen(id).and_then(|seen| seen.held.clone()).map(Told::Item),
             Question::IsMainWorld => Some(Told::Bool(self.is_main_world)),
             Question::Options => self.options.map(|values| Told::Options(values.to_vec())),
+            Question::TakeItem(..) | Question::IsCoolingDown(..) => Some(Told::Bool(false)),
+            Question::CountItem(..) => Some(Told::Count(0)),
+            Question::LookDirection(id) => {
+                seen(id).map(|seen| Told::Direction(seen.look_direction))
+            }
         };
         told.unwrap_or(Told::Nothing)
     }
@@ -482,6 +490,8 @@ impl RunningPlugin {
 
     pub(crate) fn ticked(&mut self, level: &mut Control<'_, Shelf>) {
         self.ledger.blocks_left = MAX_FILLED_BLOCKS;
+        self.ledger.projectiles_left = MAX_THROWN_PROJECTILES;
+        self.ledger.explosions_left = MAX_EXPLOSIONS;
         if let Some(Err(error)) = self.sandbox.as_mut().map(Sandbox::rest) {
             self.fail(&error);
         }
@@ -523,6 +533,7 @@ impl RunningPlugin {
                 let seen = Seen {
                     name: name.to_owned(),
                     position: player.position(),
+                    look_direction: player.aim().1,
                     health: player.health(),
                     game_mode: contract_mode(player.game_mode()),
                     held,

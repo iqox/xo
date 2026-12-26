@@ -4,11 +4,13 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use xo_gameplay::with_features;
 use xo_player::{
-    Control, Feature, MAX_PENDING_FORMS, Menu, Module, Modules, PlayerId, Setup, SetupError,
+    Control, Effect, FIRST_PROJECTILE_ID, Feature, MAX_PENDING_FORMS, Menu, Module, Modules,
+    PlayerId, Setup, SetupError,
 };
 use xo_plugins::{Plugin, PluginError, Plugins};
 use xo_protocol::{
-    BLOCK_ACTION_PREDICT_DESTROY, BlockAction, Enchantment, GameMode, GamePacket, SetTitle,
+    ACTOR_EVENT_HURT, BELOW_NAME_SLOT, BLOCK_ACTION_PREDICT_DESTROY, BlockAction, Enchantment,
+    GameMode, GamePacket, PLAYER_LIST_SLOT, ScoreChange, SetTitle,
 };
 use xo_testing::{SPAWN, TestServer};
 
@@ -2131,4 +2133,427 @@ fn saved_data_is_written_when_nobody_waits_for_it() {
         stored[0].clone().unwrap().unwrap().value,
         xo_player::DataValue::Number(5)
     );
+}
+
+const DUELIST: &str = r#"use xo::*;
+
+#[command("Equips armour, effects and food")]
+fn kit_up(player: Player) {
+    player.set_armour(Armour::Head, "iron_helmet");
+    player.set_armour(
+        Armour::Chest,
+        Item::new("iron_chestplate").enchant("protection", 2),
+    );
+    player.set_armour(Armour::Legs, "iron_leggings");
+    player.set_armour(Armour::Feet, "iron_boots");
+    player.add_effect(Effect::Regeneration, 2, seconds(5));
+    player.add_effect(Effect::Speed, 1, seconds(10));
+    player.set_food(19);
+}
+
+#[command("Clears effects and helmet")]
+fn clear_fx(player: Player) {
+    player.clear_effects();
+    player.set_armour(Armour::Head, None);
+}
+
+#[command("Counts and takes arrows")]
+fn spend_arrows(player: Player, amount: u32) -> String {
+    let before = player.count_item("arrow");
+    let taken = player.take_item("arrow", amount);
+    let after = player.count_item("arrow");
+    format!("{before}:{taken}:{after}")
+}
+
+#[command("Starts an ender pearl cooldown")]
+fn cooldown_item(player: Player, ticks: u32) -> String {
+    let before = player.is_cooling_down("ender_pearl");
+    player.cool_down("ender_pearl", ticks);
+    let after = player.is_cooling_down("ender_pearl");
+    format!("{before}:{after}")
+}
+
+#[command("Hurts and pushes a player")]
+fn strike_player(player: Player, amount: f32) {
+    player.hurt(amount);
+    player.push([0.5, 0.4, 0.0]);
+}
+
+#[command("Throws projectiles")]
+fn shoot(player: Player, kind: String) {
+    match kind.as_str() {
+        "arrow" => player.throw(Projectile::arrow(), 2.0),
+        "snowball" => player.throw(Projectile::new("snowball").gravity(0.03).drag(0.01), 1.5),
+        "flood" => {
+            for _ in 0..70 {
+                player.throw(Projectile::snowball(), 1.5);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[command("Reads look direction")]
+fn look(player: Player) -> String {
+    match player.look_direction() {
+        Some([x, y, z]) => format!("{x:.2},{y:.2},{z:.2}"),
+        None => "none".to_owned(),
+    }
+}
+
+#[command("Configures combat rules and scoreboards")]
+fn setup_arena() {
+    set_combat(
+        Combat::new()
+            .delay(4)
+            .push(0.5, 0.3)
+            .reach(4.5)
+            .fall_damage(false)
+            .falls(5.0, 2.0)
+            .instant_respawn(true)
+            .keep_items(true),
+    );
+    show_health_below_names("HP");
+    show_scores_in_list("Duels won");
+}
+
+#[command("Triggers an explosion")]
+fn blast(x: f32, y: f32, z: f32, power: f32) {
+    explode([x, y, z], power);
+}
+
+#[command("Triggers many explosions")]
+fn blast_flood() {
+    for step in 0..12 {
+        explode([0.5 + step as f32 * 4.0, 64.0, 10.0], 1.5);
+    }
+}
+
+#[command("Sets player score")]
+fn award(player: Player, score: i32) {
+    player.set_score(score);
+}
+
+#[command("Tries bad values through the kit")]
+fn bad_combat(player: Player) -> String {
+    player.set_armour(Armour::Head, "unicorn");
+    player.set_food(255);
+    player.hurt(-5.0);
+    player.hurt(f32::NAN);
+    player.hurt(f32::INFINITY);
+    player.push([f32::INFINITY, 0.0, 0.0]);
+    player.push([500.0, 0.0, 0.0]);
+    player.throw(Projectile::new("bad name"), 1.5);
+    player.throw(Projectile::arrow().gravity(f32::NAN), 1.5);
+    player.throw(Projectile::arrow(), 50.0);
+    player.throw(Projectile::arrow(), -1.0);
+    explode([0.5, 64.0, 0.5], -1.0);
+    explode([0.5, 64.0, 0.5], f32::NAN);
+    explode([0.5, 64.0, 0.5], 100.0);
+    set_combat(Combat::new().reach(f32::NAN));
+    set_combat(Combat::new().falls(-1.0, 1.0));
+    set_combat(Combat::new().push(f32::INFINITY, 0.4));
+    let count = player.count_item("unicorn");
+    let taken = player.take_item("unicorn", 1);
+    player.cool_down("unicorn", 10);
+    let cool = player.is_cooling_down("unicorn");
+    format!("{count}:{taken}:{cool}")
+}
+
+#[event]
+fn chat(player: Player, message: String) -> Answer {
+    if message == "judge_check" {
+        let taken = player.take_item("arrow", 1);
+        let count = player.count_item("arrow");
+        let cool = player.is_cooling_down("ender_pearl");
+        let dir = player.look_direction().is_some();
+        return deny(format!("{taken}:{count}:{cool}:{dir}"));
+    }
+    allow()
+}
+
+#[event]
+fn hurt(player: Player) -> Answer {
+    if player.held_item().is_some_and(|item| item.is("shield")) {
+        return deny("shielded");
+    }
+    allow()
+}
+"#;
+
+fn duelist() -> &'static [u8] {
+    static CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    CODE.get_or_init(|| build(&written("duelist", DUELIST), "duelist"))
+}
+
+#[test]
+fn plugin_armour_effects_food_inventory_and_cooldowns_work() {
+    let mut server = server(GameMode::Survival, [plugin("duelist", duelist())]);
+    let ana = server.join("Ana");
+    assert!(server.hold(ana, "arrow", 5));
+    server.tick();
+
+    assert!(server.run(ana, "/kit-up").is_empty());
+    let session = server.player(ana).unwrap();
+    let armour = session.inventory().armour();
+    assert_eq!(
+        server.level().item_name(&armour[0].stack),
+        Some("minecraft:iron_helmet")
+    );
+    assert_eq!(
+        server.level().item_name(&armour[1].stack),
+        Some("minecraft:iron_chestplate")
+    );
+    assert_eq!(
+        armour[1].stack.enchantment_level(Enchantment::Protection),
+        2
+    );
+    assert_eq!(
+        server.level().item_name(&armour[2].stack),
+        Some("minecraft:iron_leggings")
+    );
+    assert_eq!(
+        server.level().item_name(&armour[3].stack),
+        Some("minecraft:iron_boots")
+    );
+    assert_eq!(session.effect_level(Effect::Regeneration), 2);
+    assert_eq!(session.effect_level(Effect::Speed), 1);
+    assert_eq!(session.food(), 19);
+
+    assert!(server.run(ana, "/clear-fx").is_empty());
+    let session = server.player(ana).unwrap();
+    assert_eq!(session.effect_level(Effect::Regeneration), 0);
+    assert_eq!(session.effect_level(Effect::Speed), 0);
+    assert_eq!(session.inventory().armour()[0].stack.count, 0);
+
+    assert_eq!(server.run(ana, "/spend-arrows 2"), ["5:true:3"]);
+    assert_eq!(server.run(ana, "/spend-arrows 10"), ["3:false:3"]);
+
+    assert_eq!(server.run(ana, "/cooldown-item 60"), ["false:true"]);
+    assert_eq!(server.run(ana, "/cooldown-item 2"), ["true:true"]);
+    server.ticks(3);
+    assert_eq!(server.run(ana, "/cooldown-item 0"), ["false:false"]);
+
+    assert_eq!(server.run(ana, "/cooldown-item 60"), ["false:true"]);
+    server.messages(ana);
+    server.say(ana, "judge_check");
+    assert_eq!(server.messages(ana), ["false:0:false:true"]);
+    assert_eq!(server.run(ana, "/spend-arrows 0"), ["3:true:3"]);
+}
+
+#[test]
+fn plugin_combat_hurt_push_throw_explode_scores_and_aim_work() {
+    let mut server = server(GameMode::Survival, [plugin("duelist", duelist())]);
+    let ana = server.join("Ana");
+    let leo = server.join("Leo");
+    server.walk_to(leo, [0.5, 64.0, 5.0]);
+    server.ticks(3);
+    server.packets(ana);
+    server.packets(leo);
+
+    assert!(server.run(ana, "/strike-player 4.0").is_empty());
+    let ana_packets = server.packets(ana);
+    assert_eq!(server.player(ana).unwrap().health(), 16.0);
+    assert!(ana_packets.iter().any(|packet| {
+        matches!(packet, GamePacket::SetActorMotion(motion) if motion.velocity == [0.5, 0.4, 0.0])
+    }));
+    assert!(ana_packets.iter().any(|packet| {
+        matches!(packet, GamePacket::ActorEvent(event) if event.event == ACTOR_EVENT_HURT)
+    }));
+
+    assert!(server.hold(ana, "shield", 1));
+    assert!(server.run(ana, "/strike-player 4.0").is_empty());
+    assert_eq!(server.player(ana).unwrap().health(), 16.0);
+
+    server.input(ana, |input| {
+        input.pitch = 0.0;
+        input.yaw = 0.0;
+    });
+    let looked = server.run(ana, "/look");
+    let parts: Vec<f32> = looked[0].split(',').map(|s| s.parse().unwrap()).collect();
+    assert!(parts[0].abs() < 0.01 && parts[1].abs() < 0.01 && (parts[2] - 1.0).abs() < 0.01);
+
+    server.packets(leo);
+    assert!(server.run(ana, "/shoot snowball").is_empty());
+    server.tick();
+    assert!(server.packets(leo).iter().any(|packet| {
+        matches!(
+            packet,
+            GamePacket::AddActor(actor)
+                if actor.kind == "minecraft:snowball" && actor.runtime_id >= FIRST_PROJECTILE_ID
+        )
+    }));
+
+    assert!(server.run(ana, "/shoot arrow").is_empty());
+    server.tick();
+    assert!(server.packets(leo).iter().any(|packet| {
+        matches!(
+            packet,
+            GamePacket::AddActor(actor)
+                if actor.kind == "minecraft:arrow" && actor.runtime_id >= FIRST_PROJECTILE_ID
+        )
+    }));
+
+    server.packets(leo);
+    assert!(server.run(ana, "/shoot flood").is_empty());
+    server.tick();
+    let thrown = server
+        .packets(leo)
+        .iter()
+        .filter(|packet| {
+            matches!(
+                packet,
+                GamePacket::AddActor(actor) if actor.runtime_id >= FIRST_PROJECTILE_ID
+            )
+        })
+        .count();
+    assert_eq!(thrown, 64);
+
+    assert!(server.run(ana, "/setup-arena").is_empty());
+    assert!(server.run(ana, "/award 5").is_empty());
+    server.packets(ana);
+    server.tick();
+    let score_packets = server.packets(ana);
+    assert!(score_packets.iter().any(|packet| {
+        matches!(
+            packet,
+            GamePacket::SetDisplayObjective(obj)
+                if obj.slot == BELOW_NAME_SLOT && obj.title == "HP"
+        )
+    }));
+    assert!(score_packets.iter().any(|packet| {
+        matches!(
+            packet,
+            GamePacket::SetDisplayObjective(obj)
+                if obj.slot == PLAYER_LIST_SLOT && obj.title == "Duels won"
+        )
+    }));
+    assert!(score_packets.iter().any(|packet| {
+        matches!(
+            packet,
+            GamePacket::SetScore(changes)
+                if changes.iter().any(|change| matches!(
+                    change,
+                    ScoreChange::SetPlayer { objective: "xo_list", score: 5, .. }
+                ))
+        )
+    }));
+
+    server.fall(ana, 10.0);
+    assert_eq!(server.player(ana).unwrap().health(), 16.0);
+
+    assert!(server.hold(leo, "apple", 2));
+    server.console("kill Leo");
+    server.tick();
+    assert!(server.player(leo).unwrap().is_alive());
+    assert_eq!(
+        server
+            .player(leo)
+            .unwrap()
+            .inventory()
+            .held()
+            .map(|s| s.count),
+        Some(2)
+    );
+
+    server.walk_to(leo, [0.5, 64.0, 5.0]);
+    server.ticks(100);
+    server.console("fill 0 64 6 0 64 6 white_wool");
+    server.tick();
+    assert_eq!(server.block_at([0, 64, 6]), Some("minecraft:white_wool"));
+    server.packets(leo);
+    assert!(server.run(ana, "/blast 2.5 64.5 6.5 2.0").is_empty());
+    server.tick();
+    assert_eq!(server.block_at([0, 64, 6]), Some("minecraft:air"));
+    assert!(server.player(leo).unwrap().health() < 20.0);
+    let blast_packets = server.packets(leo);
+    assert!(
+        blast_packets
+            .iter()
+            .any(|packet| matches!(packet, GamePacket::SetActorMotion(_)))
+    );
+    assert!(blast_packets.iter().any(|packet| {
+        matches!(packet, GamePacket::PlaySound(sound) if sound.name == "random.explode")
+    }));
+
+    server.packets(ana);
+    assert!(server.run(ana, "/blast-flood").is_empty());
+    let booms = server
+        .packets(ana)
+        .iter()
+        .filter(|packet| {
+            matches!(packet, GamePacket::PlaySound(sound) if sound.name == "random.explode")
+        })
+        .count();
+    assert_eq!(booms, 8);
+}
+
+#[test]
+fn bad_combat_and_arena_values_from_plugins_are_ignored() {
+    let mut arena = server(GameMode::Survival, [plugin("duelist", duelist())]);
+    let ana = arena.join("Ana");
+    arena.tick();
+    assert!(arena.run(ana, "/setup-arena").is_empty());
+    assert!(arena.run(ana, "/kit-up").is_empty());
+    let health_before = arena.player(ana).unwrap().health();
+    arena.packets(ana);
+
+    assert_eq!(arena.run(ana, "/bad-combat"), ["0:false:false"]);
+    arena.tick();
+    arena.fall(ana, 10.0);
+    assert_eq!(arena.player(ana).unwrap().food(), 19);
+    assert_eq!(arena.player(ana).unwrap().health(), health_before);
+    let head = &arena.player(ana).unwrap().inventory().armour()[0].stack;
+    assert_eq!(arena.level().item_name(head), Some("minecraft:iron_helmet"));
+    assert!(!arena.packets(ana).iter().any(|packet| {
+        matches!(
+            packet,
+            GamePacket::SetActorMotion(_) | GamePacket::AddActor(_) | GamePacket::PlaySound(_)
+        )
+    }));
+
+    let long_label = format!(r"\00\20\81\02{}", "a".repeat(257));
+    let handmade_bad = handmade(&format!(
+        r#"(data (i32.const 64) "\00\16\01\63\01\0biron_helmet\01\00\00\00")
+        (data (i32.const 128) "\00\19\01\ff")
+        (data (i32.const 192) "\00\1a\01\00\00\c0\7f\00\00\00\00\00\00\00\00")
+        (data (i32.const 256) "\00\1b\01\00\00\80\c0")
+        (data (i32.const 320) "\00\1f\00\00\00\3f\00\00\80\42\00\00\00\3f\00\00\c8\42")
+        (data (i32.const 384) "\00\22\01\01\0a\01\00\00\c0\7f\cd\cc\cc\3e\01\00\00\40\40\01\00\01\00\00\40\40\00\00\80\3f\01\01\01\01")
+        (data (i32.const 448) "\00\17\01\07unicorn\02\64")
+        (data (i32.const 512) "{long_label}")
+        (func (export "xo1:event:join")
+            (call $send (i32.const 64) (i32.const 20))
+            (call $send (i32.const 128) (i32.const 4))
+            (call $send (i32.const 192) (i32.const 15))
+            (call $send (i32.const 256) (i32.const 7))
+            (call $send (i32.const 320) (i32.const 18))
+            (call $send (i32.const 384) (i32.const 34))
+            (call $send (i32.const 448) (i32.const 13))
+            (call $send (i32.const 512) (i32.const 261)))"#
+    ));
+    let mut world = server(GameMode::Survival, [plugin("bad", &handmade_bad)]);
+    let ana = world.join("Ana");
+    world.tick();
+    assert_eq!(world.block_at([0, 63, 0]), Some("minecraft:stone"));
+    let session = world.player(ana).unwrap();
+    assert_eq!(session.health(), 20.0);
+    assert_eq!(session.food(), 20);
+    assert!(
+        session
+            .inventory()
+            .armour()
+            .iter()
+            .all(|p| p.stack.count == 0)
+    );
+    assert!(!world.packets(ana).iter().any(|packet| {
+        matches!(
+            packet,
+            GamePacket::SetActorMotion(_)
+                | GamePacket::PlaySound(_)
+                | GamePacket::SetDisplayObjective(_)
+        )
+    }));
+    world.fall(ana, 10.0);
+    assert_eq!(world.player(ana).unwrap().health(), 14.0);
 }
