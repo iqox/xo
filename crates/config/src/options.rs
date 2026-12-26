@@ -14,7 +14,6 @@ pub(crate) struct Options {
     pub(crate) view: ViewOptions,
     pub(crate) backups: BackupOptions,
     pub(crate) logs: LogOptions,
-    pub(crate) panel: PanelOptions,
     pub(crate) packs: PackOptions,
 }
 
@@ -115,18 +114,6 @@ impl Default for BackupOptions {
             interval: 360,
             keep: 10,
         }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub(crate) struct PanelOptions {
-    pub(crate) port: i64,
-}
-
-impl Default for PanelOptions {
-    fn default() -> Self {
-        Self { port: 19_190 }
     }
 }
 

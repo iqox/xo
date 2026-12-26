@@ -15,7 +15,6 @@ pub const NAME_CHARACTERS: RangeInclusive<usize> = 1..=64;
 pub const DESCRIPTION_CHARACTERS: RangeInclusive<usize> = 0..=64;
 pub const GENERATOR_CHARACTERS: RangeInclusive<usize> = 1..=32;
 pub const PORTS: RangeInclusive<u16> = 1..=u16::MAX;
-pub const PANEL_PORTS: RangeInclusive<u16> = 0..=u16::MAX;
 pub const MAX_PEER_PORTS: usize = 1_024;
 pub const PLAYERS: RangeInclusive<u16> = 1..=256;
 pub const CONNECTIONS_PER_ADDRESS: RangeInclusive<u16> = 1..=256;
@@ -115,7 +114,6 @@ pub struct ServerConfig {
     pub backup_minutes: u16,
     pub backups_kept: u16,
     pub logs_kept: u16,
-    pub panel_port: Option<u16>,
     pub packs: PacksConfig,
 }
 
@@ -155,7 +153,6 @@ impl ServerConfig {
             view,
             backups,
             logs,
-            panel,
             packs,
         } = toml::from_str(source)?;
         if world.file.is_empty() {
@@ -195,8 +192,6 @@ impl ServerConfig {
             backup_minutes: number("backups.interval", backups.interval, &BACKUP_MINUTES)?,
             backups_kept: number("backups.keep", backups.keep, &BACKUPS_KEPT)?,
             logs_kept: number("logs.keep", logs.keep, &LOGS_KEPT)?,
-            panel_port: Some(number("panel.port", panel.port, &PANEL_PORTS)?)
-                .filter(|port| *port > 0),
             packs: PacksConfig {
                 is_required: packs.required,
                 order: packs.order,

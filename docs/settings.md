@@ -95,14 +95,6 @@ The copies go to the folder `backups`.
 
 There is one file for each day, in UTC. The files hold names and addresses of players: read them before you send them to someone.
 
-## [panel]
-
-| Option | Default | Meaning |
-| --- | --- | --- |
-| `port` | `19190` | Port of the health panel. `0` turns it off |
-
-Open `http://localhost:19190` in a browser of the same computer. The page shows the players, the slowest tick, the memory, and every world, with the last hour in two charts. It only reads, and it never shows names or addresses of players. No other computer can open it: for a rented server, use `ssh -L 19190:localhost:19190 user@server` and open the same address at home. If another program uses the port, the server starts without the panel.
-
 ## [packs]
 
 Put resource packs, as `.mcpack` or `.zip` files, in a folder named `packs`. Up to 16 packs, 64 MiB each and 256 MiB together. Without packs, players notice nothing.

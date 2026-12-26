@@ -2,9 +2,7 @@ use std::time::Duration;
 
 use xo_player::{Caller, ServerRequest};
 use xo_protocol::GameMode;
-use xo_server::{
-    Health, HealthReport, MAX_HEALTH_SAMPLES, TickSummary, TickTimes, WorldStatus, uptime,
-};
+use xo_server::{TickSummary, TickTimes, WorldStatus, uptime};
 use xo_testing::TestServer;
 
 fn millis(number: u64) -> Duration {
@@ -75,65 +73,4 @@ fn the_console_asks_for_the_status_and_a_reload() {
     server.console("reload");
     let asked = server.asked_of_server();
     assert_eq!(asked, [(Caller::Console, ServerRequest::Reload)]);
-}
-
-fn report(second: u64, players: usize, worst: u64) -> HealthReport {
-    let world = WorldStatus {
-        players,
-        columns: 81,
-        ticks: Some(TickSummary {
-            per_second: 20.0,
-            median: millis(2),
-            worst: millis(worst),
-        }),
-    };
-    HealthReport {
-        running: Duration::from_secs(second),
-        memory: Some(1_048_576),
-        worlds: vec![
-            ("main".to_owned(), Some(world)),
-            ("arena#1".to_owned(), None),
-        ],
-    }
-}
-
-#[test]
-fn the_health_keeps_the_last_hour() {
-    let mut health = Health::default();
-    let nothing = r#"{"running":0,"memory":null,"worlds":[],"samples":[]}"#;
-    assert_eq!(health.to_json(), nothing);
-    health.record(report(10, 3, 40));
-    let expected = r#"{"running":10,"memory":1048576,"worlds":[{"name":"main","players":3,"chunks":81,"rate":20.00,"median":2.00,"worst":40.00},{"name":"arena#1"}],"samples":[[10,3,40.00]]}"#;
-    assert_eq!(health.to_json(), expected);
-    for turn in 1..=MAX_HEALTH_SAMPLES as u64 {
-        health.record(report(10 + turn * 10, 0, 1));
-    }
-    let json = health.to_json();
-    assert!(!json.contains("[10,3,"));
-    assert_eq!(json.matches(",0,1.00]").count(), MAX_HEALTH_SAMPLES);
-}
-
-#[test]
-fn the_panel_answers_only_this_computer() {
-    let health = Health::default();
-    let ask = |line: &str, host: &str| {
-        let answer = health.answer(&format!("{line} HTTP/1.1\r\nHost: {host}\r\n\r\n"));
-        let status = answer.split(' ').nth(1).map(str::to_owned);
-        status.and_then(|status| status.parse::<u16>().ok())
-    };
-    for host in ["localhost:19190", "127.0.0.1:19190", "LOCALHOST"] {
-        assert_eq!(ask("GET /", host), Some(200), "{host}");
-        assert_eq!(ask("GET /health", host), Some(200), "{host}");
-    }
-    for host in ["evil.example:19190", "", "localhost.evil.example"] {
-        assert_eq!(ask("GET /health", host), Some(403), "{host}");
-    }
-    assert_eq!(ask("GET /xo.toml", "localhost"), Some(404));
-    assert_eq!(ask("POST /", "localhost"), Some(405));
-    assert!(health.answer("").starts_with("HTTP/1.1 403"));
-    assert!(
-        health
-            .answer("GET / HTTP/1.1\r\n\r\n")
-            .starts_with("HTTP/1.1 403")
-    );
 }
