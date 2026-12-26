@@ -5,6 +5,7 @@ use super::atlas::{Order, Report, Stage, Traveller};
 use super::compass_packet;
 use super::copies::Asker;
 use super::orders::Events;
+use super::speech::JournalEntry;
 use super::{Level, LevelEvent, Member, MemberState, PlayerId, push_packets, remove_actor};
 use crate::fact::{Fact, News};
 use crate::hunger::FULL_FOOD;
@@ -29,6 +30,10 @@ impl Level {
                 level.remove(id, out);
             }
             Order::Send(id, world) => level.depart(id, world, out),
+            Order::Run(line) => {
+                let replies = level.run(super::Caller::Console, &line, out);
+                level.journal.push(JournalEntry::Answered(replies));
+            }
             Order::SetOperators(operators) => level.set_operators(operators, out),
             Order::SetWorlds(worlds) => {
                 level.atlas.open = worlds;

@@ -6,6 +6,7 @@ use crate::attempt::{Attempt, ChatLine};
 use crate::chat::{MAX_CHAT_CHARACTERS, clean_message};
 use crate::fact::{Fact, News};
 use crate::module::Decision;
+use crate::reply::Reply;
 
 const MILLIS_PER_TICK: u64 = 50;
 const TOO_FAST: &str = "§cYou are sending messages too fast.";
@@ -13,10 +14,11 @@ const TOO_LONG: &str = "§cYour message is too long.";
 const JOINED: &str = "§e%multiplayer.player.joined";
 const LEFT: &str = "§e%multiplayer.player.left";
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum JournalEntry {
     Said { name: String, message: String },
     Ran { name: String, line: String },
+    Answered(Vec<Reply>),
     ModuleFailed { name: &'static str },
     CopyFailed { name: WorldName, reason: String },
     BlocksBusy,

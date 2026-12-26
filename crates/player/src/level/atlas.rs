@@ -62,6 +62,7 @@ pub enum Order {
     Deliver(PlayerId, LevelEvent),
     Leave(PlayerId),
     Send(PlayerId, WorldName),
+    Run(String),
     SetOperators(BTreeMap<String, String>),
     SetWorlds(BTreeSet<WorldName>),
     LoseCopy(WorldName, String),

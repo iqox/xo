@@ -656,6 +656,22 @@ fn commands_of_the_server_work_from_any_world() {
 }
 
 #[test]
+fn the_console_reaches_players_in_other_worlds() {
+    let (mut server, _) = server();
+    let ana = server.join("Ana");
+    let luis = server.join("Luis");
+    go(&mut server, ana, "mine");
+    server.console("give ana dirt 5");
+    assert_eq!((count(&server, ana), count(&server, luis)), (5, 0));
+    server.console("kill Ana");
+    server.ticks(2);
+    let is_alive = |id| server.player(id).map(|session| session.is_alive());
+    assert_eq!((is_alive(ana), is_alive(luis)), (Some(false), Some(true)));
+    let unknown = server.console("kill Nobody");
+    assert_eq!(unknown, ["That player cannot be found"]);
+}
+
+#[test]
 fn an_operator_changed_in_one_world_changes_in_the_others() {
     let (mut server, _) = server();
     server.level_mut().set_access(AccessList::default());

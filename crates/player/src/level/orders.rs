@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 
 use xo_command::{Access, Argument, Call, Command, CommandSet, Coordinate, Target};
-use xo_config::MAX_LISTED_PLAYERS;
+use xo_config::{MAX_LISTED_PLAYERS, WorldName};
 use xo_protocol::{
     AuthoredText, AvailableCommand, CommandOutput, CommandRequest, GameMode, GamePacket, Text,
 };
 
-use super::atlas::{Report, ServerRequest};
+use super::atlas::{Order, Report, ServerRequest};
 use super::control::is_inside;
 use super::{
     JournalEntry, Level, LevelEvent, Member, MemberState, NAMESPACE, PlayerId, TICKS_PER_SECOND,
@@ -297,6 +297,10 @@ impl Level {
             Ok(call) => call,
             Err(error) => return vec![error.into()],
         };
+        if let Some(world) = self.world_to_run_in(caller, &call) {
+            self.dispatch(world, Order::Run(line.to_owned()));
+            return Vec::new();
+        }
         let is_open = |command: &Command| command.name == call.command;
         if !self.commands.commands(Access::Player).any(is_open) {
             self.journal.push(JournalEntry::Ran {
@@ -314,6 +318,22 @@ impl Level {
             self.execute(caller, access, call, out)
         };
         result.unwrap_or_else(|reply| vec![reply])
+    }
+
+    fn world_to_run_in(&self, caller: Caller, call: &Call) -> Option<WorldName> {
+        let is_for_server =
+            SERVER_COMMANDS.contains(&call.command) || PLAYER_COMMANDS.contains(&call.command);
+        if caller != Caller::Console || is_for_server {
+            return None;
+        }
+        let name = call.arguments.iter().find_map(|argument| match argument {
+            Argument::Player(Target::Named(name)) => Some(name),
+            _ => None,
+        })?;
+        let mut members = self.members.values();
+        let member = members.find(|member| member.profile.name.eq_ignore_ascii_case(name))?;
+        let world = member.away_in().filter(|_| member.is_reachable());
+        world.cloned()
     }
 
     fn execute(

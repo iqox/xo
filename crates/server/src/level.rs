@@ -858,6 +858,7 @@ impl LevelTask {
                 JournalEntry::Ran { name, line } => {
                     tracing::info!(%world, %name, %line, "command");
                 }
+                JournalEntry::Answered(replies) => log_replies(&replies),
                 JournalEntry::ModuleFailed { name } => {
                     tracing::error!(%world, name, "a module failed, saving and closing its world");
                 }
