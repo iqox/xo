@@ -4,6 +4,7 @@ pub use xo_contract::Event;
 use xo_contract::{BlockAt, Blueprint, Happening, Kind, Parameter, PlayerNumber, Value, Verdict};
 
 use crate::player::Player;
+pub use crate::state::with_state;
 use crate::timer;
 use crate::wire::{decide, happening};
 use crate::world::{Answer, Block};

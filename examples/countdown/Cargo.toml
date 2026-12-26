@@ -1,0 +1,18 @@
+[package]
+name = "countdown"
+version = "0.0.1"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+xo = { package = "xo-plugin", path = "../../crates/plugin" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
+
+[workspace]

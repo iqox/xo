@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 
 use xo_contract::Order;
 
+use crate::state;
 use crate::wire::order;
 
 enum Work {
@@ -43,12 +44,12 @@ pub const fn minutes(count: u32) -> u32 {
     seconds(count.saturating_mul(60))
 }
 
-pub fn after(ticks: u32, work: impl FnOnce() + 'static) -> Timer {
-    add(ticks, Work::Once(Box::new(work)))
+pub fn after<Kind>(ticks: u32, work: impl state::Once<Kind>) -> Timer {
+    add(ticks, Work::Once(Box::new(move || work.run())))
 }
 
-pub fn every(ticks: u32, work: impl FnMut() + 'static) -> Timer {
-    add(ticks, Work::Repeated(ticks, Box::new(work)))
+pub fn every<Kind>(ticks: u32, mut work: impl state::Repeated<Kind>) -> Timer {
+    add(ticks, Work::Repeated(ticks, Box::new(move || work.run())))
 }
 
 fn add(ticks: u32, work: Work) -> Timer {

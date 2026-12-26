@@ -103,6 +103,32 @@ operator)]` keeps the command for operators.
 `after(seconds(3), || ..)` runs once and `every(seconds(1), || ..)` repeats. Both
 return a `Timer` with `cancel()`.
 
+## Remembering things
+
+Write a struct with `Default` and ask for it with `&mut`. xo keeps it while the
+plugin is open and hands it to any event, command or timer that asks:
+
+```rust
+#[derive(Default)]
+struct Match {
+    players: Vec<Player>,
+}
+
+#[command("Joins the next match")]
+fn play(player: Player, game: &mut Match) {
+    game.players.push(player);
+}
+
+#[event]
+fn leave(player: Player, game: &mut Match) {
+    game.players.retain(|other| *other != player);
+}
+```
+
+A function can ask for one struct. Each world has its own, and it is lost when
+the server stops or the plugin changes. `examples/countdown` uses one with a
+timer.
+
 ## Limits
 
 A plugin cannot open files or the network. In each tick it may use 50 million

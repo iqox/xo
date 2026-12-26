@@ -51,8 +51,14 @@ fn expand_event(function: &ItemFn) -> Result<Tokens, Error> {
             format!("there is no event `{name}`. {help}"),
         ));
     };
+    let state = state(function)?;
     let mut wanted = Vec::new();
-    for (parameter, _) in parameters(function)? {
+    let mut given = Vec::new();
+    for (parameter, kind) in parameters(function)? {
+        if is_state(&kind) {
+            given.push(quote!(state));
+            continue;
+        }
         if !fields.iter().any(|field| parameter == *field) {
             let help = if fields.is_empty() {
                 "It has no parameters".to_owned()
@@ -64,8 +70,13 @@ fn expand_event(function: &ItemFn) -> Result<Tokens, Error> {
                 format!("the event `{event}` has no `{parameter}`. {help}"),
             ));
         }
+        given.push(quote!(::xo::inner::Known::know(#parameter)));
         wanted.push(parameter);
     }
+    let work = keep(
+        state.as_ref(),
+        quote!(::core::convert::Into::into(#name(#(#given),*))),
+    );
     let variant = format_ident!("{variant}");
     let export = format!("xo1:event:{event}");
     Ok(quote! {
@@ -73,9 +84,7 @@ fn expand_event(function: &ItemFn) -> Result<Tokens, Error> {
             #[unsafe(export_name = #export)]
             pub extern "C" fn call() {
                 ::xo::inner::event(|event| match event {
-                    ::xo::inner::Event::#variant { #(#wanted,)* .. } => {
-                        ::core::convert::Into::into(#name(#(::xo::inner::Known::know(#wanted)),*))
-                    }
+                    ::xo::inner::Event::#variant { #(#wanted,)* .. } => #work,
                     _ => ::xo::allow(),
                 });
             }
@@ -103,14 +112,29 @@ fn expand_command(options: TokenStream, function: &ItemFn) -> Result<Tokens, Err
             }
         }
     }
-    let mut parameters = parameters(function)?;
-    let has_caller = parameters.first().is_some_and(|(_, kind)| is_player(kind));
-    let caller = has_caller.then(|| {
-        parameters.remove(0);
-        quote!(call.caller()?,)
-    });
-    let names = parameters.iter().map(|(name, _)| name.to_string());
-    let kinds: Vec<_> = parameters.iter().map(|(_, kind)| kind).collect();
+    let state = state(function)?;
+    let mut names = Vec::new();
+    let mut kinds = Vec::new();
+    let mut reads = Vec::new();
+    let mut given = Vec::new();
+    for (parameter, kind) in parameters(function)? {
+        if is_state(&kind) {
+            given.push(quote!(state));
+            continue;
+        }
+        if reads.is_empty() && is_player(&kind) {
+            reads.push(quote!(let #parameter = call.caller()?;));
+        } else {
+            reads.push(quote!(let #parameter = call.argument::<#kind>()?;));
+            names.push(parameter.to_string());
+            kinds.push(kind);
+        }
+        given.push(quote!(#parameter));
+    }
+    let work = keep(
+        state.as_ref(),
+        quote!(::xo::inner::Outcome::verdict(#name(#(#given),*))),
+    );
     let export = format!("xo1:command:{name}");
     Ok(quote! {
         const _: () = {
@@ -118,9 +142,8 @@ fn expand_command(options: TokenStream, function: &ItemFn) -> Result<Tokens, Err
             pub extern "C" fn call() {
                 let parameters = || vec![#(::xo::inner::parameter::<#kinds>(#names)),*];
                 ::xo::inner::command(#description, #for_operators, parameters, |mut call| {
-                    ::core::result::Result::Ok(::xo::inner::Outcome::verdict(
-                        #name(#caller #(call.argument::<#kinds>()?),*)
-                    ))
+                    #(#reads)*
+                    ::core::result::Result::Ok(#work)
                 });
             }
         };
@@ -136,6 +159,33 @@ fn parameters(function: &ItemFn) -> Result<Vec<(Ident, Type)>, Error> {
         FnArg::Receiver(own) => Err(Error::new_spanned(own, "use a function without `self`")),
     };
     function.sig.inputs.iter().map(read).collect()
+}
+
+fn is_state(kind: &Type) -> bool {
+    matches!(kind, Type::Reference(reference) if reference.mutability.is_some())
+}
+
+fn state(function: &ItemFn) -> Result<Option<Type>, Error> {
+    let mut found = None;
+    for (name, kind) in parameters(function)? {
+        if let Type::Reference(reference) = kind
+            && reference.mutability.is_some()
+            && found.replace(*reference.elem).is_some()
+        {
+            return Err(Error::new(
+                name.span(),
+                "a function can use one `&mut` state, put both in one struct",
+            ));
+        }
+    }
+    Ok(found)
+}
+
+fn keep(state: Option<&Type>, work: Tokens) -> Tokens {
+    match state {
+        Some(state) => quote!(::xo::inner::with_state(|state: &mut #state| #work)),
+        None => work,
+    }
 }
 
 fn is_player(kind: &Type) -> bool {

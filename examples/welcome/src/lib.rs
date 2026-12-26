@@ -1,8 +1,17 @@
 use xo::*;
 
+#[derive(Default)]
+struct Visits(u32);
+
 #[event]
-fn join(player: Player) {
+fn join(player: Player, visits: &mut Visits) {
+    visits.0 += 1;
     player.message(format!("Welcome, {}!", player.name()));
+}
+
+#[command("Tells how many players came")]
+fn visits(visits: &mut Visits) -> String {
+    format!("{} visits", visits.0)
 }
 
 #[event]

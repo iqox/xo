@@ -13,7 +13,7 @@ path = "main.rs"
 
 [workspace]
 members = ["examples/arsenal", "examples/duel", "examples/ruby", "examples/spleef", "crates/auth", "crates/binary", "crates/command", "crates/config", "crates/contract", "crates/gameplay", "crates/launcher", "crates/leveldb", "crates/nbt", "crates/nethernet", "crates/pack", "crates/player", "crates/plugin", "crates/plugin-macros", "crates/plugins", "crates/protocol", "crates/raknet", "crates/server", "crates/storage", "crates/testing", "crates/vanilla", "crates/world"]
-exclude = ["examples/welcome", "modules", "target"]
+exclude = ["examples/countdown", "examples/welcome", "modules", "target"]
 
 [workspace.package]
 edition = "2024"

@@ -12,32 +12,34 @@ const FLOOR: [i32; 3] = [3, 63, 3];
 
 fn welcome() -> &'static [u8] {
     static CODE: OnceLock<Vec<u8>> = OnceLock::new();
-    CODE.get_or_init(|| {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("plugins");
-        let built = Command::new(env!("CARGO"))
-            .args([
-                "build",
-                "--release",
-                "--locked",
-                "--target",
-                "wasm32-wasip1",
-            ])
-            .arg("--manifest-path")
-            .arg(root.join("examples/welcome/Cargo.toml"))
-            .arg("--target-dir")
-            .arg(&target)
-            .status();
-        assert!(
-            built.is_ok_and(|status| status.success()),
-            "the plugin did not compile, try `rustup target add wasm32-wasip1`"
-        );
-        let file = target.join("wasm32-wasip1/release/welcome.wasm");
-        match std::fs::read(&file) {
-            Ok(code) => code,
-            Err(err) => unreachable!("{}: {err}", file.display()),
-        }
-    })
+    CODE.get_or_init(|| example("welcome"))
+}
+
+fn example(name: &str) -> Vec<u8> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("plugins");
+    let built = Command::new(env!("CARGO"))
+        .args([
+            "build",
+            "--release",
+            "--locked",
+            "--target",
+            "wasm32-wasip1",
+        ])
+        .arg("--manifest-path")
+        .arg(root.join("examples").join(name).join("Cargo.toml"))
+        .arg("--target-dir")
+        .arg(&target)
+        .status();
+    assert!(
+        built.is_ok_and(|status| status.success()),
+        "the plugin did not compile, try `rustup target add wasm32-wasip1`"
+    );
+    let file = target.join(format!("wasm32-wasip1/release/{name}.wasm"));
+    match std::fs::read(&file) {
+        Ok(code) => code,
+        Err(err) => unreachable!("{}: {err}", file.display()),
+    }
 }
 
 fn plugin(name: &str, code: &[u8]) -> Plugin {
@@ -279,4 +281,27 @@ fn a_reload_changes_only_the_plugins_that_changed() {
     change_folder(Vec::new());
     assert!(server.reload_options().is_ok());
     assert_ne!(server.run(ana, "/heal"), ["Healed"]);
+}
+
+#[test]
+fn a_plugin_remembers_between_events_commands_and_timers() {
+    let mut server = server(GameMode::Creative, [plugin("welcome", welcome())]);
+    let ana = server.join("Ana");
+    assert_eq!(server.run(ana, "/visits"), ["1 visits"]);
+    let ben = server.join("Ben");
+    assert_eq!(server.run(ben, "/visits"), ["2 visits"]);
+}
+
+#[test]
+fn a_timer_changes_what_the_plugin_remembers() {
+    let countdown = plugin("countdown", &example("countdown"));
+    let mut server = server(GameMode::Creative, [countdown]);
+    let ana = server.join("Ana");
+    server.messages(ana);
+    for _ in 0..2 {
+        assert!(server.run(ana, "/countdown 2").is_empty());
+        assert_eq!(server.run(ana, "/countdown 9"), ["It is already counting"]);
+        server.ticks(100);
+        assert_eq!(server.messages(ana), ["2", "1", "Go!"]);
+    }
 }

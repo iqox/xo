@@ -3,6 +3,7 @@
 
 pub mod inner;
 mod player;
+mod state;
 mod timer;
 mod wire;
 mod world;
