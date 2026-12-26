@@ -8,6 +8,8 @@ blocks; what is missing here can still be done with a [module](modules.md).
 
 `examples/spleef-plugin` is a whole minigame in fewer than 200 lines: a menu, a
 countdown, an arena, winners, and texts that the owner can edit.
+`examples/duel-plugin` is a 1v1 duel in fewer than 160 lines that keeps wins
+with `Saved` and shows them in the player list.
 
 ## Your first plugin
 
@@ -91,7 +93,8 @@ that you need.
 | `click_player` | `player: Player`, `other: Player` | no |
 | `projectile_hit` | `projectile: String`, `thrower: Option<Player>`, `player: Option<Player>`, `block: Option<Block>`, `position: Position`, `velocity: [f32; 3]` | no |
 
-`use_item` happens when a player clicks with an item in the hand, `release_item`
+`use_item` happens when a player clicks with an item in the hand and the click
+did not open or use a block, `release_item`
 when they let go of a bow (`ticks` says how long it was held) and `consume` when
 they finish eating or drinking.
 
@@ -105,6 +108,11 @@ tick. In events that can answer, `player.take_item` takes nothing and returns
 
 `drop_item` gives the short name of the item, such as `"diamond"`. `moved` only
 runs when the player enters a different block.
+
+`block.positions()` returns every position that changes, starting with
+`block.position()`, or only its own position in `click_block`, `block_at`, and
+`projectile_hit`. If a break or placement would change more than 64 positions,
+it is refused when a plugin hears that event.
 
 ## Commands
 
@@ -120,7 +128,7 @@ and completes them for the player. The function `go_home` is the command `/go-ho
 | `Option<..>` | any of these, or nothing |
 
 When the first parameter is a `Player`, it is who typed the command. Return a
-text to answer, or a `Result` to answer with an error. `#[command("Heals you",
+text (or `Option`) to answer, or a `Result` to answer with an error. `#[command("Heals you",
 operator)]` keeps the command for operators.
 
 ## Showing things and playing sounds

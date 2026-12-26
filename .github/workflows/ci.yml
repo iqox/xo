@@ -31,6 +31,7 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo fmt --manifest-path examples/welcome/Cargo.toml -- --check
       - run: cargo fmt --manifest-path examples/countdown/Cargo.toml -- --check
+      - run: cargo fmt --manifest-path examples/duel-plugin/Cargo.toml -- --check
       - run: cargo fmt --manifest-path examples/spleef-plugin/Cargo.toml -- --check
 
   test:
