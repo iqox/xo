@@ -81,6 +81,15 @@ impl Schedule {
         }
     }
 
+    pub(crate) fn by_column(&self) -> BTreeMap<[i32; 2], BTreeSet<[i32; 3]>> {
+        let mut columns: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+        for Awaited { position, .. } in self.awaited.keys() {
+            let column = columns.entry(column_position(*position)).or_default();
+            column.insert(*position);
+        }
+        columns
+    }
+
     pub(crate) fn is_late(&self, now: u64) -> bool {
         let next = self.turns.first_key_value();
         next.is_some_and(|((tick, _), _)| *tick <= now)

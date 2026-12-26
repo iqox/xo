@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
@@ -13,11 +13,12 @@ use crate::sub_chunk::{
     BLOCKS_PER_SUB_CHUNK, PlacedBlock, SUB_CHUNK_VERSION, SubChunk, UnknownState, word_count,
 };
 use crate::upgrade::BlockUpgrades;
-use crate::world::MIN_Y;
+use crate::world::{MAX_Y, MIN_Y, column_position};
 
 pub const CHUNK_VERSION: u8 = 42;
 pub const OLDEST_CHUNK_VERSION: u8 = 39;
 pub const BLOCK_STATE_VERSION: i32 = 18_168_865;
+pub const MAX_PENDING_BLOCKS: usize = 4_096;
 pub const MAX_UNKNOWN_STATE_BYTES: usize = 1024 * 1024;
 
 const KEY_BIOMES: u8 = 0x2b;
@@ -25,6 +26,7 @@ const KEY_VERSION: u8 = 0x2c;
 const KEY_SUB_CHUNK: u8 = 0x2f;
 const KEY_BLOCK_DATA: u8 = 0x31;
 const KEY_ENTITIES: u8 = 0x32;
+const KEY_PENDING: u8 = 0x33;
 const KEY_FINALISATION: u8 = 0x36;
 const KEY_OLD_VERSION: u8 = 0x76;
 const FINALISATION_DONE: i32 = 2;
@@ -101,6 +103,7 @@ impl Column {
             record(&[KEY_BIOMES], Some(self.biomes.stored())),
             record(&[KEY_BLOCK_DATA], self.block_data.to_disk()?),
             record(&[KEY_ENTITIES], write_entities(&self.entities)?),
+            record(&[KEY_PENDING], self.write_pending(blocks)?),
             record(
                 &[KEY_FINALISATION],
                 Some(Bytes::copy_from_slice(&FINALISATION_DONE.to_le_bytes())),
@@ -157,6 +160,7 @@ impl Column {
                     column.block_data = BlockData::from_disk(value, position)?;
                 }
                 Some([KEY_ENTITIES]) => column.entities = read_entities(value)?,
+                Some([KEY_PENDING]) => column.pending = read_pending(value, position),
                 Some([KEY_SUB_CHUNK, index]) => {
                     let index = i8::from_le_bytes([*index]);
                     let slot = usize::try_from(i32::from(index) - i32::from(first_index()))
@@ -192,6 +196,71 @@ impl Column {
         column.block_data = block_data;
         Ok(version.is_some().then_some(column))
     }
+
+    fn write_pending(&self, blocks: &BlockPalette) -> Result<Option<Bytes>, DiskError> {
+        let mut ticks = Vec::new();
+        for position in self.pending.iter().take(MAX_PENDING_BLOCKS) {
+            let [x, y, z] = position.map(NbtTag::Int);
+            ticks.push(NbtTag::Compound(BTreeMap::from([
+                ("x".to_owned(), x),
+                ("y".to_owned(), y),
+                ("z".to_owned(), z),
+                ("time".to_owned(), NbtTag::Long(0)),
+                (
+                    "blockState".to_owned(),
+                    stored_state(blocks, self.block(*position))?,
+                ),
+            ])));
+        }
+        if ticks.is_empty() {
+            return Ok(None);
+        }
+        let root = NbtTag::Compound(BTreeMap::from([
+            ("currentTick".to_owned(), NbtTag::Int(0)),
+            ("tickList".to_owned(), NbtTag::List(ticks)),
+        ]));
+        let mut bytes = BytesMut::new();
+        let mut writer = Writer::new(&mut bytes);
+        xo_nbt::encode(&mut writer, NbtEncoding::LittleEndian, "", &root)?;
+        Ok(Some(bytes.freeze()))
+    }
+}
+
+fn read_pending(bytes: &[u8], column: [i32; 2]) -> BTreeSet<[i32; 3]> {
+    let mut reader = Reader::new(bytes);
+    let Ok((_, NbtTag::Compound(mut root))) =
+        xo_nbt::decode_stored(&mut reader, NbtEncoding::LittleEndian)
+    else {
+        return BTreeSet::new();
+    };
+    let Some(NbtTag::List(ticks)) = root.remove("tickList") else {
+        return BTreeSet::new();
+    };
+    let position = |tick: &NbtTag| {
+        let NbtTag::Compound(tick) = tick else {
+            return None;
+        };
+        let axis = |name| match tick.get(name) {
+            Some(NbtTag::Int(axis)) => Some(*axis),
+            _ => None,
+        };
+        Some([axis("x")?, axis("y")?, axis("z")?])
+    };
+    ticks
+        .iter()
+        .filter_map(position)
+        .filter(|place| column_position(*place) == column && (MIN_Y..=MAX_Y).contains(&place[1]))
+        .take(MAX_PENDING_BLOCKS)
+        .collect()
+}
+
+fn stored_state(blocks: &BlockPalette, block: u32) -> Result<NbtTag, DiskError> {
+    let state = blocks.state(block).ok_or(DiskError::UnknownBlock(block))?;
+    Ok(NbtTag::Compound(BTreeMap::from([
+        ("name".to_owned(), NbtTag::String(state.name.clone())),
+        ("states".to_owned(), NbtTag::Compound(state.states.clone())),
+        ("version".to_owned(), NbtTag::Int(BLOCK_STATE_VERSION)),
+    ])))
 }
 
 fn write_entities(entities: &[Arc<NbtTag>]) -> Result<Option<Bytes>, DiskError> {
@@ -254,12 +323,7 @@ fn write_layer(
             continue;
         }
         let block = placed.map_or(air, |placed| placed.block);
-        let state = blocks.state(block).ok_or(DiskError::UnknownBlock(block))?;
-        let root = NbtTag::Compound(BTreeMap::from([
-            ("name".to_owned(), NbtTag::String(state.name.clone())),
-            ("states".to_owned(), NbtTag::Compound(state.states.clone())),
-            ("version".to_owned(), NbtTag::Int(BLOCK_STATE_VERSION)),
-        ]));
+        let root = stored_state(blocks, block)?;
         xo_nbt::encode(writer, NbtEncoding::LittleEndian, "", &root)?;
     }
     Ok(())

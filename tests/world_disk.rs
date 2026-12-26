@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::{Arc, LazyLock};
 
 use bytes::BytesMut;
@@ -106,12 +107,11 @@ fn records_use_the_bedrock_keys_and_layout() {
         }
     }
     let records = save(&column);
-    assert_eq!(records.len(), 5 + SUB_CHUNKS_PER_COLUMN);
-    assert!(
-        records
-            .iter()
-            .any(|record| suffix(record) == [0x31] && record.value.is_none())
-    );
+    assert_eq!(records.len(), 6 + SUB_CHUNKS_PER_COLUMN);
+    for empty in [0x31, 0x32, 0x33] {
+        let is_removed = |record: &DiskRecord| suffix(record) == [empty] && record.value.is_none();
+        assert!(records.iter().any(is_removed));
+    }
     let prefix = [0xfd, 0xff, 0xff, 0xff, 0x70, 0x11, 0x01, 0x00];
     assert_eq!(column_prefix(HERE), prefix);
     assert!(records.iter().all(|record| record.key.starts_with(&prefix)));
@@ -163,7 +163,7 @@ fn emptied_sub_chunks_are_removed_from_the_disk() {
     column.set([1, 2, 3], air());
     let records = save(&column);
     let removed = records.iter().filter(|record| record.value.is_none());
-    assert_eq!(removed.count(), 2 + SUB_CHUNKS_PER_COLUMN);
+    assert_eq!(removed.count(), 3 + SUB_CHUNKS_PER_COLUMN);
     assert!(matches!(load(&records), Ok(Some(_))));
 }
 
@@ -791,4 +791,33 @@ fn an_upgraded_column_keeps_the_marker_of_its_old_version() {
         load(&[marker]),
         Err(DiskError::UnsupportedChunkVersion(_))
     ));
+}
+
+#[test]
+fn pending_blocks_survive_the_disk_and_damage_only_forgets_them() {
+    let [x, z] = HERE.map(|axis| axis * 16);
+    let inside = BTreeSet::from([[x, 0, z], [x + 15, MAX_Y, z + 15]]);
+    let mut world = World::flat(air(), &[]);
+    world.load(HERE, Column::empty(air()));
+    let mut with_strangers = inside.clone();
+    with_strangers.extend([[x - 1, 0, z], [x, MAX_Y + 1, z]]);
+    assert_eq!(world.set_pending(HERE, with_strangers), Ok(()));
+    let saved = |world: &World| save(&world.unsaved_columns()[0].column);
+    let mut records = saved(&world);
+    let pending = |records: &[DiskRecord]| {
+        let loaded = load(records).ok().flatten();
+        loaded.map(|column| column.pending().clone())
+    };
+    assert_eq!(pending(&records), Some(inside));
+
+    let index = records.iter().position(|record| suffix(record) == [0x33]);
+    let index = index.unwrap();
+    let healthy = records[index].value.clone().unwrap();
+    for length in 0..healthy.len() {
+        records[index].value = Some(healthy.slice(..length));
+        assert_eq!(pending(&records), Some(BTreeSet::new()));
+    }
+
+    assert_eq!(world.set_pending(HERE, BTreeSet::new()), Ok(()));
+    assert!(saved(&world)[index].value.is_none());
 }

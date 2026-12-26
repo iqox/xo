@@ -271,6 +271,19 @@ impl World {
         self.edit_column(position, |column| column.set_entities(entities))
     }
 
+    #[must_use]
+    pub fn pending(&self, position: [i32; 2]) -> Option<&BTreeSet<[i32; 3]>> {
+        Some(self.columns.get(&position)?.column.pending())
+    }
+
+    pub fn set_pending(
+        &mut self,
+        position: [i32; 2],
+        pending: BTreeSet<[i32; 3]>,
+    ) -> Result<(), WorldError> {
+        self.edit_column(position, |column| column.set_pending(pending))
+    }
+
     pub fn set_second_layer(&mut self, position: [i32; 3], block: u32) -> Result<(), WorldError> {
         self.edit(position, |column| column.cover(position, block))
     }

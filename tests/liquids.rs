@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use xo_gameplay::liquids;
@@ -526,4 +527,62 @@ fn a_filled_bucket_without_room_falls_to_the_ground() {
         .map(|(_, item)| level.item_name(item.stack()))
         .collect();
     assert_eq!(fallen, [Some("minecraft:water_bucket")]);
+}
+
+struct Fountain(Option<[i32; 3]>);
+
+impl Module for Fountain {
+    type Player = ();
+
+    fn ticked(&mut self, level: &mut Control<'_, Self>) {
+        let water = level.block("water").unwrap();
+        let is_placed = |place: &mut [i32; 3]| level.set_block(*place, water).is_ok();
+        self.0.take_if(is_placed);
+    }
+}
+
+fn open_other(server: &mut TestServer, fountain: Option<Fountain>) {
+    let opened = server.add_world_with("other", GameMode::Creative, |level| {
+        level.install(liquids::module())?;
+        fountain.map_or(Ok(()), |fountain| level.install(fountain))
+    });
+    assert!(opened.is_ok());
+    server.start();
+    server.console("world tp other Ana");
+    server.ticks(4);
+}
+
+#[test]
+fn water_keeps_flowing_after_the_world_closes_and_opens() {
+    let source = [4, GROUND + 1, 0];
+    let depth = |server: &TestServer, away: i32| {
+        let level = server.world("other")?;
+        let block = level.world().block([4 + away, GROUND + 1, 0])?;
+        level.block_property(block, "liquid_depth")
+    };
+    let reached = |server: &TestServer| {
+        let far = (1..=7).take_while(|away| depth(server, *away).is_some());
+        far.count()
+    };
+    let mut server = TestServer::new(GameMode::Creative).unwrap();
+    server.start();
+    server.join("Ana");
+
+    open_other(&mut server, Some(Fountain(Some(source))));
+    server.ticks(12);
+    let before = reached(&server);
+    assert!((1..7).contains(&before), "{before}");
+    server.console("world tp main Ana");
+    server.save();
+    server.close_world("other");
+
+    open_other(&mut server, None);
+    assert!(reached(&server) < 7);
+    server.ticks(60);
+    assert_eq!(depth(&server, 7), Some(7));
+
+    server.save();
+    let world = server.world("other").unwrap().world();
+    let is_calm = |column| world.pending(column).is_some_and(BTreeSet::is_empty);
+    assert!(world.positions().all(is_calm));
 }

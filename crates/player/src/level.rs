@@ -846,6 +846,7 @@ impl Level {
         self.finish_falls();
         self.fires.store(&mut self.world, self.ticks);
         self.dropped.store_unsaved(&mut self.world);
+        self.store_pending();
         let columns = self.world.unsaved_columns();
         let players: Vec<UnsavedPlayer> = self
             .unsaved
@@ -864,6 +865,15 @@ impl Level {
             time: self.settings.time,
             spawn: self.moved_spawn,
         })
+    }
+
+    fn store_pending(&mut self) {
+        let mut pending = self.schedule.by_column();
+        let columns: Vec<[i32; 2]> = self.world.positions().collect();
+        for column in columns {
+            let pending = pending.remove(&column).unwrap_or_default();
+            let _ = self.world.set_pending(column, pending);
+        }
     }
 
     pub fn finish_save(&mut self, columns: &[SavedColumn], players: &[SavedPlayer]) {
@@ -941,6 +951,9 @@ impl Level {
         self.dropped.load(&self.world, position);
         self.paintings.load(&self.world, position);
         self.schedule.wake(position, self.ticks);
+        for pending in self.world.pending(position).into_iter().flatten() {
+            self.settling.add(*pending);
+        }
         self.stir_column(position);
         self.connect_old_blocks(position);
         let waiting: Vec<PlayerId> = self

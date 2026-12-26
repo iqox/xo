@@ -20,6 +20,7 @@ pub struct Column {
     pub(crate) biomes: Biomes,
     pub(crate) block_data: BlockData,
     pub(crate) entities: Vec<Arc<NbtTag>>,
+    pub(crate) pending: BTreeSet<[i32; 3]>,
     unconnected: Vec<[i32; 3]>,
     protected: bool,
     packet: OnceLock<LevelChunk>,
@@ -36,6 +37,7 @@ impl Column {
             biomes: Biomes::plains(),
             block_data: BlockData::default(),
             entities: Vec::new(),
+            pending: BTreeSet::new(),
             unconnected: Vec::new(),
             protected: false,
             packet: OnceLock::new(),
@@ -156,6 +158,17 @@ impl Column {
         }
         self.entities = entities;
         true
+    }
+
+    #[must_use]
+    pub fn pending(&self) -> &BTreeSet<[i32; 3]> {
+        &self.pending
+    }
+
+    pub(crate) fn set_pending(&mut self, pending: BTreeSet<[i32; 3]>) -> bool {
+        let changed = self.pending != pending;
+        self.pending = pending;
+        changed
     }
 
     pub fn set(&mut self, position: [i32; 3], block: u32) -> bool {

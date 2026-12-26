@@ -403,6 +403,7 @@ fn due(&mut self, level: &mut Control<'_, Self>, position: [i32; 3]) {
 - A position waits once for each module. Asking again counts only if the new time is earlier.
 - A position whose column is not loaded waits until it is. What waits is not saved when the server stops, and a copy of a world starts with nothing waiting.
 - `set_blocks` changes up to 65,536 blocks anywhere, all of them or none, and says how many were different. Use `fill` for a box.
+- What was scheduled is not lost when the server closes: when the chunk loads again, `settled` tells those positions, and the module schedules what it still needs.
 - Modules hear of at most 4,096 settled and 4,096 due blocks in a tick, and the others wait for the next ones. A world keeps up to 65,536 of each: `schedule` returns `false` when it is full, and changes beyond that are not told. A warning in the log says when the modules cannot follow for five seconds.
 
 ### Falling blocks and plants
