@@ -234,6 +234,16 @@ fn the_last_copy_of_a_world_that_is_gone_is_kept() {
 }
 
 #[test]
+fn settings_that_are_gone_do_not_keep_a_whole_backup() {
+    let folder = Folder::new("settings");
+    let backups = BackupFolder::new(folder.0.clone());
+    make(&backups, 0, &["world.redb", "xo.toml", "config/duels.toml"]);
+    make(&backups, 1, &["world.redb", "xo.toml"]);
+    assert_eq!(backups.prune(1).unwrap(), 1);
+    assert_eq!(folder.names().len(), 1);
+}
+
+#[test]
 fn an_unfinished_backup_is_not_taken_for_a_finished_one() {
     let folder = Folder::new("unfinished");
     let backups = BackupFolder::new(folder.0.clone());

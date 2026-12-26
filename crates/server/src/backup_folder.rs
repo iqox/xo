@@ -86,7 +86,9 @@ impl BackupFolder {
                 continue;
             };
             let has_file = |file: &&PathBuf| folder.join(file).is_file();
-            let copies: BTreeSet<PathBuf> = files.iter().filter(has_file).cloned().collect();
+            let is_data = |file: &&PathBuf| file.extension().is_none_or(|end| end != "toml");
+            let copies = files.iter().filter(is_data).filter(has_file).cloned();
+            let copies: BTreeSet<PathBuf> = copies.collect();
             if kept < keep || !copies.is_subset(&newer) {
                 kept += 1;
                 newer.extend(copies);
@@ -165,6 +167,10 @@ impl NewBackup {
 pub fn is_inside(file: &Path) -> bool {
     let mut parts = file.components();
     file != Path::new("") && parts.all(|part| matches!(part, Component::Normal(_)))
+}
+
+pub fn can_be_listed(file: &Path) -> bool {
+    line_of(file).is_some()
 }
 
 fn line_of(file: &Path) -> Option<String> {

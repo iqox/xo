@@ -82,7 +82,7 @@ Levels come from `experience`. Without it, only creative players can use the enc
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `interval` | `360` | Minutes between automatic copies of every world, up to 10080. `0` leaves only those made with `/backup now` |
+| `interval` | `360` | Minutes between automatic copies of every world and the settings, up to 10080. `0` leaves only those made with `/backup now` |
 | `keep` | `10` | Backups kept, 1 to 1000 |
 
 The copies go to the folder `backups`.

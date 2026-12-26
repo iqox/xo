@@ -12,15 +12,18 @@ use xo_player::{Caller, ModuleOptions, OptionPlans, Reply, ServerRequest};
 use xo_storage::{Backup, StorageError};
 
 use crate::access::ACCESS_PATH;
-use crate::backup_folder::{BackupFolder, NewBackup, is_inside};
+use crate::backup_folder::{BackupFolder, NewBackup, can_be_listed, is_inside};
 use crate::ledger::{DATA_PATH, LedgerOrder};
 use crate::level::{Answers, LevelCommand};
-use crate::options::read_options;
+use crate::options::{OPTIONS_FOLDER, read_options};
 use crate::worlds::WorldOpener;
-use crate::{CONFIG_PATH, logs, parse_config, private_file, status};
+use crate::{
+    CONFIG_PATH, MAX_CONFIG_BYTES, logs, parse_config, private_file, read_settings, status,
+};
 
 pub(crate) const WAITING_REQUESTS: usize = 8;
 const BACKUPS_FOLDER: &str = "backups";
+const MODULES_PATH: &str = "modules.toml";
 const CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const SAVE_PATIENCE: Duration = Duration::from_secs(60);
 const STATUS_PATIENCE: Duration = Duration::from_secs(3);
@@ -44,6 +47,7 @@ struct BackupReport {
     name: String,
     worlds: usize,
     missing: Vec<(WorldName, String)>,
+    unread: Vec<io::Error>,
 }
 
 struct Copying {
@@ -204,9 +208,14 @@ impl Copying {
         if data.is_some() {
             files.push(DATA_PATH.into());
         }
+        let (settings, unread) = settings_to_copy()?;
+        files.extend(settings.iter().map(|(file, _)| file.clone()));
         let folder = BackupFolder::new(BACKUPS_FOLDER.into());
         let backup = folder.begin(SystemTime::now(), &files)?;
-        let missing = match self.fill(&backup, &worlds, data.as_ref()) {
+        let filled = self
+            .fill(&backup, &worlds, data.as_ref())
+            .and_then(|missing| write_settings(&backup, &settings).map(|()| missing));
+        let missing = match filled {
             Ok(missing) => missing,
             Err(err) => {
                 backup.abandon();
@@ -221,6 +230,7 @@ impl Copying {
             name,
             worlds: worlds.len() - missing.len(),
             missing,
+            unread,
         })
     }
 
@@ -278,6 +288,39 @@ impl Copying {
     }
 }
 
+type Settings = Vec<(PathBuf, String)>;
+
+fn settings_to_copy() -> Result<(Settings, Vec<io::Error>), io::Error> {
+    let mut files = vec![PathBuf::from(CONFIG_PATH), PathBuf::from(MODULES_PATH)];
+    match std::fs::read_dir(OPTIONS_FOLDER) {
+        Ok(entries) => {
+            for entry in entries {
+                files.push(Path::new(OPTIONS_FOLDER).join(entry?.file_name()));
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
+    let is_toml = |file: &PathBuf| file.extension().is_some_and(|end| end == "toml");
+    files.retain(|file| is_toml(file) && can_be_listed(file) && file.is_file());
+    let mut settings = Vec::new();
+    let mut unread = Vec::new();
+    for file in files {
+        match read_settings(&file, MAX_CONFIG_BYTES) {
+            Ok(content) => settings.push((file, content)),
+            Err(err) => unread.push(err),
+        }
+    }
+    Ok((settings, unread))
+}
+
+fn write_settings(backup: &NewBackup, settings: &Settings) -> Result<(), io::Error> {
+    for (file, content) in settings {
+        private_file::write(&backup.place_for(file)?, content.as_bytes())?;
+    }
+    Ok(())
+}
+
 async fn is_backup_due(interval: Duration, last: Option<Instant>) -> bool {
     if interval.is_zero() {
         return false;
@@ -302,12 +345,18 @@ fn report(result: Result<BackupReport, io::Error>) -> Vec<Reply> {
         Err(err) => return vec![Reply::failed(format!("No backup was made: {err}"))],
     };
     let BackupReport { name, worlds, .. } = report;
-    let text = format!("Backup {name} finished, with {worlds} worlds");
+    let noun = if worlds == 1 { "world" } else { "worlds" };
+    let text = format!("Backup {name} finished, with {worlds} {noun}");
     let missing = report.missing.into_iter();
     let missing = missing.map(|(name, reason)| {
         Reply::failed(format!("The world {name} is not in the backup: {reason}"))
     });
-    std::iter::once(Reply::done(text)).chain(missing).collect()
+    let unread = report.unread.into_iter();
+    let unread = unread.map(|err| Reply::failed(format!("Not in the backup: {err}")));
+    std::iter::once(Reply::done(text))
+        .chain(missing)
+        .chain(unread)
+        .collect()
 }
 
 async fn tell_status(level: &mpsc::WeakSender<LevelCommand>, running: Duration) -> Vec<Reply> {

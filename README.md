@@ -146,7 +146,7 @@ A name such as `arena#3` is a temporary copy of `arena`, opened by a module: it 
 
 ### Backups
 
-While it runs, the server copies every world, `data.redb`, and `access.toml` into a new folder of `backups` every six hours, and keeps the last ten copies. Change both numbers in the `[backups]` part of `xo.toml`. Type `backup now` to make one at once, for example before trying a new module.
+While it runs, the server copies every world, `data.redb`, `access.toml`, and the settings (`xo.toml`, `modules.toml`, and the `.toml` files of `config`) into a new folder of `backups` every six hours, and keeps the last ten copies. Change both numbers in the `[backups]` part of `xo.toml`. Type `backup now` to make one at once, for example before trying a new module.
 
 The game does not stop meanwhile. The players and the main world are always of the same moment; the other worlds are copied a few moments apart. Each folder is named with its date and hour in UTC, as in `2026-12-24_18-00-00`, and one ending in `.unfinished` was interrupted and is not complete.
 
@@ -155,11 +155,12 @@ To restore a backup:
 1. Stop the server.
 2. Move the files `world.redb`, `data.redb`, `access.toml`, and the folder `worlds` of the server to another place.
 3. Copy the ones of the backup to where they were. The file `xo-backup.txt` is only a list and is not needed.
-4. Start the server.
+4. If you lost your settings too, copy `xo.toml`, `modules.toml`, and the folder `config` of the backup.
+5. Start the server.
 
 To restore one world only, replace only its file. The players are in the main one, and what the modules save is in `data.redb`.
 
-Old backups are removed by themselves, but never the last copy of a world that newer backups do not have, nor files that you put there. The key `nethernet_identity.key`, `xo.toml`, and the folders `config`, `modules`, and `packs` are not copied. The backups are on the same disk as the worlds, so copy them to another computer from time to time.
+Old backups are removed by themselves, but never the last copy of a world that newer backups do not have, nor files that you put there. The key `nethernet_identity.key` and the folders `modules` and `packs` are not copied. The backups are on the same disk as the worlds, so copy them to another computer from time to time.
 
 ### Importing a World
 

@@ -65,7 +65,7 @@ To use NetherNet without `--network host`, set `public_address` and `peer_ports`
 
 Your worlds, players, settings, and modules are not part of the program, so an update does not touch them.
 
-1. Type `backup now`, wait for `finished`, and then `stop`. Copy the folder `config` too, if you have changed it.
+1. Type `backup now`, wait for `finished`, and then `stop`.
 2. Get the new version:
    - Download: unpack it and replace only the program, `xo.exe` or `xo`.
    - From source: type `git pull` in the folder of `xo`.

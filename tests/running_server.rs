@@ -125,6 +125,8 @@ fn a_backup_is_made_while_the_server_runs() {
         "worlds/arena.redb",
         "data.redb",
         "access.toml",
+        "xo.toml",
+        "config/combat.toml",
     ] {
         assert!(backup.join(file).is_file(), "{file}");
     }

@@ -5,7 +5,7 @@ use xo_player::{ModuleOptions, OptionPlans};
 
 use crate::{MAX_CONFIG_BYTES, read_settings, write_defaults};
 
-const OPTIONS_FOLDER: &str = "config";
+pub(crate) const OPTIONS_FOLDER: &str = "config";
 
 pub(crate) fn read_options(plans: &OptionPlans) -> Result<ModuleOptions, io::Error> {
     if plans.is_empty() {
