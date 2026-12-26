@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::io;
+use std::time::Duration;
 
 #[cfg(windows)]
 pub(crate) fn listen_for_shutdown() -> io::Result<impl Future<Output = ()>> {
@@ -37,4 +38,30 @@ pub(crate) fn listen_for_shutdown() -> io::Result<impl Future<Output = ()>> {
         };
         tracing::info!(cause, "shutdown requested");
     })
+}
+
+const CLOSING_PATIENCE: Duration = Duration::from_secs(15);
+
+#[cfg(windows)]
+pub(crate) type Interruptions = tokio::signal::windows::CtrlC;
+#[cfg(unix)]
+pub(crate) type Interruptions = tokio::signal::unix::Signal;
+
+#[cfg(windows)]
+pub(crate) fn listen_for_interruptions() -> io::Result<Interruptions> {
+    tokio::signal::windows::ctrl_c()
+}
+
+#[cfg(unix)]
+pub(crate) fn listen_for_interruptions() -> io::Result<Interruptions> {
+    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+}
+
+pub(crate) async fn give_up_closing(mut interruptions: Interruptions) {
+    let ignored = async { while interruptions.recv().await.is_some() {} };
+    let _ = tokio::time::timeout(CLOSING_PATIENCE, ignored).await;
+    tracing::warn!(
+        "closing takes long, press Ctrl+C to stop now and lose what was not saved, or wait"
+    );
+    let _ = interruptions.recv().await;
 }

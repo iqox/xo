@@ -261,6 +261,7 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
     if let Some(world) = world_to_import {
         return world.import(&config);
     }
+    let interruptions = shutdown::listen_for_interruptions()?;
     let mut shutdown = pin!(shutdown::listen_for_shutdown()?);
     let access_list = access::read_access()?;
     if !config.require_xbox_auth {
@@ -533,47 +534,55 @@ async fn serve(modules: Modules) -> Result<(), io::Error> {
         tracing::error!(%err, "server stopping");
     }
 
-    signaling_task.abort();
-    if let Some(task) = lan_task {
-        task.abort();
-    }
-    closing.send_replace(true);
-    let _ = level.send(LevelCommand::Close).await;
-    if !level_task.is_terminated() {
-        tokio::select! {
-            _ = &mut level_task => {}
-            () = async { while sessions.join_next().await.is_some() {} } => {}
+    let close = async {
+        signaling_task.abort();
+        if let Some(task) = lan_task {
+            task.abort();
+        }
+        closing.send_replace(true);
+        let _ = level.send(LevelCommand::Close).await;
+        if !level_task.is_terminated() {
+            tokio::select! {
+                _ = &mut level_task => {}
+                () = async { while sessions.join_next().await.is_some() {} } => {}
+            }
+        }
+        let farewell = async { while sessions.join_next().await.is_some() {} };
+        if timeout(SHUTDOWN_GRACE, farewell).await.is_err() {
+            tracing::warn!("closing with unfinished connections");
+        }
+        sessions.shutdown().await;
+        drop(level);
+        if !level_task.is_terminated() {
+            tracing::info!("saving the world");
+            if (&mut level_task).await.is_err() {
+                tracing::error!("the level stopped before the world was saved");
+            }
+        }
+        if timeout(LAST_WORLDS_GRACE, worlds_closed.recv())
+            .await
+            .is_err()
+        {
+            tracing::error!("closing before every world was saved");
+        }
+        if access_task.await.is_err() {
+            tracing::error!("the access list may not be saved");
+        }
+        if timeout(UPKEEP_GRACE, upkeep_task).await.is_err() {
+            tracing::error!("closing before the backup stopped");
+        }
+        halls.close().await;
+        ledger.close().await;
+        refresher.abort();
+        listener.close().await;
+        tracing::info!("listener closed");
+    };
+    tokio::select! {
+        () = close => {}
+        () = shutdown::give_up_closing(interruptions) => {
+            return Err(io::Error::other("stopped before everything was saved"));
         }
     }
-    let farewell = async { while sessions.join_next().await.is_some() {} };
-    if timeout(SHUTDOWN_GRACE, farewell).await.is_err() {
-        tracing::warn!("closing with unfinished connections");
-    }
-    sessions.shutdown().await;
-    drop(level);
-    if !level_task.is_terminated() {
-        tracing::info!("saving the world");
-        if (&mut level_task).await.is_err() {
-            tracing::error!("the level stopped before the world was saved");
-        }
-    }
-    if timeout(LAST_WORLDS_GRACE, worlds_closed.recv())
-        .await
-        .is_err()
-    {
-        tracing::error!("closing before every world was saved");
-    }
-    if access_task.await.is_err() {
-        tracing::error!("the access list may not be saved");
-    }
-    if timeout(UPKEEP_GRACE, upkeep_task).await.is_err() {
-        tracing::error!("closing before the backup stopped");
-    }
-    halls.close().await;
-    ledger.close().await;
-    refresher.abort();
-    listener.close().await;
-    tracing::info!("listener closed");
     outcome
 }
 
