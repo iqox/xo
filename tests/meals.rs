@@ -170,6 +170,25 @@ fn potions_and_stews_follow_their_number() {
 }
 
 #[test]
+fn long_potions_last_as_long_as_in_the_game() {
+    for (metadata, effect, seconds) in [
+        (29, Effect::Regeneration, 120),
+        (26, Effect::Poison, 120),
+        (15, Effect::Speed, 480),
+    ] {
+        let (mut server, ana) = table();
+        eat(&mut server, ana, "potion", metadata);
+        let session = server.player(ana);
+        let active = session.and_then(|session| session.effect(effect));
+        let left = active.map(|active| active.ticks.div_ceil(20));
+        assert!(
+            left.is_some_and(|left| (seconds - 5..=seconds).contains(&left)),
+            "{effect:?} {left:?}"
+        );
+    }
+}
+
+#[test]
 fn the_hunger_of_bad_food_tires_only_with_the_part_of_the_hunger() {
     for has_hunger in [false, true] {
         let (mut server, ana) = table();

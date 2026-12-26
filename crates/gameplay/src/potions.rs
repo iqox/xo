@@ -131,7 +131,7 @@ pub(crate) const fn potion_spec(id: u32) -> PotionSpec {
         },
         29 => PotionSpec {
             colour: REGENERATION_COLOUR,
-            action: Some(PotionAction::Effects(&[(Effect::Regeneration, 1, 1_800)])),
+            action: Some(PotionAction::Effects(&[(Effect::Regeneration, 1, 2_400)])),
         },
         30 => PotionSpec {
             colour: REGENERATION_COLOUR,
